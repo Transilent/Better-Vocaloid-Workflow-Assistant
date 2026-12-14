@@ -272,6 +272,40 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             finally:
                 srv.shutdown()
 
+    def test_release_docs_parity_catches_stale_version_and_retired_tokens(self):
+        with tempfile.TemporaryDirectory(prefix="vwa-docs-gate-", ignore_cleanup_errors=True) as tmp:
+            fake = Path(tmp).resolve()
+            (fake / "packaging").mkdir(parents=True)
+            (fake / "docs").mkdir(parents=True)
+            (fake / "packaging/version.json").write_text(
+                json.dumps({"version": "4.0.2", "channel": "stable"}), encoding="utf-8"
+            )
+            (fake / "docs/Portable.zh-CN.md").write_text("# VWA 4.0.2\nVWA-Setup-4.0.2-x64.exe\n", encoding="utf-8")
+            (fake / "docs/Portable.en.md").write_text("# VWA 4.0.2\nVWA-Setup-4.0.2-x64.exe\n", encoding="utf-8")
+            (fake / "README.zh-CN.md").write_text("Download VWA-Setup-4.0.2-x64.exe\n", encoding="utf-8")
+            self.assertTrue(release_gate.check_release_docs_parity(fake)["ok"])
+
+            # Stale VWA-Setup version in README must fail
+            (fake / "README.zh-CN.md").write_text("Download VWA-Setup-4.0.1-x64.exe\n", encoding="utf-8")
+            bad_setup = release_gate.check_release_docs_parity(fake)
+            self.assertFalse(bad_setup["ok"])
+            self.assertTrue(any("VWA-Setup-4.0.1-x64.exe" in e for e in bad_setup["errors"]))
+
+            # Retired 3.0 token in packaged Portable doc must fail
+            (fake / "README.zh-CN.md").write_text("Download VWA-Setup-4.0.2-x64.exe\n", encoding="utf-8")
+            (fake / "docs/Portable.en.md").write_text("# VWA 3.0.0\nVWA-Online-Installer-3.0.0-x64.exe\n", encoding="utf-8")
+            bad_doc = release_gate.check_release_docs_parity(fake)
+            self.assertFalse(bad_doc["ok"])
+            self.assertTrue(any("VWA-Online-Installer-3.0.0" in e for e in bad_doc["errors"]))
+
+    def test_build_app_update_filters_non_program_cache_paths(self):
+        from tools import build_app_update
+        self.assertFalse(build_app_update.is_program_inventory_path("cache/pycache/portable/src/launch.cpython-312.pyc"))
+        self.assertFalse(build_app_update.is_program_inventory_path("dependencies/manifest.json"))
+        self.assertFalse(build_app_update.is_program_inventory_path("config.json"))
+        self.assertTrue(build_app_update.is_program_inventory_path("src/vwa/app/updater.py"))
+        self.assertTrue(build_app_update.is_program_inventory_path("README.zh-CN.md"))
+
 
 if __name__ == "__main__":
     unittest.main()

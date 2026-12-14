@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-04",
+  "updated_at": "2026-12-14",
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
@@ -114,6 +114,41 @@
       "severity": "must",
       "rule": "Tests and tools MUST pass ignore_cleanup_errors=True to tempfile.TemporaryDirectory() (architecture guard) and initialize QGuiApplication (never QCoreApplication) when running Qt6 offscreen tests in shared processes.",
       "anchor": "tests/test_architecture_guards.py"
+    },
+    {
+      "id": "runtime.game_singleton_no_shutdown",
+      "area": ["preparation", "transcription", "cpu"],
+      "severity": "must",
+      "rule": "Never call model.shutdown() on cached GAME singletons in game_api._GAME_MODEL_CACHE after a voice finishes; doing so destroys the shared encoder and crashes dual-voice backing transcription on CPU with KeyError('encoder').",
+      "anchor": "src/vwa/analysis/transcription_quality.py"
+    },
+    {
+      "id": "ui.cross_vendor_gpu_truth",
+      "area": ["ui", "gpu", "settings"],
+      "severity": "must",
+      "rule": "Hardware accelerator pills and descriptions MUST reflect NVIDIA CUDA/DirectML, AMD/Intel WebGPU/DirectML, and CPU accurately via describe_shell_accelerator() and refresh on both settingsChanged and componentCardsChanged.",
+      "anchor": "src/vwa/app/gpu_backend.py"
+    },
+    {
+      "id": "preparation.retry_cpu_preserves_separation",
+      "area": ["preparation", "recovery", "cpu"],
+      "severity": "must",
+      "rule": "When a preparation job fails after separation has already completed, retry_with_cpu() MUST switch only midi_device to 'cpu' and preserve completed separation/dereverb stems rather than re-running separation on CPU.",
+      "anchor": "src/vwa/app/error_recovery.py"
+    },
+    {
+      "id": "release.packaged_docs_and_hotfix_contract",
+      "area": ["release", "docs", "updater"],
+      "severity": "must",
+      "rule": "Packaged archive READMEs come from docs/Portable.zh-CN.md and docs/Portable.en.md and MUST match packaging/version.json with zero retired 3.0 tokens (enforced by release_gate.check_release_docs_parity). Same-runtime hotfix catalogs MUST omit full_package_required and portable_variants, set min_inplace_version, and verify VWA-Program-Update.zip resolves candidate[0] to pinned ModelScope.",
+      "anchor": "tools/release_gate.py"
+    },
+    {
+      "id": "diagnostics.bundle_attaches_redacted_failure_trace",
+      "area": ["diagnostics", "support", "privacy"],
+      "severity": "must",
+      "rule": "export_diagnostic_bundle() MUST attach strictly redacted last-failed-job status.json and failure-trace.txt (full tracebacks without song titles or lyric text) so one-round user support resolves crashes without chasing raw logs.",
+      "anchor": "src/vwa/app/operation_diagnostics.py"
     }
   ]
 }

@@ -195,6 +195,49 @@ def run_qml_lint(root: Path = ROOT) -> dict:
         return {"ok": False, "executable": executable, "error": str(exc)}
 
 
+_SETUP_EXE_RE = re.compile(r"VWA-Setup-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)-x64\.exe")
+_RETIRED_DOC_TOKENS = (
+    "VWA-Online-Installer-3.0.0",
+    "VWA-Windows-x64-JPN.zip",
+    "# VWA 3.0.",
+    "Pedalboard 效果",
+    "Optional Pedalboard",
+)
+
+
+def check_release_docs_parity(root: Path = ROOT) -> dict:
+    """Verify packaged READMEs (docs/Portable.*.md) and root READMEs stay synced with packaging/version.json."""
+    ver_doc = json.loads((root / "packaging" / "version.json").read_text(encoding="utf-8-sig"))
+    ver = str(ver_doc.get("version") or "").strip()
+    errors: list[str] = []
+    checked: list[str] = []
+
+    for rel in ("docs/Portable.zh-CN.md", "docs/Portable.en.md"):
+        p = root / rel
+        if not p.is_file():
+            continue
+        checked.append(rel)
+        text = p.read_text(encoding="utf-8")
+        if ver and ver not in text:
+            errors.append(f"{rel} does not reference current version {ver!r}")
+        for token in _RETIRED_DOC_TOKENS:
+            if token in text:
+                errors.append(f"{rel} still contains retired 3.0 token {token!r}")
+
+    for rel in ("README.zh-CN.md", "README.md", "README.ja.md", "docs/Portable.zh-CN.md", "docs/Portable.en.md"):
+        p = root / rel
+        if not p.is_file():
+            continue
+        if rel not in checked:
+            checked.append(rel)
+        text = p.read_text(encoding="utf-8")
+        for found_ver in _SETUP_EXE_RE.findall(text):
+            if ver and found_ver != ver:
+                errors.append(f"{rel} references stale VWA-Setup-{found_ver}-x64.exe (expected {ver})")
+
+    return {"ok": not errors, "version": ver, "checked": checked, "errors": errors}
+
+
 def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_launcher_build: bool = False,
                   check_qml_lint: bool = False) -> dict:
     gates: dict[str, dict] = {}
@@ -212,6 +255,12 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
     vs = check_version_sync(root)
     gates["version_sync"] = vs
     if not vs["ok"]:
+        ok = False
+
+    # 2b. Packaged & root README version parity + retired-token guard
+    rd = check_release_docs_parity(root)
+    gates["release_docs"] = rd
+    if not rd["ok"]:
         ok = False
 
     # 1b. Declarative package-rules.json sync gate

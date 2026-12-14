@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import socket
 import struct
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -123,6 +124,71 @@ def enforce_direct(physical, tun=None, lookup=interface_index):
     socket.socket.connect_ex = protected(socket.socket.connect_ex)
 
 
+_TUN_HINTS = ('meta', 'mihomo', 'clash', 'sing-box', 'wintun', 'verge')
+_VIRTUAL_HINTS = (
+    'vethernet', 'hyper-v', 'wsl', 'tailscale', 'zerotier', 'wireguard',
+    'vmware', 'virtualbox', 'loopback', 'bluetooth', 'docker', 'radmin',
+)
+
+
+def classify_windows_adapters(records):
+    """Classify Windows Get-NetAdapter rows into (physical_indices, tun_index)."""
+    physical = set()
+    tun_candidates = []
+    for row in records or ():
+        if str(row.get('Status') or '').casefold() != 'up':
+            continue
+        try:
+            idx = int(row['ifIndex'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        name = str(row.get('Name') or '').casefold()
+        desc = str(row.get('InterfaceDescription') or '').casefold()
+        joined = f'{name} {desc}'
+        if any(h in joined for h in _TUN_HINTS):
+            tun_candidates.append(idx)
+            continue
+        if any(h in joined for h in _VIRTUAL_HINTS):
+            continue
+        physical.add(idx)
+    tun = tun_candidates[0] if len(tun_candidates) == 1 else None
+    return physical, tun
+
+
+def detect_windows_adapters():
+    """Dynamically query live Windows active physical and TUN adapter indices."""
+    cmd = [
+        'powershell', '-NoProfile', '-Command',
+        "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | "
+        "Select-Object Name, InterfaceDescription, ifIndex, Status | ConvertTo-Json -Compress",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=15)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise OSError(f'Upload stopped: failed to detect Windows network adapters ({proc.stderr.strip()}).')
+    parsed = json.loads(proc.stdout)
+    rows = parsed if isinstance(parsed, list) else [parsed]
+    return classify_windows_adapters(rows)
+
+
+def resolve_adapter_args(adapters_text, tun_text, detector=detect_windows_adapters):
+    """Resolve explicit or 'auto' adapter/TUN CLI arguments."""
+    if adapters_text.casefold() == 'auto' or tun_text.casefold() == 'auto':
+        detected_physical, detected_tun = detector()
+    else:
+        detected_physical, detected_tun = set(), None
+    if adapters_text.casefold() == 'auto':
+        physical = detected_physical
+    else:
+        physical = {int(i) for i in adapters_text.split(',') if i}
+    if tun_text.casefold() == 'auto':
+        tun = detected_tun
+    elif tun_text == '-':
+        tun = None
+    else:
+        tun = int(tun_text)
+    return physical, tun
+
+
 def main(argv):
     packages, adapters, tun_text, *args = argv
     # Fix the trusted endpoint; credentials belong in the installed CLI's cache.
@@ -135,7 +201,8 @@ def main(argv):
         raise SystemExit('Unexpected ModelScope CLI version.')
     # Also cover the SDK's nested upload subcommands.
     if 'upload' in args or args == ['check-upload-direct']:
-        enforce_direct({int(i) for i in adapters.split(',') if i}, int(tun_text) if tun_text != '-' else None)
+        physical, tun = resolve_adapter_args(adapters, tun_text)
+        enforce_direct(physical, tun)
     if args == ['check-upload-direct']:
         import requests
         response = requests.get('https://www.modelscope.cn/api/v1/datasets/Transilent/vwa-release-mirror/repo/tree',

@@ -12,6 +12,22 @@ from tools.update_apply import (MAX_QUICK_PROGRAM_FILES, desktop_identity, progr
                                 validate_file, validate_quick_program)
 
 
+NON_PROGRAM_PREFIXES = (
+    'cache/',
+    'dependencies/',
+    'jobs/',
+    'models/',
+    'publish-packages/',
+    'runtime/',
+    'user-presets/',
+    'vendor/',
+)
+
+
+def is_program_inventory_path(name):
+    return bool(name) and name != 'config.json' and not name.startswith(NON_PROGRAM_PREFIXES)
+
+
 def file_hash(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -35,7 +51,7 @@ def build(output, *, previous_inventory=None):
     entries = json.loads(inventory_path('portable-files.json').read_text(encoding='utf-8'))['entries']
     selected = []
     for entry in entries:
-        if entry['file'] == 'config.json' or entry['file'].startswith(('dependencies/', 'models/', 'vendor/')):
+        if not is_program_inventory_path(entry['file']):
             continue
         source = ROOT / entry['source']
         record = {'file': entry['file'], 'bytes': source.stat().st_size, 'sha256': file_hash(source)}
@@ -50,8 +66,7 @@ def build(output, *, previous_inventory=None):
         prev = json.loads(Path(previous_inventory).read_text(encoding='utf-8-sig'))
         for item in prev.get('entries', []):
             name = item.get('file', '')
-            if (name and name not in selected_names and name != 'config.json'
-                    and not name.startswith(('dependencies/', 'models/', 'vendor/', 'runtime/'))):
+            if name not in selected_names and is_program_inventory_path(name):
                 validate_file(item)
                 removed.append({'file': name, 'bytes': int(item['bytes']), 'sha256': str(item['sha256'])})
     output.parent.mkdir(parents=True, exist_ok=True)

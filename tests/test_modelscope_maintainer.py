@@ -57,6 +57,22 @@ class MirrorMaintainerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unsafe'):
                 inventory.inventories(plan, root)
 
+    def test_auto_windows_adapter_classification_and_resolution(self):
+        rows = [
+            {'Name': 'vEthernet (WSL)', 'InterfaceDescription': 'Hyper-V Virtual Ethernet Adapter', 'ifIndex': 52, 'Status': 'Up'},
+            {'Name': '以太网', 'InterfaceDescription': 'Realtek PCIe GbE Family Controller', 'ifIndex': 11, 'Status': 'Up'},
+            {'Name': 'Tailscale', 'InterfaceDescription': 'Tailscale Tunnel', 'ifIndex': 12, 'Status': 'Up'},
+            {'Name': 'Meta', 'InterfaceDescription': 'Meta Tunnel', 'ifIndex': 7, 'Status': 'Up'},
+            {'Name': 'WLAN', 'InterfaceDescription': 'Intel Wi-Fi 6', 'ifIndex': 9, 'Status': 'Disconnected'},
+        ]
+        physical, tun = direct.classify_windows_adapters(rows)
+        self.assertEqual(physical, {11})
+        self.assertEqual(tun, 7)
+        res_phys, res_tun = direct.resolve_adapter_args('auto', 'auto', detector=lambda: ({11}, 7))
+        self.assertEqual((res_phys, res_tun), ({11}, 7))
+        exp_phys, exp_tun = direct.resolve_adapter_args('10,11', '-', detector=lambda: (set(), None))
+        self.assertEqual((exp_phys, exp_tun), ({10, 11}, None))
+
 
 if __name__ == '__main__':
     unittest.main()
