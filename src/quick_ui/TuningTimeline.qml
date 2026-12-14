@@ -1408,16 +1408,16 @@ CoreTimelineCanvas {
             theme: timeline.theme
             UiMenuItem {
                 text: timeline.vwaTr("修改歌词 (F2)")
-                visible: !!timeline.contextNote && timeline.scoreEditable
-                enabled: !!timeline.contextNote && !timeline.contextNote.lyricReason
+                visible: !!(timeline.contextNote && timeline.scoreEditable)
+                enabled: !!(timeline.contextNote && !timeline.contextNote.lyricReason)
                 onTriggered: if (timeline.contextNote) timeline.openLyric(timeline.contextNote)
             }
             UiMenuItem {
                 objectName: "tuningContextSplit"
                 action: timeline.editActions ? timeline.editActions.split : null
                 text: action ? action.text : timeline.vwaTr("在此处拆分音符 (S)")
-                visible: !!timeline.contextNote && timeline.scoreEditable
-                enabled: action ? action.enabled : !!timeline.contextNote && !timeline.view.busy
+                visible: !!(timeline.contextNote && timeline.scoreEditable)
+                enabled: action ? action.enabled : !!(timeline.contextNote && !timeline.view.busy)
                 onTriggered: if (!action && timeline.contextNote) timeline.controller.splitNoteAt(timeline.contextNote.id, timeline.contextTime)
             }
             UiMenuItem {

@@ -110,9 +110,26 @@ def failure(job):
 
 
 def retry_with_cpu(job):
-    path = Path(job) / 'request.json'
+    job = Path(job)
+    path = job / 'request.json'
     request = json.loads(path.read_text(encoding='utf-8'))
-    request['tools'].update(separation_device='cpu', midi_device='cpu')
-    if (request.get('single_separator') or request.get('voice_mode')) in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
-        request['roformer_device'] = 'cpu'
+    try:
+        status = read_preparation_status(job) or {}
+    except (OSError, ValueError, TypeError):
+        status = {}
+    steps = status.get('steps') if isinstance(status, dict) else {}
+    sep_done = (
+        isinstance(steps, dict)
+        and isinstance(steps.get('separation'), dict)
+        and steps['separation'].get('state') == 'done'
+        and status.get('current_step') != 'separation'
+    )
+    tools = request.setdefault('tools', {})
+    tools['midi_device'] = 'cpu'
+    if not sep_done:
+        tools['separation_device'] = 'cpu'
+        if (request.get('single_separator') or request.get('voice_mode')) in (
+            'roformer', 'roformer_onnx', 'duality', 'duality_karaoke',
+        ):
+            request['roformer_device'] = 'cpu'
     atomic_json(path, request)

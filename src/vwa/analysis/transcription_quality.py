@@ -1198,10 +1198,23 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
     import inference.pipeline.auto_lyric_hybrid as hybrid
     import inference.pipeline.lyric_alignment as alignment
     native_boundaries = game_api.extract_vowel_boundaries
+    native_load_game = game_api.load_game_model
     native_stage, native_export = hybrid._run_game_stage, hybrid._export_outputs
     native_match = lfa_api.LyricMatcher.align_lyric_with_asr
     native_tifa = alignment.run_tifa_fa
     native_pitch = hybrid._extract_pitch_curve
+
+    def load_game_safe(model_dir, device=None, use_cache=True):
+        model = native_load_game(model_dir, device=device, use_cache=use_cache)
+        sessions = getattr(model, '_sessions', None)
+        if isinstance(sessions, dict) and not sessions:
+            cache = getattr(game_api, '_GAME_MODEL_CACHE', None)
+            if isinstance(cache, dict):
+                stale_keys = [k for k, v in cache.items() if v is model or (isinstance(getattr(v, '_sessions', None), dict) and not v._sessions)]
+                for key in stale_keys:
+                    cache.pop(key, None)
+            model = native_load_game(model_dir, device=device, use_cache=use_cache)
+        return model
 
     def extract_pitch(waveform,sr,**kwargs):
         _state['write_pitch']=bool(kwargs['output_pitch_curve'])
@@ -1309,8 +1322,11 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
                     entry['error']=type(error).__name__+': '+str(error)
                 _state['note_boundary_checks'].append(entry)
             if model is not None:
-                if hasattr(model, 'shutdown'): model.shutdown()
-                del model; hybrid.free_memory()
+                # Never call model.shutdown() on a model borrowed from
+                # game_api._GAME_MODEL_CACHE: clearing self._sessions breaks
+                # subsequent voices (e.g. backing after lead) in the same worker.
+                del model
+                hybrid.free_memory()
         return notes
 
     def align(model, directory, language='zh', cancel_checker=None, **kwargs):
@@ -1385,6 +1401,8 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
         return native_export(result, ctx, **kwargs)
 
     game_api.extract_vowel_boundaries = boundaries
+    game_api.load_game_model = load_game_safe
+    hybrid.load_game_model = load_game_safe
     lfa_api.LyricMatcher.align_lyric_with_asr = match
     hybrid._run_game_stage, hybrid._export_outputs = stage, export
     hybrid._extract_pitch_curve = extract_pitch

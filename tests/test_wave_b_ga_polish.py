@@ -342,6 +342,96 @@ class WaveBPostDshRegressionTests(unittest.TestCase):
         self.assertEqual(res_no_gpu['label'], 'CPU')
         self.assertFalse(res_no_gpu['gpu_active'])
 
+    def test_transcription_quality_never_shuts_down_cached_game_model(self):
+        import ast
+
+        tq_src = (ROOT / 'src/vwa/analysis/transcription_quality.py').read_text(encoding='utf-8')
+        tree = ast.parse(tq_src)
+        shutdown_calls = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == 'shutdown'
+        ]
+        self.assertEqual(shutdown_calls, [], f'Found unexpected .shutdown() call(s) on lines {shutdown_calls}')
+        self.assertIn('def load_game_safe(', tq_src)
+
+    def test_retry_with_cpu_preserves_completed_separation_devices(self):
+        from vwa.app import error_recovery
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            req = {
+                'voice_mode': 'duality',
+                'roformer_device': 'webgpu',
+                'tools': {'separation_device': 'dml', 'midi_device': 'dml'},
+            }
+            (job / 'request.json').write_text(json.dumps(req), encoding='utf-8')
+            status = {
+                'state': 'failed',
+                'current_step': 'midi',
+                'steps': {'separation': {'state': 'done'}, 'midi': {'state': 'failed'}},
+            }
+            (job / 'status.json').write_text(json.dumps(status), encoding='utf-8')
+
+            error_recovery.retry_with_cpu(job)
+            updated = json.loads((job / 'request.json').read_text(encoding='utf-8'))
+            self.assertEqual(updated['tools']['midi_device'], 'cpu')
+            self.assertEqual(updated['tools']['separation_device'], 'dml')
+            self.assertEqual(updated['roformer_device'], 'webgpu')
+
+            # When separation itself failed, all separation devices must switch to cpu
+            status['current_step'] = 'separation'
+            status['steps']['separation']['state'] = 'failed'
+            (job / 'status.json').write_text(json.dumps(status), encoding='utf-8')
+            error_recovery.retry_with_cpu(job)
+            updated2 = json.loads((job / 'request.json').read_text(encoding='utf-8'))
+            self.assertEqual(updated2['tools']['separation_device'], 'cpu')
+            self.assertEqual(updated2['roformer_device'], 'cpu')
+
+    def test_diagnostic_bundle_includes_redacted_failed_job_trace_without_lyrics(self):
+        import zipfile
+        from vwa.app import operation_diagnostics as diag
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = root / 'jobs' / 'Local_PrivateSongTitle_20261214'
+            job.mkdir(parents=True)
+            (job / 'status.json').write_text(json.dumps({
+                'state': 'failed',
+                'current_step': 'midi',
+                'planned_steps': ['audio', 'separation', 'midi'],
+                'elapsed_seconds': 1521,
+                'steps': {'separation': {'state': 'done'}, 'midi': {'state': 'failed'}},
+                'error': 'midi_voices 失败（退出码 1）；详情见 midi_voices.log。',
+            }, ensure_ascii=False), encoding='utf-8')
+            (job / 'midi_voices.log').write_text(
+                '[VWA Voice] backing\n'
+                '  Waiting for ASR batch 1/2...\n'
+                'PRIVATE_LYRIC_LINE_MUST_NOT_LEAK\n'
+                '  ASR batch 1/2 done in 11.20s\n'
+                '--- Stage 3/3: Loading GAME model ---\n'
+                f'Reusing cached GAME model from {job}\\models\\GAME\n'
+                'Traceback (most recent call last):\n'
+                '  File "onnx_runtime.py", line 76, in infer_batch\n'
+                '    enc_out = self._sessions["encoder"].run()\n'
+                "KeyError: 'encoder'\n",
+                encoding='utf-8',
+            )
+            bundle = root / 'diag.zip'
+            receipt = diag.export_diagnostic_bundle(bundle, 'VWA: 4.0.0', root=root)
+            self.assertIn('last-failed-job/status.json', receipt['files'])
+            self.assertIn('last-failed-job/failure-trace.txt', receipt['files'])
+            with zipfile.ZipFile(bundle) as zf:
+                trace = zf.read('last-failed-job/failure-trace.txt').decode('utf-8')
+                status_text = zf.read('last-failed-job/status.json').decode('utf-8')
+            self.assertIn("KeyError: 'encoder'", trace)
+            self.assertIn('--- Stage 3/3: Loading GAME model ---', trace)
+            self.assertNotIn('PRIVATE_LYRIC_LINE_MUST_NOT_LEAK', trace)
+            self.assertNotIn('Local_PrivateSongTitle_20261214', trace)
+            self.assertNotIn('Local_PrivateSongTitle_20261214', status_text)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -779,6 +779,197 @@ def redact_diagnostic_text(text: str, root=ROOT, extra_roots=()) -> str:
     return out
 
 
+_DIAG_TRACE_LINE_RE = re.compile(
+    r'^(?:'
+    r'--- Stage |\[Hybrid Pipeline\]|\[VWA Voice\]|\[VWA Progress\]|\[ASR API\]|\[TiFA\]|'
+    r'\[llama\.cpp\]|\[Warning\]|\[ERROR\]|'
+    r'Loading |Reusing cached |Starting ASR |Initializing ASR |ASR worker |ASR subprocess |'
+    r'Waiting for ASR batch |ASR batch \d+/\d+|Qwen ASR runtime ready:|'
+    r'GAME ONNX |Mel-Band RoFormer |BS-RoFormer |Warning:|Error |'
+    r'Slicing audio |Sliced into |Stage \d+:|Before merge:|After merge:|'
+    r'Extracted \d+ notes|Saved (?:MIDI|TXT|CSV|USTX|VSQX) file:|'
+    r'正在|已完成|三轨分离进度：|分析专用去混响|分析去混响|音符检查：|MIDI 验证|检测到 GPU|'
+    r'FoxJoy |RuntimeError:|Vocal2MidiError:|KeyError:|ValueError:|OSError:|MemoryError:|'
+    r'FileNotFoundError:|IndexError:|TypeError:|ImportError:|AttributeError:|'
+    r'PermissionError:|TimeoutError:|UnicodeDecodeError:|'
+    r'(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception):'
+    r')',
+)
+
+
+def _filter_diagnostic_log_lines(raw_text: str, *, max_chars: int = 32768) -> str:
+    """Keep Python tracebacks and structured technical milestones while dropping raw ASR lyrics."""
+    cleaned = str(raw_text or '').replace('\x00', '')
+    lines = cleaned.splitlines()
+    kept: list[str] = []
+    in_traceback = False
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            if in_traceback:
+                in_traceback = False
+            continue
+        if stripped.startswith('Traceback (most recent call last):') or stripped.startswith(
+            'The above exception was the direct cause of the following exception:'
+        ) or stripped.startswith('During handling of the above exception, another exception occurred:'):
+            in_traceback = True
+            kept.append(line)
+            continue
+        if in_traceback:
+            kept.append(line)
+            if (
+                not line.startswith((' ', '\t'))
+                and re.match(r'^(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception)\b', stripped)
+            ):
+                in_traceback = False
+            continue
+        if _DIAG_TRACE_LINE_RE.match(stripped) or '失败（退出码' in stripped:
+            kept.append(line)
+    out = '\n'.join(kept)
+    if len(out) > max_chars:
+        out = '...(truncated)...\n' + out[-max_chars:]
+    return out
+
+
+def _read_job_status_doc(job_dir: Path) -> dict | None:
+    for name in ('vwa-project.json', 'status.json'):
+        p = job_dir / name
+        if not p.is_file() or p.is_symlink():
+            continue
+        try:
+            doc = json.loads(p.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError, TypeError):
+            continue
+        if isinstance(doc, dict):
+            if name == 'vwa-project.json' and isinstance(doc.get('preparation'), dict):
+                return doc['preparation']
+            if 'state' in doc:
+                return doc
+    return None
+
+
+def _recent_failed_job_bundle_entries(root: Path, raw_root: str) -> dict[str, bytes]:
+    """Collect strictly redacted status and traceback excerpts from the latest failed job."""
+    job_roots: list[Path] = []
+    default_jobs = root / 'jobs'
+    if default_jobs.is_dir() and not default_jobs.is_symlink():
+        job_roots.append(default_jobs)
+    try:
+        cfg_file = root / 'config.json'
+        if cfg_file.is_file() and not cfg_file.is_symlink():
+            cfg_data = json.loads(cfg_file.read_text(encoding='utf-8-sig'))
+            if isinstance(cfg_data, dict):
+                raw_out = (
+                    (cfg_data.get('network_storage') or {}).get('default_jobs_dir')
+                    if isinstance(cfg_data.get('network_storage'), dict)
+                    else None
+                ) or cfg_data.get('output_directory')
+                if isinstance(raw_out, str) and raw_out.strip():
+                    cand = Path(raw_out.strip())
+                    if not cand.is_absolute():
+                        cand = root / cand
+                    if cand.is_dir() and not cand.is_symlink():
+                        job_roots.append(cand)
+    except (OSError, ValueError, TypeError):
+        pass
+
+    seen_roots: set[str] = set()
+    best_job: tuple[float, Path, dict] | None = None
+    for base in job_roots:
+        try:
+            key = str(base.resolve()).casefold()
+        except OSError:
+            continue
+        if key in seen_roots:
+            continue
+        seen_roots.add(key)
+        try:
+            entries = list(base.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            status = _read_job_status_doc(entry)
+            if not isinstance(status, dict) or status.get('state') != 'failed':
+                continue
+            mtime = 0.0
+            for marker in ('vwa-project.json', 'status.json', 'pipeline.log'):
+                mp = entry / marker
+                try:
+                    if mp.is_file() and not mp.is_symlink():
+                        mtime = max(mtime, mp.stat().st_mtime)
+                except OSError:
+                    pass
+            if best_job is None or mtime > best_job[0]:
+                best_job = (mtime, entry, status)
+
+    if best_job is None:
+        return {}
+
+    _, job_dir, status = best_job
+    extra_roots = (raw_root, str(job_dir), str(job_dir.parent))
+    raw_error = str(status.get('error') or '')
+    steps_raw = status.get('steps') if isinstance(status.get('steps'), dict) else {}
+    safe_steps = {
+        str(k): (v.get('state') if isinstance(v, dict) else str(v))
+        for k, v in steps_raw.items()
+        if isinstance(k, str)
+    }
+    safe_status = {
+        'state': status.get('state'),
+        'current_step': status.get('current_step'),
+        'planned_steps': status.get('planned_steps') if isinstance(status.get('planned_steps'), list) else [],
+        'elapsed_seconds': status.get('elapsed_seconds'),
+        'steps': safe_steps,
+        'error': redact_diagnostic_text(raw_error, root, extra_roots=extra_roots),
+    }
+    if status.get('artifact_error'):
+        safe_status['artifact_error'] = redact_diagnostic_text(
+            str(status['artifact_error']), root, extra_roots=extra_roots
+        )
+
+    log_names: list[str] = []
+    match = re.search(r'([a-zA-Z_][a-zA-Z_0-9]*)\s*失败（退出码', raw_error)
+    if match:
+        log_names.append(match.group(1) + '.log')
+    for fallback_log in ('midi_voices.log', 'midi_backing.log', 'midi_lead.log', 'midi.log', 'exports.log', 'pipeline.log'):
+        if fallback_log not in log_names:
+            log_names.append(fallback_log)
+
+    sections: list[str] = []
+    for name in log_names:
+        lp = job_dir / name
+        if not lp.is_file() or lp.is_symlink():
+            continue
+        try:
+            with lp.open('rb') as stream:
+                size = lp.stat().st_size
+                stream.seek(max(0, size - 131072))
+                tail = stream.read().decode('utf-8', errors='replace')
+        except OSError:
+            continue
+        filtered = _filter_diagnostic_log_lines(tail, max_chars=20480)
+        if not filtered:
+            continue
+        redacted = redact_diagnostic_text(filtered, root, extra_roots=extra_roots)
+        sections.append(f'=== {name} (filtered & redacted) ===\n{redacted}')
+        if len(sections) >= 2:
+            break
+
+    result = {
+        'last-failed-job/status.json': (
+            json.dumps(safe_status, ensure_ascii=False, indent=2) + '\n'
+        ).encode('utf-8'),
+    }
+    if sections:
+        body = '\n\n'.join(sections)
+        if len(body) > 49152:
+            body = body[-49152:]
+        result['last-failed-job/failure-trace.txt'] = (body + '\n').encode('utf-8')
+    return result
+
+
 def export_diagnostic_bundle(target_zip, summary_text: str, *, root=DATA_ROOT, dependency_check=None) -> dict:
     """Write a strictly redacted diagnostic ZIP bundle without user media, lyrics or tokens."""
     import zipfile
@@ -868,6 +1059,13 @@ def export_diagnostic_bundle(target_zip, summary_text: str, *, root=DATA_ROOT, d
             )
             included.append('crash-dumps.json')
         except (OSError, ValueError, TypeError, ImportError):
+            pass
+
+        try:
+            for rel_name, payload in _recent_failed_job_bundle_entries(root, raw_root).items():
+                zf.writestr(rel_name, payload)
+                included.append(rel_name)
+        except (OSError, ValueError, TypeError):
             pass
 
     return {'path': str(target), 'files': included, 'bytes': target.stat().st_size}

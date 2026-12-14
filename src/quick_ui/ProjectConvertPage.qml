@@ -392,7 +392,7 @@ Rectangle {
         id: aceDialog
         objectName: "aceBridgeDialog"
         theme: page.theme
-        visible: !!page.view.aceOpen && page.visible
+        visible: !!(page.view.aceOpen && page.visible)
         title: page.t("发送到 ACE Studio · 实验性")
         width: Math.min(page.width - 24, 540 * theme.scale)
         closePolicy: Popup.NoAutoClose

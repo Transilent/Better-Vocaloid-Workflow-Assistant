@@ -257,7 +257,7 @@ Rectangle {
                     : ""
             }
             Action {
-                visible: !!page.activeBundle.active && page.operation.cancellable
+                visible: !!(page.activeBundle.active && page.operation.cancellable)
                 quiet: true
                 text: page.t("取消安装")
                 onClicked: page.controller.cancelOperation()
