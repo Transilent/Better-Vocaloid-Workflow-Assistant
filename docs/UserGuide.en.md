@@ -1,4 +1,4 @@
-# VWA 4.0.1 User Guide
+# VWA 4.0.2 User Guide
 
 [English](UserGuide.en.md) | [简体中文](UserGuide.zh-CN.md) | [README](../README.md)
 
@@ -6,17 +6,17 @@
 
 ## Installation & startup
 
-Download VWA from the [**VWA v4.0.1 Release Page**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest):
+Download VWA from the [**VWA v4.0.2 Release Page**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest):
 
-- **Unified Setup & Upgrade Assistant (Recommended)**: Run `VWA-Setup-4.0.1-x64.exe` (~228 KB, zero dependencies) to choose **Core** (~512 MB, add AI packs on demand) or **Full** (~4.67 GB, all core recognition models bundled) visually with automatic mirror racing, multi-threaded HTTP Range resume, and SHA-256 verification.
+- **Unified Setup & Upgrade Assistant (Recommended)**: Run `VWA-Setup-4.0.2-x64.exe` (~235 KB, zero dependencies) to choose **Core** (~512 MB, add AI packs on demand) or **Full** (~4.67 GB, all core recognition models bundled) visually with automatic mirror racing, multi-threaded HTTP Range resume, and SHA-256 verification.
 - **Portable ZIP**: Follow the [portable guide](Portable.en.md) to extract the single Core ZIP or merge the 3-part Full archive into a short writable folder.
 
 Launch **`VWA.exe`** inside the installation folder. Under **Music source**, choose **Bilibili BV/link** (batch queue supported) or **Local audio file** (copied before decoding so original files stay untouched).
 
 ## Upgrading
 
-- **`v4.0.0` to `v4.0.1`**: Open **Settings → Updates & About → Check for updates** inside VWA for a fast ~3.5 MB in-place hotfix—no full download needed.
-- **`v3.0.0` / `v4.0.0` beta / older releases**: Close any running VWA instance, run **`VWA-Setup-4.0.1-x64.exe`**, and point it to your existing folder for a **zero-copy non-destructive in-place upgrade** (or install to a fresh folder and use the built-in **Offline Migration** tab). All `jobs/`, `config.json`, custom output paths, `user-presets/`, `cache/accounts/`, `publish-packages/`, and downloaded models are preserved while obsolete runtime files are cleaned up automatically. Back up active editor projects before upgrading, and never unpack incremental update ZIPs manually over an install.
+- **`v4.0.0` / `v4.0.1` to `v4.0.2`**: Open **Settings → Updates & About → Check for updates** inside VWA for a fast ~3.5 MB in-place hotfix—no full download needed.
+- **`v3.0.0` / `v4.0.0` beta / older releases**: Close any running VWA instance, run **`VWA-Setup-4.0.2-x64.exe`**, and point it to your existing folder for a **zero-copy non-destructive in-place upgrade** (or install to a fresh folder and use the built-in **Offline Migration** tab). All `jobs/`, `config.json`, custom output paths, `user-presets/`, `cache/accounts/`, `publish-packages/`, and downloaded models are preserved while obsolete runtime files are cleaned up automatically. Back up active editor projects before upgrading, and never unpack incremental update ZIPs manually over an install.
 
 ## Save location
 

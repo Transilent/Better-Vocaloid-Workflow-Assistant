@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/app.png" width="80" alt="VWA 图标"></p>
 
-# VWA 4.0.1（术力口工作流助手）
+# VWA 4.0.2（术力口工作流助手）
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -18,7 +18,7 @@
 
 ## 版本与包型说明
 
-- **⭐ 一键安装与升级助手（`VWA-Setup-4.0.1-x64.exe`）**：推荐从[发布页](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)下载，图形化自选 **Core 轻量版** 或 **Full 完整版**，自动国内魔搭镜像加速、断点续传并校验解压；指向已有旧版目录即可**原地无损升级**。
+- **⭐ 一键安装与升级助手（`VWA-Setup-4.0.2-x64.exe`）**：推荐从[发布页](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)下载，图形化自选 **Core 轻量版** 或 **Full 完整版**，自动国内魔搭镜像加速、断点续传并校验解压；指向已有旧版目录即可**原地无损升级**。
 - **Core 轻量便携版（`VWA-Windows-x64-Core.zip`，约 512 MB）**：完整工作台开箱可用，中/粤/英/日语言包与新一代三轨分离、去混响分析等大模型可在应用内**模型与组件**按需一键补装。
 - **Full 完整便携版（`VWA-Windows-x64.zip.001`～`.003` + `portable-metadata-full.json` + `Merge-PortableParts.ps1`，合并约 4.67 GB）**：开箱内置全套核心识别与基础运行库，离线解压即用。
 
@@ -33,8 +33,8 @@
 
 ## 更新、反馈与排错
 
-- **v4.0.0 升级 v4.0.1**：直接在应用内 **设置 → 更新与关于 → 检查更新** 即可一键增量热更（约 3.5 MB），无需重下完整包。
-- **v3.0.0 / v4.0.0 内测版 / 更早版本升级**：关闭旧版 VWA，运行 **`VWA-Setup-4.0.1-x64.exe`** 并指向原目录即可原地无损覆盖升级，完整保留 `jobs/`、个人设置、预设库、账号会话与已下载模型。
+- **v4.0.0 / v4.0.1 升级 v4.0.2**：直接在应用内 **设置 → 更新与关于 → 检查更新** 即可一键增量热更（约 3.5 MB），无需重下完整包。
+- **v3.0.0 / v4.0.0 内测版 / 更早版本升级**：关闭旧版 VWA，运行 **`VWA-Setup-4.0.2-x64.exe`** 并指向原目录即可原地无损覆盖升级，完整保留 `jobs/`、个人设置、预设库、账号会话与已下载模型。
 - **可选 Agent / MCP**：兼容宿主可通过 [MCP 配置脚本](tools/Setup-AgentMCP.ps1) 接入技术预览工具。
 - **故障排查与交流**：启动异常请查看程序目录 `launcher.log`；遇到处理报错请在应用内点击 **设置 → 更新与关于 → 导出诊断包**（已自动脱敏并附带最近失败任务的完整报错栈）。用户 QQ 交流群：**`490619616`**。
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 4.0.2 — 2026-12-14
+
+### 增量热更修复（4.0.0 / 4.0.1 用户可在应用内一键无痛热更）
+- **修复 `Qwen3-ASR 1.7B` 点击「校验完整性」误报 `'int' object has no attribute 'get'`**：修复 `task_actions_service` 与 `component_operations.verification_summary` 未兼容整数进度字段的问题，避免模型实际已完整通过 SHA-256 校验却在展示结果时报错变红。
+- **修复「高质三轨（`duality_karaoke`）」勾选「独立主唱精修」触发 `ValueError` 阻断**：前端隐藏该模型下不适用的选项，并在 `preparation_commands` 与 `pipeline` 中对旧配置残留的 `independent` 自动安全归一为 `cascade`。
+- **升级轻量小包发版与 `VWA-Setup-4.0.2-x64.exe` 叠加安装能力**：支持基准包 + 3.5 MB 热更包自动校验叠加安装，大幅缩短小版本更新耗时与流量。
+
 ## 4.0.1 — 2026-12-14
 
 ### 增量热更修复（4.0.0 用户可在应用内一键无痛热更）
