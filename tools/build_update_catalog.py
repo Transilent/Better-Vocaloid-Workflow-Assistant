@@ -38,7 +38,7 @@ def _safe_name(name):
     return name
 
 
-def _verified_asset(folder, asset):
+def _validate_asset_record(asset):
     if not isinstance(asset, dict):
         raise ValueError('Invalid release asset record')
     name = asset.get('name')
@@ -50,10 +50,91 @@ def _verified_asset(folder, asset):
             not re.fullmatch(r'[a-f0-9]{64}', asset['sha256'])):
         raise ValueError('Invalid release asset checksum record: ' + name)
     mirrored_asset(asset)
+    return name
+
+
+def _verified_asset(folder, asset):
+    name = _validate_asset_record(asset)
     path = validate_destination(folder, name)
     if (not path.is_file() or path.stat().st_size != asset['bytes'] or digest(path) != asset['sha256']):
         raise ValueError('Release asset checksum mismatch: ' + name)
     return path
+
+
+def derive_overlay_portable_metadata(
+    base_metadata,
+    *,
+    target_version,
+    base_version,
+    program_update,
+    variant='full',
+    base_mirror_bases=None,
+    target_mirror_bases=None,
+):
+    """Derive hotfix portable metadata that reuses base_version archives + overlays VWA-Program-Update.zip."""
+    if not isinstance(base_metadata, dict):
+        raise ValueError('Base portable metadata must be a JSON object')
+    if variant not in PORTABLE_VARIANTS:
+        raise ValueError('Unknown portable variant: ' + str(variant))
+    target_ver = str(target_version).strip().removeprefix('v')
+    base_ver = str(base_version).strip().removeprefix('v')
+    require_inplace_versions(base_ver, target_ver)
+
+    source = base_metadata.get('portable_downloads', {}).get(variant, base_metadata)
+    archive = dict(source.get('archive') or {})
+    _validate_asset_record(archive)
+    parts = [dict(p) for p in (source.get('parts') or [])]
+    part_sum = 0
+    for part in parts:
+        _validate_asset_record(part)
+        part_sum += part['bytes']
+    if parts and part_sum != archive['bytes']:
+        raise ValueError('Base portable parts byte sum disagrees with archive bytes')
+
+    if not isinstance(program_update, dict):
+        raise ValueError('Overlay derivation requires a valid program_update record')
+    program_name(program_update)
+    _validate_asset_record(program_update)
+    runtime_sha = str(program_update.get('runtime_sha256') or '')
+    if not re.fullmatch(r'[a-f0-9]{64}', runtime_sha):
+        raise ValueError('Invalid runtime_sha256 in program_update')
+    base_rt = source.get('runtime_sha256')
+    if base_rt and base_rt != runtime_sha:
+        raise ValueError('Base portable archive runtime_sha256 differs from hotfix program_update runtime_sha256')
+
+    raw_base_mirrors = base_mirror_bases if base_mirror_bases is not None else (
+        source.get('base_mirror_bases') or source.get('mirror_bases') or base_metadata.get('mirror_bases')
+    )
+    resolved_base_mirrors = mirror_records(raw_base_mirrors, base=True, immutable=True) if raw_base_mirrors else []
+    if raw_base_mirrors and len(resolved_base_mirrors) != len(raw_base_mirrors):
+        raise ValueError('Base mirror_bases must use immutable pinned revisions')
+
+    overlay = {
+        'name': program_update['name'],
+        'bytes': program_update['bytes'],
+        'sha256': program_update['sha256'],
+        'version': target_ver,
+        'runtime_sha256': runtime_sha,
+    }
+    inner = {
+        'version': target_ver,
+        'base_version': base_ver,
+        'variant': variant,
+        'archive': archive,
+        'parts': parts,
+        'overlay_update': overlay,
+        'portable_release': {'variant': variant, 'layout_root': 'VWA'},
+        'layout_root': 'VWA',
+        'runtime_sha256': runtime_sha,
+    }
+    if resolved_base_mirrors:
+        inner['base_mirror_bases'] = resolved_base_mirrors
+    if target_mirror_bases is not None:
+        inner['mirror_bases'] = mirror_records(target_mirror_bases, base=True)
+
+    doc = dict(inner)
+    doc['portable_downloads'] = {variant: dict(inner)}
+    return doc
 
 
 def _portable_variant_record(folder, variant, metadata, target_sha):
@@ -61,12 +142,15 @@ def _portable_variant_record(folder, variant, metadata, target_sha):
         raise ValueError('Portable variant metadata must be an object: ' + variant)
     if 'mirror_bases' in metadata:
         mirror_records(metadata['mirror_bases'], base=True)
+    if 'base_mirror_bases' in metadata:
+        mirror_records(metadata['base_mirror_bases'], base=True)
     downloads = metadata.get('portable_downloads')
     if downloads is not None:
         if not isinstance(downloads, dict) or not isinstance(downloads.get(variant), dict):
             raise ValueError('Portable metadata lacks its requested variant: ' + variant)
         selected = downloads[variant]
-        for key in ('archive', 'parts', 'portable_release', 'layout_root', 'mirror_bases'):
+        for key in ('archive', 'parts', 'portable_release', 'layout_root', 'mirror_bases',
+                    'base_version', 'base_mirror_bases', 'overlay_update'):
             if key in metadata and metadata[key] != selected.get(key):
                 raise ValueError('Portable metadata wrapper disagrees with its variant: ' + variant)
         metadata = selected
@@ -88,10 +172,41 @@ def _portable_variant_record(folder, variant, metadata, target_sha):
     archive = metadata.get('archive')
     if not isinstance(archive, dict):
         raise ValueError('Portable variant lacks an archive record: ' + variant)
-    _verified_asset(folder, archive)
     parts = metadata.get('parts', [])
     if not isinstance(parts, list):
         raise ValueError('Portable variant parts must be a list: ' + variant)
+
+    overlay = metadata.get('overlay_update')
+    if overlay is not None:
+        if not isinstance(overlay, dict):
+            raise ValueError('Invalid overlay_update metadata: ' + variant)
+        base_ver = str(metadata.get('base_version') or '').strip().removeprefix('v')
+        target_ver = str(metadata.get('version') or '').strip().removeprefix('v')
+        if not base_ver or not target_ver:
+            raise ValueError('Overlay portable metadata requires both version and base_version: ' + variant)
+        require_inplace_versions(base_ver, target_ver)
+        program_name(overlay)
+        _verified_asset(folder, overlay)
+        if overlay.get('runtime_sha256') and target_sha and overlay['runtime_sha256'] != target_sha:
+            raise ValueError('Overlay update targets a different runtime: ' + variant)
+        if overlay.get('version') and str(overlay['version']).strip().removeprefix('v') != target_ver:
+            raise ValueError('Overlay update version disagrees with portable metadata: ' + variant)
+        _validate_asset_record(archive)
+        names = [archive['name']]
+        part_bytes = 0
+        for part in parts:
+            _validate_asset_record(part)
+            names.append(part['name'])
+            part_bytes += part['bytes']
+        if len(names) != len(set(names)):
+            raise ValueError('Portable variant contains duplicate asset names: ' + variant)
+        if parts and part_bytes != archive['bytes']:
+            raise ValueError('Overlay base parts byte sum does not match archive bytes: ' + variant)
+        if 'runtime_sha256' in metadata and target_sha and metadata['runtime_sha256'] != target_sha:
+            raise ValueError('Portable variant targets a different runtime: ' + variant)
+        return dict(metadata)
+
+    _verified_asset(folder, archive)
     names = [archive['name']]
     part_bytes = 0
     combined = hashlib.sha256()
@@ -441,6 +556,9 @@ def main(argv=None):
     cli.add_argument('--program', type=Path, help='Program update asset record in JSON')
     cli.add_argument('--runtime-patch', type=Path, action='append', default=[])
     cli.add_argument('--portable', nargs=2, metavar=('VARIANT', 'METADATA'), action='append', default=[])
+    cli.add_argument('--derive-overlay-portable', nargs=3, metavar=('VARIANT', 'BASE_METADATA', 'BASE_VERSION'),
+                     action='append', default=[],
+                     help='Derive portable-metadata-<variant>.json reusing BASE_VERSION archives + --program overlay')
     cli.add_argument('--omit-portable-variants', action='store_true',
                      help='Omit portable_variants from release-assets.json to safely neutralize legacy beta.3/beta.4 broken migrators while VWA-Setup uses standalone portable-metadata-*.json')
     cli.add_argument('--full-package-required', action='store_true')
@@ -462,6 +580,27 @@ def main(argv=None):
                                target_manifest=args.target_manifest)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return
+    if args.derive_overlay_portable:
+        if not args.program:
+            cli.error('--derive-overlay-portable requires --program')
+        prog_record = load(args.program)
+        target_mirrors = load(args.mirror_bases) if args.mirror_bases else None
+        derived_outputs = {}
+        for variant, base_meta_path, base_ver in args.derive_overlay_portable:
+            derived = derive_overlay_portable_metadata(
+                load(base_meta_path),
+                target_version=args.version,
+                base_version=base_ver,
+                program_update=prog_record,
+                variant=variant,
+                target_mirror_bases=target_mirrors,
+            )
+            out_path = validate_destination(args.folder, f'portable-metadata-{variant}.json')
+            atomic_json(out_path, derived)
+            derived_outputs[variant] = str(out_path)
+        if not args.channels_manifest and not args.notes and args.output == 'release-assets.json' and not args.omit_portable_variants and not args.portable:
+            print(json.dumps(derived_outputs, indent=2, ensure_ascii=False))
+            return
     variants = {} if args.omit_portable_variants else dict((name, load(path)) for name, path in args.portable)
     if not args.omit_portable_variants and len(variants) != len(args.portable):
         cli.error('Each portable variant may be specified once.')

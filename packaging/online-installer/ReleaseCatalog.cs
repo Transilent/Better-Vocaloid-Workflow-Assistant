@@ -26,11 +26,13 @@ namespace VwaOnlineInstaller
     internal sealed class PortableVariantPlan
     {
         public string Version;
+        public string BaseVersion;
         public string Variant;
         public string ArchiveName;
         public long TotalBytes;
         public string ArchiveSha256;
         public List<AssetPart> Parts = new List<AssetPart>();
+        public AssetPart OverlayUpdate;
     }
 
     internal sealed class ReleaseInfo
@@ -257,7 +259,7 @@ namespace VwaOnlineInstaller
             if (data == null || !data.TryGetValue(key, out raw)) return;
             var rows = raw as IList;
             if (rows == null || rows.Count > 16) throw new InvalidDataException("Invalid mirror list.");
-            bool basis = key == "mirror_bases";
+            bool basis = key == "mirror_bases" || key == "base_mirror_bases";
             string field = basis ? "base_url" : "url";
             foreach (object row in rows)
             {
@@ -290,15 +292,16 @@ namespace VwaOnlineInstaller
 
         private static AssetPart MakePart(string name, long bytes, string sha, string version,
             string manifestBaseOverride, Dictionary<string, object> asset, Dictionary<string, object> meta,
-            Dictionary<string, object> catalog)
+            Dictionary<string, object> catalog, string metaMirrorKey = "mirror_bases")
         {
             var part = new AssetPart { Name = name, Bytes = bytes, Sha256 = sha,
                                        Url = AssetUrl(version, name, manifestBaseOverride) };
             var routes = new List<Tuple<int, int, string, string>>();
             ReadMirrors(part, asset, "mirrors", routes);
             ReadMirrors(part, asset, "mirror_bases", routes);
-            ReadMirrors(part, meta, "mirror_bases", routes);
-            if (!Object.ReferenceEquals(catalog, meta)) ReadMirrors(part, catalog, "mirror_bases", routes);
+            ReadMirrors(part, meta, metaMirrorKey, routes);
+            if (!Object.ReferenceEquals(catalog, meta) && metaMirrorKey == "mirror_bases")
+                ReadMirrors(part, catalog, "mirror_bases", routes);
             // Stable ordering preserves explicit asset entries on equal priority.
             foreach (var route in System.Linq.Enumerable.ThenBy(
                 System.Linq.Enumerable.OrderBy(routes, x => x.Item1), x => x.Item2))
@@ -530,9 +533,17 @@ namespace VwaOnlineInstaller
             if (!SafeAssetName(archName) || !archName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || totalBytes <= 0 || !Sha256Regex.IsMatch(archSha))
                 throw new InvalidDataException("Invalid archive metadata.");
 
+            string baseVersion = GetString(meta, "base_version").TrimStart('v', 'V');
+            bool hasOverlayBase = !string.IsNullOrEmpty(baseVersion);
+            if (hasOverlayBase && !VersionRegex.IsMatch(baseVersion))
+                throw new InvalidDataException("Invalid base_version in portable metadata.");
+            string partsVersion = hasOverlayBase ? baseVersion : version;
+            string partsMirrorKey = meta.ContainsKey("base_mirror_bases") ? "base_mirror_bases" : "mirror_bases";
+
             var plan = new PortableVariantPlan
             {
                 Version = version,
+                BaseVersion = partsVersion,
                 Variant = variant,
                 ArchiveName = archName,
                 TotalBytes = totalBytes,
@@ -555,7 +566,7 @@ namespace VwaOnlineInstaller
                         || !partNames.Add(pName) || pBytes > totalBytes - sum)
                         throw new InvalidDataException("Invalid part metadata.");
                     sum += pBytes;
-                    plan.Parts.Add(MakePart(pName, pBytes, pSha, version, manifestBaseOverride, d, meta, catalog));
+                    plan.Parts.Add(MakePart(pName, pBytes, pSha, partsVersion, manifestBaseOverride, d, meta, catalog, partsMirrorKey));
                 }
                 if (plan.Parts.Count > 0 && sum != totalBytes)
                     throw new InvalidDataException("Part byte sum does not match archive total bytes.");
@@ -563,7 +574,27 @@ namespace VwaOnlineInstaller
 
             if (plan.Parts.Count == 0)
             {
-                plan.Parts.Add(MakePart(archName, totalBytes, archSha, version, manifestBaseOverride, arch, meta, catalog));
+                plan.Parts.Add(MakePart(archName, totalBytes, archSha, partsVersion, manifestBaseOverride, arch, meta, catalog, partsMirrorKey));
+            }
+
+            object rawOverlay;
+            if (meta.TryGetValue("overlay_update", out rawOverlay) && rawOverlay != null)
+            {
+                var ov = rawOverlay as Dictionary<string, object>;
+                if (ov == null) throw new InvalidDataException("Invalid overlay_update metadata.");
+                string oName = GetString(ov, "name");
+                long oBytes = GetLong(ov, "bytes");
+                string oSha = GetString(ov, "sha256").ToLowerInvariant();
+                string oVer = GetString(ov, MigrationRules.VersionKey).TrimStart('v', 'V');
+                if (!SafeAssetName(oName) || !oName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                    || oBytes <= 0 || !Sha256Regex.IsMatch(oSha)
+                    || (!string.IsNullOrEmpty(oVer) && !string.Equals(oVer, version, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Invalid overlay_update metadata.");
+                plan.OverlayUpdate = MakePart(oName, oBytes, oSha, version, manifestBaseOverride, ov, meta, catalog, "mirror_bases");
+            }
+            else if (hasOverlayBase && !string.Equals(baseVersion, version, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("Portable metadata with base_version requires overlay_update.");
             }
             return plan;
         }

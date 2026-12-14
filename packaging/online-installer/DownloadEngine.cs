@@ -267,7 +267,25 @@ namespace VwaOnlineInstaller
                 }
             }
 
-            // Stage 3: Safe Zip64 extraction into staging dir + zero-copy transactional in-place upgrade
+            // Stage 1b: If this release uses a base archive + small overlay hotfix, download & verify overlay_update.
+            string overlayPath = null;
+            if (plan.OverlayUpdate != null)
+            {
+                ct.ThrowIfCancellationRequested();
+                overlayPath = Path.Combine(cacheRoot, plan.OverlayUpdate.Name);
+                var overlayCandidates = ReleaseCatalog.CandidateUrls(plan.OverlayUpdate, opts.RouteSource, isLocal);
+                var overlayDemoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                Action<long> onOverlayBytes = delegate (long ovDone)
+                {
+                    emit(1, Math.Min(plan.OverlayUpdate.Bytes, ovDone), plan.OverlayUpdate.Bytes,
+                        I18n.F("status_downloading", plan.Parts.Count + 1, plan.Parts.Count + 1, plan.OverlayUpdate.Name));
+                };
+                await DownloadOnePartAsync(
+                    client, plan.OverlayUpdate, overlayPath, overlayCandidates, opts, onOverlayBytes, ct,
+                    url => activeRoute = ReleaseCatalog.RouteLabel(url, plan.OverlayUpdate), overlayDemoted).ConfigureAwait(false);
+            }
+
+            // Stage 3: Safe Zip64 extraction into staging dir + optional overlay hotfix + zero-copy transactional in-place upgrade
             string stagingDir = Path.Combine(parentDir, "." + Path.GetFileName(targetDir) + ".staging-" + Process.GetCurrentProcess().Id);
             if (Directory.Exists(MigrationEngine.LongPath(stagingDir))) MigrationEngine.SafeDeleteTree(stagingDir);
             Directory.CreateDirectory(MigrationEngine.LongPath(stagingDir));
@@ -275,9 +293,15 @@ namespace VwaOnlineInstaller
             bool preserveStagingOnRollback = false;
             try
             {
-                ExtractZipVerified(archivePath, stagingDir, plan.Version,
+                string expectedArchiveVersion = !string.IsNullOrEmpty(plan.BaseVersion) ? plan.BaseVersion : plan.Version;
+                ExtractZipVerified(archivePath, stagingDir, expectedArchiveVersion,
                     delegate (int done, int total) { emit(3, done, total, I18n.F("status_extracting", done, total)); },
                     ct);
+                if (overlayPath != null)
+                {
+                    emit(3, 95, 100, I18n.T("status_verifying"));
+                    ApplyOverlayUpdateVerified(overlayPath, stagingDir, plan.Version, ct);
+                }
 
                 // Keep the verified archive in cacheRoot until Stage 4 succeeds so clicking "Retry"
                 // after a folder-lock error never forces re-downloading 545 MB / 5 GB from scratch.
@@ -958,6 +982,140 @@ namespace VwaOnlineInstaller
                      !File.Exists(MigrationEngine.LongPath(Path.Combine(stagingDir, "src", "vwa", "__init__.py")))))
                     throw new InvalidDataException("Extracted archive is missing the VWA 4 application source tree.");
             }
+        }
+
+        private static bool IsSafeProgramOverlayPath(string rel)
+        {
+            if (string.IsNullOrEmpty(rel) || string.Equals(rel, MigrationRules.ConfigFile, StringComparison.OrdinalIgnoreCase))
+                return false;
+            string lower = rel.ToLowerInvariant();
+            string[] blocked = { "cache/", "dependencies/", "jobs/", "models/", "publish-packages/", "runtime/", "user-presets/", "vendor/" };
+            foreach (string prefix in blocked)
+                if (lower.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            return true;
+        }
+
+        public static void ApplyOverlayUpdateVerified(
+            string overlayZipPath, string stagingDir, string expectedVersion, CancellationToken ct)
+        {
+            string stagingFull = Path.GetFullPath(stagingDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string manifestPath = Path.Combine(stagingDir, "dependencies", "manifest.json");
+            if (!File.Exists(MigrationEngine.LongPath(manifestPath)))
+                throw new InvalidDataException("Base staging archive is missing dependencies/manifest.json.");
+            string stagedRuntimeSha = ComputeSha256(MigrationEngine.LongPath(manifestPath), ct);
+
+            using (ZipArchive archive = ZipFile.OpenRead(overlayZipPath))
+            {
+                ZipArchiveEntry invEntry = archive.GetEntry("update-inventory.json");
+                if (invEntry == null)
+                    throw new InvalidDataException("Overlay update archive is missing update-inventory.json.");
+                string invText;
+                using (var reader = new StreamReader(invEntry.Open(), Encoding.UTF8, true))
+                    invText = reader.ReadToEnd().TrimStart('\uFEFF');
+
+                var ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                var inv = ser.DeserializeObject(invText) as Dictionary<string, object>;
+                if (inv == null)
+                    throw new InvalidDataException("Invalid overlay update-inventory.json.");
+
+                string invVer = ReleaseCatalog.GetString(inv, MigrationRules.VersionKey).TrimStart('v', 'V');
+                string wantVer = (expectedVersion ?? "").TrimStart('v', 'V');
+                if (!string.IsNullOrEmpty(wantVer) && !string.Equals(invVer, wantVer, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Overlay update version mismatch: expected " + wantVer + ", got " + invVer);
+
+                string invRuntimeSha = ReleaseCatalog.GetString(inv, "runtime_sha256").ToLowerInvariant();
+                if (!string.Equals(invRuntimeSha, stagedRuntimeSha, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Overlay update runtime_sha256 does not match base archive runtime.");
+
+                object rawEntries;
+                if (!inv.TryGetValue("entries", out rawEntries) || !(rawEntries is System.Collections.IList))
+                    throw new InvalidDataException("Overlay update-inventory.json lacks entries.");
+                var expectedEntries = new Dictionary<string, Tuple<long, string>>(StringComparer.Ordinal);
+                foreach (object row in (System.Collections.IList)rawEntries)
+                {
+                    var d = row as Dictionary<string, object>;
+                    if (d == null) throw new InvalidDataException("Invalid overlay entry record.");
+                    string rel = ValidateZipEntryName(ReleaseCatalog.GetString(d, "file"));
+                    long expectedBytes = ReleaseCatalog.GetLong(d, "bytes");
+                    string expectedSha = ReleaseCatalog.GetString(d, "sha256").ToLowerInvariant();
+                    if (!IsSafeProgramOverlayPath(rel) || expectedBytes < 0 || expectedSha.Length != 64)
+                        throw new InvalidDataException("Illegal overlay entry path or checksum: " + rel);
+                    expectedEntries[rel] = Tuple.Create(expectedBytes, expectedSha);
+                }
+
+                var archiveNames = new HashSet<string>(StringComparer.Ordinal);
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    string norm = ValidateZipEntryName(entry.FullName);
+                    if (norm.EndsWith("/", StringComparison.Ordinal))
+                        throw new InvalidDataException("Unexpected directory entry in overlay update: " + norm);
+                    if (!archiveNames.Add(norm))
+                        throw new InvalidDataException("Duplicate entry in overlay update: " + norm);
+                    if (norm != "update-inventory.json" && !expectedEntries.ContainsKey(norm))
+                        throw new InvalidDataException("Undeclared entry in overlay update: " + norm);
+                }
+                if (archiveNames.Count != expectedEntries.Count + 1)
+                    throw new InvalidDataException("Overlay archive members do not match update-inventory.json.");
+
+                foreach (KeyValuePair<string, Tuple<long, string>> kv in expectedEntries)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string rel = kv.Key;
+                    ZipArchiveEntry entry = archive.GetEntry(rel);
+                    if (entry == null)
+                        throw new InvalidDataException("Missing overlay member: " + rel);
+                    string relWin = rel.Replace('/', Path.DirectorySeparatorChar);
+                    string dest = Path.GetFullPath(Path.Combine(stagingDir, relWin));
+                    if (!dest.StartsWith(stagingFull, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Overlay entry escapes staging directory: " + rel);
+                    string dir = Path.GetDirectoryName(dest);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(MigrationEngine.LongPath(dir));
+                    using (Stream src = entry.Open())
+                    using (var dst = new FileStream(MigrationEngine.LongPath(dest), FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024))
+                        src.CopyTo(dst, 256 * 1024);
+                    var fi = new FileInfo(MigrationEngine.LongPath(dest));
+                    if (fi.Length != kv.Value.Item1 || !string.Equals(ComputeSha256(MigrationEngine.LongPath(dest), ct), kv.Value.Item2, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Overlay member checksum mismatch: " + rel);
+                }
+
+                object rawRemoved;
+                if (inv.TryGetValue("removed", out rawRemoved) && rawRemoved is System.Collections.IList)
+                {
+                    foreach (object row in (System.Collections.IList)rawRemoved)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var d = row as Dictionary<string, object>;
+                        string rel = ValidateZipEntryName(ReleaseCatalog.GetString(d, "file"));
+                        if (!IsSafeProgramOverlayPath(rel) || expectedEntries.ContainsKey(rel))
+                            throw new InvalidDataException("Illegal overlay removal path: " + rel);
+                        string dest = Path.GetFullPath(Path.Combine(stagingDir, rel.Replace('/', Path.DirectorySeparatorChar)));
+                        if (!dest.StartsWith(stagingFull, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Overlay removal escapes staging directory: " + rel);
+                        if (File.Exists(MigrationEngine.LongPath(dest)))
+                            File.Delete(MigrationEngine.LongPath(dest));
+                    }
+                }
+            }
+
+            // Clear stale base portable pycache so Stage 4 prewarms fresh bytecode matching the overlay.
+            string portablePycache = Path.Combine(stagingDir, "cache", "pycache", "portable");
+            if (Directory.Exists(MigrationEngine.LongPath(portablePycache)))
+                MigrationEngine.SafeDeleteTree(portablePycache);
+
+            // Final verification of overlaid version.json & canonical VWA 4 layout.
+            string verPath = Path.Combine(stagingDir, MigrationRules.VersionFile);
+            if (!File.Exists(MigrationEngine.LongPath(verPath)))
+                throw new InvalidDataException("Overlaid staging directory is missing version.json.");
+            var verSer = new JavaScriptSerializer();
+            var verDoc = verSer.DeserializeObject(File.ReadAllText(MigrationEngine.LongPath(verPath), Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
+            string finalGot = ReleaseCatalog.GetString(verDoc, MigrationRules.VersionKey).TrimStart('v', 'V');
+            string finalWant = (expectedVersion ?? "").TrimStart('v', 'V');
+            if (!string.IsNullOrEmpty(finalWant) && !string.Equals(finalGot, finalWant, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Overlaid version mismatch: expected " + finalWant + ", got " + finalGot);
+            if (!File.Exists(MigrationEngine.LongPath(Path.Combine(stagingDir, "VWA.exe"))) ||
+                !File.Exists(MigrationEngine.LongPath(Path.Combine(stagingDir, "src", "launch.py"))) ||
+                !File.Exists(MigrationEngine.LongPath(Path.Combine(stagingDir, "src", "vwa", "__init__.py"))))
+                throw new InvalidDataException("Overlaid staging directory is missing the VWA 4 application source tree.");
         }
 
         private static string ValidateZipEntryName(string name)
