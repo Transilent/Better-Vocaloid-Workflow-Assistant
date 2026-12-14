@@ -109,7 +109,7 @@ def _desktop_identity():
 
 def _quick_runtime_files(runtime):
     """Take the pinned, isolated runtime, never Qt from the processing Python."""
-    from tools.build_quick_candidate import REQUIRED_QT_FILES
+    from tools.package_inventory import REQUIRED_QT_FILES
     identity = _desktop_identity()
     if not identity:
         return {}
@@ -717,7 +717,7 @@ def update_from_zip(output, base, compression=1, variant='full', layout_root=DEF
     source_names, dependencies, omitted = package_selection(variant)
     identity = _desktop_identity()
     if identity:
-        from tools.build_quick_candidate import REQUIRED_QT_FILES
+        from tools.package_inventory import REQUIRED_QT_FILES
         from tools.update_apply import desktop_identity, require_inplace_versions
         # Inspect the already checksum-verified base before creating output.
         with zipfile.ZipFile(base) as archive:

@@ -12,7 +12,7 @@ if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
 
 from tools.build_portable import package_sources
-from tools.build_quick_candidate import load_source_inventory, select_application_entries
+from tools.package_inventory import load_source_inventory, select_application_entries
 from tools.update_apply import validate_file, validate_quick_program
 from tools.verify_source_layout import verify
 shell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'

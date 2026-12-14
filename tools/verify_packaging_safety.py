@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import build_portable as portable
-from tools.build_quick_candidate import REQUIRED_QT_FILES
+from tools.package_inventory import REQUIRED_QT_FILES
 from tools.verify_source_layout import verify as verify_source
 from vwa.app.common import native_path
 from vwa.app.vwa_paths import TOOL_PATHS
