@@ -32,10 +32,18 @@ class QuickTuningReviewMixin:
     def _lyric_batch_request(self):
         scope = self._batch_scope()
         track = self.project.tracks.get(self._active, {}).get('name', '') if self.project else ''
-        return {'scope': scope, 'track': track, 'rows': [], 'extra': [], 'reason': self._score_block()}
+        _, _, start, end, selected = scope
+        if selected:
+            scope_mode = 'from_note' if len(selected) == 1 else 'selected'
+        elif end > start:
+            scope_mode = 'range'
+        else:
+            scope_mode = 'track'
+        return {'scope': scope, 'scopeMode': scope_mode, 'track': track, 'rows': [], 'extra': [],
+                'reason': self._score_block()}
 
     @staticmethod
-    def _lyric_batch_rows(scope, text, mode, job=None):
+    def _lyric_batch_rows(scope, text, mode, job=None, *, repeat=False, split_by_char=True):
         project, track, start, end, selected = scope
         language = ''
         if job and text and mode == 'auto':
@@ -45,22 +53,27 @@ class QuickTuningReviewMixin:
             except (OSError, ValueError, TypeError):
                 pass
         try:
-            rows, extra = project.lyric_batch(track, start, end, text, selected=selected, mode=mode, language=language)
+            rows, extra = project.lyric_batch(
+                track, start, end, text, selected=selected, mode=mode, language=language,
+                repeat=bool(repeat), split_by_char=bool(split_by_char))
             return {'rows': rows, 'extra': extra, 'reason': ''}
         except ValueError as error:
             return {'reason': str(error)}
 
     @Slot(str, result='QVariantMap')
-    def previewLyricBatch(self, text, mode='auto'):
+    @Slot(str, str, bool, bool, result='QVariantMap')
+    def previewLyricBatch(self, text, mode='auto', repeat=False, split_by_char=True):
         review = self._lyric_batch_request()
         if not review['reason'] and not self._editing_blocked:
-            review.update(self._lyric_batch_rows(review['scope'], text, mode, self.job))
+            review.update(self._lyric_batch_rows(
+                review['scope'], text, mode, self.job, repeat=repeat, split_by_char=split_by_char))
         self._lyric_batch = review
         self.changed.emit()
         return self.lyricBatch
 
     @Slot(str, str, result=bool)
-    def requestLyricBatch(self, text, mode):
+    @Slot(str, str, bool, bool, result=bool)
+    def requestLyricBatch(self, text, mode, repeat=False, split_by_char=True):
         if self._editing_blocked:
             return False
         review = self._lyric_batch_request()
@@ -74,7 +87,8 @@ class QuickTuningReviewMixin:
         def work(stop, _send):
             if stop.is_set():
                 raise InterruptedError()
-            result = self._lyric_batch_rows(scope, text, mode, job)
+            result = self._lyric_batch_rows(
+                scope, text, mode, job, repeat=repeat, split_by_char=split_by_char)
             if stop.is_set():
                 raise InterruptedError()
             return result

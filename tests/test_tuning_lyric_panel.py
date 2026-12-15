@@ -30,6 +30,73 @@ class TuningLyricPanelTests(unittest.TestCase):
         self.assertEqual(split_batch_lyrics("Don't, well-known!", 'en-words', language='ja'),
                          ["Don't", 'well-known'])
 
+    def test_sv_style_split_by_char_and_space_modes(self):
+        self.assertEqual(
+            split_batch_lyrics('tai chu 你好', 'auto', split_by_char=True),
+            ['tai', 'chu', '你', '好'],
+        )
+        self.assertEqual(
+            split_batch_lyrics('tai chu 你好', 'auto', split_by_char=False),
+            ['tai', 'chu', '你好'],
+        )
+        self.assertEqual(
+            split_batch_lyrics('tai chu - + br', 'space', split_by_char=True),
+            ['tai', 'chu', '-', '+', 'br'],
+        )
+
+    def test_sv_style_overflow_underflow_repeat_and_large_track(self):
+        from vwa.tuning.tuning_timeline import ProjectNotes
+        with tempfile.TemporaryDirectory() as temp:
+            notes = [
+                {'position': i * 240, 'duration': 200, 'tone': 60 + (i % 7), 'lyric': 'a'}
+                for i in range(180)
+            ]
+            score = {
+                'name': 'large-fill',
+                'ustx_version': '0.6',
+                'resolution': 480,
+                'tempos': [{'position': 0, 'bpm': 120.0}],
+                'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+                'tracks': [{'singer': 'test', 'phonemizer': 'OpenUtau.Core.DefaultPhonemizer'}],
+                'voice_parts': [{'name': 'Lead', 'track_no': 0, 'position': 0, 'notes': notes}],
+                'wave_parts': [],
+            }
+            import yaml
+            path = Path(temp) / 'large.ustx'
+            path.write_text(yaml.safe_dump(score, sort_keys=False, allow_unicode=True), encoding='utf-8')
+            project = ProjectNotes.load(path)
+            track = project.editable[0]
+            all_notes = project.visible((track,), 0.0, 1000.0)
+            self.assertEqual(len(all_notes), 180)
+
+            # 1. Whole-track (>128 notes) with no selection works out of the box and underflow keeps trailing notes
+            rows, extra = project.lyric_batch(track, 0.0, 0.0, 'tai chu tai i')
+            self.assertEqual(len(rows), 180)
+            self.assertEqual(extra, [])
+            self.assertEqual([r['after'] for r in rows[:5]], ['tai', 'chu', 'tai', 'i', 'a'])
+            self.assertFalse(any(r.get('blocked') for r in rows))
+            self.assertEqual(sum(r['changed'] for r in rows), 4)
+
+            # 2. Repeat fill loops tokens across all 180 notes
+            rows_rep, extra_rep = project.lyric_batch(track, 0.0, 0.0, 'la lu', repeat=True)
+            self.assertEqual(extra_rep, [])
+            self.assertEqual([r['after'] for r in rows_rep[:4]], ['la', 'lu', 'la', 'lu'])
+            self.assertEqual(sum(r['changed'] for r in rows_rep), 180)
+
+            # 3. Single-note selection fills forward from that note
+            start_id = all_notes[10]['id']
+            rows_fwd, extra_fwd = project.lyric_batch(track, 0.0, 0.0, '夜风轻', selected=(start_id,))
+            self.assertEqual(len(rows_fwd), 170)
+            self.assertEqual([r['after'] for r in rows_fwd[:4]], ['夜', '风', '轻', 'a'])
+            self.assertEqual(extra_fwd, [])
+
+            # 4. Multi-note selection with overflow ignores extra without blocking
+            pair = (all_notes[0]['id'], all_notes[1]['id'])
+            rows_ov, extra_ov = project.lyric_batch(track, 0.0, 0.0, '夜风轻吹', selected=pair)
+            self.assertEqual([r['after'] for r in rows_ov], ['夜', '风'])
+            self.assertEqual(extra_ov, ['轻', '吹'])
+            self.assertFalse(any(r.get('blocked') for r in rows_ov))
+
     def test_real_roll_pairing_keeps_scope_undo_and_source(self):
         source = Path(os.environ.get('VWA_TEST_LYRIC_USTX',
                                     'C:/vwa/work/fixtures/e2e-suite/cat3_heavy_projects/real_lead.ustx'))
@@ -75,14 +142,23 @@ class TuningLyricPanelTests(unittest.TestCase):
                 words = item('tuningLyricBatchText')
                 preview = item('tuningLyricBatchPreview')
                 apply = item('tuningLyricBatchApply')
+                repeat_box = item('tuningLyricBatchRepeat')
+                # Overflow ("夜风轻" into 2 notes): reports extra words, does NOT block Apply
                 words.setProperty('text', '夜风轻')
                 preview.clicked.emit()
                 self.assertTrue(wait(lambda: bool(panel.lyricBatch.get('extra'))))
-                self.assertFalse(apply.property('enabled'))
+                self.assertTrue(apply.property('enabled'))
+                # Underflow ("夜" into 2 notes, repeat off): keeps 2nd note intact, does NOT block Apply
                 words.setProperty('text', '夜')
                 preview.clicked.emit()
-                self.assertTrue(wait(lambda: bool(panel.lyricBatch.get('blocked'))))
-                self.assertFalse(apply.property('enabled'))
+                self.assertTrue(wait(lambda: panel.lyricBatch.get('changes') == 1 and not panel.lyricBatch.get('blocked')))
+                self.assertTrue(apply.property('enabled'))
+                # Repeat fill ("夜" into 2 notes, repeat on): fills both notes
+                repeat_box.setProperty('checked', True)
+                preview.clicked.emit()
+                self.assertTrue(wait(lambda: panel.lyricBatch.get('changes') == 2))
+                self.assertTrue(apply.property('enabled'))
+                repeat_box.setProperty('checked', False)
                 words.setProperty('text', '夜风')
                 preview.clicked.emit()
                 self.assertTrue(wait(lambda: bool(apply.property('enabled'))))

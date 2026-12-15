@@ -1669,13 +1669,17 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         blocked = sum(bool(row.get('blocked')) for row in rows)
         changes = sum(row['changed'] for row in rows)
         preserved = sum(row['preserved'] for row in rows)
-        return {'rows': [{**row, 'reason': tr(row['reason'])} for row in rows],
-                'scopeCurrent': scoped, 'noteCount': len(rows), 'preservedCount': preserved,
+        visible_rows = rows[:200]
+        return {'rows': [{**row, 'reason': tr(row['reason'])} for row in visible_rows],
+                'rowsTruncated': len(rows) > len(visible_rows),
+                'scopeCurrent': scoped, 'scopeMode': review.get('scopeMode', 'selected'),
+                'noteCount': len(rows), 'preservedCount': preserved,
                 'fillableCount': len(rows) - preserved,
-                'original': ' '.join(row['before'] for row in rows if not row['preserved'] and row['before']),
-                'extra': extra, 'reason': tr(reason), 'blocked': blocked, 'changes': changes,
+                'original': ' '.join(row['before'] for row in rows[:200] if not row['preserved'] and row['before']),
+                'extra': extra[:32], 'extraCount': len(extra),
+                'reason': tr(reason), 'blocked': blocked, 'changes': changes,
                 'pending': bool(review.get('pending')),
-                'track': review['track'], 'canApply': bool(changes and not (reason or extra or blocked)
+                'track': review['track'], 'canApply': bool(changes and not (reason or blocked)
                                                           and not self._editing_blocked)}
 
 

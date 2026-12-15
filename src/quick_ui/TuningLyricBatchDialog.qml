@@ -21,11 +21,31 @@ Pane {
     property bool showOriginal: false
     property string previewText: ""
     property string previewMode: ""
+    property bool previewRepeat: false
+    property bool previewSplitByChar: true
     property bool awaitingRows: false
     readonly property bool current: reviewed && !awaitingRows && !!review.scopeCurrent
-                                    && previewText === words.text && previewMode === splitMode.currentValue
+                                    && previewText === words.text
+                                    && previewMode === splitMode.currentValue
+                                    && previewRepeat === repeatBox.checked
+                                    && previewSplitByChar === splitByCharBox.checked
 
     function label(text) { return controller.text(text) }
+    function needsAsyncJapanese(text, mode, splitByChar) {
+        if (mode === "ja-kana" || mode === "ja-romaji") return true
+        if (!splitByChar || mode !== "auto") return false
+        return /[\u3041-\u30ff\uff66-\uff9f]/.test(text)
+    }
+    function scopeSummary() {
+        if (!review.scopeCurrent || !review.noteCount)
+            return label("当前轨道没有可填词的音符。")
+        var mode = String(review.scopeMode || "selected")
+        var prefix = mode === "track" ? label("整轨")
+            : mode === "from_note" ? label("从当前音符起")
+            : label("当前选区")
+        return prefix + " · " + label("可填 %1 处 · 延音或换气等保留 %2 处")
+            .replace("%1", review.fillableCount).replace("%2", review.preservedCount)
+    }
     function open() {
         if (!opened) {
             words.text = ""
@@ -34,15 +54,20 @@ Pane {
             awaitingRows = false
             showOriginal = false
             previewText = ""
-            previewMode = ""
+            previewMode = "auto"
+            previewRepeat = false
+            previewSplitByChar = true
+            repeatBox.checked = false
+            splitByCharBox.checked = true
             splitMode.currentIndex = 0
             opened = true
-            controller.previewLyricBatch("")
+            controller.previewLyricBatch("", "auto", false, true)
         }
         words.forceActiveFocus()
     }
     function close() {
         if (!opened) return
+        autoPreviewTimer.stop()
         opened = false
         awaitingRows = false
         slots = []
@@ -54,14 +79,49 @@ Pane {
             awaitingRows = false
         }
     }
-    function refresh() {
+    function syncPreview(forceAsync) {
+        autoPreviewTimer.stop()
+        if (!opened) return
         previewText = words.text
         previewMode = splitMode.currentValue
-        if (!controller.requestLyricBatch(previewText, previewMode)) return
-        reviewed = true
-        awaitingRows = true
-        finishReview()
+        previewRepeat = repeatBox.checked
+        previewSplitByChar = splitByCharBox.checked
+        if (previewText.trim().length === 0) {
+            reviewed = false
+            awaitingRows = false
+            slots = []
+            controller.previewLyricBatch("", previewMode, previewRepeat, previewSplitByChar)
+            return
+        }
+        if (forceAsync || needsAsyncJapanese(previewText, previewMode, previewSplitByChar)) {
+            if (!controller.requestLyricBatch(previewText, previewMode, previewRepeat, previewSplitByChar)) return
+            reviewed = true
+            awaitingRows = true
+            finishReview()
+        } else {
+            var res = controller.previewLyricBatch(previewText, previewMode, previewRepeat, previewSplitByChar)
+            slots = (res && res.rows) ? res.rows : []
+            reviewed = true
+            awaitingRows = false
+        }
     }
+    function refresh() { syncPreview(false) }
+    function applyNow() {
+        if (!panel.current && words.text.trim().length > 0 && !needsAsyncJapanese(words.text, splitMode.currentValue, splitByCharBox.checked)) {
+            syncPreview(false)
+        }
+        if (panel.current && panel.review.canApply && panel.controller.applyLyricBatch()) {
+            panel.close()
+        }
+    }
+
+    Timer {
+        id: autoPreviewTimer
+        interval: 140
+        repeat: false
+        onTriggered: panel.syncPreview(false)
+    }
+
     onReviewChanged: finishReview()
     onSourceKeyChanged: close()
 
@@ -71,7 +131,7 @@ Pane {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
-                text: panel.label("填词")
+                text: panel.label("填入歌词")
                 color: panel.theme.text
                 font.weight: Font.DemiBold
                 font.pixelSize: Math.round(17 * panel.uiScale)
@@ -98,10 +158,7 @@ Pane {
                 Layout.fillWidth: true
                 color: panel.theme.text
                 wrapMode: Text.Wrap
-                text: panel.review.scopeCurrent && panel.review.noteCount
-                    ? panel.label("可填 %1 处 · 延音或换气等保留 %2 处")
-                        .replace("%1", panel.review.fillableCount).replace("%2", panel.review.preservedCount)
-                    : panel.label("在卷帘框选一句完整音符。")
+                text: panel.scopeSummary()
             }
             UiButton {
                 theme: panel.theme
@@ -125,7 +182,7 @@ Pane {
         }
         ScrollView {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(68 * panel.uiScale)
+            Layout.preferredHeight: Math.round(88 * panel.uiScale)
             contentWidth: availableWidth
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -138,14 +195,45 @@ Pane {
                 id: words
                 theme: panel.theme
                 objectName: "tuningLyricBatchText"
-                placeholderText: panel.label("粘贴或输入新词，再核对配对。")
+                placeholderText: panel.label("歌词（按空格隔开，支持直接整段粘贴一键灌词）")
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 selectByMouse: true
                 padding: Math.round(7 * panel.uiScale)
                 color: panel.theme.text
                 background: null
+                onTextChanged: if (panel.opened) autoPreviewTimer.restart()
+                Keys.onPressed: function(event) {
+                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                            && (event.modifiers & Qt.ControlModifier)) {
+                        panel.applyNow()
+                        event.accepted = true
+                    }
+                }
             }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Math.round(12 * panel.uiScale)
+            UiCheckBox {
+                id: repeatBox
+                objectName: "tuningLyricBatchRepeat"
+                theme: panel.theme
+                text: panel.label("重复填充")
+                checked: false
+                enabled: !panel.awaitingRows
+                onToggled: if (panel.opened) autoPreviewTimer.restart()
+            }
+            UiCheckBox {
+                id: splitByCharBox
+                objectName: "tuningLyricBatchSplitByChar"
+                theme: panel.theme
+                text: panel.label("按字符隔开")
+                checked: true
+                enabled: !panel.awaitingRows
+                onToggled: if (panel.opened) autoPreviewTimer.restart()
+            }
+            Item { Layout.fillWidth: true }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -157,8 +245,10 @@ Pane {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 90
                 enabled: !panel.awaitingRows
+                onActivated: if (panel.opened) autoPreviewTimer.restart()
                 model: [
                     { label: panel.label("自动"), value: "auto" },
+                    { label: panel.label("按空格切分"), value: "space" },
                     { label: panel.label("中文逐字"), value: "zh" },
                     { label: panel.label("英文字词"), value: "en-words" },
                     { label: panel.label("日语假名（按音拍）"), value: "ja-kana" },
@@ -176,18 +266,22 @@ Pane {
         Text {
             objectName: "tuningLyricReviewStatus"
             Layout.fillWidth: true
-            color: panel.review.reason || (panel.review.extra || []).length ? panel.theme.error : panel.theme.muted
+            color: (panel.review.reason || (panel.current && panel.review.blocked)) ? panel.theme.error : panel.theme.muted
             font.pixelSize: Math.round(12 * panel.uiScale)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: panel.awaitingRows ? panel.label("正在配对歌词…") : panel.review.reason || (
-                panel.reviewed && !panel.current ? panel.label("输入已修改，请重新核对配对。")
-                : panel.current && (panel.review.extra || []).length
-                    ? panel.label("多出的歌词") + " · " + panel.review.extra.join(" ")
+                panel.reviewed && !panel.current ? panel.label("输入已修改，正在更新预览…")
                 : panel.current && panel.review.blocked
-                    ? panel.label("请处理标出的问题，或保留对应音符的原词。")
-                : panel.current ? panel.label("拟修改音符") + " · " + String(panel.review.changes || 0)
-                : panel.label("只改歌词与必要发音，不改旋律和参数。"))
+                    ? panel.label("有音符存在手工发音保护，请修改或点击保留。")
+                : panel.current && (panel.review.extraCount || 0) > 0
+                    ? panel.label("拟修改 %1 处 · 末尾 %2 词超出范围将自动忽略")
+                        .replace("%1", String(panel.review.changes || 0))
+                        .replace("%2", String(panel.review.extraCount || 0))
+                : panel.current
+                    ? panel.label("拟修改音符") + " · " + String(panel.review.changes || 0)
+                      + (panel.review.rowsTruncated ? " · " + panel.label("仅预览前 200 处") : "")
+                : panel.label("只改歌词与必要发音，不改旋律和参数；Ctrl+Enter 一键填入。"))
         }
         ListView {
             id: list
@@ -277,9 +371,9 @@ Pane {
             objectName: "tuningLyricBatchApply"
             theme: panel.theme
             primary: true
-            text: panel.label("应用整句")
+            text: panel.label("确定填入")
             enabled: panel.current && !!panel.review.canApply
-            onClicked: if (panel.controller.applyLyricBatch()) panel.close()
+            onClicked: panel.applyNow()
         }
     }
 }

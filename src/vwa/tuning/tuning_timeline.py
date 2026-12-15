@@ -37,7 +37,7 @@ from vwa.tuning.tuning_workflow import inspect_project, read_source
 
 _REGION_FIELDS = frozenset(('id', 'track_id', 'start_note_id', 'end_note_id', 'recipe'))
 _DRAFT_FIELDS = frozenset(('schema_version', 'input_sha256', 'regions', 'options', 'preset', 'confirmed', '_sync', 'studio'))
-LYRIC_BATCH_LIMIT = 128
+LYRIC_BATCH_LIMIT = 4096
 _SMALL_KANA = frozenset('ぁぃぅぇぉゃゅょゎァィゥェォャュョヮー')
 
 
@@ -75,13 +75,15 @@ def _contains_kana(text):
     return any('ぁ' <= char <= 'ヿ' or 'ｦ' <= char <= 'ﾟ' for char in text)
 
 
-def split_batch_lyrics(text, mode='auto', *, language=''):
-    """Pair Japanese moras, Han characters or Latin words with score notes."""
-    if len(text) > 8192:
-        raise ValueError('歌词太长，请分句粘贴。')
-    if mode not in ('auto', 'zh', 'en-words', 'ja-kana', 'ja-romaji'):
+def split_batch_lyrics(text, mode='auto', *, language='', split_by_char=True):
+    """Pair Japanese moras, Han characters or space-separated tokens with score notes."""
+    if len(text) > 65536:
+        raise ValueError('歌词太长，请分段粘贴。')
+    if mode not in ('auto', 'space', 'zh', 'en-words', 'ja-kana', 'ja-romaji'):
         raise ValueError('请选择歌词切分方式。')
     text = unicodedata.normalize('NFC', text)
+    if mode == 'space' or (not split_by_char and mode not in ('ja-kana', 'ja-romaji')):
+        return [token for token in text.split() if token]
     japanese = mode in ('ja-kana', 'ja-romaji') or mode == 'auto' and language == 'ja'
     if not japanese and (mode != 'auto' or not _contains_kana(text)):
         return _split_text_lyrics(text)
@@ -382,31 +384,48 @@ class ProjectNotes:
             return []
         return [row['id'] for row in notes[indices[0]:indices[-1] + 1]]
 
-    def lyric_batch(self, track, start, end, text, *, selected=(), mode='auto', language=''):
+    def lyric_batch(self, track, start, end, text, *, selected=(), mode='auto', language='',
+                    repeat=False, split_by_char=True):
+        track_notes = self._windows.get(track, ((), ()))[0]
         if selected:
             identities = set(selected)
-            notes = [row for row in self._windows.get(track, ((), ()))[0] if row['id'] in identities]
+            if len(identities) == 1:
+                first_idx = next((i for i, row in enumerate(track_notes) if row['id'] in identities), None)
+                notes = list(track_notes[first_idx:first_idx + LYRIC_BATCH_LIMIT + 1]) if first_idx is not None else []
+            else:
+                notes = [row for row in track_notes if row['id'] in identities]
+        elif end > start:
+            notes = self.visible((track,), start, end, limit=LYRIC_BATCH_LIMIT + 1)
+            if any(note['start'] < start - 1e-7 or note['end'] > end + 1e-7 for note in notes):
+                raise ValueError('选区切到了音符，请选中完整音符。')
         else:
-            notes = self.visible((track,), start, end, limit=LYRIC_BATCH_LIMIT + 1) if end > start else []
+            notes = list(track_notes[:LYRIC_BATCH_LIMIT + 1])
         if not notes:
-            raise ValueError('请先框选当前轨道的一句歌词。')
+            raise ValueError('当前轨道没有可填词的音符。')
         if len(notes) > LYRIC_BATCH_LIMIT:
-            raise ValueError('选区音符太多，请分句贴词。')
-        if any(note['start'] < start - 1e-7 or note['end'] > end + 1e-7 for note in notes):
-            raise ValueError('选区切到了音符，请选中完整音符。')
+            raise ValueError('目标音符过多，请框选部分区域后填词。')
         japanese = track in self.score_editor.japanese_tracks or any(
-            _contains_kana(row['lyric']) for row in self._windows[track][0])
-        words = split_batch_lyrics(text, mode, language='ja' if japanese else language)
+            _contains_kana(row['lyric']) for row in track_notes)
+        words = split_batch_lyrics(
+            text, mode, language='ja' if japanese else language, split_by_char=split_by_char)
         rows, index = [], 0
         overlapping = {row['id'] for note, other in _notes_and_overlaps(notes)
                        if other is not None for row in (note, other)}
         for note in notes:
             special = _special_lyric(note['lyric'])
-            proposed = note['lyric'] if special else words[index] if index < len(words) else ''
+            if special or not words:
+                proposed = note['lyric']
+            elif index < len(words):
+                proposed = words[index]
+            elif repeat:
+                proposed = words[index % len(words)]
+            else:
+                proposed = note['lyric']
             rows.append({**batch_lyric_row(self, note, proposed), 'overlap': note['id'] in overlapping})
             if not special:
                 index += 1
-        return rows, words[index:]
+        extra = [] if (repeat or not words) else words[index:]
+        return rows, extra
 
     def editing_issues(self, track, limit=120):
         """Locate actual collisions and authored phoneme guards without modifying notes."""
