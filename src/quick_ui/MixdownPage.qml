@@ -688,9 +688,9 @@ Rectangle {
                                 theme: page.theme; Layout.fillWidth: true
                                 fieldLabel: page.t("位置微调")
                                 enabled: page.selectedId !== "instrumental"
-                                from: -500; to: 500; stepSize: 1; resetValue: 0
-                                value: 1000 * (page.selected.offset || 0)
-                                valueText: Math.round(value) + " ms"
+                                from: -5000; to: 5000; stepSize: 1; resetValue: 0
+                                value: Math.max(-5000, Math.min(5000, 1000 * (page.selected.offset || 0)))
+                                valueText: Math.round(1000 * (page.selected.offset || 0)) + " ms"
                                 onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
                             }
                             MixdownAlignment {

@@ -20,6 +20,7 @@ from vwa.mixdown.mixdown_workspace_state import (
     telemetry_identity,
     update_gr_history,
 )
+from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 def _local_url(value: Any) -> Path:
     if isinstance(value, QUrl):
@@ -598,47 +599,32 @@ class QuickMixdownControlsMixin:
 
     @Slot(str)
     def alignStudioTrack(self, identifier):
-        reference, source = (self._waveforms.get(key) for key in ('instrumental', identifier))
-        if identifier == 'instrumental' or reference is None or source is None:
+        if identifier == 'instrumental':
             self._notice('请先载入伴奏和人声，等波形显示后再对齐。')
             return
+        backing = self._state.instrumental()
+        track = next((row for row in self._tracks if row['id'] == identifier), None)
+        if not backing.get('path') or not track or not track.get('path'):
+            self._notice('请先载入伴奏和人声，等波形显示后再对齐。')
+            return
+        backing_path = backing['path']
+        vocal_path = track['path']
         initial = self._state.source_key()
 
         def work(stop, _send):
-            import numpy as np
-            from scipy.signal import correlate, correlation_lags
-
-            def onset(wave):
-                stride = max(1, round(12. / wave.step_ms))
-                data = np.abs(np.asarray(wave.levels[0], dtype=np.float32).reshape(-1, 2)).max(axis=1)
-                levels = data[::stride]
-                motion = np.maximum(0., np.diff(levels, prepend=levels[0]))
-                return motion[:7500], wave.step_ms * stride
-
-            guide, step = onset(reference)
-            track, other_step = onset(source)
-            track = np.interp(np.arange(0, len(track) * other_step, step),
-                              np.arange(len(track)) * other_step, track)
-            if min(len(guide), len(track)) < 10 or stop.is_set():
-                return None
-            count = min(len(guide), len(track))
-            left, right = guide[:count], track[:count]
-            size = float(np.linalg.norm(left) * np.linalg.norm(right))
-            if size <= 1e-7:
-                return None
-            scores = correlate(left, right, method='fft') / size
-            offsets = correlation_lags(count, count) * step
-            valid = np.abs(offsets) <= 500
-            candidates = np.flatnonzero(valid)
-            hit = candidates[np.argmax(scores[valid])]
-            if scores[hit] < .20:
-                return None
-            return float(offsets[hit] / 1000.)
+            from vwa.mixdown.mixdown_align import align_vocal_to_backing
+            return align_vocal_to_backing(backing_path, vocal_path, cancel=stop.is_set)
 
         def finish(value, error):
             if error is not None or value is None or self._state.source_key() != initial:
                 self._notice('没有找到可靠的对齐位置，可以在波形上微调。')
             else:
-                self.setTrack(identifier, 'offset', value)
+                offset_s = round(float(value.offset_seconds), 4)
+                offset_ms = int(round(offset_s * 1000))
+                self.setTrack(identifier, 'offset', offset_s)
+                if value.method == 'guide_vocal':
+                    self._notice(tr('已按原唱参考自动对齐（{0} ms），可在波形上微调。', f'{offset_ms:+d}'))
+                else:
+                    self._notice(tr('已按和声特征自动对齐（{0} ms），可在波形上微调。', f'{offset_ms:+d}'))
 
         self._start_owned('mixdown-offset', work, finish)

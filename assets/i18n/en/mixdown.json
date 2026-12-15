@@ -61,6 +61,8 @@
   "峰值：后端未报告": "Peak: not reported by the backend",
   "已关闭": "Off",
   "已启用": "On",
+  "已按原唱参考自动对齐（{0} ms），可在波形上微调。": "Auto-aligned via guide vocal ({0} ms); fine-tune on the waveform if needed.",
+  "已按和声特征自动对齐（{0} ms），可在波形上微调。": "Auto-aligned via harmonic chroma ({0} ms); fine-tune on the waveform if needed.",
   "带入当前歌曲分轨": "Import current song stems",
   "干湿比": "Wet/dry mix",
   "归零": "Reset",
