@@ -76,6 +76,7 @@ namespace VwaOnlineInstaller
         private ReleaseInfo _release;
         private bool _installing;
         private bool _installed;
+        private string _lastProgressMessage = "";
         private bool _hadError;
         private CancellationTokenSource _cts;
 
@@ -964,7 +965,37 @@ namespace VwaOnlineInstaller
             string existing = WindowsIntegration.DetectExistingVersion(dir);
             if (!string.IsNullOrEmpty(existing))
             {
+                _upgradeBanner.Background = _pal.AccentSoft;
+                _lblUpgrade.Foreground = _pal.Accent;
                 _lblUpgrade.Text = I18n.F("upgrade_detected", existing);
+                _upgradeBanner.Visibility = Visibility.Visible;
+                return;
+            }
+            bool nonEmptyUnknown = false;
+            string nestedHint = "";
+            try
+            {
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    string full = MigrationEngine.NormalizeInstallPath(dir);
+                    if (Directory.Exists(MigrationEngine.LongPath(full))
+                        && Directory.GetFileSystemEntries(MigrationEngine.LongPath(full)).Length > 0
+                        && !MigrationEngine.IsRecognizedUpgradeRoot(full))
+                    {
+                        nonEmptyUnknown = true;
+                        nestedHint = MigrationEngine.FindNestedInstallHint(full, 2);
+                    }
+                }
+            }
+            catch (Exception) { }
+            if (nonEmptyUnknown)
+            {
+                _upgradeBanner.Background = _pal.Raised;
+                _lblUpgrade.Foreground = _pal.Error;
+                string msg = I18n.T("err_not_vwa_root");
+                if (!string.IsNullOrEmpty(nestedHint))
+                    msg += " " + I18n.F("err_not_vwa_root_nested_hint", nestedHint);
+                _lblUpgrade.Text = msg;
                 _upgradeBanner.Visibility = Visibility.Visible;
             }
             else
@@ -1069,6 +1100,7 @@ namespace VwaOnlineInstaller
 
             _installing = true;
             _hadError = false;
+            _lastProgressMessage = "";
             _cts = new CancellationTokenSource();
             SetInputsEnabled(false);
             UpdateTabBarState();
@@ -1102,7 +1134,12 @@ namespace VwaOnlineInstaller
                 UpdateProgressBarWidth(100);
                 _progressFill.Background = _pal.Success;
                 _lblStatus.Foreground = _pal.Success;
-                _lblStatus.Text = I18n.F("status_done", plan.Version);
+                // Keep the final progress message: for an in-place upgrade it contains the
+                // retained backup path. Replacing it with the generic status here hid that
+                // path even though the backup and receipt were correct.
+                _lblStatus.Text = string.IsNullOrEmpty(_lastProgressMessage)
+                    ? I18n.F("status_done", plan.Version)
+                    : _lastProgressMessage;
                 _lblSpeed.Text = "";
                 UpdateTabBarState();
                 UpdatePrimaryButtonState();
@@ -1151,6 +1188,7 @@ namespace VwaOnlineInstaller
 
         private void OnProgressReport(InstallProgress p)
         {
+            _lastProgressMessage = p.Message ?? "";
             Dispatcher.BeginInvoke(new Action(delegate
             {
                 UpdateStagePills(p.Stage);

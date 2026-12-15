@@ -630,7 +630,14 @@ class OnlineInstallerTests(unittest.TestCase):
             self.assertEqual(rt_file.read_bytes(), b'ort')
             self.assertFalse((old / 'BVWA.exe').exists())
             self.assertFalse(stage.exists())
-            self.assertFalse(list(old.parent.glob('VWA.old-*')))
+            backups = list(old.parent.glob('VWA.old-*'))
+            self.assertEqual(len(backups), 1, 'The replaced old program files must remain available as a safety backup')
+            self.assertEqual((backups[0] / 'VWA.exe').read_text(), '4.0.0-beta.4')
+            receipt = json.loads((old / 'cache/updates/migration-receipt.json').read_text(encoding='utf-8'))
+            self.assertTrue(receipt['backup_retained'])
+            self.assertEqual(Path(receipt['backup_root']), backups[0])
+            self.assertGreaterEqual(receipt['summary']['files_transferred'], 1)
+            self.assertEqual(receipt['summary']['config_migrated'], False, 'No config existed in this old root')
 
     def test_v3_upgrade_preserves_flat_config_output_dir_and_qwen_runtime(self):
         from vwa.app import vwa_config
@@ -884,9 +891,83 @@ class OnlineInstallerTests(unittest.TestCase):
             self.assertEqual(merged_cfg['python'], '@/dependencies/vocal2midi/python/python.exe')
             receipt = json.loads((target_dir / 'cache/updates/migration-receipt.json').read_text(encoding='utf-8'))
             self.assertEqual(receipt['mode'], 'in_place_move')
-            # Verify installer cache and .old backup directories were completely cleaned up
+            self.assertTrue(receipt['backup_retained'])
+            self.assertTrue(receipt['summary']['config_migrated'])
+            backups = list(base.glob('VWA-Live.old-*'))
+            self.assertEqual(len(backups), 1, 'Residual old-root files must be retained as a safety backup')
+            backup = backups[0]
+            self.assertEqual(Path(receipt['backup_root']), backup)
+            self.assertEqual(Path(receipt['source_root']), backup)
+            self.assertEqual(receipt['source_version'], '3.0.0')
+            self.assertTrue((backup / 'obsolete_v3_file.dll').is_file(),
+                            'Unknown files outside the migration whitelist must survive in the retained backup')
+            self.assertEqual((backup / 'obsolete_v3_file.dll').read_bytes(), b'stale-v3-binary')
+            self.assertEqual(json.loads((backup / 'config.json').read_text(encoding='utf-8'))['user_pref'], 'keep_me')
+            self.assertIn(backup.name, res.stdout, 'The successful completion message must tell the user where the backup is')
+            # Only disposable installer cache is removed automatically. The rollback backup is kept.
             self.assertFalse((base / '.vwa-installer-cache').exists())
-            self.assertEqual(list(base.glob('VWA-Live.old-*')), [])
+
+    def test_09_unrecognized_nonempty_container_is_rejected_without_touching_it(self):
+        """A folder containing an older install in a child directory is not itself an upgrade root."""
+        if os.name != 'nt' or not self.exe_path:
+            self.skipTest('Windows .NET 4.8 csc.exe required')
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            container = base / 'VWA'
+            old_root = container / 'VWA4.0.0beta5' / 'VWA'
+            old_job = old_root / 'jobs' / 'Local_20261208-213301-513176'
+            (old_job / 'input').mkdir(parents=True)
+            (old_job / 'audio').mkdir()
+            (old_root / 'VWA.exe').write_bytes(b'old-vwa-beta5-launcher')
+            (old_root / 'version.json').write_text(json.dumps({'version': '4.0.0-beta.5'}), encoding='utf-8')
+            fixtures = {
+                old_job / 'input' / 'source.flac': b'original-lossless-input',
+                old_job / 'audio' / 'vocals.wav': b'RIFF-user-vocals',
+                old_job / 'audio' / 'instrumental.wav': b'RIFF-user-instrumental',
+                old_root / 'user-presets' / 'my-voice.json': b'{"id":"keep-me"}',
+                old_root / 'config.json': b'{"theme":"light","custom":777}',
+                container / 'unrelated-notes.txt': b'do not delete this either',
+            }
+            (old_root / 'user-presets').mkdir()
+            for path, data in fixtures.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+
+            archive_name = 'VWA-Windows-x64-Core.zip'
+            package = _make_portable_zip(base / archive_name, version='4.0.2', include_qwen=False, pad_bytes=32000)
+            files = {
+                'release-assets.json': json.dumps({'version': '4.0.2'}).encode('utf-8'),
+                'portable-metadata-core.json': json.dumps({
+                    'version': '4.0.2', 'variant': 'core',
+                    'archive': {'name': archive_name, 'bytes': len(package), 'sha256': _sha256(package)},
+                }).encode('utf-8'),
+                archive_name: package,
+            }
+            srv, url, _stats = _start_range_server(files)
+            try:
+                result = subprocess.run(
+                    [
+                        str(self.exe_path), '--headless', '--manifest-base', url, '--version', '4.0.2',
+                        '--variant', 'core', '--target-dir', str(container), '--lang', 'en',
+                        '--route', 'direct', '--proxy-mode', 'direct', '--no-launch', '--no-shortcuts',
+                    ],
+                    capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
+                )
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+            self.assertNotEqual(result.returncode, 0, 'Installer must reject an unrecognized non-empty parent folder')
+            self.assertIn('not a recognized VWA installation', result.stderr)
+            self.assertIn(str(old_root), result.stderr, 'Error message should hint the detected nested VWA root')
+            for path, data in fixtures.items():
+                self.assertEqual(path.read_bytes(), data, f'Original file changed or lost: {path}')
+            self.assertEqual(json.loads((old_root / 'version.json').read_text(encoding='utf-8'))['version'], '4.0.0-beta.5')
+            self.assertFalse((container / 'VWA.exe').exists(), 'The parent must not be replaced by the new program')
+            self.assertFalse((container / 'cache/updates/migration-receipt.json').exists())
+            self.assertEqual(list(base.glob('VWA.old-*')), [])
+            self.assertEqual(list(base.glob('.*.staging-*')), [])
+            self.assertFalse((base / '.vwa-installer-cache').exists(), 'Reject before downloading or staging program files')
 
 
 if __name__ == '__main__':

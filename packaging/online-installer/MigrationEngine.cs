@@ -188,6 +188,69 @@ namespace VwaOnlineInstaller
             return probe;
         }
 
+        internal static bool IsRecognizedUpgradeRoot(string root)
+        {
+            if (string.IsNullOrWhiteSpace(root)) return false;
+            try
+            {
+                string full = NormalizeInstallPath(root);
+                InstallProbe probe = InspectInstall(full);
+                return probe.Exists && (probe.HasLauncher || !string.IsNullOrWhiteSpace(probe.Version));
+            }
+            catch (Exception) { return false; }
+        }
+
+        internal static string FindNestedInstallHint(string root, int maxDepth = 2)
+        {
+            if (string.IsNullOrWhiteSpace(root) || maxDepth <= 0) return "";
+            try
+            {
+                string full = NormalizeInstallPath(root);
+                if (!Directory.Exists(LongPath(full)) || IsReparsePoint(full)) return "";
+                return FindNestedInstallHintCore(full, maxDepth);
+            }
+            catch (Exception) { return ""; }
+        }
+
+        private static string FindNestedInstallHintCore(string dir, int depthRemaining)
+        {
+            if (depthRemaining <= 0) return "";
+            string[] children;
+            try { children = Directory.GetDirectories(LongPath(dir)); }
+            catch (Exception) { return ""; }
+            foreach (string childLong in children)
+            {
+                string child = childLong.StartsWith("\\\\?\\", StringComparison.Ordinal) ? childLong.Substring(4) : childLong;
+                if (IsReparsePoint(child)) continue;
+                if (IsRecognizedUpgradeRoot(child)) return child;
+                if (depthRemaining > 1)
+                {
+                    string deeper = FindNestedInstallHintCore(child, depthRemaining - 1);
+                    if (!string.IsNullOrEmpty(deeper)) return deeper;
+                }
+            }
+            return "";
+        }
+
+        /// <summary>
+        /// Non-empty folders may only be replaced in place when their own top level is a VWA root.
+        /// A parent folder that merely contains an older install (or unrelated files) must never be
+        /// treated as an upgrade target: the whole-root swap would move that folder into backup and
+        /// leave its contents outside the fixed user-data whitelist.
+        /// </summary>
+        internal static void RequireRecognizedUpgradeRoot(string root)
+        {
+            string full = NormalizeInstallPath(root);
+            if (!IsRecognizedUpgradeRoot(full))
+            {
+                string nested = FindNestedInstallHint(full, 2);
+                string msg = I18n.T("err_not_vwa_root") + " [" + full + "]";
+                if (!string.IsNullOrEmpty(nested))
+                    msg += " " + I18n.F("err_not_vwa_root_nested_hint", nested);
+                throw new IOException(msg);
+            }
+        }
+
         public static ScanSummary Scan(string sourceDir, string targetDir)
         {
             var summary = new ScanSummary();
@@ -645,7 +708,8 @@ namespace VwaOnlineInstaller
 
         // A directory handle without FILE_SHARE_DELETE can prevent renaming the
         // root while all program entries are replaceable. Never force a file lock.
-        private static void UpgradeInsideRoot(string root, string stage, string backup, CancellationToken ct)
+        private static string UpgradeInsideRoot(string root, string stage, string backup, CancellationToken ct,
+            bool configMerged, int stateFilesMigrated)
         {
             CheckUpgradeTarget(root);
             if (IsReparsePoint(root) || !File.Exists(LongPath(Path.Combine(root, "VWA.exe"))) ||
@@ -687,7 +751,8 @@ namespace VwaOnlineInstaller
                 }
                 // Only replaced trees (e.g. dependencies) need merging. Other
                 // folders, including jobs absent from the package, stay in place.
-                migRes = MoveUserDataForInPlaceUpgrade(backup, root, data, CancellationToken.None, false, out migCounts);
+                migRes = MoveUserDataForInPlaceUpgrade(backup, root, data, CancellationToken.None,
+                    configMerged, stateFilesMigrated, false, out migCounts);
                 MoveUpgradeEntry(Path.Combine(stage, "VWA.exe"), Path.Combine(root, "VWA.exe"), files);
             }
             catch (Exception ex)
@@ -717,7 +782,9 @@ namespace VwaOnlineInstaller
             try { Directory.Delete(LongPath(stage), false); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            SafeDeleteTree(backup);
+            // This backup contains replaced program files and anything that could not be moved.
+            // It is deliberately retained until the user confirms the upgraded installation is healthy.
+            return backup;
         }
 
         public static bool IsReparsePoint(string path)
@@ -769,7 +836,8 @@ namespace VwaOnlineInstaller
         /// Step 1 of zero-copy in-place upgrade: verify no VWA lock and merge small config/state JSONs
         /// into stagingRoot while oldRoot remains 100% untouched.
         /// </summary>
-        public static void PrepareConfigAndStateForUpgrade(string oldRoot, string stagingRoot, string finalRoot)
+        public static bool PrepareConfigAndStateForUpgrade(string oldRoot, string stagingRoot, string finalRoot,
+            out int stateFilesMigrated)
         {
             oldRoot = Path.GetFullPath(oldRoot);
             stagingRoot = Path.GetFullPath(stagingRoot);
@@ -777,8 +845,9 @@ namespace VwaOnlineInstaller
 
             CheckUpgradeTarget(oldRoot);
 
-            MergeConfigJson(oldRoot, stagingRoot, finalRoot, createBackup: false);
-            MigrateStateFilesForTarget(oldRoot, stagingRoot, finalRoot);
+            bool configMerged = MergeConfigJson(oldRoot, stagingRoot, finalRoot, createBackup: false);
+            stateFilesMigrated = MigrateStateFilesForTarget(oldRoot, stagingRoot, finalRoot);
+            return configMerged;
         }
 
         /// <summary>
@@ -789,17 +858,22 @@ namespace VwaOnlineInstaller
             string backupRoot, string targetRoot, UpgradeMoveJournal journal, CancellationToken ct)
         {
             Dictionary<string, int> unusedCounts;
-            return MoveUserDataForInPlaceUpgrade(backupRoot, targetRoot, journal, ct, true, out unusedCounts);
+            return MoveUserDataForInPlaceUpgrade(backupRoot, targetRoot, journal, ct,
+                false, 0, true, out unusedCounts);
         }
 
         private static MigrationResult MoveUserDataForInPlaceUpgrade(
             string backupRoot, string targetRoot, UpgradeMoveJournal journal, CancellationToken ct,
-            bool writeReceipt, out Dictionary<string, int> dirCounts)
+            bool configMerged, int stateFilesMigrated, bool writeReceipt, out Dictionary<string, int> dirCounts)
         {
             backupRoot = Path.GetFullPath(backupRoot);
             targetRoot = Path.GetFullPath(targetRoot);
 
-            var res = new MigrationResult { ConfigMerged = true };
+            var res = new MigrationResult
+            {
+                ConfigMerged = configMerged,
+                StateFilesMigrated = stateFilesMigrated
+            };
             dirCounts = new Dictionary<string, int>();
 
             foreach (string rel in MigrationRules.UserDataDirectories)
@@ -940,6 +1014,7 @@ namespace VwaOnlineInstaller
         {
             string root = Path.GetFullPath(oldRoot);
             if (!Directory.Exists(LongPath(root)) || IsFolderLockedByVwa(root)) return false;
+            if (!IsRecognizedUpgradeRoot(root)) return false;
 
             string[] appDirs = {
                 "src", "runtime", "assets", "components", "tools", "packaging", "docs", "vendor", "__pycache__",
@@ -1015,17 +1090,19 @@ namespace VwaOnlineInstaller
         /// transactional swap + move with full LIFO rollback (0 bytes duplicate space for jobs/models).
         /// Otherwise falls back to non-destructive copy into stagingRoot.
         /// </summary>
-        public static void MigrateForUpgrade(string oldRoot, string stagingRoot, string finalRoot, CancellationToken ct)
+        public static string MigrateForUpgrade(string oldRoot, string stagingRoot, string finalRoot, CancellationToken ct)
         {
             oldRoot = Path.GetFullPath(oldRoot);
             stagingRoot = Path.GetFullPath(stagingRoot);
             finalRoot = Path.GetFullPath(finalRoot);
+            RequireRecognizedUpgradeRoot(oldRoot);
 
             if (string.Equals(oldRoot, finalRoot, StringComparison.OrdinalIgnoreCase)
                 && WindowsIntegration.IsSameDrive(oldRoot, stagingRoot))
             {
                 // 1. Validate no running lock & merge small config/state JSONs into stagingRoot while oldRoot is untouched.
-                PrepareConfigAndStateForUpgrade(oldRoot, stagingRoot, finalRoot);
+                int stateFilesMigrated;
+                bool configMerged = PrepareConfigAndStateForUpgrade(oldRoot, stagingRoot, finalRoot, out stateFilesMigrated);
 
                 // 2. Atomically move existing oldRoot -> backupDir, then stagingRoot -> finalRoot (O(1) on same drive).
                 string backupDir = oldRoot.TrimEnd('\\') + ".old-" + Process.GetCurrentProcess().Id;
@@ -1034,8 +1111,7 @@ namespace VwaOnlineInstaller
                     backupDir += "-" + Guid.NewGuid().ToString("N");
                 if (!TryBackupForUpgrade(oldRoot, backupDir, ct))
                 {
-                    UpgradeInsideRoot(oldRoot, stagingRoot, backupDir, ct);
-                    return;
+                    return UpgradeInsideRoot(oldRoot, stagingRoot, backupDir, ct, configMerged, stateFilesMigrated);
                 }
                 try
                 {
@@ -1054,9 +1130,11 @@ namespace VwaOnlineInstaller
 
                 // 3. Zero-copy move user data & models from backupDir -> finalRoot with complete LIFO rollback on any failure.
                 var journal = new UpgradeMoveJournal();
+                Dictionary<string, int> ignoredCounts;
                 try
                 {
-                    MoveUserDataForInPlaceUpgrade(backupDir, finalRoot, journal, ct);
+                    MoveUserDataForInPlaceUpgrade(backupDir, finalRoot, journal, ct,
+                        configMerged, stateFilesMigrated, true, out ignoredCounts);
                 }
                 catch (Exception)
                 {
@@ -1076,9 +1154,10 @@ namespace VwaOnlineInstaller
                     throw;
                 }
 
-                // 4. Delete obsolete old runtime/app files now that all user data & models live in finalRoot.
-                SafeDeleteTree(backupDir);
-                return;
+                // 4. Keep the residual previous tree as an explicit safety backup. Migrated user data
+                // now lives in finalRoot; this tree still holds the old program, unknown user files and
+                // files skipped on conflict. Never recursively delete it here.
+                return backupDir;
             }
 
             CheckUpgradeTarget(oldRoot);
@@ -1127,16 +1206,17 @@ namespace VwaOnlineInstaller
                     File.Copy(LongPath(src), LongPath(dst), false);
                 }
             }
+            return "";
         }
 
-        private static void MigrateStateFilesForTarget(string oldRoot, string stagingRoot, string finalRoot)
+        private static int MigrateStateFilesForTarget(string oldRoot, string stagingRoot, string finalRoot)
         {
             if (string.Equals(stagingRoot, finalRoot, StringComparison.OrdinalIgnoreCase))
             {
-                MigrationRules.MigrateStateFiles(oldRoot, stagingRoot);
-                return;
+                return MigrationRules.MigrateStateFiles(oldRoot, stagingRoot);
             }
             var serializer = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
+            int migrated = 0;
             foreach (string relative in UserStateJsonFiles)
             {
                 string source = Path.Combine(oldRoot, relative);
@@ -1151,12 +1231,18 @@ namespace VwaOnlineInstaller
                     string text = File.ReadAllText(srcLong, Encoding.UTF8).TrimStart('\uFEFF');
                     string rewritten = serializer.Serialize(MigrationRules.RewritePaths(serializer.DeserializeObject(text), oldRoot, finalRoot));
                     File.WriteAllText(dstLong, rewritten + "\n", new UTF8Encoding(false));
+                    migrated++;
                 }
                 catch (Exception)
                 {
-                    if (!File.Exists(dstLong)) File.Copy(srcLong, dstLong, false);
+                    if (!File.Exists(dstLong))
+                    {
+                        File.Copy(srcLong, dstLong, false);
+                        migrated++;
+                    }
                 }
             }
+            return migrated;
         }
 
         private static void CopyTreeMerge(string srcDir, string dstDir, CancellationToken ct, bool skipRetiredTopSubdirs = false)
@@ -1575,6 +1661,7 @@ namespace VwaOnlineInstaller
         {
             var srcInfo = InspectInstall(oldRoot);
             var dstInfo = InspectInstall(newRoot);
+            bool backupRetained = string.Equals(mode, "in_place_move", StringComparison.OrdinalIgnoreCase);
             var receipt = new Dictionary<string, object>
             {
                 { "schema_version", 1 },
@@ -1583,6 +1670,8 @@ namespace VwaOnlineInstaller
                 { "migrated_at", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) },
                 { "source_root", oldRoot },
                 { "source_version", string.IsNullOrEmpty(srcInfo.Version) ? "unknown" : srcInfo.Version },
+                { "backup_retained", backupRetained },
+                { "backup_root", backupRetained ? oldRoot : "" },
                 { "target_root", newRoot },
                 { "target_version", string.IsNullOrEmpty(dstInfo.Version) ? "unknown" : dstInfo.Version },
                 { "target_variant", dstInfo.Variant },

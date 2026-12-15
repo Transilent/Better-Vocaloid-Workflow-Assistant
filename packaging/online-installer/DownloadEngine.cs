@@ -137,7 +137,16 @@ namespace VwaOnlineInstaller
             if (string.IsNullOrEmpty(parentDir))
                 throw new ArgumentException(I18n.T("err_invalid_dir"));
             Directory.CreateDirectory(parentDir);
-            if (Directory.Exists(targetDir)) MigrationEngine.CheckUpgradeTarget(targetDir);
+            if (Directory.Exists(targetDir))
+            {
+                MigrationEngine.CheckUpgradeTarget(targetDir);
+                if (Directory.GetFileSystemEntries(MigrationEngine.LongPath(targetDir)).Length > 0)
+                {
+                    // Fail before downloading or creating any staging/cache files. In particular,
+                    // a parent folder containing an older installation is not an upgrade root.
+                    MigrationEngine.RequireRecognizedUpgradeRoot(targetDir);
+                }
+            }
 
             // Preflight disk space check:
             // With immediate part deletion after merge + immediate zip deletion after extract + zero-copy in-place move
@@ -291,6 +300,7 @@ namespace VwaOnlineInstaller
             Directory.CreateDirectory(MigrationEngine.LongPath(stagingDir));
 
             bool preserveStagingOnRollback = false;
+            string retainedBackup = "";
             try
             {
                 string expectedArchiveVersion = !string.IsNullOrEmpty(plan.BaseVersion) ? plan.BaseVersion : plan.Version;
@@ -316,7 +326,7 @@ namespace VwaOnlineInstaller
                 // Stage 4: Zero-copy in-place upgrade if targetDir already exists, write initial config & shortcuts
                 emit(4, 25, 100, I18n.T("status_migrating"));
                 bool hadExistingConfig = File.Exists(MigrationEngine.LongPath(Path.Combine(targetDir, MigrationRules.ConfigFile)));
-                ApplyStagingToTarget(stagingDir, targetDir, opts, ct);
+                retainedBackup = ApplyStagingToTarget(stagingDir, targetDir, opts, ct);
 
                 emit(4, 70, 100, I18n.T("status_shortcuts"));
                 // Only seed installer language/mirror/proxy on fresh installs; upgrades preserve user config.json.
@@ -344,7 +354,9 @@ namespace VwaOnlineInstaller
                 }
                 catch (Exception) { }
 
-                emit(4, 100, 100, I18n.F("status_done", plan.Version));
+                emit(4, 100, 100, string.IsNullOrEmpty(retainedBackup)
+                    ? I18n.F("status_done", plan.Version)
+                    : I18n.F("status_done_backup", plan.Version, retainedBackup));
             }
             catch (MigrationEngine.IncompleteRollbackException)
             {
@@ -1128,7 +1140,7 @@ namespace VwaOnlineInstaller
             return name;
         }
 
-        private static void ApplyStagingToTarget(string stagingDir, string targetDir, InstallOptions opts, CancellationToken ct)
+        private static string ApplyStagingToTarget(string stagingDir, string targetDir, InstallOptions opts, CancellationToken ct)
         {
             string targetLong = MigrationEngine.LongPath(targetDir);
             string stagingLong = MigrationEngine.LongPath(stagingDir);
@@ -1137,11 +1149,12 @@ namespace VwaOnlineInstaller
             {
                 if (Directory.Exists(targetLong)) Directory.Delete(targetLong, false);
                 Directory.Move(stagingLong, targetLong);
-                return;
+                return "";
             }
 
             // Unified zero-copy transactional in-place upgrade (O(1) same-drive move + full LIFO rollback).
-            MigrationEngine.MigrateForUpgrade(targetDir, stagingDir, targetDir, ct);
+            MigrationEngine.RequireRecognizedUpgradeRoot(targetDir);
+            return MigrationEngine.MigrateForUpgrade(targetDir, stagingDir, targetDir, ct);
         }
     }
 }
