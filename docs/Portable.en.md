@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/app.png" width="80" alt="VWA icon"></p>
 
-# VWA 4.0.2 — Vocaloid Workflow Assistant
+# VWA 4.0.3 — Vocaloid Workflow Assistant
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -18,7 +18,7 @@ A free, open-source all-in-one Windows 10/11 x64 desktop studio for singing-synt
 
 ## Editions & Packages
 
-- **⭐ Unified Setup & Upgrade Assistant (`VWA-Setup-4.0.2-x64.exe`)**: Recommended download from [Releases](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest). Pick **Core** or **Full** visually with automatic mirror acceleration, chunked resume, SHA-256 verification, and **non-destructive in-place upgrades** on existing folders.
+- **⭐ Unified Setup & Upgrade Assistant (`VWA-Setup-4.0.3-x64.exe`)**: Recommended download from [Releases](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest). Pick **Core** or **Full** visually with automatic mirror acceleration, chunked resume, SHA-256 verification, and **non-destructive in-place upgrades** on existing folders.
 - **Portable Core (`VWA-Windows-x64-Core.zip`, ~512 MB)**: Complete studio ready to run; add language packs, next-gen 3-stem separation, or FoxJoy analysis-only de-reverb on demand under **Models & Components**.
 - **Portable Full (`VWA-Windows-x64.zip.001`–`.003` + `portable-metadata-full.json` + `Merge-PortableParts.ps1`, ~4.67 GB merged)**: Bundles core recognition models and portable runtime for offline extract-and-run use.
 
@@ -33,8 +33,8 @@ A free, open-source all-in-one Windows 10/11 x64 desktop studio for singing-synt
 
 ## Updates & Diagnostics
 
-- **Upgrading from v4.0.0 / v4.0.1 to v4.0.2**: Open **Settings → Updates & About → Check for updates** inside VWA for a fast ~3.5 MB in-place hotfix—no need to redownload the full package.
-- **Upgrading from v3.0.0 / v4.0.0 beta / older releases**: Close any running VWA instance, run **`VWA-Setup-4.0.2-x64.exe`**, and point it to your existing VWA folder for a non-destructive in-place upgrade that preserves `jobs/`, settings, presets, sign-in sessions, and downloaded models.
+- **Upgrading from v4.0.0–v4.0.3 to v4.0.3**: Open **Settings → Updates & About → Check for updates** inside VWA for a fast ~3.5 MB in-place hotfix—no need to redownload the full package.
+- **Upgrading from v3.0.0 / v4.0.0 beta / older releases**: Close any running VWA instance, run **`VWA-Setup-4.0.3-x64.exe`**, and point it to your existing VWA folder for a non-destructive in-place upgrade that preserves `jobs/`, settings, presets, sign-in sessions, and downloaded models.
 - **Optional Agent / MCP**: Compatible hosts can connect to the technical preview via [MCP setup](tools/Setup-AgentMCP.ps1).
 - **Troubleshooting & Community**: Check `launcher.log` for startup issues, or click **Settings → Updates & About → Export diagnostic bundle** (privacy-redacted, automatically includes the latest failed job traceback). QQ Community: **`490619616`**.
 

@@ -511,7 +511,7 @@ Item {
                                         Action {
                                             Layout.alignment: Qt.AlignHCenter
                                             Layout.maximumWidth: parent.width
-                                            quiet: true; leadingGlyph: "image"
+                                            quiet: true; leadingGlyph: "image_frame"
                                             text: page.draft.pv_effective_still_image
                                                 ? page.fileName(page.draft.pv_effective_still_image)
                                                 : qsTr("拖入曲绘图片，或点此选择")
