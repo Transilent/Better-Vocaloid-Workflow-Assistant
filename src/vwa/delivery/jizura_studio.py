@@ -579,8 +579,9 @@ class JizuraBridgeServer:
             try:
                 self._server.shutdown()
                 self._server.server_close()
-            except Exception:
-                pass
+            except OSError as exc:
+                import logging
+                logging.getLogger(__name__).debug('JIZURA bridge shutdown ignored: %s', exc)
             self._server = None
             self._thread = None
 

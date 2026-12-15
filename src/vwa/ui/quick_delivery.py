@@ -643,8 +643,9 @@ class QuickDelivery(QObject):
                 if cues:
                     lrc_text, interlude_count = pv_lyrics.render_jizura_lrc(cues)
                     cue_count = len(cues)
-            except Exception:
-                pass
+            except (OSError, ValueError, RuntimeError) as exc:
+                import logging
+                logging.getLogger(__name__).debug('JIZURA auto lyric preload skipped: %s', exc)
             return {
                 'status': stat_info,
                 'session': {

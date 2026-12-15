@@ -423,8 +423,9 @@ def align_vocal_to_backing(
                     return tier1
         except _mixdown_ffmpeg.MixdownCancelled:
             raise
-        except Exception:
-            pass
+        except (OSError, ValueError, RuntimeError) as exc:
+            import logging
+            logging.getLogger(__name__).debug('Guide vocal alignment fallback to Tier 2: %s', exc)
 
     # Tier 2: Direct vocal-vs-backing harmonic chroma + spectral-flux alignment
     return align_vocal_to_backing_arrays(

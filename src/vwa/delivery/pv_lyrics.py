@@ -240,7 +240,9 @@ def extract_song_cues(job_dir: str | Path | None = None,
     for row in discover_song_lyric_sources(job_dir):
         try:
             return load_timed_cues(row['path']), row['path']
-        except Exception:
+        except (OSError, ValueError, RuntimeError) as exc:
+            import logging
+            logging.getLogger(__name__).debug('Skip unreadable lyric candidate %s: %s', row.get('path'), exc)
             continue
     return [], ''
 
