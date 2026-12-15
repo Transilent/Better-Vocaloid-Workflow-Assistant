@@ -4,10 +4,10 @@ from vwa.analysis.transcription_quality import load_job_phonemes as load_job_pho
 from vwa.analysis.transcription_quality import phoneme_purification
 from vwa.tuning.tuning_expression_helpers import TIMBRE_CONTROL_NAMES, control_limits, neutral_values
 
-ALGORITHM_VERSION = 8
+ALGORITHM_VERSION = 9
 FEATURE_EXTRACTION_VERSION = 1  # Bump when acoustic feature extraction behavior changes.
 _FRAME_PERIOD_MS = 10.
-_SPECTRAL_CUE_SCHEMA = 1
+_SPECTRAL_CUE_SCHEMA = 2
 PARAMETERS = TIMBRE_CONTROL_NAMES
 _AVAILABLE_CONTROLS = (*PARAMETERS, 'mouthOpening')
 NEUTRAL = neutral_values(_AVAILABLE_CONTROLS)
@@ -359,12 +359,20 @@ def _spectral_cues(path, frames, cancel, channel_mode, *, falsetto, mouth):
             if mouth:
                 envelope = pw.cheaptrick(signal, f0, local, 24000, f0_floor=65.)
                 frequency = np.linspace(0., 12000., envelope.shape[1])
-                f1 = (frequency >= 250.) & (frequency <= 900.)
-                mid = (frequency > 900.) & (frequency <= 2200.)
-                weights = np.linspace(.3, 1., int(f1.sum()))
-                lower = np.average(envelope[:, f1], weights=weights, axis=1)
-                upper = envelope[:, mid].mean(axis=1)
-                cues['f1_ratio'][indices] = 10. * np.log10(np.maximum(lower, 1e-20) / np.maximum(upper, 1e-20))
+                # Pure F1-band openness (250-950 Hz), isolated from F2 (1100-2500 Hz)
+                # so open /a/ (high F1 ~700-900 Hz) stays strictly above closed /i/, /u/ (low F1 ~280-380 Hz).
+                low_f1 = (frequency >= 250.) & (frequency <= 480.)
+                high_f1 = (frequency >= 550.) & (frequency <= 950.)
+                f1_band = (frequency >= 260.) & (frequency <= 950.)
+                hi_lo_db = 10. * np.log10(
+                    np.maximum(envelope[:, high_f1].mean(axis=1), 1e-20)
+                    / np.maximum(envelope[:, low_f1].mean(axis=1), 1e-20)
+                )
+                band_db = 10. * np.log10(np.maximum(envelope[:, f1_band], 1e-20))
+                floor_db = band_db.max(axis=1, keepdims=True) - 20.
+                weights = np.maximum(0., band_db - floor_db)
+                f1_centroid_hz = (weights * frequency[f1_band][None, :]).sum(axis=1) / np.maximum(weights.sum(axis=1), 1e-8)
+                cues['f1_ratio'][indices] = .55 * hi_lo_db + .45 * ((f1_centroid_hz - 550.) / 25.)
     return {name: values.tolist() for name, values in cues.items()}
 
 
@@ -488,17 +496,18 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
     return frames, {**metadata, 'cache_hit': False, 'cache_bytes': Path(native_path(cache)).stat().st_size}
 
 
-def _smooth_runs(values, valid, fast_edges, hop):
+def _smooth_runs(values, valid, fast_edges, hop, *, steady_sigma=None, fast_sigma=.012):
     import numpy as np
     from scipy.ndimage import gaussian_filter1d
     result = np.zeros(len(values))
     transitions = np.diff(np.r_[False, valid, False].astype(int))
+    default_steady = (.036 if hop >= .019 else .028) if steady_sigma is None else float(steady_sigma)
+    fast_width = float(fast_sigma)
     for left, right in zip(np.where(transitions == 1)[0], np.where(transitions == -1)[0]):
         block = values[left:right]
-        steady_sigma = .036 if hop >= .019 else .028
-        slow = gaussian_filter1d(block, steady_sigma / hop, truncate=2., mode='nearest')
-        fast = gaussian_filter1d(block, .012 / hop, truncate=2., mode='nearest')
-        weight = gaussian_filter1d(fast_edges[left:right].astype(float), .012 / hop, mode='nearest')
+        slow = gaussian_filter1d(block, default_steady / hop, truncate=2., mode='nearest')
+        fast = gaussian_filter1d(block, fast_width / hop, truncate=2., mode='nearest')
+        weight = gaussian_filter1d(fast_edges[left:right].astype(float), fast_width / hop, mode='nearest')
         result[left:right] = slow + weight * (fast - slow)
     return result
 
@@ -537,7 +546,7 @@ def phonetic_context(notes, language):
     return result
 
 
-def _vowel_bias(times, tilt, active, intervals, nuclei, bins, hop):
+def _vowel_bias(times, tilt, active, intervals, nuclei, bins, hop, *, max_shift=3., factor=.6):
     """Bounded nuisance correction from repeated vowels at comparable pitches.
 
     Each independent syllable contributes one median; long notes and melismas
@@ -589,7 +598,7 @@ def _vowel_bias(times, tilt, active, intervals, nuclei, bins, hop):
         for name, rows in groups.items():
             # Partial subtraction leaves room for real singing differences that
             # happen to correlate with vowels. Never flatten each note to zero.
-            corrections[pitch_bin, name] = float(np.clip(centers[name]-center, -3., 3.)) * .6
+            corrections[pitch_bin, name] = float(np.clip(centers[name]-center, -max_shift, max_shift)) * factor
             report['syllables'] += len(rows)
     for left, right, nucleus in regions:
         for (pitch_bin, name), correction in corrections.items():
@@ -806,18 +815,28 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         'breathiness': np.clip(noise_excess / 24, -.30, .30),
         'voicing': -np.clip(lost_periodicity * .5, 0, .18),
     }
+    mouth_context_report = None
     if f1_ratio is not None and 'mouthOpening' in chosen:
         ratio = np.asarray(f1_ratio, dtype=float)
-        # Compare vowels within the same f0 neighborhood so fundamental motion
-        # and changing harmonic spacing do not imitate mouth motion.
-        opening = np.zeros(len(times))
-        f0_bins = np.floor((np.rint(pitch) + 1) / 2)
-        for value in np.unique(f0_bins[base]):
-            neighborhood = active & (f0_bins == value)
+        # Use score-anchored 4-semitone bins (same as tension) so vibrato never
+        # jumps bins mid-note, and subtract intrinsic per-vowel bias so SV2's
+        # native phoneme mouth opening is complemented rather than fought.
+        opening = ratio - np.median(ratio[base])
+        for value in np.unique(bins[active]):
+            neighborhood = active & (bins == value)
             reference = neighborhood & base
-            if np.count_nonzero(reference) * hop >= .15:
+            if np.count_nonzero(reference) * hop >= .30:
                 opening[neighborhood] = ratio[neighborhood] - np.median(ratio[reference])
-        candidates['mouthOpening'] = np.clip(opening / 24., -.35, .35)
+        mouth_bias, mouth_context_report = _vowel_bias(
+            times, ratio, base, intervals, nuclei, bins, hop, max_shift=8., factor=.85)
+        opening = opening - mouth_bias
+        # Smooth high-F0 cosine damping: above ~380 Hz (F#4) F0 enters the F1 band
+        # and sparse harmonics can no longer resolve F1 reliably.
+        ref_hz = 440. * np.exp2((np.clip(reference_pitch, 20., 108.) - 69.) / 12.)
+        hi_phase = np.clip((ref_hz - 380.) / (660. - 380.), 0., 1.)
+        hi_taper = .22 + .78 * .5 * (1. + np.cos(np.pi * hi_phase))
+        opening = opening * hi_taper
+        candidates['mouthOpening'] = np.clip(opening / 30., -.24, .24)
     gaps = _control_gaps(times, active, inside, level > gate, finite, reference_pitch, intervals, hop, consonants)
     profiles = {}
     for name in chosen:
@@ -829,7 +848,11 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         if name == 'breathiness':
             # An audible aspiration without an F0 can still carry a positive breath cue.
             supported = active | (extension & finite & (pitch < 0) & (noise_excess > 1.) & ~consonants)
-        measured = _smooth_runs(candidates[name], supported, short | edges | extension, hop)
+        if name == 'mouthOpening':
+            measured = _smooth_runs(candidates[name], supported, short | edges | extension, hop,
+                                    steady_sigma=.090, fast_sigma=.045)
+        else:
+            measured = _smooth_runs(candidates[name], supported, short | edges | extension, hop)
         # Eligibility is measured before strength/coupling. A user's softer
         # setting must not make a real gesture disappear at a fixed 2.5% gate.
         floor = .012 if name == 'voicing' else .025
@@ -852,6 +875,8 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
                   'falsetto_synergy_applied': False}
         if name == 'tension':
             report['vowel_conditioning'] = context_report
+        elif name == 'mouthOpening' and mouth_context_report is not None:
+            report['vowel_conditioning'] = mouth_context_report
         synergy = name in ('tension', 'breathiness') and falsetto is not None and np.any(
             (inside & active) & (falsetto > 0.))
         if not gesture_count:
@@ -904,10 +929,16 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         raw.extend((time, neutral) for time in boundaries if not np.interp(time, times, inside))
         raw.append((max(float(times[-1]) + hop, max(b for a, b in intervals)), neutral))
         samples = sorted({round(time, 6): value for time, value in raw}.items())
-        points = samples if preserve_samples else simplify(samples, tolerance=max(.001, min(.008, peak * .1)))
+        if name == 'mouthOpening':
+            # SV2 mouthOpening uses smooth cubic splines; sparse knots prevent
+            # intra-note chewing artifacts and match native hand-drawn curves.
+            points = simplify(samples, tolerance=max(.006, min(.016, peak * .10)))
+        else:
+            points = samples if preserve_samples else simplify(samples, tolerance=max(.001, min(.008, peak * .1)))
         report.update(status='applied', reason=None, points=[[round(t, 6), round(v, 4)] for t, v in points],
                       value_min=round(float(values.min()), 4), value_max=round(float(values.max()), 4),
-                      neutral=neutral, point_count=len(points), samples_preserved=preserve_samples,
+                      neutral=neutral, point_count=len(points),
+                      samples_preserved=False if name == 'mouthOpening' else preserve_samples,
                       falsetto_synergy_applied=synergy_applied)
         reports[name] = report
     return reports

@@ -352,7 +352,7 @@ def _equivalent_automation_value(first,second):
     return math.isclose(float(first),float(second),rel_tol=1e-12,abs_tol=1e-12)
 
 
-def automation(points, clock, offset):
+def automation(points, clock, offset, *, mode='linear'):
     """Store audio-time curves in group-local blicks, including tempo anchors.
 
     Blick quantization may collapse distinct raw seconds. Equivalent values are
@@ -385,7 +385,7 @@ def automation(points, clock, offset):
         merges.append({'blick':blick,'absolute_blick':absolute,
                        'seconds':[previous['seconds'],anchor['seconds']],
                        'values':[previous['value'],anchor['value']]})
-    curve={'mode': 'linear', 'points': [item for blick in sorted(buckets)
+    curve={'mode': mode, 'points': [item for blick in sorted(buckets)
             for item in (blick,buckets[blick]['value'])]}
     if merges:
         curve.update(rounding_collision_policy='merge_equivalent_reject_distinct',
@@ -480,11 +480,11 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             language = database.get('languageOverride') or database.get('language')
             binding = pitch_bindings[index] if pitch_bindings else None
             nuclei = None
-            if 'tension' in timbre:
+            if 'tension' in timbre or 'mouthOpening' in timbre:
                 try:
                     nuclei = phonetic_context(group['notes'], language)
                 except (FileNotFoundError, ImportError):
-                    if not binding:
+                    if not binding and 'tension' in timbre:
                         raise
                     result['phonetic_context'] = 'dictionary_unavailable'
             if feature_cache is not None and source['voice'] not in ('lead', 'backing', 'vocals'):
@@ -500,7 +500,8 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                 print(f'{title}音色分析已复用，正在应用参数设置。', flush=True)
             for name, measured in result['timbre']['parameters'].items():
                 if measured['status'] == 'applied':
-                    curve = automation(measured['points'], clock, offset)
+                    curve = automation(measured['points'], clock, offset,
+                                       mode='cubic' if name == 'mouthOpening' else 'linear')
                     group.setdefault('parameters', {})[name] = curve
                     measured['written_points'] = len(curve['points']) // 2
                     print(f"{title}{CONTROL_NAMES[name]}：已生成 {measured['written_points']} 个关键点。", flush=True)

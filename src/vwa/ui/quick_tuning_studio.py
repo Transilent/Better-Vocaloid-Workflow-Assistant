@@ -460,6 +460,8 @@ class QuickTuningStudioMixin:
         applied = {control for index in indices for control in handoff.get('applied', {}).get(index, ())}
         controls = set(self.project.reference_controls(indices))
         native_names = {'dynamics': 'loudness', 'mouth_opening': 'mouthOpening'}
+        if 'mouthOpening' in applied:
+            controls.add('mouth_opening')
         flags = {'reference_' + name: native_names.get(name, name) in applied for name in controls}
         if any(flags.values()):
             options.update(expression_mode='reference', **flags,
