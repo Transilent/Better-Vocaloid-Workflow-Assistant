@@ -54,6 +54,7 @@ LibreSVIP 2.9.2 核心及依赖保存在 `dependencies/export`，保留各包的
 | Mel-Band RoFormer Duality+KARA2 | Apache-2.0 FP16 ONNX 分离权重，SHA-256 摘要固定记录在 `components/roformer-onnx.json` 与 `components/catalog.json`。 |
 | Qt Quick | 保留列在以下路径中的 Qt 第三方声明：`runtime/qt6/WHEELS.json`。 |
 | Liquid Glass 光学着色器与弹簧动力学（`UiSegmentedControl`、侧栏胶囊与全站液态玻璃表面） | 基于 [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces)（Apache-2.0）适配为 Qt Quick 6 实现，上游光学与形状数学源自 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 与 [Kyant0/Shapes](https://github.com/Kyant0/Shapes)（Apache-2.0）。 |
+| 可选动态文字 PV 工作台（JIZURA 0.14.0 & mp4-muxer） | [852wa/JIZURA](https://github.com/852wa/JIZURA)（MIT，Copyright (c) 2026 hakoniwa）与内置 [Vanilagy/mp4-muxer](https://github.com/Vanilagy/mp4-muxer)（MIT，Copyright (c) 2023 Vanilagy）；按需从校验镜像下载至 `dependencies/optional/jizura/current`，保留原 `LICENSE`。 |
 
 ## ACE Studio UFData Pitch Importer
 

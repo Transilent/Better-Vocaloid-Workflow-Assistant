@@ -14,7 +14,15 @@ Item {
     readonly property bool hasVideo: !!draft.video_path
     readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy && !draft.probing && !draft.video_probe_error
     readonly property var platforms: ["bilibili", "xiaohongshu", "general"]
+    readonly property var pvModes: ["remux", "jizura", "still"]
+    readonly property var pvAspects: ["16:9", "9:16"]
+    readonly property string pvMode: draft.pv_mode || "remux"
+    readonly property string pvAspect: draft.pv_aspect || "16:9"
     readonly property var formats: ["MP4", "MKV", "MOV"]
+    readonly property var lyricOptions: (draft.pv_lyric_options || []).concat(
+        draft.pv_lyrics_path && !(draft.pv_lyric_options || []).some(row => row.value === draft.pv_lyrics_path)
+        ? [{value: draft.pv_lyrics_path, label: fileName(draft.pv_lyrics_path)}] : [])
+    readonly property bool canStillPv: !!draft.pv_effective_still_image && !!draft.mix_audio_path && !busy
     readonly property var audio: (draft.audio_options || []).concat(
         draft.mix_audio_path && !(draft.audio_options || []).some(row => row.value === draft.mix_audio_path)
         ? [{value: draft.mix_audio_path, label: fileName(draft.mix_audio_path)}] : [])
@@ -119,7 +127,16 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 16
                     spacing: 12
-                    Heading { text: qsTr("音视频对齐与合成") }
+                    Heading { text: qsTr("视频与 PV 制作") }
+                    UiSegmentedControl {
+                        objectName: "deliveryPvMode"
+                        theme: page.theme
+                        Layout.fillWidth: true
+                        enabled: !page.busy
+                        labels: [qsTr("替换原视频"), qsTr("动态文字 PV"), qsTr("曲绘一图流")]
+                        currentIndex: Math.max(0, page.pvModes.indexOf(page.pvMode))
+                        onActivated: idx => page.controller.edit("pv_mode", page.pvModes[idx])
+                    }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
                     ScrollView {
                         Layout.fillWidth: true; Layout.fillHeight: true
@@ -177,7 +194,12 @@ Item {
                                 }
                             }
 
-                            Heading { text: qsTr("原 PV 视频") }
+                            ColumnLayout {
+                                id: remuxSection
+                                Layout.fillWidth: true
+                                spacing: 12
+                                visible: page.pvMode === "remux"
+                                Heading { text: qsTr("原 PV 视频") }
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 108
@@ -366,6 +388,208 @@ Item {
                                     text: qsTr("打开视频目录")
                                     enabled: !!page.draft.last_mp4_path
                                     onClicked: page.controller.openResult(true)
+                                }
+                            }
+                            }
+                            ColumnLayout {
+                                id: jizuraSection
+                                objectName: "deliveryJizuraSection"
+                                Layout.fillWidth: true
+                                spacing: 10
+                                visible: page.pvMode === "jizura"
+                                Heading { text: qsTr("动态文字 PV（JIZURA 离线工作台）") }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("自动载入当前混音音频与工程精准歌词轴（免手打轴），支持 1,700+ 动态排版，按 R 键一键换风格，导出 MP4 自动回流交付页。")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Caption { text: qsTr("目标画幅") }
+                                    UiSegmentedControl {
+                                        objectName: "deliveryJizuraAspect"
+                                        theme: page.theme
+                                        enabled: !page.busy
+                                        labels: [qsTr("16:9 横屏"), qsTr("9:16 竖屏")]
+                                        currentIndex: Math.max(0, page.pvAspects.indexOf(page.pvAspect))
+                                        onActivated: idx => page.controller.edit("pv_aspect", page.pvAspects[idx])
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                Heading { text: qsTr("歌词时间轴来源") }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    UiComboBox {
+                                        objectName: "deliveryPvLyricsCombo"
+                                        theme: page.theme
+                                        Layout.fillWidth: true
+                                        model: page.lyricOptions
+                                        currentIndex: page.lyricOptions.findIndex(row => row.value === page.draft.pv_effective_lyrics)
+                                        displayText: currentIndex < 0 ? qsTr("未检测到工程歌词（可手动选择或进工作台粘贴）") : currentText
+                                        enabled: !page.busy && count > 0
+                                        onActivated: page.controller.pick("pv_lyrics_path", page.fileUrl(currentValue))
+                                    }
+                                    Action {
+                                        glyph: "folder"
+                                        padding: 0
+                                        implicitWidth: 34; implicitHeight: 34
+                                        text: qsTr("选择本地歌词或工程…")
+                                        enabled: !page.busy
+                                        onClicked: pvLyricsFile.open()
+                                    }
+                                }
+                                UiCheckBox {
+                                    theme: page.theme
+                                    text: qsTr("自动带入当前封面/曲绘作为背景")
+                                    checked: !!page.draft.pv_jizura_use_cover
+                                    enabled: !page.busy && !!page.draft.pv_effective_still_image
+                                    onToggled: page.controller.edit("pv_jizura_use_cover", checked)
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: page.draft.jizura_ready
+                                        ? (page.draft.pv_jizura_has_project
+                                            ? qsTr("离线工作台已就绪 · 检测到上次保存的 PV 工程，打开将自动继续编辑。")
+                                            : qsTr("离线工作台已就绪（JIZURA v%1 · 纯本地离线运行）。").arg(page.draft.jizura_version || "0.14.0"))
+                                        : qsTr("首次点击将自动从国内魔搭镜像补齐 JIZURA 离线引擎（约 3.2 MB），之后可纯离线秒开。")
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: implicitHeight
+                                    spacing: 6
+                                    Action {
+                                        objectName: "deliveryOpenJizura"
+                                        leadingGlyph: "sparkles"
+                                        primary: true
+                                        text: page.draft.jizura_ready ? qsTr("打开动态文字 PV 工作台") : qsTr("安装并打开动态文字 PV 工作台")
+                                        enabled: !page.busy
+                                        onClicked: page.controller.openJizuraStudio()
+                                    }
+                                    Action {
+                                        leadingGlyph: "external"
+                                        text: qsTr("用外部播放器检查")
+                                        enabled: !!page.draft.last_mp4_path
+                                        onClicked: page.controller.openResult(false)
+                                    }
+                                    Action {
+                                        glyph: "folder"
+                                        padding: 0
+                                        implicitWidth: 34; implicitHeight: 34
+                                        text: qsTr("打开视频目录")
+                                        enabled: !!page.draft.last_mp4_path
+                                        onClicked: page.controller.openResult(true)
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                id: stillSection
+                                objectName: "deliveryStillSection"
+                                Layout.fillWidth: true
+                                spacing: 10
+                                visible: page.pvMode === "still"
+                                Heading { text: qsTr("曲绘图片") }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 82
+                                    radius: page.theme.radiusLg
+                                    color: stillImgDrop.containsDrag ? page.theme.glassSelected
+                                        : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
+                                    border.width: stillImgDrop.containsDrag ? 1.5 : 1
+                                    border.color: stillImgDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                                    MediaDrop {
+                                        id: stillImgDrop
+                                        anchors.fill: parent
+                                        purpose: "pv_still_image"
+                                    }
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 3
+                                        Action {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            Layout.maximumWidth: parent.width
+                                            quiet: true; leadingGlyph: "image"
+                                            text: page.draft.pv_effective_still_image
+                                                ? page.fileName(page.draft.pv_effective_still_image)
+                                                : qsTr("拖入曲绘图片，或点此选择")
+                                            enabled: !page.busy
+                                            onClicked: pvStillImageFile.open()
+                                        }
+                                        Caption {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: qsTr("自动生成模糊底图无黑边铺满，支持 PNG / JPG / WebP")
+                                        }
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Caption { text: qsTr("输出画幅") }
+                                    UiSegmentedControl {
+                                        objectName: "deliveryStillAspect"
+                                        theme: page.theme
+                                        enabled: !page.busy
+                                        labels: [qsTr("16:9 横屏"), qsTr("9:16 竖屏")]
+                                        currentIndex: Math.max(0, page.pvAspects.indexOf(page.pvAspect))
+                                        onActivated: idx => page.controller.edit("pv_aspect", page.pvAspects[idx])
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: implicitHeight
+                                    spacing: 12
+                                    UiCheckBox {
+                                        theme: page.theme
+                                        text: qsTr("叠加歌词字幕")
+                                        checked: !!page.draft.pv_still_subtitles
+                                        enabled: !page.busy
+                                        onToggled: page.controller.edit("pv_still_subtitles", checked)
+                                    }
+                                    UiCheckBox {
+                                        theme: page.theme
+                                        text: qsTr("底部律动波形")
+                                        checked: !!page.draft.pv_still_spectrum
+                                        enabled: !page.busy
+                                        onToggled: page.controller.edit("pv_still_spectrum", checked)
+                                    }
+                                    UiCheckBox {
+                                        theme: page.theme
+                                        text: qsTr("缓慢推进运镜")
+                                        checked: !!page.draft.pv_still_zoom
+                                        enabled: !page.busy
+                                        onToggled: page.controller.edit("pv_still_zoom", checked)
+                                    }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: implicitHeight
+                                    spacing: 6
+                                    Action {
+                                        objectName: "deliveryExportStillPv"
+                                        leadingGlyph: "nav_video"
+                                        primary: true
+                                        text: qsTr("一键生成一图流 PV")
+                                        enabled: page.canStillPv
+                                        onClicked: page.draft.job ? page.controller.exportStillPv("") : stillOutputFile.open()
+                                    }
+                                    Action {
+                                        leadingGlyph: "external"
+                                        text: qsTr("用外部播放器检查")
+                                        enabled: !!page.draft.last_mp4_path
+                                        onClicked: page.controller.openResult(false)
+                                    }
+                                    Action {
+                                        glyph: "folder"
+                                        padding: 0
+                                        implicitWidth: 34; implicitHeight: 34
+                                        text: qsTr("打开视频目录")
+                                        enabled: !!page.draft.last_mp4_path
+                                        onClicked: page.controller.openResult(true)
+                                    }
                                 }
                             }
                             UiDivider { theme: page.theme; Layout.fillWidth: true }
@@ -710,5 +934,25 @@ Item {
         defaultSuffix: "mp4"
         nameFilters: ["MP4 (*.mp4)"]
         onChosen: f => page.controller.export(f)
+    }
+    VwaFileDialog {
+        id: stillOutputFile
+        title: qsTr("导出曲绘一图流 PV")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "mp4"
+        nameFilters: ["MP4 (*.mp4)"]
+        onChosen: f => page.controller.exportStillPv(f)
+    }
+    VwaFileDialog {
+        id: pvStillImageFile
+        title: qsTr("选择曲绘图片")
+        nameFilters: [qsTr("图片 (*.png *.jpg *.jpeg *.webp *.bmp)")]
+        onChosen: f => page.controller.pick("pv_still_image", f)
+    }
+    VwaFileDialog {
+        id: pvLyricsFile
+        title: qsTr("选择歌词或工程文件")
+        nameFilters: [qsTr("歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.musicxml *.xml *.mxl)")]
+        onChosen: f => page.controller.pick("pv_lyrics_path", f)
     }
 }

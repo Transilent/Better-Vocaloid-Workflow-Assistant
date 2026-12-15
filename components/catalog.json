@@ -131,6 +131,12 @@
       "title": "Reverb HQ By FoxJoy (Analysis De-Reverb)",
       "managed_kind": "optional",
       "mirror_policy": "dual_source_required"
+    },
+    "jizura_pv": {
+      "category": "delivery",
+      "title": "JIZURA Kinetic Typography PV Studio (MIT)",
+      "managed_kind": "optional",
+      "mirror_policy": "dual_source_required"
     }
   },
   "component_mirrors": [
@@ -207,6 +213,19 @@
           "id": "modelscope",
           "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/1825c681388e39d0db199381d5093d84eb14bd57/components/duality-kara2/176673d2446d8578976dd1a17ebca5fa0651dd23446967ff44fad5bf22c45d5c/duality_kara2_student_core_t1100.onnx.data",
           "priority": 5,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 3326084,
+      "sha256": "dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb",
+      "note": "JIZURA v0.14.0 offline kinetic-typography PV studio bundle (MIT, zh-hans/en/ja)",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cc803b04207598933851e135d77378077c28f431/components/jizura-pv/dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb/jizura-pv-0.14.0.zip",
+          "priority": 1,
           "region": "cn"
         }
       ]

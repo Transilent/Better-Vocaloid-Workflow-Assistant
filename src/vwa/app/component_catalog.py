@@ -179,6 +179,12 @@ def audit_mirror_coverage(root: Path | str | None = None) -> dict[str, Any]:
             ok = all(_has_modelscope(item["bytes"], item["sha256"]) for item in items)
             status["modelscope_covered"] = ok
             status["details"] = f"{sum(1 for i in items if _has_modelscope(i['bytes'], i['sha256']))}/{len(items)} FoxJoy de-reverb files mirrored on ModelScope."
+        elif cid == "jizura_pv":
+            from vwa.delivery import jizura_studio
+            item = jizura_studio.JIZURA_SPEC
+            ok = _has_modelscope(item["bytes"], item["sha256"])
+            status["modelscope_covered"] = ok
+            status["details"] = "JIZURA v0.14.0 offline PV bundle mirrored on ModelScope." if ok else "JIZURA PV bundle missing ModelScope mirror."
 
         results[cid] = status
         if status["modelscope_covered"]:

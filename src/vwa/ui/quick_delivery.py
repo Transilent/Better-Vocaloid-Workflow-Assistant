@@ -18,8 +18,11 @@ from vwa.state.ui_state import VIDEO_EXTS
 from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 
 
+from vwa.delivery import pv_lyrics as _pv_lyrics
 VIDEO_EXTENSIONS = VIDEO_EXTS
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg'}
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp'}
+LYRIC_SOURCE_EXTENSIONS = _pv_lyrics.ALL_LYRIC_SOURCE_EXTENSIONS
 def _files(project, groups):
     mix = project.get('mixdown', {}).get('last_export_path', '')
     source = project.get('source', {}).get('media_path', '')
@@ -100,6 +103,9 @@ class QuickDelivery(QObject):
         self.prepared_bv = ""
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
         self._probe_error = ''
+        self.lyric_sources = []
+        self._jizura_server = None
+        self._jizura_ready_cache = None
         self._save = QTimer(self, singleShot=True, interval=240)
         self._save.timeout.connect(self.flush)
         bridge.songs.changed.connect(self._reload)
@@ -110,7 +116,19 @@ class QuickDelivery(QObject):
     @Property('QVariantMap', notify=changed)
     def view(self):
         from vwa.state.project_state import STAGES
-        draft = {**STAGES['delivery'], **self.draft}
+        from vwa.delivery import jizura_studio
+        draft = {
+            'pv_mode': 'remux',
+            'pv_aspect': '16:9',
+            'pv_lyrics_path': '',
+            'pv_still_image': '',
+            'pv_still_subtitles': True,
+            'pv_still_zoom': False,
+            'pv_still_spectrum': True,
+            'pv_jizura_use_cover': False,
+            **STAGES['delivery'],
+            **self.draft,
+        }
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
         media = (draft['video_path'], draft['mix_audio_path'], draft['offset_ms'])
         suggestion = self._suggested_offset
@@ -119,6 +137,12 @@ class QuickDelivery(QObject):
         blocker = publication.pack_blocker(draft)
         if stale and not blocker:
             blocker = '请重新导出成品 MP4，再生成发布包。'
+        if self._jizura_ready_cache is None:
+            self._jizura_ready_cache = jizura_studio.jizura_status()
+        j_stat = self._jizura_ready_cache
+        pv_proj = Path(self.job) / 'delivery' / 'pv.jizura.json' if self.job else None
+        effective_still_img = draft['pv_still_image'] or draft.get('cover_path', '')
+        effective_lyrics = draft['pv_lyrics_path'] or (self.lyric_sources[0]['value'] if self.lyric_sources else '')
         return {**draft, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
                 'video_info': self.info, 'cover_preview': self.cover_preview, 'message': self.message,
                 'busy': bool(self.worker.kind), 'job': self.job,
@@ -130,7 +154,14 @@ class QuickDelivery(QObject):
                 'export_stale': stale, 'export_status': export_status,
                 'reference_bv': draft.get('reference_bv') or self.prepared_bv,
                 'has_output_folder': self._best_folder() is not None,
-                'title_limit': publication.DELIVERY_TITLE_LIMITS.get(draft['platform'], 80)}
+                'title_limit': publication.DELIVERY_TITLE_LIMITS.get(draft['platform'], 80),
+                'jizura_ready': bool(j_stat.get('ready')),
+                'jizura_version': str(j_stat.get('version') or j_stat.get('expected_version') or ''),
+                'pv_lyric_options': self.lyric_sources,
+                'pv_effective_lyrics': effective_lyrics,
+                'pv_effective_still_image': effective_still_img,
+                'pv_jizura_has_project': bool(pv_proj and pv_proj.is_file()),
+                'pv_jizura_running': self._jizura_server is not None}
 
     def _reload(self):
         song = self.bridge.songs.current
@@ -146,6 +177,12 @@ class QuickDelivery(QObject):
             project = resolve_paths(job, read_project(job)) if job else {}
             self.draft = {**self.draft, **project.get('delivery', {}), **self.pending}
             self.default_mix, self.prepared_video, self.audio_options = _files(project, self.bridge.songs.files)
+            from vwa.delivery import pv_lyrics
+            self.lyric_sources = [
+                {'value': row['path'], 'label': row['label']}
+                for row in pv_lyrics.discover_song_lyric_sources(job)
+            ]
+            self._jizura_ready_cache = None
             self.prepared_bv = ''
             source = project.get('source', {}).get('origin_ref', '')
             try:
@@ -198,11 +235,22 @@ class QuickDelivery(QObject):
             self._change(offset_ms=max(-3600000, min(3600000, offset)))
         elif key == 'ai_declaration':
             self._change(ai_declaration=bool(value))
+        elif key == 'pv_mode' and value in ('remux', 'jizura', 'still'):
+            self._change(pv_mode=value)
+        elif key == 'pv_aspect' and value in ('16:9', '9:16'):
+            self._change(pv_aspect=value)
+        elif key in ('pv_still_subtitles', 'pv_still_zoom', 'pv_still_spectrum', 'pv_jizura_use_cover'):
+            self._change(**{key: bool(value)})
 
     @staticmethod
     def _media_path(key, url):
-        allowed = {'video_path': VIDEO_EXTENSIONS, 'mix_audio_path': AUDIO_EXTENSIONS,
-                   'cover_path': {'.png', '.jpg', '.jpeg', '.webp'}}
+        allowed = {
+            'video_path': VIDEO_EXTENSIONS,
+            'mix_audio_path': AUDIO_EXTENSIONS,
+            'cover_path': {'.png', '.jpg', '.jpeg', '.webp'},
+            'pv_still_image': IMAGE_EXTENSIONS,
+            'pv_lyrics_path': LYRIC_SOURCE_EXTENSIONS,
+        }
         if not isinstance(url, QUrl):
             url = QUrl(url) if isinstance(url, str) else QUrl()
         if not url.isLocalFile():
@@ -287,6 +335,9 @@ class QuickDelivery(QObject):
 
     def close(self, timeout=SHUTDOWN_TIMEOUT):
         deadline = monotonic() + max(0.0, float(timeout))
+        if self._jizura_server is not None:
+            self._jizura_server.close()
+            self._jizura_server = None
         self.flush()
         self._probe_worker.close(timeout=max(0.0, deadline - monotonic()))
 
@@ -475,6 +526,167 @@ class QuickDelivery(QObject):
             self.message = tr('成品 MP4 已导出，可用外部播放器检查。')
         self._start('export', '封装成品 MP4', work, finish,
                     '未能封装 MP4，请检查原视频、混音文件和输出目录。')
+
+    @Slot(QUrl)
+    def exportStillPv(self, url):
+        from vwa.delivery import pv_lyrics, pv_still
+        view = self.view
+        image = view.get('pv_effective_still_image', '')
+        audio = view.get('mix_audio_path', '')
+        if not image or not Path(image).is_file():
+            self.bridge.pushToast('请先选择曲绘图片或封面。', 'warning')
+            return
+        if not audio or not Path(audio).is_file():
+            self.bridge.pushToast('请先选择成品混音音频。', 'warning')
+            return
+        if isinstance(url, QUrl) and url.isLocalFile():
+            output = Path(url.toLocalFile())
+        elif self.job:
+            output = Path(self.job) / 'delivery' / '曲绘PV.mp4'
+            if output.exists():
+                output = output.with_stem('曲绘PV-' + uuid4().hex[:8])
+        else:
+            return
+        aspect = view.get('pv_aspect', '16:9')
+        use_subs = bool(view.get('pv_still_subtitles'))
+        use_zoom = bool(view.get('pv_still_zoom'))
+        use_spectrum = bool(view.get('pv_still_spectrum'))
+        lyrics_src = view.get('pv_effective_lyrics', '')
+        job_dir = self.job
+
+        def work(stop, send):
+            ass_text = None
+            if use_subs and (lyrics_src or job_dir):
+                try:
+                    cues, _ = pv_lyrics.extract_song_cues(job_dir, lyrics_src or None)
+                    if cues:
+                        w, h = pv_still.ASPECT_DIMENSIONS[aspect]
+                        ass_text = pv_lyrics.render_ass(cues, width=w, height=h)
+                except Exception:
+                    ass_text = None
+
+            def progress(row):
+                if stop.is_set():
+                    raise InterruptedError
+                dur = float(row.get('duration') or 0.0)
+                pos = float(row.get('media_seconds') or 0.0)
+                phase = row.get('phase')
+                frac = 0.90 if phase == 'validation' else (0.05 + 0.82 * min(1.0, pos / dur) if dur > 0 else 0.0)
+                send({'phase': phase, 'message': row.get('message', '正在生成一图流 PV…'),
+                      'done': frac, 'total': 1 if dur > 0 else 0, 'unit': 'fraction'})
+
+            with song_writes.writing(output):
+                return pv_still.render_still_pv(
+                    image, audio, output,
+                    aspect=aspect, ass_text=ass_text,
+                    subtle_zoom=use_zoom, spectrum_bar=use_spectrum,
+                    progress=progress, cancel=stop.is_set,
+                )
+
+        def finish(receipt):
+            self._change(last_mp4_path=receipt['output'], export_provenance=None)
+            self.flush()
+            self.bridge.songs.refreshFiles()
+            self.message = tr('一图流 PV 已导出（{0}），可直接检查或整理发布包。', receipt.get('encoder', 'h264'))
+            self.bridge.pushToast('一图流 PV 导出完成。', 'success')
+
+        self._start('still-pv', '生成一图流 PV', work, finish,
+                    '未能生成一图流 PV，请检查曲绘图片、音频文件与磁盘空间。')
+
+    def _on_jizura_mp4_saved(self, saved_path: Path):
+        def _apply():
+            self._change(last_mp4_path=str(saved_path.resolve()), export_provenance=None)
+            self.flush()
+            self.bridge.songs.refreshFiles()
+            self.message = tr('动态文字 PV 已自动回流：{0}', saved_path.name)
+            self.bridge.pushToast(f'PV 成品已回流至交付页：{saved_path.name}', 'success')
+        QTimer.singleShot(0, _apply)
+
+    def _on_jizura_project_saved(self, saved_path: Path):
+        def _apply():
+            self.message = tr('动态文字 PV 工程已保存：{0}', saved_path.name)
+            self.changed.emit()
+        QTimer.singleShot(0, _apply)
+
+    @Slot()
+    def openJizuraStudio(self):
+        from vwa.app.i18n import current_language
+        from vwa.delivery import jizura_studio, pv_lyrics
+        if self.worker.kind:
+            return
+        view = self.view
+        audio = view.get('mix_audio_path', '')
+        lyrics_src = view.get('pv_effective_lyrics', '')
+        cover = view.get('pv_effective_still_image', '')
+        use_cover = bool(view.get('pv_jizura_use_cover'))
+        aspect = view.get('pv_aspect', '16:9')
+        song_title = (view.get('title') or (Path(self.job).name if self.job else 'VWA-PV')).strip()
+        out_dir = Path(self.job) / 'delivery' if self.job else DATA_ROOT / 'cache' / 'delivery-pv'
+        proj_path = out_dir / 'pv.jizura.json'
+        lang = current_language()
+        job_dir = self.job
+
+        def work(stop, send):
+            stat_info = jizura_studio.jizura_status()
+            if not stat_info['ready']:
+                stat_info = jizura_studio.install_jizura(
+                    progress=lambda row: send(row),
+                    cancel=stop.is_set,
+                )
+            if stop.is_set():
+                raise InterruptedError
+            lrc_text = ''
+            cue_count = 0
+            interlude_count = 0
+            try:
+                cues, _ = pv_lyrics.extract_song_cues(job_dir, lyrics_src or None)
+                if cues:
+                    lrc_text, interlude_count = pv_lyrics.render_jizura_lrc(cues)
+                    cue_count = len(cues)
+            except Exception:
+                pass
+            return {
+                'status': stat_info,
+                'session': {
+                    'title': song_title,
+                    'default_stem': song_title or 'VWA-PV',
+                    'aspect': aspect,
+                    'lang': lang,
+                    'audio_path': audio if (audio and Path(audio).is_file()) else '',
+                    'lrc_text': lrc_text,
+                    'cue_count': cue_count,
+                    'interlude_count': interlude_count,
+                    'cover_path': cover if (cover and Path(cover).is_file()) else '',
+                    'use_cover': use_cover,
+                    'project_path': str(proj_path) if proj_path.is_file() else '',
+                    'output_dir': str(out_dir),
+                },
+            }
+
+        def finish(payload):
+            self._jizura_ready_cache = payload['status']
+            sess = payload['session']
+            install_dir = Path(payload['status']['install_dir'])
+            if self._jizura_server is None:
+                self._jizura_server = jizura_studio.JizuraBridgeServer(
+                    install_dir=install_dir,
+                    session=sess,
+                    on_mp4_saved=self._on_jizura_mp4_saved,
+                    on_project_saved=self._on_jizura_project_saved,
+                )
+                url = self._jizura_server.start()
+            else:
+                self._jizura_server.install_dir = install_dir
+                self._jizura_server.update_session(sess)
+                url = self._jizura_server.url(sess.get('lang'))
+            jizura_studio.launch_studio_window(url)
+            if sess['cue_count']:
+                self.message = tr('已打开动态文字 PV 工作台（已自动载入 {0} 句精准歌词轴），导出 MP4 将自动回流交付页。', str(sess['cue_count']))
+            else:
+                self.message = tr('已打开动态文字 PV 工作台，导出 MP4 将自动回流交付页。')
+
+        self._start('jizura-studio', '准备动态文字 PV 工作台', work, finish,
+                    '未能启动动态文字 PV 工作台，请检查网络连接或稍后重试。')
 
     @Slot(float, bool)
     def frame(self, seconds, save):

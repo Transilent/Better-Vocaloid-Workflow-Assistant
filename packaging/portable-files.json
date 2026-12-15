@@ -894,6 +894,18 @@
       "source": "src/vwa/delivery/cover_art.py"
     },
     {
+      "file": "src/vwa/delivery/jizura_studio.py",
+      "source": "src/vwa/delivery/jizura_studio.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_lyrics.py",
+      "source": "src/vwa/delivery/pv_lyrics.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_still.py",
+      "source": "src/vwa/delivery/pv_still.py"
+    },
+    {
       "file": "src/vwa/delivery/publication.py",
       "source": "src/vwa/delivery/publication.py"
     },

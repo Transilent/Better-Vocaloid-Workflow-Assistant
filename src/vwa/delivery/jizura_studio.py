@@ -1,0 +1,623 @@
+"""Offline JIZURA (MIT) kinetic-typography PV studio: component installer, local bridge server, and app launcher."""
+from __future__ import annotations
+
+import hashlib
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+from typing import Any, Callable
+from urllib.parse import parse_qs, unquote, urlsplit
+import webbrowser
+import zipfile
+
+from vwa.app.common import ROOT, atomic_json, load_config
+from vwa.app.vwa_io import resilient_tempdir
+
+JIZURA_SPEC = {
+    'id': 'jizura_pv',
+    'version': '0.14.0',
+    'name': 'jizura-pv-0.14.0.zip',
+    'bytes': 3326084,
+    'sha256': 'dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb',
+    'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cc803b04207598933851e135d77378077c28f431/components/jizura-pv/dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb/jizura-pv-0.14.0.zip',
+    'mirrors': [
+        {
+            'id': 'modelscope',
+            'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cc803b04207598933851e135d77378077c28f431/components/jizura-pv/dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb/jizura-pv-0.14.0.zip',
+            'priority': 1,
+            'region': 'cn',
+        }
+    ],
+}
+_REQUIRED_FILES = ('zh-hans.html', 'en.html', 'ja.html', 'LICENSE')
+_GOOGLE_FONTS_LINK_RE = re.compile(
+    r'<link[^>]+href=["\']https://fonts\.g(?:oogleapis|static)\.com[^"\']*["\'][^>]*>',
+    re.IGNORECASE,
+)
+
+_OFFLINE_FONT_CSS = """<style id="vwa-offline-fonts">
+/* Offline CJK/Latin font fallback for mainland China & zero-network startup */
+@font-face { font-family: 'Noto Sans JP'; src: local('Microsoft YaHei'), local('Source Han Sans SC'), local('Yu Gothic'), local('Meiryo'); font-weight: 100 900; }
+@font-face { font-family: 'Noto Serif JP'; src: local('SimSun'), local('Source Han Serif SC'), local('Yu Mincho'), local('KaiTi'); font-weight: 100 900; }
+@font-face { font-family: 'Zen Kaku Gothic New'; src: local('Microsoft YaHei Bold'), local('Microsoft YaHei'), local('Yu Gothic'); font-weight: 100 900; }
+@font-face { font-family: 'Zen Old Mincho'; src: local('SimSun'), local('FangSong'), local('Yu Mincho'); font-weight: 100 900; }
+@font-face { font-family: 'Dela Gothic One'; src: local('Microsoft YaHei UI Bold'), local('SimHei'), local('Microsoft YaHei'); font-weight: 100 900; }
+@font-face { font-family: 'Kaisei Tokumin'; src: local('KaiTi'), local('LXGW WenKai'), local('SimSun'); font-weight: 100 900; }
+@font-face { font-family: 'M PLUS Rounded 1c'; src: local('YouYuan'), local('Microsoft YaHei'); font-weight: 100 900; }
+@font-face { font-family: 'Mochiy Pop One'; src: local('YouYuan'), local('Microsoft YaHei'); font-weight: 100 900; }
+@font-face { font-family: 'DotGothic16'; src: local('SimSun'), local('Consolas'); font-weight: 100 900; }
+@font-face { font-family: 'Yuji Syuku'; src: local('KaiTi'), local('STKaiti'), local('FangSong'); font-weight: 100 900; }
+@font-face { font-family: 'IBM Plex Sans JP'; src: local('Microsoft YaHei'), local('Segoe UI'); font-weight: 100 900; }
+@font-face { font-family: 'IBM Plex Mono'; src: local('Cascadia Mono'), local('Consolas'), monospace; font-weight: 100 900; }
+#vwa-studio-bar {
+  position: fixed; top: 0; left: 0; right: 0; height: 38px; z-index: 999999;
+  display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  background: rgba(18, 20, 28, 0.94); color: #eef1f8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 12.5px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+#vwa-studio-bar .vwa-badge {
+  background: #6c63ff; color: #fff; font-weight: 600; padding: 2px 8px;
+  border-radius: 6px; font-size: 11px; letter-spacing: 0.3px;
+}
+#vwa-studio-bar .vwa-title { font-weight: 600; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#vwa-studio-bar .vwa-status { flex: 1; color: #b7c0d4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#vwa-studio-bar .vwa-status.ok { color: #6ee7b7; }
+#vwa-studio-bar .vwa-status.err { color: #fca5a5; }
+#vwa-studio-bar button {
+  background: rgba(255,255,255,0.10); color: #fff; border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+}
+#vwa-studio-bar button:hover { background: rgba(108, 99, 255, 0.45); }
+body { padding-top: 38px !important; box-sizing: border-box; }
+</style>"""
+
+
+def _build_bridge_script(token: str) -> str:
+    return f"""<script id="vwa-bridge">
+(function() {{
+  const TOKEN = {json.dumps(token)};
+  const q = (extra) => '?token=' + encodeURIComponent(TOKEN) + (extra || '');
+  try {{ localStorage.setItem('jizura.tourDone', '1'); }} catch (e) {{}}
+
+  // Force Blob export path so exported MP4 / .jizura.json stream seamlessly back into VWA Delivery
+  try {{ Object.defineProperty(window, 'showSaveFilePicker', {{ value: undefined, configurable: true }}); }} catch (e) {{}}
+
+  const blobRegistry = new Map();
+  const origCreateObj = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = function(obj) {{
+    const u = origCreateObj(obj);
+    if (obj instanceof Blob) blobRegistry.set(u, obj);
+    return u;
+  }};
+
+  function setStatus(msg, kind) {{
+    const el = document.getElementById('vwa-status');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'vwa-status' + (kind ? (' ' + kind) : '');
+  }}
+
+  async function postToVwa(kind, filename, blob) {{
+    setStatus('正在将 ' + filename + ' 回传至 VWA 交付页…', '');
+    try {{
+      const resp = await fetch('/api/save' + q('&kind=' + encodeURIComponent(kind) + '&name=' + encodeURIComponent(filename)), {{
+        method: 'POST',
+        headers: {{ 'Content-Type': blob.type || 'application/octet-stream' }},
+        body: blob
+      }});
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+      if (kind === 'mp4') {{
+        setStatus('已回流至 VWA 交付页：' + (data.filename || filename) + '（可直接回 VWA 截封面与打包）', 'ok');
+      }} else {{
+        setStatus('工程已保存到当前歌曲目录：' + (data.filename || filename), 'ok');
+      }}
+    }} catch (err) {{
+      setStatus('回传 VWA 失败（已保留本地下载）：' + String(err), 'err');
+    }}
+  }}
+
+  const origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function() {{
+    try {{
+      const dl = (this.download || '').trim();
+      const href = this.href || '';
+      const blob = blobRegistry.get(href);
+      if (blob && dl) {{
+        const low = dl.toLowerCase();
+        if (low.endsWith('.mp4')) {{
+          postToVwa('mp4', dl, blob);
+          return;
+        }}
+        if (low.endsWith('.json')) {{
+          postToVwa('project', dl, blob);
+          return;
+        }}
+      }}
+    }} catch (e) {{}}
+    return origClick.apply(this, arguments);
+  }};
+
+  function injectFileInput(selector, blob, filename, mime) {{
+    const inp = document.querySelector(selector);
+    if (!inp) return false;
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], filename, {{ type: mime || blob.type || 'application/octet-stream' }}));
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event('change', {{ bubbles: true }}));
+    return true;
+  }}
+
+  function mountBar(manifest) {{
+    if (document.getElementById('vwa-studio-bar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'vwa-studio-bar';
+    bar.innerHTML =
+      '<span class="vwa-badge">VWA × JIZURA</span>' +
+      '<span class="vwa-title" id="vwa-song-title"></span>' +
+      '<span class="vwa-status" id="vwa-status">正在载入当前歌曲音频与精准歌词轴…</span>' +
+      '<button type="button" id="vwa-btn-reroll">随机换风格 (R)</button>' +
+      '<button type="button" id="vwa-btn-saveproj">保存工程到 VWA</button>';
+    document.body.prepend(bar);
+    document.getElementById('vwa-song-title').textContent = manifest.title || 'VWA 歌曲';
+    document.getElementById('vwa-btn-reroll').onclick = () => {{
+      const b = document.getElementById('btnOmakaseTop') || document.getElementById('btnOmakase');
+      if (b) b.click();
+    }};
+    document.getElementById('vwa-btn-saveproj').onclick = () => {{
+      const b = document.getElementById('btnSave');
+      if (b) b.click();
+    }};
+  }}
+
+  async function bootstrap() {{
+    try {{
+      const resp = await fetch('/api/manifest' + q());
+      if (!resp.ok) return;
+      const manifest = await resp.json();
+      mountBar(manifest);
+      await new Promise(r => setTimeout(r, 320));
+
+      const loaded = [];
+      if (manifest.has_project) {{
+        const pr = await fetch('/api/project' + q());
+        if (pr.ok) {{
+          injectFileInput('#fileProject', await pr.blob(), 'pv.jizura.json', 'application/json');
+          loaded.push('已恢复上次工程');
+          await new Promise(r => setTimeout(r, 250));
+        }}
+      }} else if (manifest.has_lyrics) {{
+        const lr = await fetch('/api/lyrics' + q());
+        if (lr.ok) {{
+          injectFileInput('#fileLrc', await lr.blob(), 'lyrics.lrc', 'text/plain;charset=utf-8');
+          loaded.push('精准歌词轴 (' + (manifest.cue_count || 0) + ' 句)');
+          await new Promise(r => setTimeout(r, 250));
+        }}
+      }}
+
+      if (manifest.has_audio) {{
+        const ar = await fetch('/api/audio' + q());
+        if (ar.ok) {{
+          const name = manifest.audio_name || 'mixdown.wav';
+          injectFileInput('#audioFile', await ar.blob(), name, ar.headers.get('Content-Type') || 'audio/wav');
+          loaded.push('混音音频');
+        }}
+      }}
+
+      if (manifest.has_cover && manifest.use_cover) {{
+        const cr = await fetch('/api/cover' + q());
+        if (cr.ok) {{
+          const cname = manifest.cover_name || 'cover.png';
+          injectFileInput('input.ref-file', await cr.blob(), cname, cr.headers.get('Content-Type') || 'image/png');
+          loaded.push('曲绘背景');
+        }}
+      }}
+
+      if (loaded.length) {{
+        setStatus('已自动载入：' + loaded.join(' + ') + ' · 按 R 随机抽风格，导出 MP4 将自动回流 VWA 交付页', 'ok');
+      }} else {{
+        setStatus('按 R 键随机抽风格，导出 MP4 将自动回流至 VWA 交付页', '');
+      }}
+    }} catch (err) {{
+      setStatus('自动载入部分素材失败，可手动拖入音频或 LRC：' + String(err), 'err');
+    }}
+  }}
+
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', () => setTimeout(bootstrap, 150));
+  }} else {{
+    setTimeout(bootstrap, 150);
+  }}
+}})();
+</script>"""
+
+
+def jizura_install_dir(root: Path | str | None = None) -> Path:
+    base = Path(ROOT if root is None else root).resolve()
+    return base / 'dependencies' / 'optional' / 'jizura' / 'current'
+
+
+def jizura_status(root: Path | str | None = None) -> dict[str, Any]:
+    target = jizura_install_dir(root)
+    missing = [name for name in _REQUIRED_FILES if not (target / name).is_file()]
+    ready = not missing
+    version = ''
+    if (target / 'VERSION').is_file():
+        try:
+            version = (target / 'VERSION').read_text(encoding='utf-8').strip()
+        except OSError:
+            pass
+    size_bytes = sum(p.stat().st_size for p in target.glob('*') if p.is_file()) if target.is_dir() else 0
+    return {
+        'id': JIZURA_SPEC['id'],
+        'ready': ready,
+        'version': version or (JIZURA_SPEC['version'] if ready else ''),
+        'expected_version': JIZURA_SPEC['version'],
+        'install_dir': str(target),
+        'download_bytes': JIZURA_SPEC['bytes'],
+        'installed_bytes': size_bytes,
+        'missing': missing,
+    }
+
+
+def _safe_extract_zip(archive: Path, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    with zipfile.ZipFile(archive, 'r') as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            rel = Path(info.filename)
+            if rel.is_absolute() or '..' in rel.parts:
+                raise ValueError(f'压缩包路径不安全：{info.filename}')
+            out = (dest_resolved / rel).resolve()
+            if not str(out).startswith(str(dest_resolved)):
+                raise ValueError(f'压缩包路径越界：{info.filename}')
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(zf.read(info))
+
+
+def install_jizura(
+    *,
+    root: Path | str | None = None,
+    source: str | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+    cancel: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Download and SHA-256 verify the ~3.2 MB offline JIZURA v0.14.0 pack via VWA download sources."""
+    from vwa.preparation.download_sources import download_component_file
+
+    base = Path(ROOT if root is None else root).resolve()
+    target = jizura_install_dir(base)
+    cfg = load_config()
+    route_source = source or cfg.get('download_source', 'auto')
+
+    with resilient_tempdir(prefix='vwa-jizura-dl-') as tmp:
+        archive = tmp / JIZURA_SPEC['name']
+
+        def _cb(done: int, total: int, *_args: Any) -> None:
+            if cancel and cancel():
+                raise InterruptedError('已取消下载动态文字 PV 引擎。')
+            if progress:
+                progress({
+                    'phase': 'download',
+                    'message': '正在下载 JIZURA 动态文字 PV 引擎（约 3.2 MB）…',
+                    'done': done,
+                    'total': total or JIZURA_SPEC['bytes'],
+                    'unit': 'bytes',
+                })
+
+        download_component_file(
+            JIZURA_SPEC,
+            archive,
+            source=route_source,
+            progress=_cb,
+            stop_check=cancel,
+        )
+        if cancel and cancel():
+            raise InterruptedError('已取消下载动态文字 PV 引擎。')
+        actual_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if actual_sha.lower() != JIZURA_SPEC['sha256'].lower():
+            raise ValueError('JIZURA 引擎文件校验失败，请切换下载源重试。')
+
+        stage = target.parent / f'.staging-{secrets.token_hex(4)}'
+        try:
+            _safe_extract_zip(archive, stage)
+            atomic_json(stage / 'component.json', {
+                'id': JIZURA_SPEC['id'],
+                'version': JIZURA_SPEC['version'],
+                'bytes': JIZURA_SPEC['bytes'],
+                'sha256': JIZURA_SPEC['sha256'],
+            })
+            backup = target.parent / f'.backup-{secrets.token_hex(4)}'
+            if target.exists():
+                target.rename(backup)
+            try:
+                stage.rename(target)
+            except Exception:
+                if backup.exists() and not target.exists():
+                    backup.rename(target)
+                raise
+            finally:
+                if backup.exists():
+                    shutil.rmtree(backup, ignore_errors=True)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage, ignore_errors=True)
+
+    return jizura_status(base)
+
+
+def render_offline_html(html_path: Path, token: str) -> bytes:
+    """Strip external Google Fonts links/URLs and inject offline CJK font fallbacks + VWA bridge script."""
+    html = html_path.read_text(encoding='utf-8')
+    html = _GOOGLE_FONTS_LINK_RE.sub('', html)
+    # Neutralize dynamic Google Fonts stylesheet fetches inside inline JS so zero external requests fire offline
+    html = html.replace('https://fonts.googleapis.com/css2', 'data:text/css,')
+    html = html.replace('https://fonts.googleapis.com', '')
+    html = html.replace('https://fonts.gstatic.com', '')
+    if '</head>' in html:
+        html = html.replace('</head>', _OFFLINE_FONT_CSS + '\n</head>', 1)
+    else:
+        html = _OFFLINE_FONT_CSS + html
+    bridge = _build_bridge_script(token)
+    if '</body>' in html:
+        html = html.replace('</body>', bridge + '\n</body>', 1)
+    else:
+        html = html + bridge
+    return html.encode('utf-8')
+
+
+def _safe_filename(name: str, default_stem: str, suffix: str) -> str:
+    stem = Path(name or '').stem.strip()
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', stem).strip(' ._')
+    if not stem:
+        stem = default_stem
+    return f'{stem[:80]}{suffix}'
+
+
+class JizuraBridgeServer:
+    """Localhost-only token-authenticated bridge serving offline JIZURA + song assets + MP4 save callback."""
+
+    def __init__(
+        self,
+        *,
+        install_dir: Path,
+        session: dict[str, Any],
+        on_mp4_saved: Callable[[Path], None] | None = None,
+        on_project_saved: Callable[[Path], None] | None = None,
+    ) -> None:
+        self.install_dir = Path(install_dir).resolve()
+        self.session = dict(session)
+        self.token = secrets.token_urlsafe(24)
+        self.on_mp4_saved = on_mp4_saved
+        self.on_project_saved = on_project_saved
+        self._server: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port: int = 0
+
+    def update_session(self, session: dict[str, Any]) -> None:
+        self.session = dict(session)
+
+    def start(self) -> str:
+        if self._server is not None:
+            return self.url()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+            def _send_bytes(self, status: int, body: bytes, content_type: str) -> None:
+                self.send_response(status)
+                self.send_header('Content-Type', content_type)
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+                self._send_bytes(status, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                                 'application/json; charset=utf-8')
+
+            def _auth(self, qs: dict[str, list[str]]) -> bool:
+                tok = (qs.get('token') or [''])[0]
+                return bool(tok) and secrets.compare_digest(tok, owner.token)
+
+            def do_GET(self) -> None:  # noqa: N802
+                parsed = urlsplit(self.path)
+                qs = parse_qs(parsed.query)
+                if not self._auth(qs):
+                    self._send_json(HTTPStatus.FORBIDDEN, {'ok': False, 'error': 'invalid token'})
+                    return
+                route = parsed.path
+                sess = owner.session
+                if route in ('/', '/index.html'):
+                    lang = (qs.get('lang') or [sess.get('lang') or 'zh-CN'])[0]
+                    fname = 'en.html' if lang == 'en' else ('ja.html' if lang == 'ja' else 'zh-hans.html')
+                    html_file = owner.install_dir / fname
+                    if not html_file.is_file():
+                        html_file = owner.install_dir / 'zh-hans.html'
+                    body = render_offline_html(html_file, owner.token)
+                    self._send_bytes(HTTPStatus.OK, body, 'text/html; charset=utf-8')
+                    return
+                if route == '/api/manifest':
+                    audio_p = Path(sess['audio_path']) if sess.get('audio_path') else None
+                    cover_p = Path(sess['cover_path']) if sess.get('cover_path') else None
+                    proj_p = Path(sess['project_path']) if sess.get('project_path') else None
+                    self._send_json(HTTPStatus.OK, {
+                        'ok': True,
+                        'title': sess.get('title') or 'VWA',
+                        'aspect': sess.get('aspect') or '16:9',
+                        'has_audio': bool(audio_p and audio_p.is_file()),
+                        'audio_name': audio_p.name if audio_p else '',
+                        'has_lyrics': bool(sess.get('lrc_text')),
+                        'cue_count': int(sess.get('cue_count') or 0),
+                        'has_cover': bool(cover_p and cover_p.is_file()),
+                        'cover_name': cover_p.name if cover_p else '',
+                        'use_cover': bool(sess.get('use_cover')),
+                        'has_project': bool(proj_p and proj_p.is_file()),
+                    })
+                    return
+                if route == '/api/lyrics':
+                    lrc_text = sess.get('lrc_text') or ''
+                    if not lrc_text:
+                        self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'no lyrics'})
+                        return
+                    self._send_bytes(HTTPStatus.OK, lrc_text.encode('utf-8'), 'text/plain; charset=utf-8')
+                    return
+                if route == '/api/project':
+                    proj_p = Path(sess['project_path']) if sess.get('project_path') else None
+                    if not proj_p or not proj_p.is_file():
+                        self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'no saved project'})
+                        return
+                    self._send_bytes(HTTPStatus.OK, proj_p.read_bytes(), 'application/json; charset=utf-8')
+                    return
+                if route in ('/api/audio', '/api/cover'):
+                    key = 'audio_path' if route == '/api/audio' else 'cover_path'
+                    p = Path(sess[key]) if sess.get(key) else None
+                    if not p or not p.is_file():
+                        self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'missing media'})
+                        return
+                    mime, _ = mimetypes.guess_type(str(p))
+                    mime = mime or ('audio/wav' if route == '/api/audio' else 'image/png')
+                    size = p.stat().st_size
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header('Content-Type', mime)
+                    self.send_header('Content-Length', str(size))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    with p.open('rb') as fh:
+                        while True:
+                            chunk = fh.read(524288)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                    return
+                self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'unknown route'})
+
+            def do_POST(self) -> None:  # noqa: N802
+                parsed = urlsplit(self.path)
+                qs = parse_qs(parsed.query)
+                if not self._auth(qs):
+                    self._send_json(HTTPStatus.FORBIDDEN, {'ok': False, 'error': 'invalid token'})
+                    return
+                if parsed.path != '/api/save':
+                    self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'unknown route'})
+                    return
+                kind = (qs.get('kind') or [''])[0]
+                raw_name = unquote((qs.get('name') or [''])[0])
+                try:
+                    length = int(self.headers.get('Content-Length') or '0')
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 2 * 1024**3:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': 'invalid content length'})
+                    return
+
+                out_dir = Path(owner.session['output_dir'])
+                out_dir.mkdir(parents=True, exist_ok=True)
+                if kind == 'project':
+                    target = out_dir / 'pv.jizura.json'
+                elif kind == 'mp4':
+                    fname = _safe_filename(raw_name, owner.session.get('default_stem') or 'VWA-PV', '.mp4')
+                    target = out_dir / fname
+                    if target.exists():
+                        target = out_dir / f'{target.stem}-{secrets.token_hex(3)}.mp4'
+                else:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': 'invalid kind'})
+                    return
+
+                pending = target.with_name('.' + target.name + f'.{secrets.token_hex(4)}.tmp')
+                remaining = length
+                try:
+                    with pending.open('wb') as fh:
+                        while remaining > 0:
+                            chunk = self.rfile.read(min(524288, remaining))
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+                            remaining -= len(chunk)
+                    if remaining != 0:
+                        raise IOError('传输未完整结束')
+                    pending.replace(target)
+                except Exception as exc:
+                    pending.unlink(missing_ok=True)
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {'ok': False, 'error': str(exc)})
+                    return
+
+                if kind == 'mp4' and owner.on_mp4_saved:
+                    owner.on_mp4_saved(target)
+                elif kind == 'project' and owner.on_project_saved:
+                    owner.on_project_saved(target)
+                self._send_json(HTTPStatus.OK, {'ok': True, 'path': str(target), 'filename': target.name})
+
+        self._server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.port = int(self._server.server_address[1])
+        self._thread = threading.Thread(target=self._server.serve_forever, name='vwa-jizura-bridge', daemon=True)
+        self._thread.start()
+        return self.url()
+
+    def url(self, lang: str | None = None) -> str:
+        chosen_lang = lang or self.session.get('lang') or 'zh-CN'
+        return f'http://127.0.0.1:{self.port}/?token={self.token}&lang={chosen_lang}'
+
+    def close(self) -> None:
+        if self._server is not None:
+            try:
+                self._server.shutdown()
+                self._server.server_close()
+            except Exception:
+                pass
+            self._server = None
+            self._thread = None
+
+
+def _find_chromium_app_exe() -> Path | None:
+    if os.name != 'nt':
+        return None
+    roots = [
+        os.environ.get('ProgramFiles(x86)', ''),
+        os.environ.get('ProgramFiles', ''),
+        os.environ.get('LocalAppData', ''),
+    ]
+    rels = (
+        r'Microsoft\Edge\Application\msedge.exe',
+        r'Google\Chrome\Application\chrome.exe',
+    )
+    for base in roots:
+        if not base:
+            continue
+        for rel in rels:
+            cand = Path(base) / rel
+            if cand.is_file():
+                return cand
+    return None
+
+
+def launch_studio_window(url: str) -> str:
+    """Open JIZURA studio in a frameless Edge/Chrome --app window, falling back to default browser."""
+    exe = _find_chromium_app_exe()
+    if exe is not None:
+        try:
+            subprocess.Popen(
+                [str(exe), f'--app={url}', '--window-size=1360,860'],
+                close_fds=True,
+            )
+            return exe.stem.lower()
+        except OSError:
+            pass
+    webbrowser.open(url)
+    return 'browser'

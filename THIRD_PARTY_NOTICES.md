@@ -54,6 +54,7 @@ Real-time mixing, vocal bus processing, and true-peak limiting are performed by 
 | Mel-Band RoFormer Duality+KARA2 | Apache-2.0 FP16 ONNX separation weights pinned by SHA-256 in `components/roformer-onnx.json` and `components/catalog.json`. |
 | Qt Quick | The package retains the Qt wheel notices listed in `runtime/qt6/WHEELS.json`. |
 | Liquid Glass optical shader & spring kinematics (`UiSegmentedControl`, sidebar capsule & Liquid Glass surfaces) | Adapted for Qt Quick 6 from [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces) (Apache-2.0), which builds on [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) and [Kyant0/Shapes](https://github.com/Kyant0/Shapes) (Apache-2.0). |
+| Optional Kinetic Typography PV Studio (JIZURA 0.14.0 & mp4-muxer) | [852wa/JIZURA](https://github.com/852wa/JIZURA) (MIT License, Copyright (c) 2026 hakoniwa) and bundled [Vanilagy/mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT License, Copyright (c) 2023 Vanilagy); downloaded on demand from the verified mirror into `dependencies/optional/jizura/current` with original `LICENSE` retained. |
 
 ## ACE Studio UFData Pitch Importer
 

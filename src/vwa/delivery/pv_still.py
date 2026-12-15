@@ -1,0 +1,270 @@
+"""Fast native Still-Image / Illustration PV renderer using bundled FFmpeg (GPU/CPU) + optional ASS & waveform."""
+from __future__ import annotations
+
+from functools import lru_cache
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from typing import Any, Callable
+
+from vwa.app.common import atomic_json, file_hash, load_config
+from vwa.app.vwa_io import resilient_tempdir
+
+ASPECT_DIMENSIONS = {
+    '16:9': (1920, 1080),
+    '9:16': (1080, 1920),
+}
+IMAGE_EXTENSIONS = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.bmp'})
+
+
+def _escape_ffmpeg_filter_path(path: Path) -> str:
+    """Escape a Windows or POSIX file path for FFmpeg libass/filter options."""
+    posix = path.resolve().as_posix()
+    posix = posix.replace('\\', '/').replace(':', r'\:').replace("'", r"\'")
+    return posix
+
+
+@lru_cache(maxsize=4)
+def detect_h264_encoder(ffmpeg_path: str) -> tuple[str, list[str]]:
+    """Probe bundled FFmpeg for the fastest working H.264 encoder, falling back to libx264."""
+    candidates = [
+        ('h264_nvenc', ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '20', '-pix_fmt', 'yuv420p']),
+        ('h264_amf', ['-c:v', 'h264_amf', '-quality', 'balanced', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '20', '-pix_fmt', 'yuv420p']),
+        ('h264_qsv', ['-c:v', 'h264_qsv', '-preset', 'faster', '-global_quality', '21', '-pix_fmt', 'yuv420p']),
+    ]
+    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    for name, flags in candidates:
+        cmd = [
+            ffmpeg_path, '-nostdin', '-hide_banner', '-loglevel', 'error',
+            '-f', 'lavfi', '-i', 'color=c=black:s=256x144:r=24:d=0.1',
+            *flags, '-f', 'null', '-',
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=8, creationflags=creationflags)
+            if proc.returncode == 0:
+                return name, flags
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return 'libx264', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p']
+
+
+def probe_audio_duration(ffmpeg_path: str, audio_path: Path) -> float:
+    """Measure audio duration in seconds via ffprobe or ffmpeg stderr fallback."""
+    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    ffprobe = Path(ffmpeg_path).with_name('ffprobe.exe' if Path(ffmpeg_path).suffix.lower() == '.exe' else 'ffprobe')
+    if ffprobe.is_file():
+        try:
+            out = subprocess.check_output(
+                [str(ffprobe), '-v', 'error', '-show_entries', 'format=duration',
+                 '-of', 'default=noprint_wrappers=1:nokey=1', str(audio_path)],
+                timeout=20, creationflags=creationflags,
+            ).decode('utf-8', errors='replace').strip()
+            val = float(out)
+            if val > 0.05:
+                return val
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    proc = subprocess.run(
+        [ffmpeg_path, '-nostdin', '-hide_banner', '-i', str(audio_path)],
+        capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=20, creationflags=creationflags,
+    )
+    m = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', proc.stderr or '')
+    if m:
+        h, mn, sec = m.groups()
+        val = int(h) * 3600 + int(mn) * 60 + float(sec)
+        if val > 0.05:
+            return val
+    raise ValueError('无法读取音频时长，请确认音频文件完整可读。')
+
+
+def _run_ffmpeg_progress(
+    cmd: list[str],
+    *,
+    duration: float,
+    progress: Callable[[dict[str, Any]], None] | None,
+    cancel: Callable[[], bool] | None,
+    phase: str,
+    label: str,
+) -> None:
+    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding='utf-8', errors='replace', creationflags=creationflags,
+    )
+    stderr_lines: list[str] = []
+    assert proc.stdout is not None
+    try:
+        for line in proc.stdout:
+            if cancel and cancel():
+                proc.kill()
+                proc.wait()
+                raise InterruptedError('已取消 PV 导出。')
+            text = line.strip()
+            if text.startswith('out_time_us='):
+                try:
+                    sec = int(text.split('=', 1)[1]) / 1_000_000.0
+                    if progress:
+                        progress({
+                            'phase': phase,
+                            'message': label,
+                            'media_seconds': max(0.0, sec),
+                            'duration': duration,
+                        })
+                except ValueError:
+                    pass
+        _, err = proc.communicate(timeout=30)
+        if err:
+            stderr_lines.append(err)
+    except Exception:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
+    if proc.returncode != 0:
+        detail = '\n'.join(stderr_lines).strip()
+        raise RuntimeError(f'FFmpeg PV 渲染失败：{detail[-600:] if detail else proc.returncode}')
+
+
+def render_still_pv(
+    image_path: str | Path,
+    audio_path: str | Path,
+    output_path: str | Path,
+    *,
+    aspect: str = '16:9',
+    ass_text: str | None = None,
+    subtle_zoom: bool = False,
+    spectrum_bar: bool = False,
+    fps: int = 30,
+    ffmpeg_path: str | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+    cancel: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Render a polished 1080p still-image PV MP4 with blurred backdrop, optional ASS lyrics & waveform."""
+    img = Path(image_path).expanduser().resolve()
+    aud = Path(audio_path).expanduser().resolve()
+    out = Path(output_path).expanduser().resolve()
+    if not img.is_file() or img.suffix.lower() not in IMAGE_EXTENSIONS:
+        raise ValueError('请选择有效的 PNG / JPG / WebP 曲绘图片。')
+    if not aud.is_file():
+        raise ValueError('请选择有效的成品混音音频文件。')
+    if aspect not in ASPECT_DIMENSIONS:
+        raise ValueError('画幅仅支持 16:9 或 9:16。')
+
+    width, height = ASPECT_DIMENSIONS[aspect]
+    ffmpeg = str(ffmpeg_path or load_config()['ffmpeg'])
+    duration = probe_audio_duration(ffmpeg, aud)
+
+    from vwa.state.storage import require_free_space
+    out.parent.mkdir(parents=True, exist_ok=True)
+    require_free_space(out.parent, max(256 * 1024**2, aud.stat().st_size * 2 + 128 * 1024**2), '生成一图流 PV')
+
+    encoder_name, encoder_flags = detect_h264_encoder(ffmpeg)
+    # Use static low input fps when no zoom/spectrum/subtitles; full fps when animated/subtitled
+    animated = bool(subtle_zoom or spectrum_bar or ass_text)
+    target_fps = int(fps) if animated else 24
+
+    pending = out.with_name(out.stem + '.pending.mp4')
+    if pending.exists():
+        pending.unlink(missing_ok=True)
+
+    with resilient_tempdir(prefix='vwa-still-pv-') as tmp:
+        # Copy image & optional ASS into ASCII temp dir so FFmpeg libass never hits CJK/quote path bugs
+        tmp_img = tmp / f'cover{img.suffix.lower()}'
+        shutil.copyfile(img, tmp_img)
+        ass_file: Path | None = None
+        if ass_text and ass_text.strip():
+            ass_file = tmp / 'lyrics.ass'
+            ass_file.write_text(ass_text, encoding='utf-8')
+
+        # Build filter_complex:
+        # 1) Blurred cover backdrop filling WxH (no ugly black letterbox bars!)
+        # 2) Sharp centered illustration fitted inside WxH
+        # 3) Optional gentle Ken Burns zoom (1.0 -> 1.05 over full song)
+        # 4) Optional sleek bottom waveform bar
+        # 5) Optional crisp ASS lyric subtitles
+        filters: list[str] = [
+            f'[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},'
+            f'boxblur=24:4,eq=brightness=-0.12:saturation=0.85[bg]',
+            f'[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg]',
+            '[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[base]',
+        ]
+        cur = '[base]'
+        if subtle_zoom:
+            total_frames = max(2, int(round(duration * target_fps)))
+            filters.append(
+                f"{cur}zoompan=z='1+0.05*(on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                f"d=1:s={width}x{height}:fps={target_fps}[zoomed]"
+            )
+            cur = '[zoomed]'
+        if spectrum_bar:
+            wave_w = int(width * 0.78)
+            wave_h = 96 if height > width else 84
+            wave_y = height - wave_h - (110 if height > width else 18)
+            filters.append(
+                f'[1:a]showwaves=s={wave_w}x{wave_h}:mode=cline:colors=0xFFFFFF@0.68:rate={target_fps}[wave]'
+            )
+            filters.append(f'{cur}[wave]overlay=(W-w)/2:{wave_y}:shortest=1[waved]')
+            cur = '[waved]'
+        if ass_file is not None:
+            escaped = _escape_ffmpeg_filter_path(ass_file)
+            filters.append(f"{cur}ass='{escaped}'[subbed]")
+            cur = '[subbed]'
+
+        filter_graph = ';'.join(filters)
+        input_fps = str(target_fps if (subtle_zoom or spectrum_bar) else 2)
+        cmd = [
+            ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+            '-loop', '1', '-framerate', input_fps, '-i', str(tmp_img),
+            '-i', str(aud),
+            '-filter_complex', filter_graph,
+            '-map', cur, '-map', '1:a:0',
+            '-r', str(target_fps),
+            *encoder_flags,
+            '-c:a', 'aac', '-b:a', '320k', '-ar', '44100',
+            '-t', f'{duration:.6f}',
+            '-shortest', '-movflags', '+faststart',
+            '-progress', 'pipe:1',
+            str(pending),
+        ]
+        try:
+            _run_ffmpeg_progress(
+                cmd, duration=duration, progress=progress, cancel=cancel,
+                phase='muxing', label=f'正在渲染一图流 PV（{encoder_name}）…',
+            )
+            # Full-stream decode verification before exposing output
+            if progress:
+                progress({'phase': 'validation', 'message': '正在校验成品 MP4 视频与音轨…', 'media_seconds': duration, 'duration': duration})
+            creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            check = subprocess.run(
+                [ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-i', str(pending),
+                 '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'],
+                capture_output=True, text=True, encoding='utf-8', errors='replace',
+                timeout=max(60, int(duration * 2)), creationflags=creationflags,
+            )
+            if check.returncode != 0 or not pending.is_file() or pending.stat().st_size < 1024:
+                raise RuntimeError(f'成品视频校验失败：{(check.stderr or "").strip()[:400]}')
+            if cancel and cancel():
+                raise InterruptedError('已取消 PV 导出。')
+            pending.replace(out)
+        finally:
+            pending.unlink(missing_ok=True)
+
+    receipt = {
+        'version': 1,
+        'video_policy': 'still_image_pv',
+        'output': str(out),
+        'sha256': file_hash(out),
+        'encoder': encoder_name,
+        'aspect': aspect,
+        'width': width,
+        'height': height,
+        'duration_seconds': round(duration, 3),
+        'has_subtitles': bool(ass_text and ass_text.strip()),
+        'subtle_zoom': bool(subtle_zoom),
+        'spectrum_bar': bool(spectrum_bar),
+    }
+    atomic_json(out.with_suffix('.mixdown.json'), receipt)
+    return receipt
