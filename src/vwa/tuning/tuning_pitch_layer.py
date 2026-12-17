@@ -607,10 +607,11 @@ def _reference_native_pitch(data, format, part, raw, segments):
     if np.any(np.abs(cents) > pbs * 100):
         if sensitivity['events']:
             raise ValueError('参考音高超出此片段原有的弯音灵敏度。')
-        # Establish sufficient sensitivity when the project still uses the default.
+        # Establish sufficient sensitivity when the project still uses the default,
+        # and clamp stray F0 outliers beyond VOCALOID's ±24-semitone PBS ceiling.
         pbs = min(PBS_SPEC[2], max(PBS_SPEC[0], math.ceil(max(abs(cents)) / 100.)))
         if np.any(np.abs(cents) > pbs * 100):
-            raise ValueError('参考音高超出 VOCALOID 的弯音灵敏度。')
+            cents = np.clip(cents, -pbs * 100.0, pbs * 100.0)
         if raw.get('controllers') is None:
             raw['controllers'] = []
         raw['controllers'].append({'name': PBS, 'events': [{'pos': xs[0], 'value': pbs}]})

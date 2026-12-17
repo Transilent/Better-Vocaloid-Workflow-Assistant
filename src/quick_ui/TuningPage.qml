@@ -1652,9 +1652,14 @@ Rectangle {
                         }
                     }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
+                    Caption {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                        wrapMode: Text.Wrap
+                        text: page.t("待核对项为可选提示，无需全部处理即可直接导出。")
+                    }
                     Button {
                         objectName: "tuningReviewExport"
-                        Layout.fillWidth: true; Layout.margins: 8
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.bottomMargin: 8
                         enabled: page.hasProject && !page.view.busy
                         primary: true; leadingGlyph: "export_file"
                         text: page.t("导出候选工程")

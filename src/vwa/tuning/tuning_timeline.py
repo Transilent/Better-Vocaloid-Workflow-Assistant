@@ -75,13 +75,38 @@ def _contains_kana(text):
     return any('ぁ' <= char <= 'ヿ' or 'ｦ' <= char <= 'ﾟ' for char in text)
 
 
+def _split_zh_pinyin(text):
+    """Convert Han runs into toneless lowercase pinyin (ü -> v) while preserving non-Han tokens."""
+    from vwa.app.common import ROOT, bundled_export_module
+
+    try:
+        pypinyin = bundled_export_module(ROOT, 'pypinyin')
+    except (FileNotFoundError, ImportError, OSError):
+        raise ValueError('中文拼音转换模块不可用，请在“模型与组件”检查工程转换运行库。') from None
+
+    result = []
+    for is_han, chars in groupby(text, _is_han):
+        run = ''.join(chars)
+        if not is_han:
+            result.extend(_split_text_lyrics(run))
+            continue
+        rows = pypinyin.pinyin(run, style=pypinyin.Style.NORMAL, heteronym=False, errors='default')
+        for char, row in zip(run, rows):
+            syllable = (row[0] if row else char).strip().lower()
+            syllable = syllable.replace('ü', 'v').replace('u:', 'v')
+            result.append(syllable or char)
+    return result
+
+
 def split_batch_lyrics(text, mode='auto', *, language='', split_by_char=True):
-    """Pair Japanese moras, Han characters or space-separated tokens with score notes."""
+    """Pair Japanese moras, Han characters, pinyin, or space-separated tokens with score notes."""
     if len(text) > 65536:
         raise ValueError('歌词太长，请分段粘贴。')
-    if mode not in ('auto', 'space', 'zh', 'en-words', 'ja-kana', 'ja-romaji'):
+    if mode not in ('auto', 'space', 'zh', 'zh-pinyin', 'en-words', 'ja-kana', 'ja-romaji'):
         raise ValueError('请选择歌词切分方式。')
     text = unicodedata.normalize('NFC', text)
+    if mode == 'zh-pinyin':
+        return _split_zh_pinyin(text)
     if mode == 'space' or (not split_by_char and mode not in ('ja-kana', 'ja-romaji')):
         return [token for token in text.split() if token]
     japanese = mode in ('ja-kana', 'ja-romaji') or mode == 'auto' and language == 'ja'

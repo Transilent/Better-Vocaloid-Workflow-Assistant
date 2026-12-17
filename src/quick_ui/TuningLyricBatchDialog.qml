@@ -250,6 +250,7 @@ Pane {
                     { label: panel.label("自动"), value: "auto" },
                     { label: panel.label("按空格切分"), value: "space" },
                     { label: panel.label("中文逐字"), value: "zh" },
+                    { label: panel.label("中文拼音（无声调）"), value: "zh-pinyin" },
                     { label: panel.label("英文字词"), value: "en-words" },
                     { label: panel.label("日语假名（按音拍）"), value: "ja-kana" },
                     { label: panel.label("日语罗马音（按音拍）"), value: "ja-romaji" }

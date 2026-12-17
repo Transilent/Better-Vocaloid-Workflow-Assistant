@@ -759,6 +759,19 @@ def _insert_controls(edit, start, tick, pending, prefix, names):
         edit.add(start, start, _tag(prefix, names['controller'], content))
 
 
+_DEFAULT_NOTE_STYLE = (
+    ('accent', 50),
+    ('bendDep', 0),
+    ('bendLen', 0),
+    ('decay', 50),
+    ('fallPort', 0),
+    ('opening', 127),
+    ('risePort', 0),
+    ('vibLen', 0),
+    ('vibType', 0),
+)
+
+
 def _merge_notes(edit, part, names, old, new, origins):
     fields = {'pos': 'tick', 'duration': 'duration', 'number': 'pitch', 'velocity': 'velocity',
               'lyric': 'lyric', 'phoneme': 'phoneme'}
@@ -802,8 +815,11 @@ def _merge_notes(edit, part, names, old, new, origins):
             _check(edit.stop_check)
         if index is None:
             content = b''.join(_tag(prefix, names[key], _xml_text(note[field])) for field, key in fields.items())
-            style = prefix + names['note_style'].encode('ascii')
-            inserted.append(_tag(prefix, 'note', content + b'<' + style + b'/>'))
+            style_items = b''.join(
+                _tag(prefix, names['value'], _xml_text(val), b' id="' + attr.encode('ascii') + b'"')
+                for attr, val in _DEFAULT_NOTE_STYLE
+            )
+            inserted.append(_tag(prefix, 'note', content + _tag(prefix, names['note_style'], style_items)))
             continue
         slot = next(slots)
         start, _, end = edit.spans[nodes[slot]]

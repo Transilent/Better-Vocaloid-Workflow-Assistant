@@ -387,8 +387,25 @@ def _prepared_pitch_inputs(handoff, options):
             for index, sha in handoff.get('measured_pitch', {}).items() if index in selected}
 
 
+_GEOMETRY_EDIT_FIELDS = frozenset(('pitch', 'onset', 'duration'))
+_GEOMETRY_EDIT_OPS = frozenset(('insert', 'delete', 'split'))
+
+
+def _is_geometry_edit(row):
+    if not isinstance(row, dict):
+        return False
+    if row.get('op') in _GEOMETRY_EDIT_OPS:
+        return True
+    return any(field in row for field in _GEOMETRY_EDIT_FIELDS)
+
+
+def _geometry_edits(edits):
+    return [row for row in (edits or ()) if _is_geometry_edit(row)]
+
+
 def _prepared_edited_pitch(handoff, options, *, for_score_edits=False, snapshot=None):
-    if not handoff or not (for_score_edits or options.get('note_edits')):
+    geo_edits = _geometry_edits(options.get('note_edits'))
+    if not handoff or not (for_score_edits or geo_edits):
         return set()
     measured = handoff.get('measured_pitch', {})
     mode = options.get('expression_mode', 'preserve')
@@ -401,9 +418,8 @@ def _prepared_edited_pitch(handoff, options, *, for_score_edits=False, snapshot=
                 if index in measured and not handoff.get('applied', {}).get(index)}
     if not selected or snapshot is None:
         return selected
-    edits = options['note_edits']
-    identities = {row['note_id'] for row in edits if 'note_id' in row}
-    changed = {row['track_index'] for row in edits if row.get('op') == 'insert'}
+    identities = {row['note_id'] for row in geo_edits if 'note_id' in row}
+    changed = {row['track_index'] for row in geo_edits if row.get('op') == 'insert'}
     from vwa.formats.project_io import context_for_snapshot
 
     if identities:
@@ -604,7 +620,7 @@ def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha25
                 name: file_hash(folder / name) for name in ('report.json', voice + '.ustx', voice + '.pitch.npz')
             }
     rebound = _prepared_edited_pitch(handoff, options, snapshot=score_snapshot)
-    if options.get('note_edits') and (options['expression_mode'] == 'reference' or rebound):
+    if _geometry_edits(options.get('note_edits')) and (options['expression_mode'] == 'reference' or rebound):
         if rebound:
             path, expected = handoff['base']
             if file_hash(path) != expected:
@@ -755,7 +771,7 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
     pitch_bindings = {}
     pitch_only = (_prepared_edited_pitch(handoff, options, snapshot=identity_snapshot or snapshot)
                   if options.get('expression_mode', 'preserve') == 'preserve' else set())
-    if edits and (options.get('expression_mode') == 'reference' or pitch_only):
+    if _geometry_edits(edits) and (options.get('expression_mode') == 'reference' or pitch_only):
         from vwa.tuning.tuning_pitch_layer import rebind_reference_pitch
         from vwa.tuning.tuning_sources import _voiced_notes
 
