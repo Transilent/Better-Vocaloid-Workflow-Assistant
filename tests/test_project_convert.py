@@ -213,7 +213,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
 
         self.assertEqual(core_out, {'acep', 'svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata', 'mid'})
         self.assertEqual(lyrics_out, {'lrc', 'srt'})
-        self.assertEqual(ext_out, {'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml'})
+        self.assertEqual(ext_out, {'ust', 'svip', 'ccs', 'ds', 'dspx', 'tlpx', 'tlp', 'musicxml'})
         # ACEP is strictly high-fidelity read-only (ACE export uses UFData)
         self.assertIn('acep', readable)
         self.assertIn('acep', core_out)

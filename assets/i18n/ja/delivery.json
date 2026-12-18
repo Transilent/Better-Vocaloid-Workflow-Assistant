@@ -208,7 +208,7 @@
   "本次只导出第一条所选人声轨的歌词；可开启按人声轨拆分。": "選択した最初の歌声トラックの歌詞だけを書き出します。全トラックを書き出すには歌声トラックごとの分割を有効にしてください。",
   "本轨的共享或裁剪音符组保持只读；可编辑其他独立音符组。": "このトラックのリンクされたグループとトリミングされたグループは読み取り専用です。他の独立したグループは編集できます。",
   "标题": "タイトル",
-  "歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.musicxml *.xml *.mxl)": "歌詞・プロジェクト (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.musicxml *.xml *.mxl)",
+  "歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.tlpx *.tlp *.musicxml *.xml *.mxl)": "歌詞・プロジェクト (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.tlpx *.tlp *.musicxml *.xml *.mxl)",
   "歌词文件只保留歌词及时间，不包含音符音高或演唱参数。": "歌詞ファイルに残るのは歌詞と時刻のみです。音符の音高や歌唱パラメーターは含まれません。",
   "歌词时间轴来源": "歌詞タイムライン元",
   "正值延后混音，负值提前混音。": "正の値でミックスが遅れ、負の値で早まります。",

@@ -138,6 +138,20 @@ FORMAT_SPECS: tuple[FormatSpec, ...] = (
         note='OpenVPI / DiffScope 工程格式。',
     ),
     FormatSpec(
+        id='tlpx', label='TuneLab (.tlpx)', short_label='TLPX',
+        extensions=('.tlpx',), group='extended',
+        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
+        supports_multitrack=True,
+        note='TuneLab 2.x 默认工程格式（CBOR）。导出后可直接通过「发送到 TuneLab」打开。',
+    ),
+    FormatSpec(
+        id='tlp', label='TuneLab Legacy (.tlp)', short_label='TLP',
+        extensions=('.tlp',), group='extended',
+        can_read=True, can_write=True, supports_pitch=True, supports_instrumental=True,
+        supports_multitrack=True,
+        note='TuneLab 旧版 JSON 工程格式；新工程建议使用 .tlpx。',
+    ),
+    FormatSpec(
         id='musicxml', label='MusicXML (.musicxml)', short_label='MusicXML',
         extensions=('.musicxml', '.xml', '.mxl'), group='extended',
         can_read=True, can_write=True, supports_pitch=False, supports_instrumental=False,
@@ -168,6 +182,8 @@ CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
     'ccs': ('libresvip.plugins.ccs.cevio_converter', 'CeVIOConverter'),
     'ds': ('libresvip.plugins.ds.diffsinger_converter', 'DiffSingerConverter'),
     'dspx': ('libresvip.plugins.dspx.dspx_converter', 'DspxConverter'),
+    'tlpx': ('libresvip.plugins.tlpx.tlpx_converter', 'TuneLabXConverter'),
+    'tlp': ('libresvip.plugins.tlp.tunelab_converter', 'TuneLabConverter'),
     'musicxml': ('libresvip.plugins.musicxml.musicxml_converter', 'MusicXMLConverter'),
 }
 

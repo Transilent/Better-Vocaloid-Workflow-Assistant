@@ -952,7 +952,7 @@ Item {
     VwaFileDialog {
         id: pvLyricsFile
         title: qsTr("选择歌词或工程文件")
-        nameFilters: [qsTr("歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.musicxml *.xml *.mxl)")]
+        nameFilters: [qsTr("歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.tlpx *.tlp *.musicxml *.xml *.mxl)")]
         onChosen: f => page.controller.pick("pv_lyrics_path", f)
     }
 }

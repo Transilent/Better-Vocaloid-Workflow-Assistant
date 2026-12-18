@@ -256,6 +256,8 @@ def project_output_options(fmt, language, *, svp_version='sv1_compat'):
         return ENGLISH_VSQX_VOICE.copy()
     if fmt == 'vsqx' and language == 'ja':
         return JAPANESE_VSQX_VOICE.copy()
+    if fmt == 'tlpx':
+        return {'version_compatibility': 1}
     return {}
 
 
@@ -557,6 +559,22 @@ def remove_pitch_data(path, fmt):
         buf = io.BytesIO()
         tree.write(buf, encoding='utf-8', xml_declaration=True)
         atomic_write_bytes(path, buf.getvalue())
+    elif fmt in ('tlpx', 'tlp'):
+        if fmt == 'tlpx':
+            from vwa.app.common import ROOT, bundled_export_module
+            cbor2 = bundled_export_module(ROOT, 'cbor2')
+            data = cbor2.loads(path.read_bytes())
+        else:
+            data = json.loads(path.read_bytes().decode('utf-8-sig'))
+        for track in data.get('tracks', ()):
+            for part in track.get('parts', ()):
+                if isinstance(part, dict) and part.get('type') == 'midi':
+                    part['pitch'] = []
+        if fmt == 'tlpx':
+            # Preserve key order (version before tracks, type before notes) for TuneLab's sequential CBOR reader.
+            atomic_write_bytes(path, cbor2.dumps(data, canonical=False))
+        else:
+            atomic_write_bytes(path, json.dumps(data, ensure_ascii=False, sort_keys=False).encode('utf-8'))
 
 
 VOCALOID_PCM16_FORMATS = frozenset(('vsqx', 'vpr', 'vprx'))
@@ -995,7 +1013,7 @@ def export_projects(job, request):
                 from vwa.formats.project_convert_compat import prepare_diffsinger_project
                 draft, dict_name, ds_skipped_rests, _ds_warns = prepare_diffsinger_project(draft, language=request['language'])
                 options = {**options, 'dict_name': dict_name}
-            if fmt in ('ufdata', 'acep', 'ustx'):
+            if fmt in ('ufdata', 'acep', 'ustx', 'tlpx', 'tlp'):
                 # USTX always uses 1920 ticks, these writers use the actual meter.
                 from libresvip.core.tick_counter import shift_tempo_list
                 width = round(draft.time_signature_list[0].bar_length())

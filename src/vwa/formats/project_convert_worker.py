@@ -748,6 +748,8 @@ def _build_output_options(fmt: str, *, language: str, lyric_mode: str, source_st
         return {'title': source_stem, 'by': 'VWA', 'ignore_slur_notes': lyric_mode == 'adapt', 'encoding': 'utf-8'}
     if fmt == 'srt':
         return {'track_index': 0, 'ignore_slur_notes': lyric_mode == 'adapt', 'encoding': 'utf-8'}
+    if fmt == 'tlpx':
+        return {'version_compatibility': 1}
     return {}
 
 

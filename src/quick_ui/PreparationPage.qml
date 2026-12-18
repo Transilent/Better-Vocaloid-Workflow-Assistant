@@ -525,7 +525,8 @@ Rectangle {
                                     {id: "acep", label: "ACEP", tip: "ACE Studio"}, {id: "ufdata", label: "UFData", tip: "ACE Studio / UtaFormatix 交换格式"}, {id: "mid", label: "MIDI", tip: "标准 MIDI 乐谱（.mid）"},
                                     {id: "ust", label: "UST", tip: "UTAU 单轨工程"}, {id: "svip", label: "SVIP", tip: "X Studio 工程"},
                                     {id: "ccs", label: "CCS", tip: "CeVIO 工程"}, {id: "ds", label: "DS", tip: "DiffSinger 工程"},
-                                    {id: "dspx", label: "DSPX", tip: "OpenVPI / DiffScope 工程"}, {id: "musicxml", label: "MusicXML", tip: "通用五线谱格式"}
+                                    {id: "dspx", label: "DSPX", tip: "OpenVPI / DiffScope 工程"}, {id: "tlpx", label: "TLPX", tip: "TuneLab 工程"},
+                                    {id: "musicxml", label: "MusicXML", tip: "通用五线谱格式"}
                                 ]
                                 delegate: Action {
                                     required property var modelData; checkable: true; selected: checked; enabled: !page.locked
@@ -1066,6 +1067,14 @@ Rectangle {
                         quiet: true
                         text: page.t("发送到 ACE Studio")
                         onClicked: page.controller.openPreparedIn("ace")
+                    }
+                    Action {
+                        objectName: "preparationSendTuneLab"
+                        visible: page.projectMode
+                        enabled: !page.locked
+                        quiet: true
+                        text: page.t("发送到 TuneLab")
+                        onClicked: page.controller.openPreparedIn("tunelab")
                     }
                     Action {
                         objectName: "preparationSaveStyle"

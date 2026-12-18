@@ -477,7 +477,7 @@ class QuickBridgePreparationMixin:
 
     def _open_prepared(self, route, *, open_review=False):
         job = self.state.preparation_task.get('job', '')
-        if (route not in ('tuning', 'chorus', 'audio_mixdown', 'ace') or not job
+        if (route not in ('tuning', 'chorus', 'audio_mixdown', 'ace', 'tunelab') or not job
                 or self.handoffBusy or self.state.preparation_task.get('state') != 'done' or self._job_is_mutating(job)):
             return
         if route == 'chorus' and self.chorusHasUnsavedChanges:
@@ -492,6 +492,24 @@ class QuickBridgePreparationMixin:
                 rows = [r for r in available.values()
                         if Path(r['path']).suffix.lower() in order and Path(r['path']).stem == 'voices']
                 rows.sort(key=lambda r: order.index(Path(r['path']).suffix.lower()))
+            elif route == 'tunelab':
+                order = ('.tlpx', '.tlp', '.ustx', '.svp', '.vsqx', '.vpr', '.vprx',
+                         '.acep', '.ufdata', '.dspx', '.ccs', '.svip', '.ust', '.ds', '.mid')
+                rows = [r for r in available.values()
+                        if Path(r['path']).suffix.lower() in order and Path(r['path']).stem == 'voices']
+                rows.sort(key=lambda r: order.index(Path(r['path']).suffix.lower()))
+                if not rows:
+                    raise ValueError('找不到可发送的工程文件。')
+                from vwa.formats import tunelab_bridge
+                cfg = load_config(False)
+                configured = str(cfg.get('tunelab_executable') or '')
+                target_path = tunelab_bridge.ensure_tlpx_project(
+                    rows[0]['path'],
+                    Path(job) / 'exports' / 'voices.tlpx',
+                )
+                if stop.is_set():
+                    raise InterruptedError()
+                return [{'tunelab_result': tunelab_bridge.open_project(target_path, configured_path=configured)}]
             elif route == 'chorus':
                 vocal = [row for row in available.values() if row.get('role') == 'audio'
                          and Path(row['path']).stem.casefold() in ('lead', 'backing', 'vocals')]
@@ -512,7 +530,17 @@ class QuickBridgePreparationMixin:
             if self._closed or isinstance(error, InterruptedError):
                 return
             if error is not None:
-                self.pushToast('没有找到可打开的文件，请检查当前歌曲的产物。', 'warning')
+                msg = str(error).strip() if route == 'tunelab' else '没有找到可打开的文件，请检查当前歌曲的产物。'
+                self.pushToast(msg or '没有找到可打开的文件，请检查当前歌曲的产物。', 'warning')
+                return
+            if route == 'tunelab':
+                res = rows[0].get('tunelab_result') or {}
+                if not res.get('ok'):
+                    self.pushToast(str(res.get('message') or '无法打开 TuneLab。'), 'warning')
+                elif res.get('mode') == 'cli_attached':
+                    self.pushToast(tr('已在运行中的 TuneLab 打开工程。'), 'success')
+                else:
+                    self.pushToast(tr('已启动 TuneLab 并打开工程。'), 'success')
                 return
             if route == 'ace':
                 if self.converter.worker.kind:

@@ -994,6 +994,10 @@
       "source": "src/vwa/formats/svp_adapter.py"
     },
     {
+      "file": "src/vwa/formats/tunelab_bridge.py",
+      "source": "src/vwa/formats/tunelab_bridge.py"
+    },
+    {
       "file": "src/vwa/formats/ustx_adapter.py",
       "source": "src/vwa/formats/ustx_adapter.py"
     },

@@ -208,7 +208,7 @@
   "本次只导出第一条所选人声轨的歌词；可开启按人声轨拆分。": "Only lyrics from the first selected vocal track will be exported. Turn on split by vocal track to export each track.",
   "本轨的共享或裁剪音符组保持只读；可编辑其他独立音符组。": "Linked or trimmed note groups on this track are read-only. Other independent groups can be edited.",
   "标题": "Title",
-  "歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.musicxml *.xml *.mxl)": "Lyrics & Projects (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.musicxml *.xml *.mxl)",
+  "歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.tlpx *.tlp *.musicxml *.xml *.mxl)": "Lyrics & Projects (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.tlpx *.tlp *.musicxml *.xml *.mxl)",
   "歌词文件只保留歌词及时间，不包含音符音高或演唱参数。": "Lyrics files keep text and timing only, not note pitches or singing parameters.",
   "歌词时间轴来源": "Timed Lyrics Source",
   "正值延后混音，负值提前混音。": "Positive values delay the mix. Negative values move it earlier.",
