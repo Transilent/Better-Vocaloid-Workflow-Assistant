@@ -2358,13 +2358,15 @@ ApplicationWindow {
             id: userManualDialog
             objectName: "quickUserManualDialog"
             theme: window.tokens
+            property bool showFullGuide: false
             width: Math.min(720, window.width - 64)
             height: Math.min(600, window.height - 96)
             title: window.t("VWA 使用指南")
-            onClosed: userManualLoader.openRequested = false
+            onClosed: { userManualDialog.showFullGuide = false; userManualLoader.openRequested = false }
             contentItem: ColumnLayout {
                 spacing: 10
                 ScrollView {
+                    id: manualScroll
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
@@ -2376,11 +2378,18 @@ ApplicationWindow {
                         linkColor: window.theme.accent
                         font.family: window.theme.uiFont
                         font.pixelSize: window.theme.fontBody
-                        text: window.controller.userManualHtml(window.theme.dark)
+                        text: window.controller.userManualHtml(window.theme.dark, userManualDialog.showFullGuide)
                         onLinkActivated: function(link) {
                             if (link && link.indexOf("http") === 0) Qt.openUrlExternally(link)
-                            else if (link && link.indexOf("UserGuide") >= 0) window.controller.openFullUserGuide()
-                            else if (link && link.indexOf("ROADMAP") >= 0) Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/ROADMAP.md")
+                            else if (link && link.indexOf("UserGuide") >= 0) {
+                                userManualDialog.showFullGuide = true
+                                manualScroll.ScrollBar.vertical.position = 0
+                            } else if (link && link.indexOf("QuickStart") >= 0) {
+                                userManualDialog.showFullGuide = false
+                                manualScroll.ScrollBar.vertical.position = 0
+                            } else if (link && link.indexOf("ROADMAP") >= 0) {
+                                Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/ROADMAP.md")
+                            }
                         }
                     }
                 }
@@ -2389,8 +2398,16 @@ ApplicationWindow {
                     spacing: 8
                     UiButton {
                         theme: window.tokens; quiet: true
-                        text: window.t("打开完整指南")
-                        onClicked: window.controller.openFullUserGuide()
+                        text: userManualDialog.showFullGuide ? window.t("返回快速上手") : window.t("打开完整指南")
+                        onClicked: {
+                            userManualDialog.showFullGuide = !userManualDialog.showFullGuide
+                            manualScroll.ScrollBar.vertical.position = 0
+                        }
+                    }
+                    UiButton {
+                        theme: window.tokens; quiet: true
+                        text: window.t("在线图文版")
+                        onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/UserGuide.zh-CN.md")
                     }
                     UiButton {
                         theme: window.tokens; quiet: true

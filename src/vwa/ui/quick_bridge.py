@@ -430,20 +430,32 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Slot(result=str)
     def userManualMarkdown(self):
+        return self._read_manual_markdown(full=False)
+
+    def _read_manual_markdown(self, *, full=False):
         import re as _re
-        for rel in ('docs/QuickStart.zh-CN.md', 'docs/UserGuide.zh-CN.md'):
+        order = ('docs/UserGuide.zh-CN.md', 'docs/QuickStart.zh-CN.md') if full else ('docs/QuickStart.zh-CN.md', 'docs/UserGuide.zh-CN.md')
+        for rel in order:
             candidate = ROOT / rel
             if candidate.is_file():
                 text = candidate.read_text(encoding='utf-8', errors='replace')
-                return _re.sub(r'<!--\s*section:[^>]*-->\s*', '', text).strip()
+                text = _re.sub(r'<!--\s*section:[^>]*-->\s*', '', text)
+                # Strip markdown image references whose local files are not present in minimal hotfix installs
+                def _keep_or_drop_img(m):
+                    img_rel = m.group(1).strip()
+                    if (candidate.parent / img_rel).is_file():
+                        return ''  # Keep in-app text compact & fast; full screenshots display on GitHub / online guide
+                    return ''
+                text = _re.sub(r'!\[[^\]]*\]\(([^)]+)\)\s*', _keep_or_drop_img, text)
+                return text.strip()
         return tr('未找到本地使用指南文档，请点击下方按钮前往在线文档。')
 
-    @Slot(bool, result=str)
-    def userManualHtml(self, dark=True):
+    @Slot(bool, bool, result=str)
+    def userManualHtml(self, dark=True, full=False):
         from PySide6.QtGui import QTextDocument
         import re as _re
         doc = QTextDocument()
-        doc.setMarkdown(self.userManualMarkdown())
+        doc.setMarkdown(self._read_manual_markdown(full=bool(full)))
         link_color = '#a78bfa' if dark else '#4f46e5'
         html = doc.toHtml()
         html = _re.sub(

@@ -31,6 +31,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 os.environ["BVWA_TESTING"] = "1"
 os.environ["VWA_TESTING"] = "1"
+if not os.environ.get("VWA_EXPORT_RUNTIME"):
+    for _exp in (
+        ROOT / "dependencies/export",
+        ROOT.parent / "preview/vwa/dependencies/export",
+        *(p / "preview/vwa/dependencies/export" for p in ROOT.parents[:4]),
+    ):
+        if _exp.is_dir():
+            os.environ["VWA_EXPORT_RUNTIME"] = str(_exp)
+            break
 
 SHOTS: tuple[tuple[str, str], ...] = (
     ("processing", "preparation.png"),
