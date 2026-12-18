@@ -569,10 +569,16 @@ ApplicationWindow {
                 id: activityButton
                 objectName: "shellActivityButton"
                 theme: window.tokens
-                visible: window.componentBusy || window.mixAway
+                selected: window.controller.shellDiagnosticsOpen
                 glyph: window.mixAway ? "headphones" : "activity"
-                status: window.mixAway ? "ready" : "running"
-                text: window.mixAway ? window.t("混音正在播放") : window.t("正在下载模型")
+                status: window.issue.id ? "error"
+                    : window.componentBusy || window.operationCount > 0 ? "running"
+                    : window.mixAway ? "ready" : "idle"
+                text: window.t("本机诊断")
+                ToolTip.text: window.issue.id ? window.t("检测到异常，点击打开本机诊断并导出诊断包")
+                    : window.componentBusy ? window.t("正在下载模型（点击查看本机诊断）")
+                    : window.mixAway ? window.t("混音正在播放（点击查看本机诊断）")
+                    : window.t("本机诊断与导出排障包")
                 onClicked: window.controller.support.showDiagnostics()
             }
             UiStatusIconAtom {

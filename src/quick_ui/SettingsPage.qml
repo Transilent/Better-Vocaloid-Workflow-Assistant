@@ -493,7 +493,7 @@ Rectangle {
                     title: page.t("本机诊断")
                     action: RowLayout {
                         spacing: 6
-                        Action { objectName: "showLocalDiagnostics"; leadingGlyph: "activity"; text: page.t("生成本机诊断报告"); onClicked: page.controller.showDiagnostics() }
+                        Action { objectName: "showLocalDiagnostics"; leadingGlyph: "activity"; text: page.t("打开本机诊断与导出"); onClicked: page.controller.showDiagnostics() }
                         Action { glyph: "copy"; quiet: true; text: page.t("复制环境摘要"); helpText: page.t("复制环境摘要"); onClicked: page.controller.copyDiagnosticsWhenReady() }
                     }
                 }

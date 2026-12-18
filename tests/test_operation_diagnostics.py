@@ -187,6 +187,21 @@ class IssuePackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             diag.issue_package_bytes({}, ('x' * (diag.ISSUE_PACKAGE_LIMIT + 1), '', ''))
 
+    def test_build_local_agent_prompt_includes_vwa4_layout_and_summary(self):
+        prompt = diag.build_local_agent_prompt(
+            summary_text='VWA: 4.0.4 (flat)\n计算引擎: NVIDIA CUDA',
+            issue_snapshot={'version': '4.0.4', 'task_state': 'failed'},
+            install_root=r'D:\Apps\VWA',
+            data_root=r'D:\Apps\VWA',
+        )
+        self.assertIn(r'D:\Apps\VWA', prompt)
+        self.assertIn('cache/diagnostics/operations.jsonl', prompt)
+        self.assertIn('pipeline.py', prompt)  # Explicitly warns not to look for retired v3 files
+        self.assertIn('._pth', prompt)
+        self.assertIn('VWA: 4.0.4 (flat)', prompt)
+        self.assertIn('"task_state": "failed"', prompt)
+        self.assertIn('只读诊断', prompt)
+
 
 if __name__ == '__main__':
     unittest.main()
