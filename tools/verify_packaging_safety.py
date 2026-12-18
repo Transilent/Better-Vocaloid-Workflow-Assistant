@@ -522,6 +522,7 @@ def main(argv=None):
     parser.add_argument('--variant', choices=portable.PORTABLE_VARIANTS, action='append')
     parser.add_argument('--runtime-dir', type=Path, help='Verify actual input bytes for one tier')
     parser.add_argument('--report', type=Path, help='Write JSON evidence')
+    parser.add_argument('--quiet', action='store_true', help='Print 1-line summary when passed (full JSON on failure)')
     args = parser.parse_args(argv)
     if args.runtime_dir and len(args.variant or ()) != 1:
         parser.error('--runtime-dir requires exactly one --variant')
@@ -530,7 +531,10 @@ def main(argv=None):
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(output, encoding='utf-8')
-    print(output, end='')
+    if args.quiet and report['status'] == 'passed':
+        print(f"PASS verify_packaging_safety ({len(report['gates'])} gates, variants={','.join(report['variants'])})")
+    else:
+        print(output, end='')
     return int(report['status'] != 'passed')
 
 

@@ -469,6 +469,7 @@ def main(argv=None) -> int:
     parser.add_argument("--release-dir", type=Path, default=None)
     parser.add_argument("--expect-delta", action="store_true")
     parser.add_argument("--mirror-base", default=None)
+    parser.add_argument("--quiet", action="store_true", help="Print 1-line summary when passed (full JSON on failure)")
     args = parser.parse_args(argv)
 
     if args.mode == "sync-version":
@@ -481,7 +482,11 @@ def main(argv=None) -> int:
     if args.mode == "preflight":
         res = run_preflight(strict_mirrors=args.strict_mirrors, check_launcher_build=args.check_launcher_build,
                             check_qml_lint=args.check_qml_lint)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
+        if args.quiet and res["ok"]:
+            ver = (res["gates"].get("version_sync") or {}).get("version", "?")
+            print(f"PASS release_gate preflight (version={ver}, gates={len(res['gates'])})")
+        else:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["ok"] else 1
 
     if not args.release_dir:
