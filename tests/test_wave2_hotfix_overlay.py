@@ -199,6 +199,17 @@ class Wave2HotfixOverlayTests(unittest.TestCase):
             self.assertIn(rev_meta, doc["channels"]["stable"]["mirror_bases"][0]["base_url"])
             self.assertIn(rev_old, doc["channels"]["beta"]["mirror_bases"][0]["base_url"])
 
+    def test_serve_mock_update_payload_modes(self):
+        from tools import serve_mock_update
+        dummy = serve_mock_update._make_dummy_zip("9.9.9")
+        normal = serve_mock_update.build_payloads(version="9.9.9", port=8765, zip_bytes=dummy, mode="normal")
+        self.assertEqual(normal["/mirror/v9.9.9/VWA-Program-Update.zip"], dummy)
+        stale = serve_mock_update.build_payloads(version="9.9.9", port=8765, zip_bytes=dummy, mode="stale-sha")
+        assets_stale = json.loads(stale["/mirror/v9.9.9/release-assets.json"].decode("utf-8"))
+        self.assertEqual(assets_stale["program_update"]["sha256"], "0" * 64)
+        bad = serve_mock_update.build_payloads(version="9.9.9", port=8765, zip_bytes=dummy, mode="bad-html")
+        self.assertTrue(bad["/mirror/v9.9.9/VWA-Program-Update.zip"].startswith(b"<!doctype html>"))
+
     @unittest.skipUnless(os.name == "nt", "Windows .NET 4.8 VWA-Setup test")
     def test_csharp_vwa_setup_parses_overlay_routes_and_applies_verified_overlay(self):
         rev_401 = "c" * 40

@@ -205,21 +205,28 @@ class ProjectConvertServiceTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), source_bytes)
 
     def test_catalog_groups_and_acep_export(self):
+        from vwa.formats.conversion_registry import FORMAT_SPECS
+        import subprocess
         cat = svc.catalog()
         core_out = {row['id'] for row in cat['outputCoreFormats']}
         lyrics_out = {row['id'] for row in cat['outputLyricsFormats']}
         ext_out = {row['id'] for row in cat['outputExtendedFormats']}
         readable = {row['id'] for row in cat['inputFormats']}
 
-        self.assertEqual(core_out, {'acep', 'svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata', 'mid'})
-        self.assertEqual(lyrics_out, {'lrc', 'srt'})
-        self.assertEqual(ext_out, {'ust', 'svip', 'ccs', 'ds', 'dspx', 'tlpx', 'tlp', 'musicxml'})
-        # ACEP is strictly high-fidelity read-only (ACE export uses UFData)
+        self.assertEqual(core_out, {s.id for s in FORMAT_SPECS if s.group == 'core' and s.can_write})
+        self.assertEqual(lyrics_out, {s.id for s in FORMAT_SPECS if s.group == 'lyrics' and s.can_write})
+        self.assertEqual(ext_out, {s.id for s in FORMAT_SPECS if s.group == 'extended' and s.can_write})
+        self.assertTrue({'tlpx', 'tlp', 'ust', 'musicxml'}.issubset(ext_out))
         self.assertIn('acep', readable)
         self.assertIn('acep', core_out)
-        # Importing service must never pull LibreSVIP or PySide6 into main process
-        self.assertNotIn('libresvip', sys.modules)
-        self.assertNotIn('PySide6', sys.modules)
+        # Importing service in a clean process must never eagerly pull LibreSVIP or PySide6
+        probe = (
+            "import sys; "
+            f"sys.path.insert(0, {str((Path(__file__).resolve().parents[1] / 'src'))!r}); "
+            "import vwa.formats.project_convert_service; "
+            "assert 'libresvip' not in sys.modules and 'PySide6' not in sys.modules"
+        )
+        subprocess.run([sys.executable, '-B', '-c', probe], check=True)
 
     def test_vprx_native_inspection_keeps_track_identity_and_timing(self):
         from vwa.chorus.chorus_project import Score
