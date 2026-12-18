@@ -293,12 +293,16 @@ def test_ci_workflow_guardrails_intact():
     text = ci_path.read_text(encoding='utf-8')
     required_snippets = (
         'contents: read',
+        'windows-latest',
+        'Prepare-Source.ps1',
         'tools/ci_hygiene_check.py',
         'tools/verify_invariants.py',
         'tools/verify_packaging_safety.py',
         'tools/release_gate.py --mode preflight --strict-mirrors',
         'ruff check src tools tests',
         'tests/run_tests.py --ci-l0',
+        'cmake -S src/native',
+        'ctest --test-dir',
     )
     missing = [item for item in required_snippets if item not in text]
     assert not missing, f'Required CI guardrails removed from .github/workflows/ci.yml: {missing}'

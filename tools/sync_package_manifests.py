@@ -112,7 +112,7 @@ def sync(root: Path, *, write: bool = False) -> dict:
     if current != portable_text:
         drifted.append("packaging/portable-files.json")
         if write:
-            portable_path.write_text(portable_text, encoding="utf-8")
+            portable_path.write_text(portable_text, encoding="utf-8", newline="\n")
     return {
         "ok": write or not drifted,
         "drifted": drifted,

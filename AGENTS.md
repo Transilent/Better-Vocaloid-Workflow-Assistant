@@ -43,8 +43,8 @@ Sentinel tests are alarms, not obstacles. When one fires, fix the root cause (or
 
 ## Verification commands (aligned with `.github/workflows/ci.yml`)
 
-- Inside a local maintenance root providing `VWA.ps1`, prefer **`.\VWA.ps1 check`** (1-line PASS; prints only failing step) and **`.\VWA.ps1 run-test <name...>`** (auto-wires `src/tests/qt6` and env vars).
-- Reusable task workflows live in **`.agents/skills/`** (`vwa-release`, `vwa-add-format`, `vwa-ui-change`); load only the matching skill when needed.
+- Inside a local maintenance root providing `VWA.ps1`, prefer **`.\VWA.ps1 check`** (parallel 1-line PASS; `--fast` skips packaging safety when untouched; auto-runs `tier1_infra`/`source_layout` on infra diffs), **`.\VWA.ps1 run-test <name...>`** (parallel isolated runner), and **`.\VWA.ps1 map <path>`** / **`--refs <token>`** (compact Python/QML line-number skeleton before reading large files).
+- Reusable task workflows live in **`.agents/skills/`** (`vwa-release`, `vwa-add-format`, `vwa-ui-change`, `vwa-diagnostics`); load only the matching skill when needed.
 
 ```powershell
 # Preflight gate (covers source layout, version sync, release docs, manifests, i18n, pyc hygiene, QML bindings, component catalog)

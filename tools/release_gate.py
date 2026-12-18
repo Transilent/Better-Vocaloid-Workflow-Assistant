@@ -48,7 +48,7 @@ def sync_version_metadata(version: str, *, channel: str | None = None, root: Pat
     ver_doc = json.loads(ver_path.read_text(encoding="utf-8-sig"))
     ver_doc["version"] = ver
     ver_doc["channel"] = eff_channel
-    ver_path.write_text(json.dumps(ver_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    ver_path.write_text(json.dumps(ver_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     updated.append("packaging/version.json")
 
     # 2. packaging/migration-rules.json
@@ -57,7 +57,7 @@ def sync_version_metadata(version: str, *, channel: str | None = None, root: Pat
         rules_doc = json.loads(rules_path.read_text(encoding="utf-8-sig"))
         if isinstance(rules_doc.get("v3_to_v4"), dict):
             rules_doc["v3_to_v4"]["target_version"] = ver
-            rules_path.write_text(json.dumps(rules_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            rules_path.write_text(json.dumps(rules_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
             updated.append("packaging/migration-rules.json")
 
     # 3. packaging/MigrationRules.cs

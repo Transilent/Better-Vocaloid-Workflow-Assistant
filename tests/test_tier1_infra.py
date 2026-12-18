@@ -113,19 +113,11 @@ assert "root = true" in ec_text
 assert "[*.{ps1,bat,cmd}]" in ec_text and "end_of_line = crlf" in ec_text
 
 
-# 3. GitHub Actions L0 CI workflow
-ci_path = APP / ".github/workflows/ci.yml"
-assert ci_path.is_file(), ".github/workflows/ci.yml missing"
-ci_text = ci_path.read_text(encoding="utf-8")
-for required_token in (
-    "windows-latest",
-    "Prepare-Source.ps1",
-    "release_gate.py --mode preflight",
-    "ruff check",
-    "cmake -S src/native",
-    "ctest --test-dir",
-):
-    assert required_token in ci_text, f"CI workflow missing required step/token: {required_token}"
+# 3. GitHub Actions L0 CI workflow (delegated to single-source-of-truth guard)
+if str(APP / "tests") not in sys.path:
+    sys.path.insert(0, str(APP / "tests"))
+from test_architecture_guards import test_ci_workflow_guardrails_intact
+test_ci_workflow_guardrails_intact()
 
 
 # 4. Native CMakeLists.txt & CMakePresets.json
