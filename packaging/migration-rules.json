@@ -54,7 +54,7 @@
   },
   "v3_to_v4": {
     "source_version": "3.0.0",
-    "target_version": "4.0.3",
+    "target_version": "4.0.4",
     "project": {
       "target": "jobs/{song}/project.vwa.json",
       "read_candidates": [

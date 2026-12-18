@@ -7,9 +7,9 @@ using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 
-[assembly: AssemblyVersion("4.0.3.0")]
-[assembly: AssemblyFileVersion("4.0.3.0")]
-[assembly: AssemblyInformationalVersion("4.0.3")]
+[assembly: AssemblyVersion("4.0.4.0")]
+[assembly: AssemblyFileVersion("4.0.4.0")]
+[assembly: AssemblyInformationalVersion("4.0.4")]
 
 namespace VwaMigration
 {
