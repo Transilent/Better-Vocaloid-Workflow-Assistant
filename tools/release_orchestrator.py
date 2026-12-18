@@ -96,6 +96,35 @@ def _run(cmd: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None,
     return proc
 
 
+def _pin_channels_mirror_to_rev(
+    channels_path: Path,
+    *,
+    channel: str,
+    version: str,
+    rev_meta: str | None,
+) -> bool:
+    """Pin channels.json ModelScope mirror to rev_meta so clients never fetch stale release-assets.json."""
+    if not rev_meta or len(rev_meta) != 40 or not channels_path.is_file():
+        return False
+    ch_doc = _load_json(channels_path)
+    ch_entry = (ch_doc.get("channels") or {}).get(channel)
+    if not isinstance(ch_entry, dict) or ch_entry.get("version") != version:
+        return False
+    meta_base = f"https://www.modelscope.cn/datasets/{MS_REPO}/resolve/{rev_meta}/v{version}"
+    existing = list(ch_entry.get("mirror_bases") or [])
+    updated = False
+    for row in existing:
+        if isinstance(row, dict) and row.get("id") == "modelscope":
+            row["base_url"] = meta_base
+            updated = True
+            break
+    if not updated:
+        existing.insert(0, {"id": "modelscope", "base_url": meta_base, "priority": 10, "region": "cn"})
+    ch_entry["mirror_bases"] = existing
+    _write_json(channels_path, ch_doc)
+    return True
+
+
 def load_state(release_dir: Path) -> dict:
     p = release_dir / "RELEASE-STATE.json"
     if p.is_file():
@@ -532,12 +561,21 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         with urllib.request.urlopen(urllib.request.Request(api, headers=UA), timeout=30) as resp:
             files = json.loads(resp.read().decode("utf-8"))["Data"]["Files"]
         by_name = {f["Name"]: f["Revision"] for f in files}
+        rev_meta = by_name.get("release-assets.json")
+        if rev_meta and len(rev_meta) == 40:
+            data["rev_meta"] = rev_meta
+            _pin_channels_mirror_to_rev(
+                release_dir / "channels.json",
+                channel=channel,
+                version=version,
+                rev_meta=rev_meta,
+            )
         receipt = {
             "tag": f"v{version}",
             "mode": args.mode,
             "repo": MS_REPO,
             "rev_payload": data["rev_payload"],
-            "rev_meta": by_name.get("release-assets.json"),
+            "rev_meta": rev_meta,
             "files": by_name,
         }
         _write_json(release_dir / "MODELSCOPE-RECEIPT.json", receipt)
@@ -567,6 +605,16 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
 
     # 7. sync_channels
     if "sync_channels" not in done and STAGES.index("sync_channels") <= through_idx:
+        rev_meta = data.get("rev_meta")
+        receipt_path = release_dir / "MODELSCOPE-RECEIPT.json"
+        if not rev_meta and receipt_path.is_file():
+            rev_meta = _load_json(receipt_path).get("rev_meta")
+        _pin_channels_mirror_to_rev(
+            release_dir / "channels.json",
+            channel=channel,
+            version=version,
+            rev_meta=rev_meta,
+        )
         ch_stage = release_dir / ".ms_stage_channels"
         if ch_stage.exists():
             shutil.rmtree(ch_stage)

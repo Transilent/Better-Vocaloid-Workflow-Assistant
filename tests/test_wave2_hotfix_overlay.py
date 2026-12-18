@@ -174,6 +174,31 @@ class Wave2HotfixOverlayTests(unittest.TestCase):
         self.assertIn("Merge-PortableParts.ps1", full_plan["stage1_fixed_payloads"])
         self.assertIn("VWA-Windows-x64-Core.zip", full_plan["stage1_fixed_payloads"])
 
+    def test_pin_channels_mirror_to_rev_updates_only_matching_channel_and_version(self):
+        rev_old = "a" * 40
+        rev_meta = "b" * 40
+        with tempfile.TemporaryDirectory(prefix="vwa-pin-ch-", ignore_cleanup_errors=True) as tmp:
+            ch_path = Path(tmp) / "channels.json"
+            ch_path.write_text(json.dumps({
+                "schema": 1,
+                "channels": {
+                    "stable": {
+                        "version": "4.0.4",
+                        "mirror_bases": [{"id": "modelscope", "base_url": f"https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/{rev_old}/v4.0.4", "priority": 10, "region": "cn"}],
+                    },
+                    "beta": {
+                        "version": "4.0.0-beta.5",
+                        "mirror_bases": [{"id": "modelscope", "base_url": f"https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/{rev_old}/v4.0.0-beta.5", "priority": 10, "region": "cn"}],
+                    },
+                },
+            }), encoding="utf-8")
+            self.assertFalse(release_orchestrator._pin_channels_mirror_to_rev(ch_path, channel="stable", version="4.0.4", rev_meta="short"))
+            self.assertFalse(release_orchestrator._pin_channels_mirror_to_rev(ch_path, channel="stable", version="4.0.3", rev_meta=rev_meta))
+            self.assertTrue(release_orchestrator._pin_channels_mirror_to_rev(ch_path, channel="stable", version="4.0.4", rev_meta=rev_meta))
+            doc = json.loads(ch_path.read_text(encoding="utf-8"))
+            self.assertIn(rev_meta, doc["channels"]["stable"]["mirror_bases"][0]["base_url"])
+            self.assertIn(rev_old, doc["channels"]["beta"]["mirror_bases"][0]["base_url"])
+
     @unittest.skipUnless(os.name == "nt", "Windows .NET 4.8 VWA-Setup test")
     def test_csharp_vwa_setup_parses_overlay_routes_and_applies_verified_overlay(self):
         rev_401 = "c" * 40
