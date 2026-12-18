@@ -120,9 +120,8 @@ ci_text = ci_path.read_text(encoding="utf-8")
 for required_token in (
     "windows-latest",
     "Prepare-Source.ps1",
-    "verify_source_layout.py",
+    "release_gate.py --mode preflight",
     "ruff check",
-    "extract_i18n.py --check",
     "cmake -S src/native",
     "ctest --test-dir",
 ):
