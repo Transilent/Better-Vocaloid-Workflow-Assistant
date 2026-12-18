@@ -71,6 +71,15 @@ Item {
                 Layout.fillWidth: true
                 UiButton {
                     theme: cards.theme; quiet: true
+                    leadingGlyph: "help_circle"
+                    text: cards.t("查看使用指南")
+                    onClicked: {
+                        guide.close()
+                        cards.controller.showUserManual()
+                    }
+                }
+                UiButton {
+                    theme: cards.theme; quiet: true
                     text: cards.t("复制交流 QQ 群号") + " · 490619616"
                     onClicked: {
                         cards.controller.support.copyCommunity()

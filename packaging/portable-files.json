@@ -222,6 +222,14 @@
       "source": "docs/PresetLibrary.zh-CN.md"
     },
     {
+      "file": "docs/QuickStart.zh-CN.md",
+      "source": "docs/QuickStart.zh-CN.md"
+    },
+    {
+      "file": "docs/ROADMAP.md",
+      "source": "docs/ROADMAP.md"
+    },
+    {
       "file": "docs/RealtimeAudition.zh-CN.md",
       "source": "docs/RealtimeAudition.zh-CN.md"
     },
@@ -240,6 +248,10 @@
     {
       "file": "docs/TuningPresets.zh-CN.md",
       "source": "docs/TuningPresets.zh-CN.md"
+    },
+    {
+      "file": "docs/UserGuide.zh-CN.md",
+      "source": "docs/UserGuide.zh-CN.md"
     },
     {
       "file": "docs/examples/presets/mixdown.vwa-preset.json",

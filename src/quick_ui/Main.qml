@@ -93,9 +93,14 @@ ApplicationWindow {
     readonly property var mixNavigationKeys: keyboard.mixNavigationKeys
     readonly property bool mixNavigation: controller.route === "audio_mixdown"
     readonly property var spotlightHelpActions: [
+        {label: t("打开使用指南"), icon: "help_circle", run: () => window.openUserManual()},
         {label: t("查看快捷键"), icon: "help_circle", key: keyLabel("help"), run: () => window.showShortcutSheet(false)},
         {label: t("打开快速引导"), icon: "nav_processing", run: () => controller.showQuickGuide()}
     ]
+    function openUserManual() {
+        userManualLoader.openRequested = true
+        if (userManualLoader.item) userManualLoader.item.open()
+    }
     function showShortcutSheet(toggle) {
         if (!shortcutSheet.active) shortcutSheet.active = true
         else if (shortcutSheet.item) {
@@ -191,6 +196,8 @@ ApplicationWindow {
     palette.mid: VwaTheme.line
     palette.toolTipBase: VwaTheme.bgRaised
     palette.toolTipText: VwaTheme.text
+    palette.link: VwaTheme.accent
+    palette.linkVisited: VwaTheme.accent
 
     function t(label) { return controller.text(label) }
     function sameSection(a, b) {
@@ -1437,6 +1444,17 @@ ApplicationWindow {
                         }
                     }
                     UiButton {
+                        objectName: "shellHelpButton"
+                        theme: window.tokens
+                        quiet: true
+                        glyph: "help_circle"
+                        padding: 0
+                        implicitWidth: 26; implicitHeight: 26
+                        text: window.t("使用指南")
+                        helpText: window.t("打开快速上手指南")
+                        onClicked: window.openUserManual()
+                    }
+                    UiButton {
                         objectName: "shellThemeToggleButton"
                         theme: window.tokens
                         quiet: true
@@ -2318,6 +2336,9 @@ ApplicationWindow {
             startupCards.showingGuide = true
             if (startupCards.item) startupCards.item.openGuide()
         }
+        function onUserManualRequested() {
+            window.openUserManual()
+        }
         function onUpdateReminderRequested() {
             startupCards.showingUpdate = true
             if (startupCards.item) startupCards.item.openUpdate()
@@ -2328,6 +2349,65 @@ ApplicationWindow {
         z: window.sameSection(window.controller.route, "video_mixdown") || window.controller.route === "tuning" ? -1 : 0
     }
     UiToastStack { theme: window.tokens; controller: window.controller; blurSource: shellBody }
+
+    Loader {
+        id: userManualLoader
+        property bool openRequested: false
+        active: openRequested
+        sourceComponent: UiDialog {
+            id: userManualDialog
+            objectName: "quickUserManualDialog"
+            theme: window.tokens
+            width: Math.min(720, window.width - 64)
+            height: Math.min(600, window.height - 96)
+            title: window.t("VWA 使用指南")
+            onClosed: userManualLoader.openRequested = false
+            contentItem: ColumnLayout {
+                spacing: 10
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    Text {
+                        width: userManualDialog.availableWidth - 16
+                        wrapMode: Text.Wrap
+                        textFormat: Text.RichText
+                        color: window.theme.text
+                        linkColor: window.theme.accent
+                        font.family: window.theme.uiFont
+                        font.pixelSize: window.theme.fontBody
+                        text: window.controller.userManualHtml(window.theme.dark)
+                        onLinkActivated: function(link) {
+                            if (link && link.indexOf("http") === 0) Qt.openUrlExternally(link)
+                            else if (link && link.indexOf("UserGuide") >= 0) window.controller.openFullUserGuide()
+                            else if (link && link.indexOf("ROADMAP") >= 0) Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/ROADMAP.md")
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    UiButton {
+                        theme: window.tokens; quiet: true
+                        text: window.t("打开完整指南")
+                        onClicked: window.controller.openFullUserGuide()
+                    }
+                    UiButton {
+                        theme: window.tokens; quiet: true
+                        text: window.t("查看快捷键")
+                        onClicked: { userManualDialog.close(); window.showShortcutSheet(false) }
+                    }
+                    Item { Layout.fillWidth: true }
+                    UiButton {
+                        theme: window.tokens; primary: true
+                        text: window.t("关闭")
+                        onClicked: userManualDialog.close()
+                    }
+                }
+            }
+        }
+        onLoaded: if (openRequested && item) item.open()
+    }
 
     Loader {
         id: diagnosticsLoader

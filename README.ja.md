@@ -5,8 +5,8 @@
 <h1 align="center">VWA · Vocaloid Workflow Assistant</h1>
 
 <p align="center">
-  <strong>楽曲準備から動画投稿まで、1 本で完結する Windows 向けオープンソース歌声合成スタジオ</strong><br>
-  ボーカル分離 · 採譜＆歌詞認識 · 調声 · コーラス修音 · 12 形式変換 · 16 トラックミックス · 動画出力
+  <strong>Windows 向けオープンソース歌声合成補助ワークベンチ</strong><br>
+  音源分離・採譜 · 調声・歌詞入力 · ボーカル補正 · マルチトラックミックス · PV 出力 · 形式変換
 </p>
 
 <p align="center">
@@ -20,7 +20,6 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/Transilent/Better-Vocaloid-Workflow-Assistant?color=43c58e" alt="MIT License">
   </a>
-  <img src="https://img.shields.io/badge/QQ%20Group-490619616-12B7F5" alt="QQ Group 490619616">
 </p>
 
 <p align="center">
@@ -31,56 +30,50 @@
 
 <p align="center">
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>最新版をダウンロード</strong></a> ·
-  <a href="docs/UserGuide.en.md">利用ガイド (EN)</a> ·
-  <a href="docs/UserGuide.zh-CN.md">利用ガイド (中文)</a> ·
-  <a href="CHANGELOG.md">変更履歴</a> ·
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose">不具合報告</a>
+  <a href="docs/UserGuide.en.md">ユーザーガイド (EN)</a> ·
+  <a href="docs/ROADMAP.md">ロードマップ</a> ·
+  <a href="CHANGELOG.md">更新履歴</a> ·
+  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose">Issue</a>
 </p>
 
 ---
 
-## VWA の強み
+## 概要
 
-- **いくつものツールを行き来しないオールインワン制作**：音声ファイル（または Bilibili リンク）を入れるだけで、ボーカル・コーラス・伴奏の分離、採譜と歌詞認識、調声・修音、16 トラックミックス、動画合成と投稿準備まで一気通貫で進められます。
-- **12 形式の歌声合成プロジェクトを非破壊で相互変換**：Synthesizer V（SV1 / SV2）、OpenUtau（USTX）、VOCALOID（VPR / VSQX）、ACE Studio（ACEP / UFData・ピッチ直接転送）、MIDI など主要 12 形式に対応し、元ファイルは一切上書きしません。
-- **環境構築不要・完全無料（MIT）・幅広い GPU 対応**：Python の導入や有料プラグインは不要。NVIDIA / AMD / Intel 内蔵 GPU および CPU 環境でそのまま動作します。
+VWA は、楽曲単位でカバー制作やボーカル処理の前後工程を 1 つの画面にまとめた Windows 用デスクトップツールです。編集や書き出しはデフォルトで別ファイルとして保存され、元の音声やプロジェクトを上書きしません。
 
----
+<p align="center">
+  <img src="docs/images/manual/preparation.png" width="880" alt="VWA 準備画面">
+</p>
 
-## v4.0 の主な進化
-
-- **よりクリアな分離と自然なピッチ抽出**
-  - メイン・コーラス・伴奏を 1 回で高精度に分離する次世代 3 ステムモデル（各社 GPU 加速＆CPU 自動フォールバック対応）を追加；
-  - ピッチ解析を刷新し、不自然な落ち込みやスパイクを大幅低減。解析専用の非破壊デ・リバーブ（書き出しボーカルには一切手を付けず採譜精度のみ向上）も搭載；
-  - **日本語・英語・中国語・広東語**の歌詞認識、Auto-BPM、調声画面での対話型ノート検品に対応。
-- **外部プラグイン不要の 16 トラック・ネイティブミックスを標準内蔵**
-  - 独自開発の高速ネイティブミックスエンジンを内蔵し、旧版の外部プラグイン導入が不要に；
-  - ボーカルと伴奏を入れるだけで EQ、ディエッサー、コンプレッサー、リバーブ、リアルタイムスペクトラム、ラウドネス一致 A/B 試聴がすぐ使えます。
-- **透明感ある Liquid Glass UI と快適な操作性**
-  - ダーク／ライト両対応の洗練された UI、日本語・英語・中国語の即時切替、**ACE Studio ピッチ転送**、`Ctrl+K` コマンドパレット＆ウィンドウ全体へのドラッグ＆ドロップ対応。
-- **より軽く・速く、旧版からワンクリックで非破壊アップグレード**
-  - 不要ランタイムを 150 MB 以上削減し、Full 版も v3.0.0 より軽量化；
-  - 統合ツール `VWA-Setup-<バージョン>-x64.exe` で **Core 軽量版**（約 512 MB）と **Full 完全版**（約 4.67 GB）を自由に選択でき、旧版フォルダーを指定するだけで設定・プロジェクト・モデルを保持したまま上書き更新できます（v4.0.x からはアプリ内ホットフィックスで約 3.5 MB 更新可能）。
+> 商用音源や合成エンジン自体は同梱していません。最終的な歌唱合成は Synthesizer V、VOCALOID、OpenUtau、TuneLab、ACE Studio などのエディターで行います。
 
 ---
 
-## ダウンロードとアップグレード
+## 主な機能
 
-[**VWA リリースページ**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)から入手してください：
-
-- **⭐ おすすめ：`VWA-Setup-<バージョン>-x64.exe`** — 起動して **Core** または **Full** と保存先を選ぶだけで、最速ミラーからの分割ダウンロード・SHA-256 検証・展開まで全自動で行います。
-- **ポータブル ZIP** — **Core** は `VWA-Windows-x64-Core.zip` を展開して `VWA.exe` を起動。**Full** は `.001`～`.003`、`portable-metadata-full.json`、`Merge-PortableParts.ps1` を同じフォルダーに置き `powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1` で結合して展開します。
-- **v4.0.0 / v4.0.1 からの更新** — アプリ内の **設定 → 更新と情報 → 更新を確認** から約 3.5 MB の差分ホットフィックスを適用できます。
-- **v3.0.0 / v4.0.0 ベータ版からのアップグレード** — 旧版 VWA を終了し、`VWA-Setup-<バージョン>-x64.exe` で既存フォルダーを指定して上書き更新してください（タスク・設定・カスタム出力先・プリセット・追加モデルはすべて保持され、古い不要ファイルは自動整理されます）。
-
-> 対応 OS：Windows 10 / 11 x64。歌声合成には対応エディターと歌声ライブラリが必要です。GitHub 自動生成の Source code はインストーラーではありません。
+- **準備（分離・採譜・歌詞）**：ローカル音声/動画または Bilibili リンクの読み込み（バッチキュー対応）、リード/コーラス/伴奏分離、解析専用リバーブ除去、テンポ推定・ノート抽出・ピッチ抽出、中/広東/日/英の歌詞認識・アライメント、**TuneLab** / **ACE Studio** へのワンクリック送信。
+- **調声・一括歌詞入力**：非破壊 3 レイヤー編集（ノート、スタイル/参照区間、手描きピッチ）、最大 4,096 ノートの一括歌詞入力、VOCALOID 向けの**中国語ピンイン（声調なし）**変換。
+- **ボーカル補正（コーラス）**：連続ピッチのピアノロールによるピッチ・タイミング・ゲイン微調整。
+- **マルチトラックミックス**：外部 VST 不要の 16 トラックリアルタイムミキサー（音量、パン、4 バンド EQ、ディエッサー、コンプ、リバーブ、A/B 比較、スペクトラム）、±30 秒の自動位置合わせと ±5,000 ms 手動調整。
+- **PV・動画出力**：オフライン **JIZURA** によるテキスト PV（各プロジェクト形式・`.lrc`/`.srt` から歌詞軸を自動抽出）、1 枚絵 PV（16:9 / 9:16、波形・字幕・ハードウェアエンコード対応）、通常の音声差し替え書き出し。
+- **形式変換**：`SVP`、`USTX`、`VPR`、`VPRX`、`VSQX`、`ACEP`、`UFData`、`TLPX` / `TLP`（TuneLab）、`UST`、`SVIP`、`CCS`、`DS`、`DSPX`、`MusicXML`、`MIDI`、`LRC` / `SRT` など 16 形式以上に対応。
+- **UI・環境**：Qt 6 インターフェース（ライト/ダーク、中/英/日対応）、`Ctrl+K` コマンドパレット、`F1` / `Ctrl+/` ショートカット一覧、GPU/CPU 自動判別、内蔵モデル/コンポーネント管理。
 
 ---
 
-## ドキュメント・コミュニティ・謝辞
+## ダウンロードと更新
 
-- **ドキュメント**：[利用ガイド (EN)](docs/UserGuide.en.md) · [利用ガイド (中文)](docs/UserGuide.zh-CN.md) · [調声ガイド (EN)](docs/TuningWorkflow.en.md) · [ポータブル版 (EN)](docs/Portable.en.md) · [変更履歴](CHANGELOG.md)
-- **お問い合わせ**：QQ グループ **`490619616`** ｜ [GitHub Issues](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose)
-- **謝辞**：[Vocal2Midi](https://github.com/Xiantaidu/Vocal2Midi)、[LibreSVIP](https://github.com/SoulMelody/LibreSVIP)、[Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch)、[SwiftF0](https://github.com/lars76/swift-f0)、[UVR](https://github.com/Anjok07/ultimatevocalremovergui)、[Pymss](https://github.com/pymss-project/pymss)、[PyWORLD / WORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder)、[FFmpeg / Jellyfin](https://github.com/jellyfin/jellyfin-ffmpeg)、[ONNX Runtime](https://github.com/microsoft/onnxruntime)、[Qt Quick / PySide6](https://doc.qt.io/qtforpython-6.10/)、および [@reqiqiu111](https://github.com/reqiqiu111)（ACE Studio ピッチ転送 [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42)）、[@AU-ki](https://github.com/AU-ki)（ONNX WebGPU）、[CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces) / [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) の皆様に深く感謝いたします。
+[**VWA リリースページ**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)から **`VWA-Setup-<バージョン>-x64.exe`** を入手してください。
 
-VWA 独自コードは [MIT ライセンス](LICENSE)、第三者コンポーネントおよびモデルは[第三者通知](THIRD_PARTY_NOTICES.md)・[ランタイム通知](docs/ThirdPartyRuntime.md)に従います。
+- **Core 軽量版**（約 512 MB、大型モデルは必要に応じてアプリ内から追加）または **Full 完全版**（約 4.67 GB、主要モデル同梱）を選択できます。
+- **`v4.x` からの更新**：アプリ内の **設定 → 更新とバージョン情報 → 更新を確認** から約 3.5 MB のホットフィックスを適用できます。小さな機能追加や不具合修正は直接 `stable` に公開し、大型機能やランタイム変更のみ `beta` で先行公開します。
+- **`v3.0.0` 以前からの更新**：旧版 VWA を終了し、`VWA-Setup-<バージョン>-x64.exe` で既存ルートフォルダーを指定して上書き更新してください（設定・プロジェクト・モデルは引き継がれます）。
+
+> Windows 10 / 11 x64 専用です。`VWA-Program-Update.zip` や Source code アーカイブは手動解凍しないでください。
+
+---
+
+## ライセンス
+
+VWA 本体コードは [MIT ライセンス](LICENSE)です。サードパーティ製コンポーネントとモデル重みは各ライセンスに従います（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。

@@ -101,6 +101,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     verify_task_artifact = staticmethod(verify_task_artifact)
 
     navigationChanged = Signal()
+    userManualRequested = Signal()
     draftChanged = Signal()
     selectionChanged = Signal()
     componentTaskPlanChanged = Signal()
@@ -422,6 +423,43 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     @Slot()
     def showQuickGuide(self):
         self.quickGuideRequested.emit()
+
+    @Slot()
+    def showUserManual(self):
+        self.userManualRequested.emit()
+
+    @Slot(result=str)
+    def userManualMarkdown(self):
+        import re as _re
+        for rel in ('docs/QuickStart.zh-CN.md', 'docs/UserGuide.zh-CN.md'):
+            candidate = ROOT / rel
+            if candidate.is_file():
+                text = candidate.read_text(encoding='utf-8', errors='replace')
+                return _re.sub(r'<!--\s*section:[^>]*-->\s*', '', text).strip()
+        return tr('未找到本地使用指南文档，请点击下方按钮前往在线文档。')
+
+    @Slot(bool, result=str)
+    def userManualHtml(self, dark=True):
+        from PySide6.QtGui import QTextDocument
+        import re as _re
+        doc = QTextDocument()
+        doc.setMarkdown(self.userManualMarkdown())
+        link_color = '#a78bfa' if dark else '#4f46e5'
+        html = doc.toHtml()
+        html = _re.sub(
+            r'(<a\b[^>]*>\s*<span style=")([^"]*)(")',
+            lambda m: m.group(1) + _re.sub(r'color\s*:[^;]+;?', '', m.group(2)) + f' color:{link_color};' + m.group(3),
+            html,
+        )
+        return html
+
+    @Slot()
+    def openFullUserGuide(self):
+        candidate = ROOT / 'docs' / 'UserGuide.zh-CN.md'
+        if candidate.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(str(candidate.resolve()))))
+        else:
+            QDesktopServices.openUrl(QUrl('https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/UserGuide.zh-CN.md'))
 
     @Slot(bool)
     def finishQuickGuide(self, chosen):
