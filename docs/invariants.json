@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-14",
+  "updated_at": "2026-12-18",
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
@@ -88,13 +88,6 @@
       "anchor": "components/runtime-features.json"
     },
     {
-      "id": "release.v1x_catalog_dual_schema",
-      "area": ["release", "updater"],
-      "severity": "must",
-      "rule": "release-assets.json MUST maintain backward-compatible schemas simultaneously for v2.x, v1.x, and v0.4.0 clients in tools/build_update_catalog.py.",
-      "anchor": "tools/build_update_catalog.py"
-    },
-    {
       "id": "installer.dotnet48_zero_dependency",
       "area": ["installer", "migrator", "windows"],
       "severity": "must",
@@ -140,7 +133,7 @@
       "id": "release.packaged_docs_and_hotfix_contract",
       "area": ["release", "docs", "updater"],
       "severity": "must",
-      "rule": "Packaged archive READMEs come from docs/Portable.zh-CN.md and docs/Portable.en.md and MUST match packaging/version.json with zero retired 3.0 tokens (enforced by release_gate.check_release_docs_parity). Same-runtime hotfix catalogs MUST omit full_package_required and portable_variants, set min_inplace_version, and verify VWA-Program-Update.zip resolves candidate[0] to pinned ModelScope.",
+      "rule": "Packaged archive READMEs (docs/Portable.zh-CN.md, docs/Portable.en.md) and root READMEs MUST contain zero retired 3.0 tokens and either use version-agnostic placeholders or match packaging/version.json when naming a literal VWA-Setup-<ver>-x64.exe (enforced by release_gate.check_release_docs_parity). Same-runtime hotfix catalogs MUST omit full_package_required and portable_variants, set min_inplace_version, and pin channels.json mirror_bases[0] to rev_meta.",
       "anchor": "tools/release_gate.py"
     },
     {

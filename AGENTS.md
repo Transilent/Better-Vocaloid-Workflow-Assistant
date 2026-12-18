@@ -1,57 +1,60 @@
-# VWA Project Guide for AI Agents & Contributors
+# VWA — Notes for AI Agents & Contributors
 
-> Universal entry point for Codex, Antigravity, Claude Code, and human contributors working in this repository.
+> Universal repository entry point for Codex, Antigravity, Claude Code, and human contributors.
+> Keep this file short and **scar-driven**: record behaviour rules and sentinel checks, never exhaustive capability lists, page counts, or "cannot do X" claims (those drift silently; read the code or registries for what exists).
 
-## 1. Architecture Map (VWA 4.0)
+## Repository layout
 
-VWA (Vocaloid Workflow Assistant) is a song-centric desktop vocal production suite (`project.vwa.json`, schema v4):
-
-- `src/launch.py` — Application entry point (loads directly from `src/`; no root Python mirror copies exist in 4.0).
-- `src/vwa/` — Domain-packaged Python backend (strictly Qt-free outside `src/vwa/ui/`):
-  - `app/` — Configuration, logging, i18n, updater (`< 150 MB` silent resumable lane), crash dumps.
-  - `preparation/` — Stem separation, transcription, lyric alignment, multi-song `PrepQueueStore`, hardware recommendations.
-  - `tuning/` — Non-destructive 3-layer vocal synth tuning (`note_edits -> style_regions/reference -> pitch_strokes`), style authoring (RMVPE + YIN dry-vocal analysis).
-  - `chorus/` — Vocal pitch/timing/gain repair (Signalsmith Stretch 8 kHz continuous pitch pipeline, score alignment).
-  - `mixdown/` — Resident realtime preview + Pedalboard per-track EQ/dynamics/reverb + WAV export/registration.
-  - `delivery/` — Audio/video offset muxing (MP4/MKV/MOV) & local publish packs.
-  - `formats/` — Multi-format project conversion & fidelity adapters (SVP, USTX, VSQX, VPR, ACEP, MusicXML, MIDI, CCS, SVIP3, etc.).
-  - `state/` — Portable `project.vwa.json`, `draft_recovery.py`, preset store, task contracts.
-  - `ui/` — Qt 6 Quick controllers (`quick_*.py`), 8-domain `WorkerLane` isolation, song workspace bus.
-  - `mcp/` — Thin local MCP server.
-- `src/quick_ui/` — Qt 6 QML views & shared controls (`Main.qml`, 11 pages, `core/`).
+- `src/launch.py` — Application entry point (loads directly from `src/`; never create root mirror copies).
+- `src/vwa/` — Python backend, organized by domain (`app`, `analysis`, `preparation`, `tuning`, `chorus`, `mixdown`, `delivery`, `formats`, `state`, `ui`, `mcp`). Strictly Qt-free outside `src/vwa/ui/`.
+- `src/quick_ui/` — Qt 6 Quick / QML views and shared controls (`core/`).
 - `src/native/` — C/C++ native audio DLLs (`CMakeLists.txt` + CTest).
-- `packaging/` — Source/portable manifests (`source-files.json`, `portable-files.json`), installer & migrator.
-- `assets/i18n/` — Trilingual UI catalogs (`zh-CN` source + `en` / `ja` in `additions.json`).
-- `docs/invariants.json` — Machine-checkable hard domain invariants (never silently violate).
+- `packaging/` — `version.json`, `package-rules.json`, `portable-files.json`, installer, and launcher.
+- `assets/i18n/` — Split domain UI catalogs (`zh-CN` source in code; `en` and `ja` under `assets/i18n/{en,ja}/*.json`).
+- `docs/invariants.json` — Machine-checkable hard domain invariants (anchors verified by CI).
 
-## 2. Scoped Domain Rules (Read Before Editing a Subsystem)
+## Scoped subsystem rules (read before editing)
 
-- Editing `src/vwa/chorus/` → read [`src/vwa/chorus/AGENTS.md`](src/vwa/chorus/AGENTS.md)
-- Editing `src/vwa/ui/` or `src/vwa/state/` → read [`src/vwa/ui/AGENTS.md`](src/vwa/ui/AGENTS.md)
-- Editing `src/quick_ui/` → read [`src/quick_ui/AGENTS.md`](src/quick_ui/AGENTS.md)
-- Editing `packaging/` or release/updater code → read [`packaging/AGENTS.md`](packaging/AGENTS.md)
+- `src/vwa/chorus/` → [`src/vwa/chorus/AGENTS.md`](src/vwa/chorus/AGENTS.md)
+- `src/vwa/ui/` or `src/vwa/state/` → [`src/vwa/ui/AGENTS.md`](src/vwa/ui/AGENTS.md)
+- `src/quick_ui/` → [`src/quick_ui/AGENTS.md`](src/quick_ui/AGENTS.md)
+- `packaging/` or release/updater tools → [`packaging/AGENTS.md`](packaging/AGENTS.md)
 
-## 3. Canonical Rules & Guardrails
+## Hard rules & sentinel guards
 
-1. **Single source tree**: Edit only `src/`; never create root `*.py` or `quick_ui/` mirror copies. Register every new `src/vwa/**/*.py` or `src/quick_ui/**/*.{qml,js}` in both `packaging/source-files.json` and `packaging/portable-files.json`.
-2. **Architecture & hygiene guards**: Zero circular imports (Tarjan guard), Qt imports forbidden outside `src/vwa/ui/`, no bare `except Exception: pass`, always pass `ignore_cleanup_errors=True` to `tempfile.TemporaryDirectory()`.
-3. **Trilingual parity**: Every new user-facing string in `t()` / `qsTr()` / `tr()` MUST add both `en` and `ja` entries in `assets/i18n/additions.json`.
-4. **Honest 4-dimensional verification**: Always report `unit_isolated`, `real_material_dsp`, `quick_offscreen`, and `human_listening` separately. Never claim offscreen/unit checks as human ear acceptance or release sign-off.
-5. **No secrets or personal data**: Never commit tokens, user configs, models, songs, or local memory files.
+Sentinel tests are alarms, not obstacles. When one fires, fix the root cause (or retire an obsolete rule explicitly with rationale) instead of mechanically widening allowlists.
 
-## 4. Local Verification Commands (Aligned with `.github/workflows/ci.yml`)
+1. **Single source tree & manifest parity**: Edit only `src/`. Whenever adding/removing files under `src/`, run `python -B tools/sync_package_manifests.py --write` to update `packaging/portable-files.json` (do not hand-edit it).
+2. **Architecture & hygiene guards** (`tests/test_architecture_guards.py`):
+   - Zero circular imports (direct pairs and Tarjan SCCs).
+   - No `PySide6` / `PyQt*` imports outside `src/vwa/ui/`.
+   - No GPL `pedalboard` imports (retired in Wave 4).
+   - No bare `except:` or silent `except Exception: pass/continue`.
+   - Always pass `ignore_cleanup_errors=True` to `tempfile.TemporaryDirectory()`.
+   - Use `vwa_io.replace_file` (never bare `os.replace`) and `vwa_paths.is_link_reparse` (never raw `0x400`).
+   - Strip Windows `\\?\` prefixes before `QDesktopServices.openUrl(QUrl.fromLocalFile(...))`.
+3. **Trilingual UI parity**: Every user-visible Chinese string in `t()` / `vwaTr()` / `qsTr()` must have matching `en` and `ja` entries in `assets/i18n/{en,ja}/*.json` (keep JSON files LF `\n`).
+4. **Honest 4-dimensional verification**: Always report `unit_isolated`, `real_material_dsp`, `quick_offscreen`, and `human_listening` separately. Never pass off unit/offscreen checks as human ear acceptance or live installer verification.
+5. **Version & release discipline**:
+   - Bump versions with `python -B tools/release_gate.py --mode sync-version --version <ver>` (never hand-edit individual packaging files).
+   - Keep `README*.md`, `docs/Portable.*.md`, and `docs/UserGuide.*.md` version-agnostic (use `<version>` placeholders and `releases/latest` links) so patch releases do not churn docs.
+   - Publish via `python -B tools/release_orchestrator.py` (never fabricate mirrors or skip Stage 2 `rev_meta` pinning).
+6. **No secrets or personal data**: Never commit tokens, `config.json`, `jobs/`, models, songs, or local memory files.
+
+## Verification commands (aligned with `.github/workflows/ci.yml`)
 
 ```powershell
-# Source layout, hygiene, lint & i18n
-python -B tools/verify_source_layout.py
+# Preflight gate (covers source layout, version sync, release docs, manifests, i18n, pyc hygiene, QML bindings, component catalog)
+python -B tools/release_gate.py --mode preflight --strict-mirrors
+
+# Hygiene, invariants, packaging safety & lint
 python -B tools/ci_hygiene_check.py
+python -B tools/verify_invariants.py
+python -B tools/verify_packaging_safety.py
 ruff check src tools tests
-python -B tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0
 
 # Isolated L0 tests (set BVWA_TESTING=1, VWA_TESTING=1, PYTHONPATH=src;.)
-python -B tests/test_architecture_guards.py
-python -B tests/test_source_layout.py
-python -B tests/test_i18n.py
+python -B tests/run_tests.py --ci-l0 --jobs 4
 
 # Native C/C++ audio libraries (when touching src/native/)
 cmake -S src/native -B build/native -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
@@ -59,4 +62,4 @@ cmake --build build/native --parallel
 ctest --test-dir build/native --output-on-failure
 ```
 
-> If operating inside a local maintenance root that provides `VWA.ps1` and a parent `AGENTS.md`, also follow that workspace's `VWA.ps1 session start` / `session handoff` / `sync-preview` workflow.
+> Inside a local maintenance root providing `VWA.ps1`, use `.\VWA.ps1 py -B`, `.\VWA.ps1 git --worktree vwa`, and `.\VWA.ps1 sync-preview`.

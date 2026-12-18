@@ -48,32 +48,21 @@ jobs:
           New-Item -ItemType Directory -Force -Path work | Out-Null
           powershell -ExecutionPolicy Bypass -File tools/Prepare-Source.ps1
 
-      - name: Verify source layout and manifest parity
-        shell: pwsh
-        run: python tools/verify_source_layout.py
-
       - name: Repository hygiene, schema & secret guard
         shell: pwsh
-        run: python tools/ci_hygiene_check.py
+        run: python -B tools/ci_hygiene_check.py
 
-      - name: Verify domain invariants registry and QML-Python bindings
+      - name: Verify domain invariants registry
         shell: pwsh
-        run: |
-          python tools/verify_invariants.py
-          python tools/verify_qml_bindings.py
+        run: python -B tools/verify_invariants.py
 
       - name: Ruff critical lint (E9/F63/F7/F82)
         shell: pwsh
         run: ruff check src tools tests
 
-      - name: Audit i18n catalogs and QML/Python coverage
-        shell: pwsh
-        run: python tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0
-
-      - name: Verify packaging manifests, safety, and release preflight gate
+      - name: Verify packaging safety and unified release preflight gate
         shell: pwsh
         run: |
-          python -B tools/sync_package_manifests.py --check
           python -B tools/verify_packaging_safety.py
           python -B tools/release_gate.py --mode preflight --strict-mirrors
 

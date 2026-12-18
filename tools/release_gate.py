@@ -206,31 +206,25 @@ _RETIRED_DOC_TOKENS = (
 
 
 def check_release_docs_parity(root: Path = ROOT) -> dict:
-    """Verify packaged READMEs (docs/Portable.*.md) and root READMEs stay synced with packaging/version.json."""
+    """Verify packaged READMEs and root READMEs contain no retired 3.0 tokens or stale literal setup versions.
+
+    Version-agnostic placeholders (e.g. ``VWA 4.x``, ``VWA-Setup-<version>-x64.exe``, ``releases/latest``)
+    are explicitly allowed so patch releases do not churn documentation files.
+    """
     ver_doc = json.loads((root / "packaging" / "version.json").read_text(encoding="utf-8-sig"))
     ver = str(ver_doc.get("version") or "").strip()
     errors: list[str] = []
     checked: list[str] = []
 
-    for rel in ("docs/Portable.zh-CN.md", "docs/Portable.en.md"):
+    for rel in ("README.zh-CN.md", "README.md", "README.ja.md", "docs/Portable.zh-CN.md", "docs/Portable.en.md"):
         p = root / rel
         if not p.is_file():
             continue
         checked.append(rel)
         text = p.read_text(encoding="utf-8")
-        if ver and ver not in text:
-            errors.append(f"{rel} does not reference current version {ver!r}")
         for token in _RETIRED_DOC_TOKENS:
             if token in text:
                 errors.append(f"{rel} still contains retired 3.0 token {token!r}")
-
-    for rel in ("README.zh-CN.md", "README.md", "README.ja.md", "docs/Portable.zh-CN.md", "docs/Portable.en.md"):
-        p = root / rel
-        if not p.is_file():
-            continue
-        if rel not in checked:
-            checked.append(rel)
-        text = p.read_text(encoding="utf-8")
         for found_ver in _SETUP_EXE_RE.findall(text):
             if ver and found_ver != ver:
                 errors.append(f"{rel} references stale VWA-Setup-{found_ver}-x64.exe (expected {ver})")

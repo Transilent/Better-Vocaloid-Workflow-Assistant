@@ -280,8 +280,12 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             (fake / "packaging/version.json").write_text(
                 json.dumps({"version": "4.0.2", "channel": "stable"}), encoding="utf-8"
             )
-            (fake / "docs/Portable.zh-CN.md").write_text("# VWA 4.0.2\nVWA-Setup-4.0.2-x64.exe\n", encoding="utf-8")
-            (fake / "docs/Portable.en.md").write_text("# VWA 4.0.2\nVWA-Setup-4.0.2-x64.exe\n", encoding="utf-8")
+            (fake / "docs/Portable.zh-CN.md").write_text("# VWA 4.x\nVWA-Setup-<版本>-x64.exe\n", encoding="utf-8")
+            (fake / "docs/Portable.en.md").write_text("# VWA 4.x\nVWA-Setup-<version>-x64.exe\n", encoding="utf-8")
+            (fake / "README.zh-CN.md").write_text("Download VWA-Setup-<版本>-x64.exe\n", encoding="utf-8")
+            self.assertTrue(release_gate.check_release_docs_parity(fake)["ok"])
+
+            # Matching literal version also passes
             (fake / "README.zh-CN.md").write_text("Download VWA-Setup-4.0.2-x64.exe\n", encoding="utf-8")
             self.assertTrue(release_gate.check_release_docs_parity(fake)["ok"])
 

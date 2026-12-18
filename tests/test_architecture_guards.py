@@ -293,13 +293,11 @@ def test_ci_workflow_guardrails_intact():
     text = ci_path.read_text(encoding='utf-8')
     required_snippets = (
         'contents: read',
-        'tools/verify_source_layout.py',
         'tools/ci_hygiene_check.py',
-        'tools/sync_package_manifests.py --check',
+        'tools/verify_invariants.py',
         'tools/verify_packaging_safety.py',
         'tools/release_gate.py --mode preflight --strict-mirrors',
         'ruff check src tools tests',
-        'tools/extract_i18n.py --check --max-missing-en 0 --max-missing-ja 0',
         'tests/run_tests.py --ci-l0',
     )
     missing = [item for item in required_snippets if item not in text]
