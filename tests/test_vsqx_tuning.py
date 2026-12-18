@@ -250,6 +250,70 @@ class VsqxTuningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'VSQX3 或 VSQX4'):
             read(source.read_bytes())
 
+    def test_reference_merges_touching_notes_and_quantizes_dyn_without_zeroing(self):
+        from unittest.mock import patch
+        from vwa.formats.vpr_adapter import _add_delta
+
+        # 480 PPQ, 120 BPM (1s = 960 ticks). Notes: touching phrase [0..480) + '-' [480..960), rest [960..1440), note [1440..1920).
+        def note_xml(start, length, pitch, lyric, phoneme):
+            return (f'<note><t>{start}</t><dur>{length}</dur><n>{pitch}</n><v>64</v>'
+                    f'<y><![CDATA[{lyric}]]></y><p><![CDATA[{phoneme}]]></p>'
+                    '<nStyle><v id="vibLen">0</v></nStyle></note>')
+
+        notes = (note_xml(0, 480, 64, 'a', 'a')
+                 + note_xml(480, 480, 66, '-', '-')
+                 + note_xml(1440, 480, 64, 'i', 'i'))
+        xml = ('<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+               '<vsq4 xmlns="http://www.yamaha.co.jp/vocaloid/schema/vsq4/">'
+               '<vVoiceTable/><mixer/>'
+               '<masterTrack><resolution>480</resolution><preMeasure>1</preMeasure>'
+               '<timeSig><m>0</m><nu>4</nu><de>4</de></timeSig>'
+               '<tempo><t>0</t><v>12000</v></tempo></masterTrack>'
+               f'<vsTrack><name>Lead</name><vsPart><t>1920</t><playTime>2400</playTime>'
+               f'<singer><t>0</t><bs>0</bs></singer>{notes}</vsPart></vsTrack></vsq4>\n')
+        source = self.root / 'legato.vsqx'
+        source.write_bytes(xml.encode('utf-8'))
+        ref = self.root / 'ref.wav'
+        ref.write_bytes(b'RIFF')
+        # Constant -10 dB (delta = -40 -> DYN = 24) across 0..2.5s.
+        pts = [[i * 0.01, -10.0] for i in range(251)]
+        opts = {'expression_mode': 'reference', 'track_indices': [0],
+                'reference_dynamics': True, 'reference_breathiness': False, 'dynamics_strength': 1.0,
+                'reference_sources': [{'path': str(ref), 'track_index': 0, 'voice': 'lead'}]}
+        with patch('vwa.tuning.vocal_expression.analyze', return_value={'status': 'applied', 'points': pts}):
+            out, _ = workflow.apply_project(read(source.read_bytes()), opts, 'vsqx',
+                                            cancel=lambda: None, progress=lambda _: None)
+        part = Layout(out).sequence['tracks'][0]['parts'][0]
+        _, dyn = _curve(part, DYN)
+        # Touching boundary at tick 480 (note -> '-') stays at 24 instead of spiking back to 64.
+        self.assertTrue(np.all(samples(part, DYN, np.arange(460, 501)) == 24))
+        # Rest guards outside phrase remain at default 64.
+        self.assertTrue(np.all(samples(part, DYN, np.r_[0, 959:1441, 1919:2400]) == 64))
+        # Phrase release starts fading ~60ms (~58 ticks) before 960, so 940 is already well above 24.
+        self.assertGreater(int(samples(part, DYN, np.array([940]))[0]), 40)
+        # Coarse stride quantization prevents dense 1-tick ramps.
+        self.assertLess(len(dyn['events']), 60)
+
+        # Second pass on top of saturated DYN=1 + non-saturating negative delta must never drop DYN to 0.
+        layout = Layout(out)
+        p_obj = layout.tracks[0].placements[0]
+        raw_part = layout.sequence['tracks'][0]['parts'][0]
+        low_orig = {'name': DYN, 'events': [{'pos': t, 'value': 1} for t in range(100, 120)] + [{'pos': 120, 'value': 64}]}
+        rendered = {'points': [100 * p_obj.step, -5.0, 119 * p_obj.step, -5.0]}
+        res, reason, _ = _add_delta(p_obj, raw_part, DYN, low_orig, rendered, saturate=False)
+        if res is not None:
+            vals = [e['value'] for e in res['events'] if 100 <= e['pos'] < 120]
+            self.assertTrue(all(v >= 1 for v in vals))
+        else:
+            self.assertEqual(reason, 'vpr_no_native_delta')
+        # Re-running with identical constant -10 dB on already-tuned output keeps DYN >= 1 and prunes duplicates.
+        with patch('vwa.tuning.vocal_expression.analyze', return_value={'status': 'applied', 'points': pts}):
+            out2, _ = workflow.apply_project(out, opts, 'vsqx', cancel=lambda: None, progress=lambda _: None)
+        _, dyn2 = _curve(Layout(out2).sequence['tracks'][0]['parts'][0], DYN)
+        self.assertTrue(all(e['value'] >= 1 for e in dyn2['events']))
+        interior = [e for e in dyn2['events'] if 10 < e['pos'] < 950]
+        self.assertFalse(any(a['value'] == b['value'] for a, b in zip(interior, interior[1:])))
+
 
 if __name__ == '__main__':
     unittest.main()

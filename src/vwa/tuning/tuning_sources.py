@@ -135,19 +135,34 @@ def _voiced_notes(part, clock):
     return rows
 
 
+def _merge_intervals(intervals, gap=1e-6):
+    merged = []
+    for start, end in sorted(intervals):
+        left, right = float(start), float(end)
+        if right <= left:
+            continue
+        if merged and left - merged[-1][1] <= gap:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+        else:
+            merged.append((left, right))
+    return merged
+
+
 def _reference_automation(points, intervals, clock, offset):
-    """Align analysis to a part and fade to its unchanged native values at note boundaries."""
+    """Align analysis to a part and fade to its unchanged native values at phrase boundaries."""
     import numpy as np
     from vwa.tuning.vocal_expression import automation
 
     x, y = np.asarray(points, dtype=float).T
     scoped = {}
-    for start, end in intervals:
+    for start, end in _merge_intervals(intervals):
         left, right = float(max(start, x[0])), float(min(end, x[-1]))
         if right <= left:
             continue
-        guard = min(.02, (right - left) / 3)
-        a, b = left + guard, right - guard
+        span = right - left
+        onset_guard = min(.02, span / 4)
+        release_guard = min(.06, span / 3)
+        a, b = left + onset_guard, right - release_guard
         lo, hi = np.searchsorted(x, [a, b])
         times = np.r_[a, x[lo:hi], b]
         scoped.update(zip(times.tolist(), np.interp(times, x, y).tolist()))
@@ -425,7 +440,8 @@ def apply_native_source(data, format, layout, indices, options, *, cancel, progr
                                              cancel=cancel, progress=progress)
     if format == 'vsqx':
         from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
-        output = merge_sequence(data, original, assembled)
+        remove_missing = options['expression_mode'] == 'reference'
+        output = merge_sequence(data, original, assembled, remove_missing_controls=remove_missing)
         verify_sequence(output, assembled)
     else:
         output = assembled

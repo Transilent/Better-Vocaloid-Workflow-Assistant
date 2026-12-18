@@ -486,6 +486,29 @@ def _curve(part, name):
     return index, curve
 
 
+def _quantize_step_values(grid, values, delta, original_events, step):
+    """Hold DYN/BRE changes on a coarse tick stride (~1/60 beat) while keeping anchors/guards exact."""
+    import numpy as np
+
+    stride = max(1, round(480 * BLICK / max(1, step) / 60))
+    if stride <= 1 or len(grid) <= 2:
+        return values
+    lo = int(grid[0])
+    active = np.abs(delta) > 1e-10
+    edges = np.empty(len(grid), dtype=bool)
+    edges[0] = edges[-1] = True
+    edges[1:-1] = active[1:-1] != active[:-2]
+    anchor = (~active) | edges | ((grid % stride) == 0)
+    for event in original_events:
+        idx = event['pos'] - lo
+        if 0 <= idx < len(grid):
+            anchor[idx] = True
+    if np.all(anchor):
+        return values
+    last_anchor = np.maximum.accumulate(np.where(anchor, np.arange(len(grid)), 0))
+    return values[last_anchor]
+
+
 def _add_delta(part, raw, name, original, rendered, *, saturate=False):
     """Apply an additive, bounded delta and restore the authored step at every exit."""
     import numpy as np
@@ -503,8 +526,17 @@ def _add_delta(part, raw, name, original, rendered, *, saturate=False):
     delta[-1] = 0  # Keep the original step at the final guard.
     if part.bounded_curves:
         singing = np.zeros(len(grid), dtype=bool)
-        for note in part.notes:
-            start, end = (note.start - part.offset) // part.step, (note.end - part.offset) // part.step
+        spans = []
+        for note in sorted(part.notes, key=lambda item: (item.start, item.end)):
+            start = (note.start - part.offset) // part.step
+            end = (note.end - part.offset) // part.step
+            if end <= start:
+                continue
+            if spans and start <= spans[-1][1]:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+            else:
+                spans.append((start, end))
+        for start, end in spans:
             first, last = max(0, start + 1 - lo), min(len(grid), end - 1 - lo)
             if first < last:
                 singing[first:last] = True
@@ -536,8 +568,6 @@ def _add_delta(part, raw, name, original, rendered, *, saturate=False):
         delta *= 64.
     if saturate:
         target = np.clip(baseline + delta, low, high)
-        if name == DYN:
-            target[baseline > 0] = np.maximum(target[baseline > 0], 1)
     else:
         scale = 1.
         positive, negative = delta > 1e-10, delta < -1e-10
@@ -546,14 +576,19 @@ def _add_delta(part, raw, name, original, rendered, *, saturate=False):
         if negative.any():
             scale = min(scale, float(np.min((low - baseline[negative]) / delta[negative])))
         target = baseline + max(scale, 0.) * delta
+    if name == DYN:
+        target[baseline > 0] = np.maximum(target[baseline > 0], 1)
     values = np.rint(target).astype(np.int64)
+    expression_lane = name in (DYN, BRE)
+    if expression_lane:
+        values = _quantize_step_values(grid, values, delta, original['events'], part.step)
     if not np.any(values != baseline):
         return None, 'vpr_no_native_delta', protections
-    replacement = _write_step_grid(original, grid, values, baseline, default)
+    replacement = _write_step_grid(original, grid, values, baseline, default, prune_redundant=expression_lane)
     return (None, 'vpr_curve_capacity', protections) if replacement is None else (replacement, '', protections)
 
 
-def _write_step_grid(original, grid, values, baseline, default):
+def _write_step_grid(original, grid, values, baseline, default, *, prune_redundant=False):
     """Splice held controller samples while keeping the original knot positions."""
     import numpy as np
 
@@ -569,9 +604,18 @@ def _write_step_grid(original, grid, values, baseline, default):
         pos = int(grid[i])
         if pos not in kept:
             kept[pos] = {'pos': pos, 'value': int(values[i])}
-    if len(kept) > MAX_EVENTS:
-        return None
     events = [kept[x] for x in sorted(kept)]
+    if prune_redundant and len(events) > 1:
+        compact = []
+        for event in events:
+            pos, val = event['pos'], event['value']
+            prev_val = compact[-1]['value'] if compact else default
+            if lo < pos < hi and val == prev_val:
+                continue
+            compact.append(event)
+        events = compact
+    if len(events) > MAX_EVENTS:
+        return None
     if not np.array_equal(step_values(grid, events, default), values):
         raise ValueError('VPR 控制事件回读不一致，未写入候选。')
     return {**original, 'events': events}

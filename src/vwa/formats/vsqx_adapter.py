@@ -886,7 +886,7 @@ def process_project(data, options, *, cancel=lambda: None, progress=lambda text:
 
     layout = Layout(data, stop_check=cancel)
     sequence, report = vocaloid.process_project(layout.sequence, options, layout=layout, cancel=cancel, progress=progress)
-    output = merge_sequence(data, layout.sequence, sequence, stop_check=cancel)
+    output = merge_sequence(data, layout.sequence, sequence, remove_missing_controls=True, stop_check=cancel)
     # Read back the projection before allowing the session transaction to write.
     verify_sequence(output, sequence, stop_check=cancel)
     report.update(source_content_sha256=digest(data), output_content_sha256=digest(output))
