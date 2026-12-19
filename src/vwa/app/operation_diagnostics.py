@@ -228,6 +228,14 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             code = 'child_exit'
         elif isinstance(cause, ConnectionError) or type(error).__name__ == 'URLError':
             code = 'network'
+        elif error is None and 'timed out' in message:
+            code = 'network_timeout'
+        elif error is None and 'bad gateway' in message:
+            code = 'http'
+        elif error is None and any(word in message for word in (
+                'urlopen error', 'connection reset', 'connection refused',
+                'remote end closed', 'ssl: eof')):
+            code = 'network'
         elif isinstance(cause, TimeoutError):
             code = 'runtime'
         elif isinstance(error, ValueError):

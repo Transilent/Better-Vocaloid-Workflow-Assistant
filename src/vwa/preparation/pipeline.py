@@ -388,7 +388,8 @@ def _reuse_download_locked(previous, **options):
 
 def get_view(bv, tools=None):
     from vwa.preparation.bilibili_session import fetch_view
-    return fetch_view(bv, tools, headers=HEADERS, urlopen=direct_urlopen, sleeper=time.sleep)
+    return fetch_view(bv, tools, headers=HEADERS, urlopen=direct_urlopen,
+                      allow_system_proxy=False, sleeper=time.sleep)
 
 
 from vwa.app.process_control import job_lock, run_process

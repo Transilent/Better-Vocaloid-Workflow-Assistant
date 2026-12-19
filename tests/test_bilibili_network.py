@@ -92,6 +92,7 @@ class DirectNetworkTests(unittest.TestCase):
         with patch.object(pipeline, 'direct_urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as opening:
             self.assertEqual(pipeline.get_view('BV1000000000'), data['data'])
             self.assertIn('bvid=BV1000000000', opening.call_args.args[0].full_url)
+            self.assertIs(opening.call_args.kwargs['allow_system_proxy'], False)
         with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
              patch.object(cover_art, 'direct_urlopen', return_value=io.BytesIO(b'\xff\xd8\xfffixture')) as opening:
             image, record = cover_art.original_cover({'bvid': 'BV1000000000',
@@ -99,6 +100,45 @@ class DirectNetworkTests(unittest.TestCase):
             self.assertTrue(image.is_file())
             self.assertEqual(record['kind'], 'original')
             self.assertEqual(opening.call_args.kwargs['timeout'], 30)
+            self.assertIs(opening.call_args.kwargs['allow_system_proxy'], False)
+
+    def test_original_cover_retries_transient_timeout_and_bad_gateway(self):
+        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+             patch.object(cover_art, 'direct_urlopen', side_effect=[
+                 urllib.error.URLError(TimeoutError('timed out')),
+                 io.BytesIO(b'\xff\xd8\xffretried'),
+             ]) as opening:
+            image, record = cover_art.original_cover(
+                {'bvid': 'BV1000000000', 'pic': 'http://i2.hdslb.com/bfs/archive/fixture.jpg'},
+                folder,
+                sleeper=lambda _delay: None,
+            )
+            self.assertTrue(image.is_file())
+            self.assertEqual(record['url'], 'https://i2.hdslb.com/bfs/archive/fixture.jpg')
+            self.assertEqual(opening.call_count, 2)
+            self.assertTrue(all(call.kwargs['allow_system_proxy'] is False for call in opening.call_args_list))
+        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+             patch.object(cover_art, 'direct_urlopen', side_effect=[
+                 urllib.error.HTTPError('https://i2.hdslb.com/x.jpg', 502, 'Bad Gateway', {}, None),
+                 io.BytesIO(b'\xff\xd8\xffok'),
+             ]) as opening:
+            image, _ = cover_art.original_cover(
+                {'bvid': 'BV1000000000', 'pic': 'https://i2.hdslb.com/x.jpg'},
+                folder,
+                sleeper=lambda _delay: None,
+            )
+            self.assertTrue(image.is_file())
+            self.assertEqual(opening.call_count, 2)
+        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+             patch.object(cover_art, 'direct_urlopen', side_effect=urllib.error.HTTPError(
+                 'https://i2.hdslb.com/x.jpg', 404, 'Not Found', {}, None)) as opening:
+            with self.assertRaises(urllib.error.HTTPError):
+                cover_art.original_cover(
+                    {'bvid': 'BV1000000000', 'pic': 'https://i2.hdslb.com/x.jpg'},
+                    folder,
+                    sleeper=lambda _delay: None,
+                )
+            self.assertEqual(opening.call_count, 1)
 
     def test_downloader_uses_direct_connection(self):
         options = {}

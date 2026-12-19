@@ -621,8 +621,15 @@ class QuickPreparationSources(QObject):
             self._checked_bv = bv
             self._downloads, metadata = value
             preview = self._downloads[0]['label'] if self._downloads else ''
+            cover = ''
+            if metadata.get('pic'):
+                from vwa.delivery.cover_art import _cover_url
+                try:
+                    cover = _cover_url(metadata)
+                except ValueError:
+                    cover = ''
             self._source_preview = {'bv': bv, 'title': metadata.get('title') or preview,
-                                    'cover': metadata.get('pic', ''), 'seconds': metadata.get('duration', 0)}
+                                    'cover': cover, 'seconds': metadata.get('duration', 0)}
         self._start('preview', '正在读取视频资料…', work, accept)
 
     @Slot()

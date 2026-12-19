@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
         '.bilibili.com\tTRUE\t/\tTRUE\t1\texpired\tfixture-expired\r\n'
         '.evilbilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tfixture-other-site\r\n'
     ).encode('utf-8-sig'))
-    with patch.object(session, 'ROOT', root):
+    with patch.object(session, 'DATA_ROOT', root):
         (root / 'config.json').write_text('{"ffmpeg":"relative/ffmpeg.exe","other":42}')
         session.save_options(use_login=True, timeout=50, retries=5)
         data = json.loads((root / 'config.json').read_text())
@@ -80,11 +80,13 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
 
     tools = {'bilibili_download': {'use_login': True, 'timeout': 50, 'retries': 2}}
     payload = json.dumps({'code': 0, 'data': {'title': 'Fixture'}}).encode()
-    with patch.object(session, 'ROOT', root), \
+    with patch.object(session, 'DATA_ROOT', root), \
+         patch.object(session, 'load_config', return_value={}), \
          patch.object(pipeline, 'direct_urlopen', side_effect=[urllib.error.URLError('offline'), io.BytesIO(payload)]) as opening, \
          patch.object(pipeline.time, 'sleep'):
         assert pipeline.get_view('BV1000000000', tools)['title'] == 'Fixture'
         assert opening.call_count == 2 and opening.call_args.kwargs['timeout'] == 50
+        assert opening.call_args.kwargs['allow_system_proxy'] is False
         request = opening.call_args.args[0]
         assert request.get_header('Cookie') == 'SESSDATA=fixture-session'
         assert 'Cookie' in request.unredirected_hdrs and 'Cookie' not in request.headers
@@ -101,7 +103,8 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
             assert any(c.name == 'SESSDATA' for c in self.cookiejar)
             (root / 'video/source.mp4').write_bytes(b'fixture' * 200)
             return {'title': 'Fixture', 'requested_formats': [{'height': 1080}, {'acodec': 'aac'}]}
-    with patch.object(session, 'ROOT', root), \
+    with patch.object(session, 'DATA_ROOT', root), \
+         patch.object(session, 'load_config', return_value={}), \
          patch.object(yt_dlp, 'YoutubeDL', Downloader), \
          patch.object(session, 'verify_login', return_value=True) as login_checked, \
          patch.object(pipeline, 'resolve_tools', return_value={'ffmpeg': 'fixture'}):
@@ -113,14 +116,15 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
     assert 'fixture-session' not in (root / 'download-report.json').read_text()
     report['authenticated'] = False
     (root/'download-report.json').write_text(json.dumps(report), encoding='utf-8')
-    with patch.object(session, 'ROOT', root), \
+    with patch.object(session, 'DATA_ROOT', root), \
+         patch.object(session, 'load_config', return_value={}), \
          patch.object(yt_dlp, 'YoutubeDL', Downloader), patch.object(session, 'verify_login', return_value=True), \
          patch.object(pipeline, 'resolve_tools', return_value={'ffmpeg': 'fixture'}):
         pipeline.download(root, {'url': 'https://www.bilibili.com/video/BV1000000000/', 'tools': tools})
     assert len(calls) == 2, 'An anonymous cache must not suppress an authenticated download'
     for code, logged_in in ((0, True), (-101, False)):
         data = {'code': code, 'data': {'isLogin': logged_in}}
-        with patch.object(common, 'direct_urlopen', return_value=io.BytesIO(json.dumps(data).encode())):
+        with patch.object(common, 'direct_urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as opening:
             if logged_in:
                 assert session.verify_login([cookie()])
             else:
@@ -129,5 +133,6 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as f
                     raise AssertionError('Expired server session accepted')
                 except ValueError as error:
                     assert '重新登录' in str(error)
+            assert opening.call_args.kwargs['allow_system_proxy'] is False
 
 print('PASS: local Bilibili login-file import, DPAPI, cookie scope, retries and authenticated downloader')

@@ -138,7 +138,7 @@ def import_cookie_file(path):
         raise ValueError('文件中没有可用的 B 站登录信息，请在浏览器登录后重新导出。')
 
 
-def fetch_view(bv, tools=None, *, headers=None, urlopen=None, sleeper=None):
+def fetch_view(bv, tools=None, *, headers=None, urlopen=None, sleeper=None, allow_system_proxy=None):
     """Fetch public Bilibili video metadata, using optional opt-in cookies."""
     import urllib.error
     import urllib.parse
@@ -150,10 +150,15 @@ def fetch_view(bv, tools=None, *, headers=None, urlopen=None, sleeper=None):
     if cookie := cookie_header(download_cookies(settings), url):
         req.add_unredirected_header('Cookie', cookie)
     opener = direct_urlopen if urlopen is None else urlopen
+    open_kwargs = {'timeout': settings['timeout']}
+    if allow_system_proxy is not None:
+        open_kwargs['allow_system_proxy'] = allow_system_proxy
+    elif opener is direct_urlopen:
+        open_kwargs['allow_system_proxy'] = False
     wait = time.sleep if sleeper is None else sleeper
     for attempt in range(settings['retries'] + 1):
         try:
-            with opener(req, timeout=settings['timeout']) as response:
+            with opener(req, **open_kwargs) as response:
                 data = json.load(response)
             break
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
@@ -205,7 +210,7 @@ def verify_login(cookies, timeout=30):
     request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bilibili.com/'})
     if value := cookie_header(cookies, url):
         request.add_unredirected_header('Cookie', value)
-    with direct_urlopen(request, timeout=timeout) as response:
+    with direct_urlopen(request, timeout=timeout, allow_system_proxy=False) as response:
         payload = json.loads(response.read(1024**2))
     if payload.get('code') != 0 or not payload.get('data', {}).get('isLogin'):
         raise ValueError('B 站登录已失效。请在浏览器重新登录并导入登录文件，或关闭下载登录。')

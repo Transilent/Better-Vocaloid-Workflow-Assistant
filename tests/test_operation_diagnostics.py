@@ -154,6 +154,12 @@ class LocalJournal(unittest.TestCase):
         self.assertEqual(diag.failure_fields(OSError(errno.ENOSPC, 'cannot write'))['code'], 'disk_full')
         self.assertEqual(diag.failure_fields(PermissionError('cannot write'))['code'], 'permission')
 
+    def test_raw_network_timeout_and_bad_gateway_classification(self):
+        self.assertEqual(diag.failure_fields(raw='The read operation timed out')['code'], 'network_timeout')
+        self.assertEqual(diag.failure_fields(raw='<urlopen error _ssl.c:999: The handshake operation timed out>')['code'], 'network_timeout')
+        self.assertEqual(diag.failure_fields(raw='Error transferring resource - server replied: Bad Gateway')['code'], 'http')
+        self.assertEqual(diag.failure_fields(raw='<urlopen error [WinError 10061] Connection refused>')['code'], 'network')
+
 
 class IssuePackageTests(unittest.TestCase):
     def test_strict_projection_drops_free_form_values_and_identifiers(self):

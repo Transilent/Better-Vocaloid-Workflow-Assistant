@@ -2,6 +2,8 @@
 import argparse
 import json
 import shutil
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -73,7 +75,7 @@ def reuse_cached_cover(previous, destination):
     return True
 
 
-def original_cover(info, folder, refresh=False):
+def original_cover(info, folder, refresh=False, *, retries=1, sleeper=None):
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     url = _cover_url(info)
@@ -83,8 +85,19 @@ def original_cover(info, folder, refresh=False):
         if found is not None:
             return found
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/"})
-    with direct_urlopen(request, timeout=30) as response:
-        data = response.read(MAX_COVER_BYTES + 1)
+    wait = time.sleep if sleeper is None else sleeper
+    attempts = max(0, int(retries))
+    data = b""
+    for attempt in range(attempts + 1):
+        try:
+            with direct_urlopen(request, timeout=30, allow_system_proxy=False) as response:
+                data = response.read(MAX_COVER_BYTES + 1)
+            break
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            if (attempt >= attempts or
+                    (isinstance(error, urllib.error.HTTPError) and error.code not in (429, 500, 502, 503, 504))):
+                raise
+            wait(min(4, 0.5 * 2 ** attempt))
     if len(data) > MAX_COVER_BYTES:
         raise ValueError("封面文件过大，请手动选择图片。")
     if data.startswith(b"\xff\xd8\xff"):
