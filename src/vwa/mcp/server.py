@@ -172,6 +172,23 @@ def analyze_and_correct_chorus(scope, *, source, output, project=None, layer='bo
             'review_remaining': sum(row.review for index, row in enumerate(suggestions) if index not in resolved)}
 
 
+def chorus_ops(scope, *, source, action, args=None, project=None):
+    from vwa.chorus.chorus_agent_ops import dispatch_op
+
+    job = scope.job(project) if project else None
+    target = scope.asset(source, job)
+    payload = dict(args or {})
+    def resolve_fields(item):
+        for key in ('path', 'output', 'output_dir'):
+            if item.get(key):
+                item[key] = str(scope.asset(item[key], job))
+        for key in ('ops', 'candidates'):
+            for child in item.get(key, ()):
+                resolve_fields(child)
+    resolve_fields(payload)
+    return dispatch_op(target, action, payload)
+
+
 def export_mixdown(scope, *, request, project=None, keep_audition=False):
     from vwa.mixdown.mixdown_export import render_wav
     from vwa.mixdown.mixdown_request import export_guard_warnings
@@ -227,6 +244,17 @@ TOOLS = (
     (analyze_and_correct_chorus, '按工程内参照乐谱修正音高或节奏，并保存新工程。',
      {**PROJECT, 'source': STRING, 'output': STRING, 'layer': {'enum': ['pitch', 'timing', 'both']},
       'pitch_strength': STRENGTH, 'timing_strength': STRENGTH}, ['source', 'output']),
+    (chorus_ops, '精细操控修音工程（支持观测曲线/音符、DP 和声、区间移调、分句绑轨、检查点、对比报告、工单扫描、A/B 矩阵渲染与批量事务）。',
+     {**PROJECT, 'source': STRING, 'action': {'enum': [
+         'init', 'status', 'add_track', 'update_track', 'import_score', 'set_lane_binding', 'set_pitch_engine',
+         'inspect_window', 'report_accuracy', 'diff_report', 'find_issues', 'auto_tune_region',
+         'transpose_region', 'harmony_region', 'split_note', 'merge_notes', 'shift_notes', 'set_note_target',
+         'snap_notes', 'reset_notes', 'lock_original', 'set_pitch_curve', 'set_timing_edit', 'set_gain_curve',
+         'clear_region', 'level_phrases', 'render_clip', 'render_ab_matrix', 'export_stems',
+         'checkpoint', 'list_checkpoints', 'restore', 'undo', 'batch',
+         'describe_capabilities', 'get_changes', 'scan_recordings', 'find_takes', 'select_take',
+         'repair_region', 'detect_artifacts', 'measure_rendered', 'nudge_pitch', 'protect_region',
+     ]}, 'args': OBJECT}, ['source', 'action']),
     (export_mixdown, '用混音工作台的处理链导出 WAV。request 使用原生混音参数。',
      {**PROJECT, 'request': {**OBJECT, 'required': ['output_path', 'vocals']},
       'keep_audition': BOOL}, ['request']),

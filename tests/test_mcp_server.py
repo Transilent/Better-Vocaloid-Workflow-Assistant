@@ -56,9 +56,11 @@ class ServerTests(unittest.TestCase):
         init, tools = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(init['result']['protocolVersion'], '2025-06-18')
         names = {tool['name'] for tool in tools['result']['tools']}
+        # Added chorus_ops as a compact single-tool bridge into Qt-free chorus_agent_ops.py
+        # so agents get full note/curve/region control while staying well under the 500-line cap.
         self.assertEqual(names, {'list_projects', 'run_preparation', 'convert_score_project',
                                 'apply_tuning_style_and_export', 'analyze_and_correct_chorus',
-                                'export_mixdown', 'package_delivery', 'get_diagnostics'})
+                                'chorus_ops', 'export_mixdown', 'package_delivery', 'get_diagnostics'})
         source_paths = (APP / 'src/vwa/mcp').glob('*.py')
         self.assertLessEqual(sum(len(p.read_text(encoding='utf-8').splitlines()) for p in source_paths), 500)
 
@@ -78,6 +80,27 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(missing['isError'])
         self.assertEqual(missing['structuredContent']['code'], 'file_error')
         self.assertFalse((self.exchange / 'result.svp').exists())
+
+    def test_chorus_ops_roundtrip_and_scope(self):
+        outside = self.call('chorus_ops', source='../outside.vwachorus', action='status')
+        self.assertTrue(outside['isError'])
+        self.assertEqual(outside['structuredContent']['code'], 'invalid_input')
+        created = self.call('chorus_ops', source='demo.vwachorus', action='init', args={'title': '试修工程'})
+        self.assertFalse(created['isError'])
+        self.assertEqual(created['structuredContent']['status']['title'], '试修工程')
+        status = self.call('chorus_ops', source='demo.vwachorus', action='status')
+        self.assertFalse(status['isError'])
+        self.assertEqual(status['structuredContent']['tracks'], [])
+        info = self.call('chorus_ops', source='demo.vwachorus', action='describe_capabilities')
+        self.assertIn('cycle', info['structuredContent']['engines'])
+        self.assertIn('find_takes', info['structuredContent']['actions'])
+        nested = self.call('chorus_ops', source='demo.vwachorus', action='batch',
+                           args={'ops': [dict(action='add_track', path='../outside.wav')]})
+        self.assertTrue(nested['isError'])
+        self.assertEqual(nested['structuredContent']['code'], 'invalid_input')
+        bad = self.call('chorus_ops', source='demo.vwachorus', action='nonexistent_action')
+        self.assertTrue(bad['isError'])
+        self.assertEqual(bad['structuredContent']['code'], 'invalid_input')
         self.assertEqual(self.call('unknown')['structuredContent']['code'], 'unknown_tool')
         writer = io.StringIO()
         server.serve(self.scope, io.BytesIO(b'x\n'), writer)
