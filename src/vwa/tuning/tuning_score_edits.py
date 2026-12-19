@@ -490,8 +490,12 @@ class ScoreEdits:
                     pitched = group.pitch_absolute and curve_overlaps
                 if _special_lyric(old['lyric']) or not row['singing']:
                     lyric_reason = PHONEMES
-                if not row['singing'] or _special_lyric(old['lyric']):
-                    timed = pitched = True
+                    # A VSQX melisma carries its own MIDI key. Preserve its
+                    # phonemes and timing, but allow pitch-only corrections.
+                    timed = True
+                    if not (format == 'vsqx' and self.allow_curve_edits
+                            and lyric_continuation(old['lyric']) == 'hold'):
+                        pitched = True
                 if format in VOCALOID_FORMATS and language == 0:
                     self.japanese_tracks.add(row['track_id'])
                 if language == 1 and not lyric_reason:

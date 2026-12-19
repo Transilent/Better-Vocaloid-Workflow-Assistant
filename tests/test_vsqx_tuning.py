@@ -83,6 +83,33 @@ class VsqxTuningTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
 
+    def test_long_track_and_hold_pitch(self):
+        for version in (3, 4):
+            source = write_fixture(self.root / f'long-{version}.vsqx', version)
+            text = source.read_text('utf-8-sig').replace('[る]', '[-]')
+            start = text.index('<note>', text.index('Harmony'))
+            end = text.index('</note>', start) + len('</note>')
+            tick = 'posTick' if version == 3 else 't'
+            notes = ''.join(text[start:end].replace(f'<{tick}>120<', f'<{tick}>{120+i*3}<')
+                            .replace('>780<', '>3<') for i in range(350))
+            source.write_bytes((text[:start] + notes + text[end:]).encode('utf-8-sig'))
+            project = ProjectNotes.load(source, allow_curve_edits=True)
+            track = next(k for k, v in project.tracks.items() if v['index'] == 1)
+            rows = project.visible([track], 0, 5)
+            self.assertEqual(len(rows), 351)
+            plot = project.pitch_layer.plot(rows, 0, 5, {})
+            self.assertIn(rows[-1]['id'], {line['noteId'] for line in plot['original']})
+            hold = rows[-1]
+            self.assertTrue(hold['lyricReason'] and hold['timingReason'])
+            edited = project.with_note_edits([{'note_id': hold['id'], 'pitch': 64}])
+            self.assertEqual(edited.visible([track], 0, 5)[-1]['pitch'], 64)
+            session = workflow.create_session(source, self.root / f'hold-{version}')
+            result = workflow.run_session(session, {'note_edits': list(edited.note_edits), 'allow_curve_edits': True})
+            saved = self.root / f'hold-{version}.vsqx'
+            workflow.export_verified_copy(result, saved)
+            notes = Layout(workflow.read_project(saved)).sequence['tracks'][1]['parts'][0]['notes']
+            self.assertEqual((notes[-1]['lyric'], notes[-1]['number'], notes[-1]['phoneme']), ('-', 64, '4 M'))
+
     def test_positional_merge_rejects_changed_note_count(self):
         for version in (3, 4):
             with self.subTest(version=version):

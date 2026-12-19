@@ -65,6 +65,43 @@ def upload_vertex_chunks(node: QSGGeometryNode, chunks: list[np.ndarray]) -> int
     return total
 
 
+def upload_triangle_batches(nodes: list[QSGGeometryNode], chunks: list[np.ndarray]) -> None:
+    """Keep every draw addressable by Qt's 16-bit scene graph indices.
+
+    The root draws batch zero. Retain Python references to its non-owned
+    children and reuse them on zoom, including when a single ribbon spans
+    multiple batches. A boundary must never split a triangle.
+    """
+    limit = 60_000
+    index = used = 0
+    batch = []
+
+    def flush():
+        nonlocal index, used
+        if index == len(nodes):
+            child = make_vertex_color_node()
+            nodes[0].appendChildNode(child)
+            nodes.append(child)
+        upload_vertex_chunks(nodes[index], batch)
+        index += 1
+        used = 0
+        batch.clear()
+
+    for chunk in chunks:
+        offset = 0
+        while offset < len(chunk):
+            count = min(limit - used, len(chunk) - offset)
+            batch.append(chunk if count == len(chunk) else chunk[offset:offset + count])
+            offset += count
+            used += count
+            if used == limit:
+                flush()
+    if used or not index:
+        flush()
+    while len(nodes) > index:
+        nodes[0].removeChildNode(nodes.pop())
+
+
 @lru_cache(maxsize=512)
 def premultiplied_rgba_int(rgba: int) -> tuple[int, int, int, int]:
     alpha = (rgba >> 24) & 255

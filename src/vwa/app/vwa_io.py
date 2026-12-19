@@ -307,7 +307,12 @@ def fast_json_dumps_bytes(data, *, indent: bool = False, sort_keys: bool = False
         if sort_keys:
             option |= _orjson.OPT_SORT_KEYS
         try:
-            return _orjson.dumps(data, option=option)
+            encoded = _orjson.dumps(data, option=option)
+            # orjson silently converts non-finite floats to null. Only pay for
+            # strict validation when the output could contain such a value.
+            if b'null' in encoded:
+                json.dumps(data, allow_nan=False)
+            return encoded
         except (TypeError, ValueError):
             pass
     if indent:

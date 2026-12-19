@@ -187,6 +187,29 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         self.assertGreater(total_verts, 10_000)
         self.assertLess(elapsed_ms, 25.0, f'GPU vertex build too slow: {elapsed_ms:.2f} ms')
 
+    def test_dense_curves_split_at_triangle_boundaries_and_shrink(self):
+        from vwa.ui.quick_gpu_geom import VERTEX_DTYPE, make_vertex_color_node, upload_triangle_batches
+        nodes = [make_vertex_color_node()]
+        dense = np.zeros(144_003, dtype=VERTEX_DTYPE)
+        dense['x'] = np.arange(len(dense))
+        upload_triangle_batches(nodes, [dense[:33], dense[33:]])
+        self.assertGreater(len(nodes), 1)
+        offset = 0
+        for node in nodes:
+            geom = node.geometry()
+            count = geom.vertexCount()
+            self.assertLess(count, 65536)
+            self.assertEqual(count % 3, 0)
+            from ctypes import string_at
+            data = string_at(int(geom.vertexData()), count * VERTEX_DTYPE.itemsize)
+            self.assertEqual(data, dense[offset:offset + count].tobytes())
+            offset += count
+        self.assertEqual(offset, len(dense))
+        upload_triangle_batches(nodes, [])
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0].childCount(), 0)
+        self.assertEqual(nodes[0].geometry().vertexCount(), 0)
+
     def test_icon_provider_renders_and_caches_icons(self):
         from PySide6.QtCore import QSize
         from vwa.ui.quick_icon_provider import VwaIconProvider, _render_icon_cached

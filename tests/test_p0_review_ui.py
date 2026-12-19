@@ -316,6 +316,20 @@ class ReviewWorkspaceTests(unittest.TestCase):
             self.wait_for(lambda: not tuning.worker.kind)
             self.assertFalse(tuning.reviewPanelOpen)
 
+            # Generated VSQX holds still carry independently editable MIDI keys.
+            held = fixture(job / 'held.vsqx', 'vsqx4')
+            held.write_text(held.read_text('utf8').replace('<y>a</y>', '<y>-</y>', 1), encoding='utf8')
+            write_json(job / 'midi/report.json', {'review_items': [finding(
+                'hold', 'pitch_deviation', 0, .5, 72, {'type': 'set_pitch', 'pitch': 60})]})
+            tuning.load_song_project(held, job)
+            self.wait_for(lambda: tuning.view['source'] == str(held) and not tuning.worker.kind)
+            tuning.setReviewPanelOpen(True)
+            self.assertTrue(tuning.reviewItems[0]['canFix'])
+            self.assertTrue(tuning.applyReviewFix('hold'), tuning.reviewNotice)
+            self.assertEqual(score()[0][2], 60)
+            tuning.undoRegions()
+            self.assertEqual(score()[0][2], 72)
+
             # Interactive mode (allow_curve_edits=True) unlocks SVP phonemes; use VPR isProtected to verify protection.
             protected = fixture(job / 'protected.vpr', 'vpr', protected=True)
             write_json(job / 'midi/report.json', {'review_items': [finding(

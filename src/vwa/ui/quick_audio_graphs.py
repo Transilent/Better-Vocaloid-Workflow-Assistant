@@ -21,6 +21,7 @@ from vwa.ui.quick_gpu_geom import (
     make_vertex_color_node,
     slice_visible_segment,
     split_curve_points,
+    upload_triangle_batches,
     upload_vertex_chunks,
 )
 
@@ -126,7 +127,7 @@ class _AudioGraphItem(QQuickItem):
         if node is None:
             node = make_vertex_color_node()
             self._owned_children = [node]
-        upload_vertex_chunks(node, self._build_chunks(window.effectiveDevicePixelRatio()))
+        upload_triangle_batches(self._owned_children, self._build_chunks(window.effectiveDevicePixelRatio()))
         return node
 
 

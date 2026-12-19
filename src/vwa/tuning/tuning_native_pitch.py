@@ -488,7 +488,7 @@ class NativePitch:
                 data, _ = self._score.materialize(self._data, list(edits))
                 self._followed = key, self.curves(data, {part.path for part, _ in self.parts.values()})
             original = self._followed[1]
-        for note in notes[:300]:
+        for note in notes:
             identity = note['id']
             item = self.parts.get(identity)
             if item is None and self._score and (target := self._score.targets.get(identity)):

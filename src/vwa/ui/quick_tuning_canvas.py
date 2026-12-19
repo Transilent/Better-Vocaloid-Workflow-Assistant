@@ -27,6 +27,7 @@ from vwa.ui.quick_gpu_geom import (
     premultiplied_rgba_int,
     slice_visible_segment,
     split_curve_points,
+    upload_triangle_batches,
     upload_vertex_chunks,
 )
 
@@ -913,6 +914,6 @@ class TuningCurvePaintItem(QQuickItem):
                 node = make_vertex_color_node()
                 self._owned_children = [node]
             chunks = self._build_gpu_chunks(window.effectiveDevicePixelRatio())
-            upload_vertex_chunks(node, chunks)
+            upload_triangle_batches(self._owned_children, chunks)
         self.painted.emit()
         return node

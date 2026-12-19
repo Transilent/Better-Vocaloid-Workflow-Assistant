@@ -701,7 +701,9 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         first, last = self._left, self._left + span
         overview = {}
         for key in self.project.tracks:
-            rows = self.project.visible((key,), first, last, limit=400)
+            rows = self.project.visible((key,), first, last)
+            if len(rows) > 400:
+                rows = [rows[round(i * (len(rows) - 1) / 399)] for i in range(400)]
             low = min((row['pitch'] for row in rows), default=0)
             spread = max(1, max((row['pitch'] for row in rows), default=0) - low)
             overview[key] = [[(max(first, row['start']) - first) / span,
@@ -1730,7 +1732,10 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                 or (kind == 'merge_next' and bool(note) and bool(row['partner']) and row['partner'] in self.project.notes)
                 or (kind not in ('insert_note', 'merge_next') and bool(note))
             )
-            rows.append({**row, 'note_id': note.get('id', ''), 'reason': tr(row['reason']),
+            blocked = note.get('pitchReason') if kind == 'set_pitch' else ''
+            if blocked:
+                can_fix = False
+            rows.append({**row, 'note_id': note.get('id', ''), 'reason': tr(blocked or row['reason']),
                          'label': tr(row['label']), 'tags': [tr(label) for label in row['tags']],
                          'trackName': track.get('name') or tr('声部未匹配'),
                          'timeText': f'{minutes:02d}:{tenths / 10:04.1f}',

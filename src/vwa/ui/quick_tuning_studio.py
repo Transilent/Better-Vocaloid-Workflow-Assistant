@@ -718,10 +718,9 @@ class QuickTuningStudioMixin:
         first, last = self._notes_window or (self._left, self._left + self._span)
         focused = [row for row in self._notes if row['trackId'] == key]
         if len(focused) > 300:
-            # Reserve the preview's note budget for the visible notes first.
+            # Drop overscan, never the visible tail of a dense passage.
             first, last = self._left, self._left + self._span
-            focused.sort(key=lambda row: max(first - row['end'], row['start'] - last, 0))
-            focused = sorted(focused[:300], key=lambda row: row['start'])
+            focused = [row for row in focused if row['end'] > first and row['start'] < last]
         self._studio_plot_window = first, last
         prepared = self._studio_prepared
         amounts = dict(self._studio_amounts)
