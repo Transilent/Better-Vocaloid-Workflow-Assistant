@@ -340,7 +340,7 @@ def _reuse_download_locked(previous, **options):
         prior_step = prior_steps.get(stage)
         if not isinstance(prior_step, dict) or prior_step.get("state") != "done":
             break
-        files = list(requirements(stage, old))
+        files = list(requirements(stage, old, job=previous))
         if not all((previous / path).is_file() and (previous / path).stat().st_size > 0 for path in files):
             break
         if not valid_receipt(previous,old,stage,files,prior_step.get('receipt')):
@@ -374,7 +374,7 @@ def _reuse_download_locked(previous, **options):
         copied["steps"][stage] = {"state": "done", "reused_from": str(previous)}
         if stage == 'metadata':
             (job/'参考歌词.txt').write_text(new_request.get('lyrics',''),encoding='utf-8')
-        copied['steps'][stage]['receipt'] = receipt(job,new_request,stage,requirements(stage,new_request))
+        copied['steps'][stage]['receipt'] = receipt(job,new_request,stage,requirements(stage, new_request, job=job))
     if 'metadata' in copied['steps']:
         from vwa.delivery.cover_art import reuse_cached_cover
         reuse_cached_cover(previous, job)
@@ -864,7 +864,14 @@ def audio_and_cover(job, request):
         print(f"已解码完整本地音乐：{info.duration:.3f} 秒，44100Hz 双声道浮点 WAV。", flush=True)
         return
     from vwa.delivery.cover_art import job_cover
-    image, art = job_cover(job)
+    try:
+        image, art = job_cover(job)
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        # The full PCM is verified. Artwork is fetched independently at delivery.
+        atomic_json(job / "audio-info.json", {"sample_rate": info.samplerate, "samples": info.frames,
+                    "duration": info.duration, "cover_kind": "deferred"})
+        print(f"原封面暂不可用（{type(exc).__name__}），已保留完整音频，继续准备。", flush=True)
+        return
     if image.read_bytes().startswith(b"\xff\xd8\xff"):
         import shutil
         shutil.copy2(image, job / "cover.jpg")
@@ -1448,11 +1455,11 @@ def _run(job, until):
                          "audio": "解码本地音乐"}.get(key, title)
             cancelled(job)
             completed = status["steps"].get(key, {}).get("state") == "done"
-            intact = all((job / x).is_file() and (job / x).stat().st_size > 0 for x in requirements(key, request))
+            intact = all((job / x).is_file() and (job / x).stat().st_size > 0 for x in requirements(key, request, job=job))
             from vwa.preparation.artifact_cache import valid_receipt, receipt
             cached_stages = {'metadata', 'download', 'audio', 'separation', 'subtitles'}
             if key in cached_stages and intact:
-                intact = valid_receipt(job, request, key, requirements(key, request),
+                intact = valid_receipt(job, request, key, requirements(key, request, job=job),
                                        status['steps'].get(key, {}).get('receipt'))
             if key=='exports' and intact:
                 from vwa.formats.project_exports import outputs_intact
@@ -1485,8 +1492,8 @@ def _run(job, until):
                         intact = False
             if completed and intact:
                 if key in cached_stages and not status['steps'][key].get('receipt'):
-                    status['steps'][key]['receipt'] = receipt(job, request, key, requirements(key, request))
-                index_stage(job, key, requirements(key, request), receipt=status['steps'][key].get('receipt'))
+                    status['steps'][key]['receipt'] = receipt(job, request, key, requirements(key, request, job=job))
+                index_stage(job, key, requirements(key, request, job=job), receipt=status['steps'][key].get('receipt'))
                 print(f"已完成，跳过：{title}。", flush=True)
             else:
                 # An upstream step being regenerated invalidates downstream
@@ -1506,8 +1513,8 @@ def _run(job, until):
                 function(job, request)
                 status["steps"][key] = {"state": "done", "seconds": round(time.monotonic() - started, 2)}
                 if key in cached_stages:
-                    status['steps'][key]['receipt'] = receipt(job, request, key, requirements(key, request))
-                index_stage(job, key, requirements(key, request), receipt=status['steps'][key].get('receipt'), replace=True)
+                    status['steps'][key]['receipt'] = receipt(job, request, key, requirements(key, request, job=job))
+                index_stage(job, key, requirements(key, request, job=job), receipt=status['steps'][key].get('receipt'), replace=True)
                 status.pop('current_step', None)
                 save_preparation_status(job, status)
             cancelled(job)

@@ -48,6 +48,13 @@ class DirectMLHardeningTests(unittest.TestCase):
                         violations.append(f"{rel}:{node.lineno}")
         self.assertEqual(violations, [], f"Bare InferenceSession calls without explicit providers=: {violations}")
 
+    def test_asr_timeout_triggers_local_fallback(self):
+        from vwa.preparation.pipeline import _worker_gpu_fault_reason
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job/'midi_lead.log').write_text('TimeoutError: ASR batch 4/16 timed out after 420s', encoding='utf8')
+            self.assertIn('ASR batch', _worker_gpu_fault_reason(job, 'midi_lead', RuntimeError('exit')))
+
     def test_worker_gpu_fault_reason_detects_native_and_log_dml_errors(self):
         from vwa.preparation.pipeline import _worker_gpu_fault_reason
 
@@ -246,7 +253,8 @@ class CustomJobStorageTests(unittest.TestCase):
         from vwa.preparation import pipeline
         from vwa.state import task_store
 
-        with tempfile.TemporaryDirectory() as tmp:
+        # Windows' default TEMP is inside AppData, a forbidden task root.
+        with tempfile.TemporaryDirectory(dir=APP / 'work') as tmp:
             base = Path(tmp).resolve()
             fake_root = base / "app"
             (fake_root / "jobs").mkdir(parents=True)

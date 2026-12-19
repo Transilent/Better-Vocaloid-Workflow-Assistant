@@ -73,7 +73,7 @@ _EVENTS = frozenset(('started', 'progress', 'cancel_requested', 'finished', 'dow
                      'download_fallback', 'failure', 'session_start', 'session_end', 'qt_warning',
                      'session_interrupted'))
 _STATES = frozenset(('succeeded', 'partial', 'failed', 'cancelled', 'interrupted'))
-_CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'network_timeout', 'network',
+_CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'asr_timeout', 'network_timeout', 'network',
                     'http', 'checksum', 'range', 'disk_full', 'file_busy', 'permission',
                     'file_missing', 'file_exists', 'dependency', 'device', 'memory', 'child_exit',
                     'io', 'runtime', 'callback', 'qt', 'log_unavailable'))
@@ -81,6 +81,7 @@ _COMPONENTS = ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 
 _SOURCES = ('auto', 'direct', 'mirror', 'modelscope', 'github-release', 'hf-mirror',
             'pypi-tuna', 'pypi-aliyun', 'pypi-ustc', 'pytorch-sjtu', 'gitproxy', 'gh-proxy', 'r2')
 _EVENT_TEXT = {
+    'asr_timeout': ('本地歌词识别超时', '请关闭占用内存的程序后重试，或改用 CPU 继续歌词识别。'),
     'network_timeout': ('连接超时', '检查网络；下载组件时可切换到该组件的其他来源。'),
     'network': ('连接未完成', '检查网络后重试。'),
     'http': ('下载服务返回错误', '检查所选来源或稍后重试。'),
@@ -180,6 +181,12 @@ def _safe_stderr_tail(value):
     return '\n'.join(signals)[-2048:] or '[redacted]'
 
 
+def is_asr_timeout(message):
+    text = str(message).casefold()
+    return ('asr batch' in text or 'asr worker' in text) and (
+        'timed out' in text or 'timeout' in text or 'failed to start within' in text)
+
+
 def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', stderr_tail=None):
     # Raw text is used only to classify known failure patterns. It is never
     # written to the shareable journal or added to an exported report.
@@ -224,6 +231,8 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             code = 'memory'
         elif any(word in message for word in ('887a0005', '887a0006', '887a0007', '887a0020', 'cuda error', 'directml 推理中断')):
             code = 'device'
+        elif is_asr_timeout(message):
+            code = 'asr_timeout'
         elif exit_code or '退出码' in message or '进程提前结束' in message:
             code = 'child_exit'
         elif isinstance(cause, ConnectionError) or type(error).__name__ == 'URLError':
@@ -850,7 +859,9 @@ def _read_job_status_doc(job_dir: Path) -> dict | None:
             continue
         if isinstance(doc, dict):
             if name == 'vwa-project.json' and isinstance(doc.get('preparation'), dict):
-                return doc['preparation']
+                preparation = doc['preparation']
+                processor = preparation.get('processor')
+                return processor if isinstance(processor, dict) else preparation
             if 'state' in doc:
                 return doc
     return None
@@ -941,7 +952,12 @@ def _recent_failed_job_bundle_entries(root: Path, raw_root: str) -> dict[str, by
     match = re.search(r'([a-zA-Z_][a-zA-Z_0-9]*)\s*失败（退出码', raw_error)
     if match:
         log_names.append(match.group(1) + '.log')
-    for fallback_log in ('midi_voices.log', 'midi_backing.log', 'midi_lead.log', 'midi.log', 'exports.log', 'pipeline.log'):
+    stage_logs = {
+        'midi': ('midi_voices.log', 'midi_backing.log', 'midi_lead.log', 'midi.log'),
+        'audio': ('extract_audio.log', 'cover.log'),
+        'exports': ('exports.log',),
+    }
+    for fallback_log in ('pipeline.log', *stage_logs.get(str(status.get('current_step')), ())):
         if fallback_log not in log_names:
             log_names.append(fallback_log)
 

@@ -33,6 +33,19 @@ class LocalJournal(unittest.TestCase):
         self.journal.close()
         self.temp.cleanup()
 
+    def test_current_project_processor_failure_in_bundle(self):
+        job = self.root / 'jobs' / 'song'
+        job.mkdir(parents=True)
+        processor = {'state': 'failed', 'current_step': 'midi', 'error': 'midi_lead 失败（退出码 1）'}
+        doc = {'preparation': {'status': 'error', 'processor': processor}}
+        (job/'vwa-project.json').write_text(json.dumps(doc), encoding='utf8')
+        (job/'midi_lead.log').write_text(PRIVATE + '\nTraceback (most recent call last):\nTimeoutError: ASR batch 4/16 timed out', encoding='utf8')
+        files = diag._recent_failed_job_bundle_entries(self.root, str(self.root))
+        self.assertEqual(json.loads(files['last-failed-job/status.json'])['current_step'], 'midi')
+        trace = files['last-failed-job/failure-trace.txt'].decode()
+        self.assertIn('TimeoutError', trace)
+        self.assertNotIn(PRIVATE, trace)
+
     def test_rotation_and_structured_whitelist(self):
         for i in range(70):
             self.journal.event('finished', kind='component', id=f'{i:012x}', route='components',
@@ -155,6 +168,7 @@ class LocalJournal(unittest.TestCase):
         self.assertEqual(diag.failure_fields(PermissionError('cannot write'))['code'], 'permission')
 
     def test_raw_network_timeout_and_bad_gateway_classification(self):
+        self.assertEqual(diag.failure_fields(raw='TimeoutError: ASR batch 4/16 timed out after 180s\nmidi 失败（退出码 1）')['code'], 'asr_timeout')
         self.assertEqual(diag.failure_fields(raw='The read operation timed out')['code'], 'network_timeout')
         self.assertEqual(diag.failure_fields(raw='<urlopen error _ssl.c:999: The handshake operation timed out>')['code'], 'network_timeout')
         self.assertEqual(diag.failure_fields(raw='Error transferring resource - server replied: Bad Gateway')['code'], 'http')

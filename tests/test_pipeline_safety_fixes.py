@@ -97,16 +97,17 @@ with tempfile.TemporaryDirectory(dir=APP, prefix='pipeline-safety-', ignore_clea
     # newly written cancel.flag.
     flag.touch()
     os.utime(flag, ns=(status_ns - 2_000_000_000, status_ns - 2_000_000_000))
-    original_json_loads = pipeline.json.loads
+    read_status = pipeline.read_preparation_status
     injected = [False]
 
-    def load_status_with_late_cancel(raw, *args, **kwargs):
-        if 'cancelled' in raw and not injected[0]:
+    def load_status_with_late_cancel(path):
+        status = read_status(path)
+        if status.get('state') == 'cancelled' and not injected[0]:
             injected[0] = True
             common.atomic_json(flag, {'source': 'late-cancel-fixture'})
-        return original_json_loads(raw, *args, **kwargs)
+        return status
 
-    with patch.object(pipeline.json, 'loads', new=load_status_with_late_cancel):
+    with patch.object(pipeline, 'read_preparation_status', new=load_status_with_late_cancel):
         assert pipeline.discard_obsolete_cancel_request(job)
     assert injected[0] and flag.exists()
     assert json.loads(flag.read_text(encoding='utf-8'))['source'] == 'late-cancel-fixture'

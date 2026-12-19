@@ -41,7 +41,10 @@ REQUIRED = {
 }
 
 
-def requirements(key, request):
+def requirements(key, request, *, job=None):
+    if key == 'audio' and job is not None and request.get('source_kind') == 'bilibili':
+        if _json(Path(job) / 'audio-info.json').get('cover_kind') == 'deferred':
+            return ['audio/source.wav', 'audio-info.json']
     if key == 'subtitles':
         return REQUIRED[key]
     if request.get('source_kind') == 'local':
@@ -526,7 +529,7 @@ def reconcile(job):
                     index_voice(job, voice)
         row = status.get('steps', {}).get(stage, {})
         if row.get('state') == 'done':
-            files = requirements(stage, request)
+            files = requirements(stage, request, job=job)
             expected = row.get('receipt', {}).get('sha256', {})
             available = [name for name in files if name in expected or (job / name).is_file()]
             index_stage(job, stage, available, receipt=row.get('receipt'))

@@ -18,6 +18,11 @@ def explain(error, stage='', cancelled=False, paused=False):
         return {'title': '任务已暂停', 'message': '已完成的中间步骤已安全保留，可随时继续处理。', 'action': 'resume'}
     if cancelled:
         return {'title': '任务已停止', 'message': '已完成的阶段已保留，可以继续处理。', 'action': 'resume'}
+    if stage == 'midi':
+        from vwa.app.operation_diagnostics import error_text, is_asr_timeout
+        if is_asr_timeout(text):
+            title, message = error_text('asr_timeout')
+            return {'title': title, 'message': message, 'action': 'cpu'}
     rules = [
         (('b站登录', 'b站，完成登录', '登录状态不可读取'), 'B站登录需要更新',
          '在工作流“音乐来源”中点击“登录 B站 / 更换账号”，完成后关闭窗口，再继续任务。也可取消下载使用登录状态。', 'workflow'),

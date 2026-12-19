@@ -365,6 +365,24 @@ class DirectNetworkTests(unittest.TestCase):
                          ['baseUrl', 'baseUrl', 'backupUrl[1]', 'baseUrl', 'backupUrl[1]'])
         self.assertNotIn(secret, json.dumps(payload, ensure_ascii=False))
 
+    def test_cover_timeout_keeps_verified_pcm(self):
+        from types import SimpleNamespace
+        from vwa.state.task_contract import requirements
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory)
+            request = {'source_kind': 'bilibili', 'tools': {}}
+            info = SimpleNamespace(frames=44100, samplerate=44100, duration=1.)
+            with (patch.object(pipeline, 'resolve_tools', return_value={'ffmpeg': 'ffmpeg'}),
+                  patch.object(pipeline, 'run_process'), patch.object(pipeline, 'check_audio', return_value=info),
+                  patch.object(cover_art, 'job_cover', side_effect=TimeoutError())):
+                pipeline.audio_and_cover(job, request)
+            self.assertNotIn('cover.jpg', requirements('audio', request, job=job))
+            self.assertIn('cover.jpg', requirements('audio', request))
+            self.assertEqual(json.loads((job/'audio-info.json').read_text('utf8'))['cover_kind'], 'deferred')
+
+    def test_local_asr_timeout_is_not_a_network_error(self):
+        self.assertNotIn('网络', explain('TimeoutError: ASR batch 4/16 timed out after 180s', 'midi')['title'])
+
     def test_failure_guidance_matches_current_stage(self):
         error = '<urlopen error [WinError 10061] Connection refused>'
         hint = explain(error, 'metadata')

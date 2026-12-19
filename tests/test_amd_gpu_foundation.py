@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import types
 import unittest
 from unittest import mock
@@ -254,7 +255,9 @@ class AmdGpuFoundationQt6Tests(unittest.TestCase):
             for _ in range(100):
                 if bridge.preparationPresets:
                     break
-                QTest.qWait(50)
+                # Yield the GIL to the Python preset scan as well as pumping Qt.
+                app.processEvents()
+                time.sleep(.05)
             presets = bridge.preparationPresets
             self.assertTrue(presets)
             point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()

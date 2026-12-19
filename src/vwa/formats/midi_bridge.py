@@ -149,6 +149,19 @@ if os.environ.get("VOCALFLOW_V2M_ROOT"):
 _DIRECTML_USED = False
 
 
+class _IsolatedAsr:
+    """Allow slow local inference while releasing Qwen before TiFA loads."""
+
+    def transcribe(self, *args, **kwargs):
+        from inference.API.asr_api import AsrSubprocessSession
+
+        session = AsrSubprocessSession(startup_timeout_sec=360, batch_timeout_sec=420)
+        try:
+            return session.transcribe(*args, **kwargs)
+        finally:
+            session.close()
+
+
 def run(job, voice="vocals", asr_session=None, *, device_override=None):
     global _DIRECTML_USED
     if voice not in ("vocals", "lead", "backing"):
@@ -276,8 +289,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         tifa_model_path=str(root / TIFA_MODEL),
         kashi_g2p_model_path=str(root / KASHI_G2P_MODEL),
     )
-    if asr_session is not None:
-        config_values['asr_session'] = asr_session
+    if asr_session is not None or needs_qwen:
+        config_values['asr_session'] = asr_session if asr_session is not None else _IsolatedAsr()
     import inspect
     cfg=PipelineConfig(**{key:value for key,value in config_values.items() if key in inspect.signature(PipelineConfig).parameters})
     cancelled(job)

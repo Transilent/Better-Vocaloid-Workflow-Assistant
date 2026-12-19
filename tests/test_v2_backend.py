@@ -181,6 +181,19 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='native-edit-') as tempo
     request={'language':'zh','midi_backend':'v2','recognize_lyrics':True,'project_formats':[],
              'tools':tools,'midi_steps':8,'zh_lyric_mode':'hanzi'}
     atomic_json(job/'request.json',request)
+    with patch('inference.API.asr_api.AsrSubprocessSession') as factory:
+        worker = factory.return_value
+        worker.transcribe.side_effect = TimeoutError('ASR batch 4/16 timed out')
+        try:
+            midi_bridge._IsolatedAsr().transcribe(['clip.wav'], cancel_checker=lambda: False)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError('timeout must be propagated')
+        assert factory.call_args.kwargs['batch_timeout_sec'] > 180
+        worker.close.assert_called_once()
+        assert worker.transcribe.call_args.kwargs['cancel_checker']() is False
+
     def native_fixture(cfg):
         name=Path(cfg.output_filename).stem
         midi=mido.MidiFile(charset='utf8')
