@@ -256,6 +256,33 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
         ctrl = QuickChorus(self._parent)
         return ctrl
 
+    def test_precision_take_worker_and_history(self):
+        if not self._qt_available:
+            self.skipTest('Qt runtime unavailable')
+        from vwa.chorus.chorus_project import ChorusProject, Recording
+        with vwa_io.resilient_tempdir() as root, closing(self._make_controller()) as ctrl:
+            _write_vocal_wav(root / 'lead.wav', freq_a=220., freq_b=293., delay=0.)
+            _write_vocal_wav(root / 'take.wav', freq_a=221., freq_b=291., delay=.1)
+            main = Recording.read(root / 'lead.wav', identity='main')
+            alt = Recording.read(root / 'take.wav', 'take', identity='alt')
+            ctrl._commit(ChorusProject.fresh().add((main, alt)))
+            ctrl._selected = 'main'
+            ctrl._selection = (.15, 1.65)
+            ctrl.setPitchEngine('cycle')
+            self.assertEqual(ctrl.view['pitchEngine'], 'cycle')
+            self.assertGreaterEqual(ctrl.metaObject().indexOfMethod('findTakes()'), 0)
+            ctrl.findTakes()
+            self._pump(lambda: not ctrl.worker.kind, label='matching takes')
+            self.assertTrue(ctrl.view.get('takePlans'), ctrl.view.get('notice'))
+            ctrl.applyTakePlan(0)
+            self.assertEqual(ctrl.project.edits_for('main', 'take')[0].source, 'alt')
+            ctrl.repairSelection('depop')
+            self.assertEqual(ctrl.project.edits_for('main', 'repair')[0].basis, 'depop')
+            ctrl.undo()
+            self.assertFalse(ctrl.project.edits_for('main', 'repair'))
+            ctrl.undo()
+            self.assertFalse(ctrl.project.edits_for('main', 'take'))
+
     def test_full_chorus_user_journeys_end_to_end(self):
         if not self._qt_available:
             self.skipTest('PySide6 not available in this Python environment')

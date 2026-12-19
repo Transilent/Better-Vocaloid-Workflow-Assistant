@@ -734,6 +734,19 @@ Rectangle {
                                 from: 0; to: 100; stepSize: 1; resetValue: 50
                                 valueText: Math.round(value) + "%"
                             }
+                            UiComboBox {
+                                objectName: "chorusPitchEngine"
+                                theme: page.theme; Layout.fillWidth: true
+                                visible: page.currentLayer === 0
+                                fieldLabel: page.t("底层引擎")
+                                model: [{label: page.t("自动选择"), value: "auto"},
+                                        {label: page.t("周期同步（实验）"), value: "cycle"},
+                                        {label: "Signalsmith 8 kHz", value: "signalsmith"},
+                                        {label: "VWA", value: "vwa"}]
+                                currentIndex: Math.max(0, indexOfValue(page.view.pitchEngine || "auto"))
+                                enabled: !page.view.busy
+                                onActivated: page.controller.setPitchEngine(currentValue)
+                            }
                             Amount {
                                 visible: page.currentLayer === 1
                                 key: "timing"; fieldLabel: page.t("对齐紧度")
@@ -918,6 +931,40 @@ Rectangle {
                                 enabled: !page.view.busy
                                 onClicked: page.pick("take")
                             }
+                            Action {
+                                objectName: "chorusFindTakes"
+                                Layout.fillWidth: true
+                                text: page.t("智能匹配备选录音")
+                                enabled: page.selectedRange && page.takes.length > 0
+                                onClicked: page.controller.findTakes()
+                            }
+                            UiComboBox {
+                                objectName: "chorusTakePlans"
+                                theme: page.theme; Layout.fillWidth: true
+                                visible: !!(page.view.takePlans || []).length
+                                fieldLabel: page.t("应用候选并重置该段音高")
+                                model: [{label: page.t("选择候选录音"), value: -1}].concat(
+                                    (page.view.takePlans || []).map((row, i) => ({
+                                        label: row.name + " · " + Math.round(row.similarity * 100) + "%"
+                                               + (row.review ? " · " + page.t("需复听") : ""),
+                                        value: i
+                                    })))
+                                currentIndex: 0
+                                enabled: page.selectedRange
+                                onActivated: if (currentValue >= 0) page.controller.applyTakePlan(currentValue)
+                            }
+                            UiComboBox {
+                                objectName: "chorusSourceRepair"
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("修复选区录音")
+                                model: [{label: page.t("选择处理方式"), value: ""},
+                                        {label: page.t("重建削波峰值"), value: "declip"},
+                                        {label: page.t("减弱扑麦低频"), value: "depop"},
+                                        {label: page.t("移除选区修复"), value: "clear"}]
+                                currentIndex: 0
+                                enabled: page.selectedRange
+                                onActivated: if (currentValue) page.controller.repairSelection(currentValue)
+                            }
                         }
                         Section {
                             visible: page.currentLayer !== 0
@@ -1090,7 +1137,9 @@ Rectangle {
                         anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 6
                         Small {
                             Layout.fillWidth: true
-                            text: page.t("底层引擎") + " · Signalsmith 8 kHz"
+                            text: page.t("底层引擎") + " · " + (page.view.pitchEngine === "cycle"
+                                  ? page.t("周期同步（实验）") : page.view.pitchEngine === "vwa" ? "VWA"
+                                  : page.view.pitchEngine === "signalsmith" ? "Signalsmith 8 kHz" : page.t("自动选择"))
                             wrapMode: Text.Wrap; elide: Text.ElideNone
                         }
                         Tool {

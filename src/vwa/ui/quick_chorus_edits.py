@@ -1309,6 +1309,49 @@ class QuickChorusEditsMixin:
 
         self._start('reference-pitch', '正在比较两轨音高', work, done)
 
+    @Slot()
+    def findTakes(self):
+        from vwa.chorus.chorus_precision_ops import audition_takes
+
+        track, project, span = self._selected_vocal(), self.project, self._selection
+        if track is None:
+            return
+        takes = [t for t in project.tracks if t.role == 'take']
+        source = self._take_span(track, *span)
+        args = dict(start=source[0] + track.offset, end=source[1] + track.offset, source_clock=True)
+
+        def work(stop, send):
+            return audition_takes(project, track, takes, args, lambda: _check(stop))
+
+        def done(plans):
+            if (project, track.id, span) == (self.project, self._selected, self._selection):
+                self._take_plans = (project, track.id, span, plans)
+                self._say('请选择候选录音。' if plans else '没有覆盖选区的候选录音。')
+                self.changed.emit()
+
+        self._start('find-takes', '正在匹配备选录音', work, done)
+
+    @Slot(int)
+    def applyTakePlan(self, index):
+        from vwa.chorus.chorus_comp import apply_take
+        plans = self._take_plans
+        if (not self.worker.kind and plans and plans[:3] == (self.project, self._selected, self._selection)
+                and 0 <= index < len(plans[3])):
+            self._commit(apply_take(self.project, self._selected_vocal(), plans[3][index][1]))
+            self._say('已切换此段录音')
+
+    @Slot(str)
+    def repairSelection(self, kind):
+        track = self._selected_vocal()
+        if track is None or self.worker.kind or kind not in ('declip', 'depop', 'clear'):
+            return
+        left, right = self._take_span(track, *self._selection)
+        a, b = left + track.offset, right + track.offset
+        if b > a:
+            edits = () if kind == 'clear' else (Edit(track.id, 'repair', a, b,
+                    .94 if kind == 'depop' else 1., manual=True, basis=kind),)
+            self._commit(self.project.replace_region(track.id, 'repair', a, b, edits))
+
     @Slot(str)
     def chooseTake(self, identity):
         from vwa.chorus.chorus_gain import clear_syllables

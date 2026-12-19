@@ -82,6 +82,7 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         self._resolved, self._issue = set(), -1
         self._history = QtUndoHistory(64, parent=self)
         self._selected, self._view_first, self._view_span, self._selection = '', 0., 1., (0., 0.)
+        self._take_plans = None
         self._published_viewport = (self._view_first, self._view_span)
         self._viewport_publish = QTimer(self, singleShot=True)
         self._viewport_publish.timeout.connect(self._flush_viewport)
@@ -153,7 +154,7 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
 
     @Property('QVariantMap', notify=changed)
     def view(self):
-        return _review_svc.build_view(
+        view = _review_svc.build_view(
             project=self.project,
             selected_id=self._selected,
             selection=self._selection,
@@ -197,6 +198,10 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             prep_scores=self._prep_scores,
             focus_revision=getattr(self, '_focus_revision', 0),
         )
+        plans = self._take_plans
+        if plans and plans[:3] == (self.project, self._selected, self._selection):
+            view['takePlans'] = [row for row, _ in plans[3]]
+        return view
 
     @Property('QVariantMap', notify=changed)
     def studio(self):
