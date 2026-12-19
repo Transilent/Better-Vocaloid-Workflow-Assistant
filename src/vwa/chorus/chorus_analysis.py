@@ -312,34 +312,43 @@ def _local_score_scale(score_notes, t_start, t_end, *, window=16.0, fallback=Non
     return _score_scale_set(local) or fallback or _score_scale_set(score_notes)
 
 
-def _build_natural_pitch_curve(midi, step, note, base_cents, pitch_strength, *, drift_strength=.55, clip_span=None):
+def _build_natural_pitch_curve(midi, step, note, base_cents, pitch_strength, *,
+                               drift_strength=.55, clip_span=None, taper_ms=38.0, vibrato_preserve=1.0):
     """3-layer pitch curve: center + slow drift (<2 Hz) stabilization while preserving vibrato (4.5-7.5 Hz).
 
     Returns `()` for short or steady notes (staying scalar constant shift), or a smooth
     `(t, shift_cents)` knot tuple in take seconds when slow internal pitch drift >= 28 cents.
+    When `vibrato_preserve < 1.0`, gently damps rapid residual deviation around the note center.
     """
     dur = note.end - note.start
-    if pitch_strength <= .05 or drift_strength <= 0.:
+    if pitch_strength <= .05 or (drift_strength <= 0. and vibrato_preserve >= 1.0):
         return ()
     profile = note_slow_pitch(midi, step, note)
     if profile is None:
         return ()
     times, slow, body = profile
     drift_span_cents = float(np.ptp(body)) * 100.0
-    if drift_span_cents < 28.0:
+    if drift_span_cents < 28.0 and vibrato_preserve >= 0.99:
         return ()
 
     # Center the slow drift around its body median so overall center stays exact.
     slow_centered = slow - float(np.median(body))
-    # Taper drift correction smoothly at note onset/release (38 ms) to keep natural scoops/releases.
-    taper = min(.038, dur * .22)
+    # Taper drift correction smoothly at note onset/release to keep natural scoops/releases.
+    taper = min(max(0.005, float(taper_ms) / 1000.0), dur * .22)
     env = np.minimum(
         np.clip((times - note.start) / max(1e-4, taper), 0., 1.),
         np.clip((note.end - times) / max(1e-4, taper), 0., 1.),
     )
     env = env * env * (3. - 2. * env)
     drift_corr = np.clip(-slow_centered * 100.0 * (drift_strength * pitch_strength), -110., 110.) * env
-    total_curve = np.clip(base_cents + drift_corr, -1200., 1200.)
+    vib_corr = 0.0
+    if vibrato_preserve < 0.99:
+        vib_damp = max(0.0, min(1.0, 1.0 - float(vibrato_preserve)))
+        idx = np.clip(np.rint(times / step).astype(np.int64), 0, len(midi) - 1)
+        raw_t = np.where(np.isfinite(midi[idx]), midi[idx], slow)
+        fast_res = raw_t - slow
+        vib_corr = np.clip(-fast_res * 100.0 * (vib_damp * pitch_strength), -120., 120.) * env
+    total_curve = np.clip(base_cents + drift_corr + vib_corr, -1200., 1200.)
 
     span_a, span_b = (float(note.start), float(note.end)) if clip_span is None else (float(clip_span[0]), float(clip_span[1]))
     if span_b - span_a < .04:
@@ -543,7 +552,8 @@ def _midi_timing_candidates(project, targets, selection, strength, radius, featu
 
 def proposals(project, targets, selection, kind, strength, radius, features, curves, check, progress,
               *, speech=None, audio=None, phone_progress=lambda *_: None, ensemble_language='', pitch_strength=None,
-              use_midi_timing=False, drift_strength=.55):
+              use_midi_timing=False, drift_strength=.55, taper_ms=38.0, vibrato_preserve=1.0,
+              lane_mode='track'):
     begin, end = selection
     audio = audio or {track.id: track for track in project.tracks}
     if ensemble_language and speech is not None and kind != 'pitch' and not use_midi_timing:
@@ -606,6 +616,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
         raw_lane = raw_lanes.get(track.score_lane)
         lane = (shift_score_notes(raw_lane, offset=score.offset, octave_semitones=track.score_octave)
                 if raw_lane is not None and score is not None else None)
+        track_bindings = project.lane_bindings_for(track.id) if hasattr(project, 'lane_bindings_for') else ()
         timing = [Edit(track.id, 'timing', row.start, row.end, row.value, row.points)
                   for row in generated if row.track == track.id and row.kind == 'timing'
                   and row.can_apply and not row.review]
@@ -626,6 +637,139 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
 
         in_range = [note for note in vocal_notes
                     if min(end, to_output(note.start, note.end)[1]) - max(begin, to_output(note.start, note.end)[0]) >= .05]
+        # Support per-interval lane_bindings or all_lanes cross-track matching for multi-part relay songs.
+        if score is not None and (track_bindings or lane_mode == 'all_lanes'):
+            from vwa.chorus.chorus_score_match import detect_harmony_phrases, match_note_across_lanes
+
+            phrase_scale = _score_scale_set(lane) if lane is not None else ensemble_scale
+            if phrase_scale is None:
+                all_notes_pool = tuple(sn for ln in score.lanes for sn in ln.notes)
+                phrase_scale = _score_scale_set(all_notes_pool)
+            harmony_map = detect_harmony_phrases(in_range, lane, time_to_output=to_output) if lane is not None else {}
+            resolved = []
+            for note in in_range:
+                start, finish = max(begin, track.offset + note.start), min(end, track.offset + note.end)
+                dur = finish - start
+                if dur <= 0:
+                    resolved.append((note, None, '', None))
+                    continue
+                mid_t = 0.5 * (start + finish)
+                b_lane, b_oct = project.score_binding_for(track.id, mid_t)
+                bound_hit = next((b for b in track_bindings if b.start <= mid_t < b.end), None)
+                if bound_hit is not None and b_lane in raw_lanes:
+                    sub_lane = shift_score_notes(raw_lanes[b_lane], offset=score.offset, octave_semitones=b_oct)
+                    best_note = max(
+                        (sn for sn in sub_lane if min(finish, sn.end) - max(start, sn.start) > 0.025),
+                        key=lambda sn: min(finish, sn.end) - max(start, sn.start),
+                        default=None,
+                    )
+                    resolved.append((note, int(best_note.pitch) if best_note is not None else None, b_lane, None))
+                elif lane_mode != 'all_lanes' and lane is not None:
+                    best_note = max(
+                        (sn for sn in lane if min(finish, sn.end) - max(start, sn.start) > 0.025),
+                        key=lambda sn: min(finish, sn.end) - max(start, sn.start),
+                        default=None,
+                    )
+                    resolved.append((note, int(best_note.pitch) if best_note is not None else None, track.score_lane, None))
+                else:
+                    hit = match_note_across_lanes(note, score, octave=b_oct, time_to_output=to_output, max_cents=450.0)
+                    resolved.append((note, hit['targetMidi'] if hit is not None else None,
+                                     hit['laneId'] if hit is not None else '', hit))
+
+            for n_idx, (note, target_midi, src_lane_id, _hit) in enumerate(resolved):
+                start, finish = max(begin, track.offset + note.start), min(end, track.offset + note.end)
+                dur = finish - start
+                if dur <= 0:
+                    continue
+                if voiced_pitch_fraction(midi, step, note) < .68:
+                    generated.append(Suggestion(track.id, 'pitch', start, finish, None,
+                                                tr('可用的音高帧不足，请试听并手动定音。'),
+                                                True, True, category='match_review', severity='medium'))
+                    continue
+                if n_idx in harmony_map:
+                    if dur < .085 or _note_body_span(midi, step, note) > 2.20:
+                        continue
+                    local_scale = _local_score_scale(lane, start, finish, fallback=phrase_scale)
+                    h_target = _scale_aware_target(note.center_midi, dur, local_scale)
+                    h_cents = (h_target - note.center_midi) * 100.
+                    if abs(h_cents) >= 6.:
+                        base = h_cents * pitch_strength * .85
+                        pts = _build_natural_pitch_curve(
+                            midi, step, note, base, pitch_strength * .85,
+                            drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+                            clip_span=(start - track.offset, finish - track.offset))
+                        generated.append(Suggestion(track.id, 'pitch', start, finish,
+                                                    0. if pts else base, harmony_map[n_idx][1], False, True, points=pts))
+                    continue
+                if target_midi is None:
+                    generated.append(Suggestion(
+                        track.id, 'pitch', start, finish, None,
+                        f'此处多轨 MIDI 均无对应音符（实测 {_midi_note_name(note.center_midi)}）', True, True,
+                        category='pitch_unmatched', severity='medium',
+                    ))
+                    continue
+                cents = (target_midi - note.center_midi) * 100.
+                if abs(cents) > 450.:
+                    generated.append(Suggestion(
+                        track.id, 'pitch', start, finish, cents * pitch_strength,
+                        f'偏离 L{src_lane_id} 过大（{cents / 100.:+.1f} 半音：{_midi_note_name(note.center_midi)} → {_midi_note_name(target_midi)}），请核对声部或错八度',
+                        True, True, category='pitch_large', severity='high',
+                    ))
+                    continue
+                # Local diatonic musical-variation protection for large deviations (2.3..4.5 st)
+                if abs(cents) > 230. and phrase_scale is not None:
+                    local_scale = _local_score_scale(lane, start, finish, fallback=phrase_scale) if lane else phrase_scale
+                    scale_target = _scale_aware_target(note.center_midi, dur, local_scale)
+                    if abs(scale_target - note.center_midi) <= .65 and scale_target != target_midi:
+                        s_cents = (scale_target - note.center_midi) * 100.
+                        if abs(s_cents) >= 6.:
+                            base = s_cents * pitch_strength * .85
+                            pts = _build_natural_pitch_curve(
+                                midi, step, note, base, pitch_strength * .85,
+                                drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+                                clip_span=(start - track.offset, finish - track.offset))
+                            generated.append(Suggestion(track.id, 'pitch', start, finish,
+                                                        0. if pts else base, '多轨旋律变奏保护 · 调内轻修',
+                                                        False, True, points=pts))
+                        continue
+                # Monotonic passing-glide & edge-scoop protection
+                is_monotonic_glide = (
+                    note.linked_prev and note.linked_next
+                    and 0 < n_idx < len(resolved) - 1
+                    and ((resolved[n_idx - 1][0].center_midi > note.center_midi + .35
+                          and note.center_midi > resolved[n_idx + 1][0].center_midi + .35)
+                         or (resolved[n_idx - 1][0].center_midi + .35 < note.center_midi
+                             and note.center_midi + .35 < resolved[n_idx + 1][0].center_midi))
+                )
+                if is_monotonic_glide and dur < .105 and abs(cents) > 100.:
+                    continue
+                same_prev = (note.linked_prev and n_idx > 0 and resolved[n_idx - 1][1] == target_midi)
+                same_next = (note.linked_next and n_idx + 1 < len(resolved) and resolved[n_idx + 1][1] == target_midi)
+                is_edge_scoop = (note.linked_prev != note.linked_next)
+                if (note.linked_prev or note.linked_next) and abs(cents) > 135.:
+                    if dur < .090 and (is_edge_scoop or not (same_prev and same_next)):
+                        continue
+                    if dur < .115 and (is_edge_scoop or not (same_prev or same_next)):
+                        damped = max(-95., min(95., cents * .35 * pitch_strength))
+                        if abs(damped) >= 5.:
+                            generated.append(Suggestion(track.id, 'pitch', start, finish, damped,
+                                                        '过渡音轻修保护', False, True))
+                        continue
+                if abs(cents) < 5.:
+                    continue
+                uncertain = abs(cents) > 260. or (dur < .15 and abs(cents) > 200.)
+                base = cents * pitch_strength
+                pts = _build_natural_pitch_curve(
+                    midi, step, note, base, pitch_strength,
+                    drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+                    clip_span=(start - track.offset, finish - track.offset))
+                detail = f'多轨匹配 L{src_lane_id}（{_midi_note_name(note.center_midi)} → {_midi_note_name(target_midi)}，{cents:+.0f}¢）'
+                generated.append(Suggestion(
+                    track.id, 'pitch', start, finish, 0. if pts else base, detail, uncertain, True, points=pts,
+                    category='pitch_large' if uncertain else '',
+                    severity=('high' if abs(cents) > 280. else 'medium') if uncertain else '',
+                ))
+            continue
         if lane is not None:
             # Whole-track wrong-key detector (e.g. singer recorded -6 st off-key vs MIDI):
             # emit ONE clear high-priority review card with one-click transposition instead of spamming notes.
@@ -652,6 +796,23 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                 for p in project.phrases
                 if (line := p.resolved_lyric(track.id)) and line.text
             )
+            if not phrase_texts and lane:
+                # Fallback: synthesize phrase lyric windows directly from SVP/score note lyrics (CJK & pinyin, skip '-').
+                buf = []
+                for sn in lane:
+                    tok = str(sn.lyric or '').strip()
+                    if not tok or tok == '-':
+                        continue
+                    if buf and sn.start - buf[-1][1] > 0.6:
+                        txt = _normalize_token(''.join(x[2] for x in buf))
+                        if txt:
+                            phrase_texts += ((buf[0][0], buf[-1][1], txt),)
+                        buf = []
+                    buf.append((sn.start, sn.end, tok))
+                if buf:
+                    txt = _normalize_token(''.join(x[2] for x in buf))
+                    if txt:
+                        phrase_texts += ((buf[0][0], buf[-1][1], txt),)
             matches = match_vocal_to_score(
                 in_range, lane, time_to_output=to_output, phrase_texts=phrase_texts,
                 draft=bool(score and not score.confirmed),
@@ -678,7 +839,8 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                         base = cents * pitch_strength * .85
                         pts = _build_natural_pitch_curve(
                             midi, step, note, base, pitch_strength * .85,
-                            drift_strength=drift_strength, clip_span=(start - track.offset, finish - track.offset))
+                            drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+                            clip_span=(start - track.offset, finish - track.offset))
                         generated.append(Suggestion(track.id, 'pitch', start, finish,
                                                     0. if pts else base, match.reason, False, True, points=pts))
                     continue
@@ -748,7 +910,8 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                     base = cents * pitch_strength
                     pts = _build_natural_pitch_curve(
                         midi, step, note, base, pitch_strength,
-                        drift_strength=drift_strength, clip_span=(start - track.offset, finish - track.offset))
+                        drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+                        clip_span=(start - track.offset, finish - track.offset))
                     detail_txt = match.reason
                     cat, sev, hint = '', '', ''
                     if uncertain:
@@ -797,7 +960,8 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                     base = cents * pitch_strength
                     pts = _build_natural_pitch_curve(
                         midi, step, note, base, pitch_strength,
-                        drift_strength=drift_strength, clip_span=(start - track.offset, finish - track.offset))
+                        drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+                        clip_span=(start - track.offset, finish - track.offset))
                     uncertain = abs(cents) > 240.
                     generated.append(Suggestion(
                         track.id, 'pitch', start, finish, 0. if pts else base,
@@ -896,6 +1060,317 @@ def transpose_track_to_score(project, track, curve, *, target_octave=0, shift_hi
     if sugs:
         updated = apply_suggestions(updated, sugs, manual=False)
     return updated, len(sugs)
+
+
+def transpose_region_to_score(project, track, curve, start, end, *, shift_hint=None, target_octave=None,
+                              lane_id='', pitch_strength=.90, drift_strength=.55, taper_ms=38.0,
+                              vibrato_preserve=1.0, auto_detect_shift=True):
+    """Surgical region transposition & MIDI pitch alignment without touching other segments.
+
+    Ideal for a locally off-key passage (e.g. a singer recording one 10s chorus -6 st off-key)
+    while leaving the rest of the vocal track untouched.
+    """
+    from vwa.chorus.chorus_notes import VocalNote, segment_vocal_notes
+    from vwa.chorus.chorus_score_match import expand_vocal_notes_for_score, match_vocal_to_score, shift_score_notes
+
+    score = project.score
+    if score is None or curve is None or start >= end:
+        return project, {'applied': 0, 'shift_semitones': 0, 'lane_id': '', 'octave': 0}
+    chosen_lane = str(lane_id or track.score_lane or (score.lanes[0].id if score.lanes else ''))
+    raw_lane = next((ln.notes for ln in score.lanes if ln.id == chosen_lane), None)
+    if not raw_lane:
+        return project, {'applied': 0, 'shift_semitones': 0, 'lane_id': chosen_lane, 'octave': 0}
+    oct_val = track.score_octave if target_octave is None else int(target_octave)
+    lane = shift_score_notes(raw_lane, offset=score.offset, octave_semitones=oct_val)
+    midi, step = curve
+    # Slice region strictly inside [start, end] (output/project seconds -> take seconds).
+    take_start = max(0.0, float(start) - track.offset)
+    take_end = min(track.duration, float(end) - track.offset)
+    if take_end <= take_start:
+        return project, {'applied': 0, 'shift_semitones': 0, 'lane_id': chosen_lane, 'octave': oct_val}
+
+    # Estimate median integer semitone shift when not explicitly provided.
+    if shift_hint is None and auto_detect_shift:
+        diffs = []
+        for sn in lane:
+            if sn.end <= float(start) or sn.start >= float(end):
+                continue
+            a = max(0, int(round((max(take_start, sn.start - track.offset)) / step)))
+            b = min(len(midi), int(round((min(take_end, sn.end - track.offset)) / step)))
+            if b - a < 3:
+                continue
+            seg = midi[a:b]
+            fin = seg[np.isfinite(seg)]
+            if len(fin) >= 3:
+                diffs.append(float(sn.pitch) - float(np.median(fin)))
+        shift_val = float(round(float(np.median(diffs)))) if diffs else 0.0
+        shift_val = max(-12.0, min(12.0, shift_val))
+    else:
+        shift_val = float(shift_hint or 0.0)
+
+    raw_notes = [n for n in segment_vocal_notes(midi, step, note_edits=project.note_edits_for(track.id))
+                 if n.end > take_start and n.start < take_end]
+    if not raw_notes:
+        return project, {'applied': 0, 'shift_semitones': shift_val, 'lane_id': chosen_lane, 'octave': oct_val}
+    to_output = lambda a, b: (track.offset + a, track.offset + b)
+    shifted_midi = midi + np.float32(shift_val)
+    raw_notes = expand_vocal_notes_for_score(raw_notes, lane, time_to_output=to_output, curve=(shifted_midi, step))
+    rebuilt_raw = []
+    shifted_notes = []
+    for n in raw_notes:
+        ca, cb = max(take_start, n.start), min(take_end, n.end)
+        if cb - ca < 0.03:
+            continue
+        a = max(0, round(ca / step))
+        b = min(len(midi), max(a + 1, round(cb / step)))
+        seg = midi[a:b]
+        fin = seg[np.isfinite(seg)]
+        raw_center = float(np.median(fin)) if len(fin) else n.center_midi
+        raw_lo = float(np.percentile(fin, 10)) if len(fin) else n.low_midi
+        raw_hi = float(np.percentile(fin, 90)) if len(fin) else n.high_midi
+        rebuilt_raw.append(VocalNote(ca, cb, raw_center, raw_lo, raw_hi, n.linked_prev, n.linked_next))
+        shifted_notes.append(VocalNote(
+            ca, cb, raw_center + shift_val, raw_lo + shift_val, raw_hi + shift_val,
+            n.linked_prev, n.linked_next,
+        ))
+    matches = match_vocal_to_score(shifted_notes, lane, time_to_output=to_output, draft=False)
+    strength = max(0., min(1., float(pitch_strength)))
+    edits = []
+    for note, match in zip(rebuilt_raw, matches):
+        # For region transpose, even if match falls slightly outside note center, apply shift_val when target exists.
+        if match.target_pitch is not None:
+            cents = (match.target_pitch - note.center_midi) * 100.
+        elif abs(shift_val) >= 0.5:
+            cents = shift_val * 100.
+        else:
+            continue
+        if abs(cents) < 5. or abs(cents) > 1200.:
+            continue
+        coarse = round(cents / 100.) * 100.
+        base = coarse + (cents - coarse) * strength
+        pts = _build_natural_pitch_curve(
+            midi, step, note, base, strength,
+            drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+            clip_span=(note.start, note.end))
+        edits.append(Edit(
+            track.id, 'pitch', note.start, note.end, 0. if pts else base, pts,
+            manual=True, basis=f'区间移调对齐 ({shift_val:+.0f}st)',
+        ))
+    # A silent or already aligned selection has no replacement edits.
+    updated = project.replace_region(track.id, 'pitch', take_start, take_end, tuple(edits)) if edits else project
+    shifts = [abs(e.value) if not e.points else float(np.median([abs(y) for _, y in e.points])) for e in edits]
+    warnings = [
+        {'start': round(e.start, 3), 'end': round(e.end, 3),
+         'shift_cents': round(float(e.value if not e.points else np.median([y for _, y in e.points])), 1)}
+        for e in edits
+        if (abs(e.value) if not e.points else float(np.median([abs(y) for _, y in e.points]))) >= 250.0
+    ]
+    return updated, {
+        'applied': len(edits),
+        'shift_semitones': shift_val,
+        'lane_id': chosen_lane,
+        'octave': oct_val,
+        'start': float(start),
+        'end': float(end),
+        'median_abs_shift_cents': round(float(np.median(shifts)), 1) if shifts else 0.0,
+        'max_abs_shift_cents': round(float(np.max(shifts)), 1) if shifts else 0.0,
+        'shift_warnings_count': len(warnings),
+        'shift_warnings': warnings[:15],
+    }
+
+
+def _diatonic_step_shift(pitch: int, steps: int, scale_pcs: frozenset[int]) -> int:
+    """Move `steps` diatonic scale degrees (negative = down, positive = up) from `pitch`."""
+    if not scale_pcs or steps == 0:
+        return int(pitch)
+    p = int(pitch)
+    direction = 1 if steps > 0 else -1
+    remaining = abs(steps)
+    while remaining > 0:
+        p += direction
+        if (p % 12) in scale_pcs:
+            remaining -= 1
+    return p
+
+
+_CONSONANT_ABS_ST = frozenset((0, 3, 4, 5, 7, 8, 9, 12))
+
+
+def harmony_region_to_score(project, track, curve, start, end, *,
+                            mode='closest_harmony', lane_id='', target_octave=None,
+                            scale_pcs=None, voice_leading_weight=35.0,
+                            max_shift_cents=450.0, pitch_strength=0.88,
+                            drift_strength=0.50, taper_ms=38.0, vibrato_preserve=1.0):
+    """Align a vocal region to a gentle, diatonically consonant harmony line with DP voice-leading.
+
+    Supported modes:
+      - 'closest_harmony': picks closest consonant diatonic harmony (3rd/4th/5th/6th/octave below)
+        using dynamic programming to penalize abrupt interval jumps while minimizing pitch shift.
+      - 'lower_3rd', 'lower_4th', 'lower_5th', 'lower_6th', 'upper_3rd', 'unison'.
+    """
+    from vwa.chorus.chorus_notes import segment_vocal_notes
+    from vwa.chorus.chorus_score_match import shift_score_notes
+
+    score = project.score
+    if score is None or curve is None or start >= end:
+        return project, {'applied': 0, 'mode': mode}
+    chosen_lane = str(lane_id or track.score_lane or (score.lanes[0].id if score.lanes else ''))
+    raw_lane = next((ln.notes for ln in score.lanes if ln.id == chosen_lane), None)
+    if not raw_lane:
+        raise ValueError(f'找不到谱轨：{chosen_lane}')
+    oct_val = track.score_octave if target_octave is None else int(target_octave)
+    lane = shift_score_notes(raw_lane, offset=score.offset, octave_semitones=oct_val)
+
+    # Infer local diatonic scale from score when not explicitly specified.
+    if scale_pcs is None:
+        detected = _local_score_scale(lane, float(start), float(end), fallback=_score_scale_set(lane))
+        if detected is None:
+            all_pool = tuple(sn for ln in score.lanes for sn in ln.notes)
+            detected = _score_scale_set(all_pool)
+        scale_set = frozenset(detected) if detected is not None else frozenset(range(12))
+    else:
+        scale_set = frozenset(int(pc) % 12 for pc in scale_pcs)
+
+    midi, step = curve
+    take_start = max(0.0, float(start) - track.offset)
+    take_end = min(track.duration, float(end) - track.offset)
+    raw_notes = [n for n in segment_vocal_notes(midi, step, note_edits=project.note_edits_for(track.id))
+                 if n.end > take_start and n.start < take_end and n.duration >= 0.04]
+    paired = []
+    for vn in raw_notes:
+        # A boundary may bisect a sustained note. Both score matching and the
+        # resulting edit must stay inside the requested part of that note.
+        vn = replace(vn, start=max(vn.start, take_start), end=min(vn.end, take_end))
+        out_a, out_b = track.offset + vn.start, track.offset + vn.end
+        best_sn = max(
+            (sn for sn in lane if min(out_b, sn.end) - max(out_a, sn.start) > 0.02),
+            key=lambda sn: min(out_b, sn.end) - max(out_a, sn.start),
+            default=None,
+        )
+        if best_sn is not None:
+            paired.append((vn, best_sn))
+    if not paired:
+        return project, {'applied': 0, 'mode': mode, 'lane_id': chosen_lane, 'octave': oct_val}
+
+    def _candidates(lead_pitch: int) -> list[int]:
+        if mode == 'unison':
+            return [int(lead_pitch)]
+        if mode == 'lower_3rd':
+            return [_diatonic_step_shift(lead_pitch, -2, scale_set)]
+        if mode == 'lower_4th':
+            return [_diatonic_step_shift(lead_pitch, -3, scale_set)]
+        if mode == 'lower_5th':
+            return [_diatonic_step_shift(lead_pitch, -4, scale_set)]
+        if mode == 'lower_6th':
+            return [_diatonic_step_shift(lead_pitch, -5, scale_set)]
+        if mode == 'upper_3rd':
+            return [_diatonic_step_shift(lead_pitch, 2, scale_set)]
+        if mode == 'closest_harmony':
+            cands = []
+            for s_down in (-2, -3, -4, -5, -7):
+                c = _diatonic_step_shift(lead_pitch, s_down, scale_set)
+                iv = abs(c - lead_pitch)
+                if iv in _CONSONANT_ABS_ST and iv != 0 and iv != 6:
+                    cands.append(c)
+            return sorted(set(cands)) or [_diatonic_step_shift(lead_pitch, -4, scale_set)]
+        raise ValueError(f'不支持的和声模式：{mode}')
+
+    # DP selection balancing minimal pitch shift against smooth voice-leading interval continuity.
+    cand_lists = [_candidates(int(sn.pitch)) for _, sn in paired]
+    vl_w = max(0.0, float(voice_leading_weight))
+    dp_scores = []
+    dp_prev = []
+    for idx, ((vn, sn), cands) in enumerate(zip(paired, cand_lists)):
+        lead = int(sn.pitch)
+        cur_s = []
+        cur_p = []
+        for c in cands:
+            shift_cost = abs((c - vn.center_midi) * 100.0)
+            iv = c - lead
+            if idx == 0:
+                cur_s.append(shift_cost)
+                cur_p.append(None)
+            else:
+                prev_lead = int(paired[idx - 1][1].pitch)
+                best_pair = None
+                for pj, pc in enumerate(cand_lists[idx - 1]):
+                    prev_iv = pc - prev_lead
+                    jump_cost = vl_w * abs(iv - prev_iv)
+                    # Extra mild penalty if jumping between non-adjacent harmony classes on quick notes
+                    if vn.duration < 0.25 and abs(iv - prev_iv) >= 3:
+                        jump_cost += vl_w * 0.75
+                    total = dp_scores[-1][pj] + shift_cost + jump_cost
+                    if best_pair is None or total < best_pair[0]:
+                        best_pair = (total, pj)
+                cur_s.append(best_pair[0])
+                cur_p.append(best_pair[1])
+        dp_scores.append(cur_s)
+        dp_prev.append(cur_p)
+
+    # Backtrack optimal target pitches
+    chosen_targets = [0] * len(paired)
+    cur_j = int(np.argmin(dp_scores[-1]))
+    for idx in range(len(paired) - 1, -1, -1):
+        chosen_targets[idx] = cand_lists[idx][cur_j]
+        cur_j = dp_prev[idx][cur_j] if idx > 0 else 0
+
+    strength = max(0.0, min(1.0, float(pitch_strength)))
+    max_c = max(50.0, float(max_shift_cents))
+    edits = []
+    shifts = []
+    iv_hist: dict[int, int] = {}
+    in_key = 0
+    consonant = 0
+    warnings = []
+    for (vn, sn), tgt in zip(paired, chosen_targets):
+        raw_sh = (tgt - vn.center_midi) * 100.0
+        clamped_sh = max(-max_c, min(max_c, raw_sh * strength))
+        pts = _build_natural_pitch_curve(
+            midi, step, vn, clamped_sh, strength,
+            drift_strength=drift_strength, taper_ms=taper_ms, vibrato_preserve=vibrato_preserve,
+            clip_span=(vn.start, vn.end))
+        edits.append(Edit(
+            track.id, 'pitch', vn.start, vn.end, 0.0 if pts else clamped_sh, pts,
+            manual=True, basis=f'harmony:{mode}',
+        ))
+        shifts.append(clamped_sh)
+        iv = int(tgt - int(sn.pitch))
+        iv_hist[iv] = iv_hist.get(iv, 0) + 1
+        if (tgt % 12) in scale_set:
+            in_key += 1
+        if abs(iv) in _CONSONANT_ABS_ST:
+            consonant += 1
+        if abs(clamped_sh) >= 250.0:
+            warnings.append({
+                'start': round(vn.start, 3), 'end': round(vn.end, 3),
+                'shift_cents': round(clamped_sh, 1), 'interval_st': iv, 'lyric': sn.lyric,
+            })
+
+    updated = project.replace_region(track.id, 'pitch', take_start, take_end, tuple(edits))
+    sh_arr = np.asarray(shifts, dtype=np.float64)
+    a_arr = np.abs(sh_arr)
+    n_tot = len(paired)
+    n_raw = len(raw_notes)
+    return updated, {
+        'applied': n_tot,
+        'total_notes': n_raw,
+        'unmatched_notes': max(0, n_raw - n_tot),
+        'coverage_pct': round(n_tot / max(1, n_raw) * 100.0, 1),
+        'mode': mode,
+        'lane_id': chosen_lane,
+        'octave': oct_val,
+        'scale_pcs': sorted(scale_set),
+        'voice_leading_weight': vl_w,
+        'median_signed_cents': round(float(np.median(sh_arr)), 1),
+        'median_abs_cents': round(float(np.median(a_arr)), 1),
+        'p90_abs_cents': round(float(np.percentile(a_arr, 90)), 1),
+        'max_abs_shift_cents': round(float(np.max(a_arr)), 1),
+        'in_key_pct': round(in_key / n_tot * 100.0, 1),
+        'consonant_pct': round(consonant / n_tot * 100.0, 1),
+        'intervals_st': {str(k): v for k, v in sorted(iv_hist.items())},
+        'shift_warnings_count': len(warnings),
+        'shift_warnings': warnings[:15],
+    }
 
 
 def apply_suggestions(project, rows, *, manual=False):

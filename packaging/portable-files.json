@@ -830,6 +830,10 @@
       "source": "src/vwa/chorus/__init__.py"
     },
     {
+      "file": "src/vwa/chorus/chorus_agent_ops.py",
+      "source": "src/vwa/chorus/chorus_agent_ops.py"
+    },
+    {
       "file": "src/vwa/chorus/chorus_analysis.py",
       "source": "src/vwa/chorus/chorus_analysis.py"
     },
@@ -840,6 +844,14 @@
     {
       "file": "src/vwa/chorus/chorus_cache.py",
       "source": "src/vwa/chorus/chorus_cache.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_comp.py",
+      "source": "src/vwa/chorus/chorus_comp.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_cycles.py",
+      "source": "src/vwa/chorus/chorus_cycles.py"
     },
     {
       "file": "src/vwa/chorus/chorus_ensemble.py",
@@ -866,8 +878,16 @@
       "source": "src/vwa/chorus/chorus_precision.py"
     },
     {
+      "file": "src/vwa/chorus/chorus_precision_ops.py",
+      "source": "src/vwa/chorus/chorus_precision_ops.py"
+    },
+    {
       "file": "src/vwa/chorus/chorus_project.py",
       "source": "src/vwa/chorus/chorus_project.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_restoration.py",
+      "source": "src/vwa/chorus/chorus_restoration.py"
     },
     {
       "file": "src/vwa/chorus/chorus_review_service.py",

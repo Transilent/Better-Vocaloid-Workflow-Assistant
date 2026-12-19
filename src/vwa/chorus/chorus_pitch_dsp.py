@@ -480,8 +480,8 @@ def resolve_pitch_engine(engine='auto'):
     primary engine; legacy 'r3' values normalize to 'signalsmith' (or pure-Python
     'vwa' fallback when the native DLL is absent in headless sandboxes).
     """
-    if engine == 'signalsmith':
-        return 'signalsmith'
+    if engine in ('signalsmith', 'cycle'):
+        return engine
     if engine == 'vwa':
         return 'vwa'
     return 'signalsmith' if signalsmith_available() else 'vwa'
@@ -495,6 +495,11 @@ def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', pedalboa
     if not np.any(shift):
         return clip
     resolved = resolve_pitch_engine(engine)
+    if resolved == 'cycle':
+        from vwa.chorus.chorus_cycles import render_cycles, suitable
+        if suitable(shift):
+            return render_cycles(clip, rate, shift, check, f0_hz)
+        resolved = resolve_pitch_engine('auto')
     if resolved == 'signalsmith':
         return render_signalsmith_pitch(clip, rate, shift, check, f0_hz=f0_hz)
     return render_vocal_pitch(clip, rate, shift, check)

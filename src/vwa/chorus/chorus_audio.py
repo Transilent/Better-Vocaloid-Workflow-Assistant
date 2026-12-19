@@ -21,11 +21,12 @@ from vwa.chorus.chorus_project import Edit, Recording, SYLLABLE_GAIN, VARIANTS, 
 
 def recording_key(project, track):
     selections = project.edits_for(track.id, 'take')
-    if not selections:
+    repairs = project.edits_for(track.id, 'repair')
+    if not selections and not repairs:
         return track.sha
     sources = tuple((edit, take.sha, take.offset) for edit in selections
                     if (take := project.track(edit.source)) is not None)
-    return track.sha, track.offset, sources
+    return track.sha, track.offset, sources, repairs, 'comp-v3'
 
 
 def monitor_tracks(project, solo):
@@ -82,10 +83,13 @@ def _crossfade(destination, source, frames):
 
 
 def _comped_audio(project, track, rate, check):
+    from vwa.chorus.chorus_comp import blend_take
+    from vwa.chorus.chorus_restoration import repair
     audio = _read_take(track, rate, check)
     origin = round(track.offset * rate)
     alternatives = {}
-    for choice in project.edits_for(track.id, 'take'):
+    previous = None
+    for choice in sorted(project.edits_for(track.id, 'take'), key=lambda row: row.start):
         take = project.track(choice.source)
         if take is None or take.role != 'take':
             continue
@@ -95,11 +99,63 @@ def _comped_audio(project, track, rate, check):
         end = min(len(audio), round(choice.end * rate) - origin)
         if end <= start:
             continue
-        alternate = _window(alternatives[take.id], origin + start - round(take.offset * rate), end - start)
+        pos = (origin + start - round(take.offset * rate) if choice.source_start is None
+               else round(choice.source_start * rate) + origin + start - round(choice.start * rate))
+        alternate = _window(alternatives[take.id], pos, end - start)
         if alternate.shape[1] != audio.shape[1]:
             alternate = alternate.mean(axis=1, keepdims=True)
-        _crossfade(audio[start:end], alternate, min(round(.016 * rate), (end - start) // 2))
+        if choice.source_start is None:
+            _crossfade(audio[start:end], alternate, min(round(.016 * rate), (end - start) // 2))
+            previous = None
+            continue
+        if pos < 0 or pos + end - start > len(alternatives[take.id]) + 1:
+            raise ValueError('备选录音没有覆盖此选段。')
+        blend_take(audio[start:end], alternate, rate, choice)
+        if previous is not None and previous[0] == start:
+            # Contiguous edits must fade directly into one another without
+            # reintroducing the rejected lead in the middle of the join.
+            _, old, old_pos, old_length = previous
+            old_fade = min(round(old.fade_out * rate), old_length // 2)
+            new_fade = min(round(choice.fade_in * rate), (end - start) // 2)
+            before = min(old_fade, pos)
+            after = min(new_fade, max(0, len(alternatives[old.source]) - old_pos))
+
+            def matching(data):
+                return data if data.shape[1] == audio.shape[1] else data.mean(axis=1, keepdims=True)
+
+            # A source cut flush to the file edge may have no pre/post-roll.
+            # Restore pure takes underneath any unused portion of the ramps.
+            if before < old_fade:
+                tail = _window(alternatives[old.source], old_pos - old_fade, old_fade)
+                audio[start - old_fade:start] = matching(tail) * 10 ** (old.value / 20.)
+            if after < new_fade:
+                audio[start:start + new_fade] = alternate[:new_fade] * 10 ** (choice.value / 20.)
+            if before + after >= 2:
+                size = before + after
+                view = audio[start - before:start + after]
+                view[:] = matching(_window(alternatives[old.source], old_pos - before, size)) * 10 ** (old.value / 20)
+                other = matching(_window(alternatives[take.id], pos - before, size))
+                blend_take(view, other, rate, choice, join=True)
+            elif old_fade + new_fade:
+                count = min(round(.002 * rate), old_length // 2, (end - start) // 2)
+                if count >= 2:
+                    ramp = np.sin(np.linspace(0., np.pi / 2, count))[:, None] ** 2
+                    audio[start - count:start] *= ramp[::-1]
+                    audio[start:start + count] *= ramp
+        previous = (end, choice, pos + end - start, end - start)
+    repair(audio, rate, project.edits_for(track.id, 'repair'), origin, check)
     return audio
+
+
+def effective_recording(project, track, check=lambda: None):
+    from vwa.chorus.chorus_cache import _cache_root
+    from tempfile import gettempdir
+    if isinstance(recording_key(project, track), str):
+        return track
+    folder = _cache_root()
+    if folder is None:
+        folder = Path(gettempdir()) / f'vwa-analysis-{os.getpid()}'
+    return analysis_recording(project, track, folder / 'sources', check)
 
 
 def analysis_recording(project, track, folder, check):
@@ -112,7 +168,7 @@ def analysis_recording(project, track, folder, check):
         alternate = project.track(choice.source)
         if alternate:
             alternate.check_source()
-    path = folder / ('take-' + sha256(repr(key).encode()).hexdigest() + '.wav')
+    path = folder / ('take-' + sha256(repr((key, track.rate)).encode()).hexdigest() + '.wav')
     if not path.is_file():
         folder.mkdir(exist_ok=True, parents=True)
         audio = _comped_audio(project, track, track.rate, check)
@@ -146,7 +202,7 @@ def _voiced_curve_gap(voiced_curve, start, end, rate):
     return float(np.mean(np.isfinite(midi[a:b]))) >= .65
 
 
-def compile_pitch_spans(regions, rate, size, samples=None, *, voiced_curve=None):
+def compile_pitch_spans(regions, rate, size, samples=None, *, voiced_curve=None, needed=None):
     """Compile active pitch edits into independent continuous voiced spans.
 
     Auto, manual, split and hand-drawn edits share one compilation rule so that
@@ -232,6 +288,8 @@ def compile_pitch_spans(regions, rate, size, samples=None, *, voiced_curve=None)
             span_start = raw_start
             span_end = raw_end
         prev_span_end = span_end
+        if needed and (span_end <= needed[0] or span_start >= needed[1]):
+            continue
         left = max(0, span_start - context)
         right = min(size, span_end + context)
         shift = np.zeros(right - left, dtype=np.float64)
@@ -351,28 +409,27 @@ def _sample_f0_hz_from_pitch(pitch, rate: int, frames: int):
 
 
 def _cached_take_f0_hz(project, track, rate: int, frames: int, check):
-    """Read already-cached RMVPE F0 for an uncomped take without triggering model inference."""
-    if project.edits_for(track.id, 'take'):
-        return None
+    """Use only a cached prior for this exact selection, with no model inference."""
+    track = effective_recording(project, track, check)
     from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch
 
     pitch = cached_rmvpe_pitch(track.path, check)
     return _sample_f0_hz_from_pitch(pitch, rate, frames)
 
 
-def _shift_pitch(samples, rate, regions, check, *, engine='auto', f0_hz=None):
+def _shift_pitch(samples, rate, regions, check, *, engine='auto', f0_hz=None, needed=None):
     from vwa.chorus.chorus_cache import load_pitch_span, save_pitch_span, span_cache_key
     from vwa.chorus.chorus_pitch_dsp import (
         blend_pitch, bypass_unvoiced_sibilants, preserve_level, render_continuous_pitch,
         resolve_pitch_engine, signalsmith_dll_path,
     )
 
-    spans = compile_pitch_spans(regions, rate, len(samples), samples)
+    spans = compile_pitch_spans(regions, rate, len(samples), samples, needed=needed)
     if not spans:
         return
     resolved_engine = resolve_pitch_engine(engine)
     engine_tag = f'{engine}->{resolved_engine}:vocal-v2'
-    if resolved_engine == 'signalsmith':
+    if resolved_engine in ('signalsmith', 'cycle'):
         dll = signalsmith_dll_path()
         if dll is not None:
             st = dll.stat()
@@ -387,11 +444,13 @@ def _shift_pitch(samples, rate, regions, check, *, engine='auto', f0_hz=None):
         expected_shape = (span_end - span_start, dry.shape[1])
         span_f0 = None
         span_tag = engine_tag
+        if resolved_engine == 'cycle':
+            span_tag += ':cycle-v3'
         if f0_hz is not None and len(f0_hz) >= right:
             candidate_f0 = np.ascontiguousarray(f0_hz[left:right], dtype=np.float64)
             if np.any(candidate_f0 > 0.0):
                 span_f0 = candidate_f0
-                span_tag = f'{engine_tag}:f0-{sha256(span_f0.tobytes()).hexdigest()[:12]}'
+                span_tag = f'{span_tag}:f0-{sha256(span_f0.tobytes()).hexdigest()[:12]}'
         cache_key = span_cache_key(
             dry, rate, shift, f'{span_tag}:{span_start - left}:{span_end - left}')
         cached = load_pitch_span(cache_key, expected_shape)
@@ -408,6 +467,13 @@ def _shift_pitch(samples, rate, regions, check, *, engine='auto', f0_hz=None):
         blend_pitch(mixed[interval], edited[interval], fade)
         level = preserve_level(dry, mixed, rate)
         _crossfade(mixed[interval], level[interval], min(round(.006 * rate), (span_end - span_start) // 2))
+        from vwa.chorus.chorus_cycles import suitable
+        if resolved_engine == 'cycle' and suitable(shift):
+            # Level compensation and edge mixing must not touch dry guards.
+            # Zero crossings of an active bend still have accumulated phase.
+            # Restore only samples the synchronous renderer actually bypassed.
+            off = np.all(edited[interval] == dry[interval], axis=1) & (np.abs(shift[interval]) < 1.e-7)
+            mixed[interval][off] = dry[interval][off]
         rendered_interval = np.ascontiguousarray(mixed[interval], dtype=np.float32)
         save_pitch_span(cache_key, rendered_interval)
         samples[span_start:span_end] = rendered_interval
@@ -506,6 +572,79 @@ def _timed_slice(placed, edit, origin, rate, start, end, check, *, pitch_curve=N
     return _window(warped, start + origin - round(edit.start * rate), end - start)
 
 
+def render_region(project, track, variant, first, last, check=lambda: None, *, sources=None):
+    """Absolute project frames. Evaluate only overlapping complete pitch spans.
+    Keep the global path for nonlocal timing dependencies.
+    """
+    if not project.first_frame <= first < last <= project.first_frame + project.frames:
+        raise ValueError('裁剪区间为空或越界。')
+    if variant in ('raw', 'comp'):
+        remove = ('repair', 'take') if variant == 'raw' else ('repair',)
+        project = replace(project, edits=tuple(e for e in project.edits if e.kind not in remove))
+        variant = 'original'
+    if variant not in VARIANTS:
+        raise ValueError('试听版本无效。')
+    if variant in ('timing', 'processed') and project.edits_for(track.id, 'timing'):
+        return render_track(project, track, variant, check)[first - project.first_frame:last - project.first_frame]
+    rate = project.rate
+    requested = first, last
+    if variant == 'processed':
+        for edit in project.edits_for(track.id, 'gain'):
+            a, b = round(edit.start * rate), round(edit.end * rate)
+            if a < last and b > first:
+                first = max(project.first_frame, min(first, a))
+                last = min(project.first_frame + project.frames, max(last, b))
+    start = first - round(track.offset * rate)
+    size = last - first
+    key = (track.id, rate, recording_key(project, track))
+    regions = project.edits_for(track.id, 'pitch') if variant in ('pitch', 'processed') else ()
+    syllables = project.edits_for(track.id, SYLLABLE_GAIN) if variant == 'processed' else ()
+    if not regions and not syllables and isinstance(key[-1], str) and track.rate == rate:
+        track.check_source()
+        left, right = max(0, start), min(track.frames, start + size)
+        result = np.zeros((size, track.channels), dtype=np.float32)
+        if left < right:
+            data, _ = sf.read(track.path, start=left, stop=right, dtype='float32', always_2d=True)
+            if not np.isfinite(data).all():
+                raise ValueError('音频包含无效采样。')
+            result[left - start:right - start] = data
+        track.check_source()
+        check()
+        _phrase_gains(project, track, result, first, rate, variant, True, check)
+        return result[requested[0] - first:requested[1] - first]
+    if sources is None:
+        sources = {}
+    if key not in sources:
+        sources[key] = _comped_audio(project, track, rate, check)
+    source = sources[key]
+    needed_a, needed_b = start, start + size
+    active_syllables = []
+    for syllable in syllables:
+        a, b = round(syllable.start * rate), round(syllable.end * rate)
+        if a < needed_b and b > needed_a:
+            active_syllables.append(syllable)
+            needed_a, needed_b = min(needed_a, a), max(needed_b, b)
+    if regions or active_syllables:
+        source = source.copy()
+    dry = source.copy() if active_syllables and any(map(_pitch_active, regions)) else None
+    if regions:
+        _shift_pitch(source, rate, regions, check, engine=project.pitch_engine,
+                     f0_hz=_render_f0(project, track, rate, len(source), check), needed=(needed_a, needed_b))
+    if active_syllables:
+        from vwa.chorus.chorus_gain import render_syllable_gains
+        render_syllable_gains(source, rate, active_syllables, check, dry)
+    result = _window(source, start, size)
+    _phrase_gains(project, track, result, first, rate, variant, True, check)
+    return result[requested[0] - first:requested[1] - first]
+
+
+def _render_f0(project, track, rate, frames, check):
+    # The offline cycle estimator is deterministic even without a model cache.
+    if project.pitch_engine == 'cycle':
+        return None
+    return _cached_take_f0_hz(project, track, rate, frames, check)
+
+
 def render_track(project, track, variant, check=lambda: None, *, phrase_gain=True):
     """Render the take into the project's common half-open sample interval."""
     if variant not in VARIANTS:
@@ -524,7 +663,7 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
         regions = project.edits_for(track.id, 'pitch')
         active = tuple(row for row in regions if _pitch_active(row))
         if active:
-            take_f0 = _cached_take_f0_hz(project, track, rate, len(original), check)
+            take_f0 = _render_f0(project, track, rate, len(original), check)
             dry_pitch = original.copy() if (timing or syllables) else None
             # When warped timing edits and Signalsmith pitch both apply without
             # intermediate syllable gain, keep dry PCM + dense pitch curve so
@@ -532,7 +671,8 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
             if (variant == 'processed' and not syllables and any(edit.points for edit in timing)
                     and dry_pitch is not None):
                 from vwa.chorus.chorus_pitch_dsp import resolve_pitch_engine, signalsmith_pitch_time_warp_available
-                if resolve_pitch_engine(project.pitch_engine) == 'signalsmith' and signalsmith_pitch_time_warp_available():
+                if (resolve_pitch_engine(project.pitch_engine) in ('signalsmith', 'cycle')
+                        and signalsmith_pitch_time_warp_available()):
                     take_curve = _compiled_shift_curve(regions, rate, len(dry_pitch), dry_pitch)
                     joint_dry_placed = _window(dry_pitch, offset, project.frames)
                     placed_curve = np.zeros(project.frames, dtype=np.float64)
@@ -570,25 +710,36 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
         shift = round(edit.value * rate)
         if start >= end or (not edit.points and not shift):
             continue
-        if edit.points and joint_dry_placed is not None and joint_pitch_curve is not None:
+        joint = edit.points and joint_dry_placed is not None and joint_pitch_curve is not None
+        if joint and project.pitch_engine == 'cycle':
+            # Keep pure slips on the cycle engine. A real time warp can use
+            # the single-pass pitch/time renderer rather than two vocoders.
+            joint = any(abs((d - b) - (c - a)) > .0005
+                        for (a, b), (c, d) in zip(edit.points, edit.points[1:]))
+        if joint:
             source = _timed_slice(joint_dry_placed, edit, origin, rate, start, end, check,
                                   pitch_curve=joint_pitch_curve, f0_curve=joint_f0_curve)
         else:
             source = _timed_slice(placed, edit, origin, rate, start, end, check)
         fade = min(round(.018 * rate), (end - start) // 2)
         blend_pitch(rendered[start:end], source, fade)
+    _phrase_gains(project, track, rendered, project.first_frame, rate, variant, phrase_gain, check)
+    return rendered
+
+
+def _phrase_gains(project, track, rendered, origin, rate, variant, phrase_gain, check):
     if variant == 'processed' and phrase_gain:
         from vwa.chorus.chorus_gain import gain_limit
 
         for edit in project.edits_for(track.id, 'gain'):
-            start = max(0, round(edit.start * rate) - project.first_frame)
-            end = min(project.frames, round(edit.end * rate) - project.first_frame)
+            start = max(0, round(edit.start * rate) - origin)
+            end = min(len(rendered), round(edit.end * rate) - origin)
             if start < end and (edit.value or edit.points):
                 check()
                 view = rendered[start:end]
                 if edit.points:
                     positions, values = zip(*edit.points)
-                    time = (project.first_frame + np.arange(start, end)) / rate
+                    time = (origin + np.arange(start, end)) / rate
                     level = np.interp(time, positions, values)[:, None]
                 else:
                     level = edit.value
@@ -597,7 +748,7 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
                     limit = gain_limit(float(np.max(np.abs(view), initial=0.)))
                     level = np.minimum(level, limit)
                 _crossfade(view, view * 10 ** (level / 20.), min(round(.018 * rate), (end - start) // 2))
-    return rendered
+
 
 
 def level_project(project, tracks, target_db, smooth_ms, check, progress):
@@ -869,7 +1020,16 @@ def export_stems(project, folder, variant, selection, check, progress, *,
             data = render_track(project, track, variant, check)[start:stop]
             balance_gain_db = 0.0
             if balance_vocals:
-                data, balance_gain_db = balance_vocal_level(data)
+                # Measure macro balance BEFORE artistic phrase/region gain edits so intentional
+                # ducks (e.g. -5 dB on a harmony vocal) are never undone by stem balancing.
+                if variant == 'processed' and project.edits_for(track.id, 'gain'):
+                    ref_pcm = render_track(project, track, variant, check, phrase_gain=False)[start:stop]
+                    _, balance_gain_db = balance_vocal_level(ref_pcm)
+                    if balance_gain_db:
+                        gain_lin = float(10.0 ** (balance_gain_db / 20.0))
+                        data = np.ascontiguousarray(data * np.float32(gain_lin), dtype=np.float32)
+                else:
+                    data, balance_gain_db = balance_vocal_level(data)
             filename = f'{index:02d} {_stem_name(track.name)}.wav'
             destination = stage / filename
             sf.write(destination, data, project.rate, format='WAV', subtype='FLOAT')

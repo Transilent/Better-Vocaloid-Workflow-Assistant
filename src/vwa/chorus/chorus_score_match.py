@@ -864,6 +864,136 @@ def estimate_score_alignment(project, curves, *, track_ids=None, max_search_seco
     }
 
 
+def inspect_score_anomalies(score, *, high_midi=80, low_midi=45, jump_semitones=10):
+    """Report suspicious pitches, large jumps, CJK/pinyin mix, and multi-lane overlaps."""
+    if not score or not score.lanes:
+        return {'anomalies': [], 'mixed_script_lanes': [], 'overlap_spans': [], 'summary': {}}
+    anomalies = []
+    mixed_script = []
+    summary = {}
+    for lane in score.lanes:
+        has_cjk = False
+        has_latin = False
+        pitches = []
+        prev = None
+        for note in lane.notes:
+            pitches.append(note.pitch)
+            lyr = str(note.lyric or '').strip()
+            if lyr and lyr != '-':
+                if any('\u4e00' <= ch <= '\u9fff' for ch in lyr):
+                    has_cjk = True
+                if any('a' <= ch.lower() <= 'z' for ch in lyr):
+                    has_latin = True
+            if note.pitch > high_midi or note.pitch < low_midi:
+                anomalies.append({
+                    'kind': 'range',
+                    'laneId': lane.id,
+                    'laneName': lane.name,
+                    'start': round(note.start, 3),
+                    'end': round(note.end, 3),
+                    'pitch': int(note.pitch),
+                    'lyric': lyr,
+                    'detail': f'超出常规人声音域 ({note.pitch})',
+                })
+            if prev is not None and (note.start - prev.end) < 0.25 and abs(note.pitch - prev.pitch) >= jump_semitones:
+                anomalies.append({
+                    'kind': 'jump',
+                    'laneId': lane.id,
+                    'laneName': lane.name,
+                    'start': round(note.start, 3),
+                    'end': round(note.end, 3),
+                    'pitch': int(note.pitch),
+                    'prevPitch': int(prev.pitch),
+                    'lyric': lyr,
+                    'detail': f'相邻音符大跳 ({prev.pitch} → {note.pitch}, {note.pitch - prev.pitch:+d} 半音)',
+                })
+            prev = note
+        if has_cjk and has_latin:
+            mixed_script.append({'laneId': lane.id, 'laneName': lane.name})
+        summary[lane.id] = {
+            'name': lane.name,
+            'notes': len(lane.notes),
+            'lyrics': sum(1 for n in lane.notes if str(n.lyric or '').strip() not in ('', '-')),
+            'pitchMin': int(min(pitches)) if pitches else None,
+            'pitchMax': int(max(pitches)) if pitches else None,
+            'start': round(lane.notes[0].start, 3) if lane.notes else None,
+            'end': round(lane.notes[-1].end, 3) if lane.notes else None,
+        }
+    # Multi-lane simultaneous overlap windows
+    events = []
+    for lane in score.lanes:
+        for note in lane.notes:
+            events.append((note.start, 1, lane.id))
+            events.append((note.end, -1, lane.id))
+    events.sort()
+    active = {}
+    overlaps = []
+    cur_start = None
+    cur_lanes = None
+    for t, delta, lid in events:
+        was_multi = len(active) >= 2
+        if delta > 0:
+            active[lid] = active.get(lid, 0) + 1
+        else:
+            cnt = active.get(lid, 0) - 1
+            if cnt <= 0:
+                active.pop(lid, None)
+            else:
+                active[lid] = cnt
+        is_multi = len(active) >= 2
+        if is_multi and not was_multi:
+            cur_start = t
+            cur_lanes = tuple(sorted(active.keys()))
+        elif not is_multi and was_multi and cur_start is not None:
+            if t - cur_start >= 0.25:
+                overlaps.append({'start': round(cur_start, 3), 'end': round(t, 3), 'lanes': list(cur_lanes)})
+            cur_start = None
+            cur_lanes = None
+    return {
+        'anomalies': anomalies,
+        'mixed_script_lanes': mixed_script,
+        'overlap_spans': overlaps,
+        'summary': summary,
+    }
+
+
+def match_note_across_lanes(vocal_note, score, *, octave=0, time_to_output=None, max_cents=450.0):
+    """Find the best matching (lane_id, score_note, err_cents, overlap) across all score lanes."""
+    if not score or not score.lanes:
+        return None
+    if time_to_output is not None:
+        va, vb = time_to_output(vocal_note.start, vocal_note.end)
+        if vb < va:
+            va, vb = vb, va
+    else:
+        va, vb = vocal_note.start, vocal_note.end
+    v_dur = max(0.02, vb - va)
+    best = None
+    for lane in score.lanes:
+        for sn in lane.notes:
+            s_a, s_b = sn.start + score.offset, sn.end + score.offset
+            if s_b <= va - 0.03:
+                continue
+            if s_a >= vb + 0.03:
+                break
+            ov = min(vb, s_b) - max(va, s_a)
+            if ov <= 0.025:
+                continue
+            target = sn.pitch + octave
+            err_c = (vocal_note.center_midi - target) * 100.0
+            if abs(err_c) > max_cents:
+                continue
+            ov_r = ov / min(v_dur, max(0.02, s_b - s_a))
+            rank = ov_r * 2.0 - abs(err_c) / 150.0
+            if best is None or rank > best[0]:
+                best = (rank, lane.id, sn, target, err_c, ov)
+    if best is None:
+        return None
+    _, lane_id, sn, target, err_c, ov = best
+    return {'laneId': lane_id, 'scoreNote': sn, 'targetMidi': int(target),
+            'errCents': round(err_c, 1), 'overlap': round(ov, 3)}
+
+
 def _part_bucket(text):
     low = str(text or '').casefold()
     for bucket, keywords in _PART_HINTS:

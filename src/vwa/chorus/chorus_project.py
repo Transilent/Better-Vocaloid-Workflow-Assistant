@@ -18,7 +18,7 @@ SYLLABLE_GAIN = 'syllable_gain'
 SCORE_SUFFIXES = ('.mid', '.midi', '.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata')
 LYRIC_LANGUAGES = ('ja', 'zh', 'en', 'yue')
 ALIGNMENT_ENGINES = ('auto', 'tifa')
-PITCH_ENGINES = ('auto', 'signalsmith', 'vwa')
+PITCH_ENGINES = ('auto', 'signalsmith', 'vwa', 'cycle')
 NOTE_EDIT_KINDS = ('split', 'merge')
 SCORE_SOURCE_KINDS = ('external', 'preparation_draft')
 
@@ -202,14 +202,26 @@ class Edit:
     manual: bool = False
     basis: str = ''
 
+    # None keeps the original track-relative legacy take behaviour.
+    source_start: float | None = None
+    fade_in: float = .016
+    fade_out: float = .016
+
     # Timing maps output project seconds to source project seconds. Pitch and
     # syllable gain follow take seconds. Phrase trim uses the output timeline.
     def __post_init__(self):
-        if self.kind not in ('timing', 'pitch', 'gain', 'take', SYLLABLE_GAIN) or number(self.start) >= number(self.end):
+        if self.kind not in ('timing', 'pitch', 'gain', 'take', 'repair', SYLLABLE_GAIN) or number(self.start) >= number(self.end):
             raise ValueError('处理区间无效。')
         number(self.value)
         if self.kind == 'take' and (not self.source or self.source == self.track):
             raise ValueError('请选择不同的备选录音。')
+        if self.kind == 'repair' and (self.basis not in ('declip', 'depop', 'declick')
+                                      or not 0. <= self.value <= 1.):
+            raise ValueError('录音修复类型或强度无效。')
+        if self.source_start is not None and (
+                self.kind != 'take' or number(self.source_start) < 0 or not -36 <= self.value <= 24
+                or not all(0 <= number(v) <= 2 for v in (self.fade_in, self.fade_out))):
+            raise ValueError('备选录音的起点、增益或淡化无效。')
         if self.points:
             if self.kind not in ('timing', 'pitch', 'gain', SYLLABLE_GAIN):
                 raise ValueError('此编辑类型不支持曲线。')
@@ -243,6 +255,8 @@ class Edit:
                 points = ((start, 0.), *points)
             if right < end:
                 points = (*points, (end, 0.))
+        if self.source_start is not None:
+            return replace(self, start=start, end=end, source_start=self.source_start + (start - self.start))
         return replace(self, start=start, end=end, points=points)
 
     def source_time(self, time):
@@ -252,6 +266,22 @@ class Edit:
         if self.points:
             return interpolate(tuple((source, output) for output, source in self.points), time)
         return time + self.value
+
+
+@dataclass(frozen=True)
+class LaneBinding:
+    """Per-track time-interval override for multi-part score lane and octave."""
+    track: str
+    start: float
+    end: float
+    lane: str
+    octave: int = 0
+
+    def __post_init__(self):
+        if number(self.start) >= number(self.end):
+            raise ValueError('谱轨绑定区间无效。')
+        if not self.track or not str(self.lane):
+            raise ValueError('谱轨绑定缺少音轨或谱轨标识。')
 
 
 @dataclass(frozen=True)
@@ -320,6 +350,7 @@ class ChorusProject:
     ensemble_language: str = 'ja'
     pitch_engine: str = 'auto'
     note_edits: tuple = ()
+    lane_bindings: tuple = ()
 
     @classmethod
     def fresh(cls, title='未命名修音'):
@@ -382,7 +413,8 @@ class ChorusProject:
         updated = replace(self, tracks=(), guide='' if self.guide == identity else self.guide,
                           edits=tuple(edit for edit in self.edits if identity not in (edit.track, edit.source)),
                           phrases=phrases,
-                          note_edits=tuple(item for item in self.note_edits if item.track != identity))
+                          note_edits=tuple(item for item in self.note_edits if item.track != identity),
+                          lane_bindings=tuple(item for item in self.lane_bindings if item.track != identity))
         return replace(updated.add(tracks), rate=self.rate)
 
     def replace_region(self, track, kind, start, end, edits):
@@ -404,6 +436,40 @@ class ChorusProject:
 
     def note_edits_for(self, track):
         return tuple(edit for edit in self.note_edits if edit.track == track)
+
+    def lane_bindings_for(self, track):
+        return tuple(item for item in self.lane_bindings if item.track == track)
+
+    def score_binding_for(self, track_id, time):
+        track = self.track(track_id)
+        if track is None:
+            return '', 0
+        for item in self.lane_bindings:
+            if item.track == track_id and item.start <= time < item.end:
+                return item.lane, item.octave
+        return track.score_lane, track.score_octave
+
+    def set_lane_binding(self, track_id, start, end, lane, octave=None):
+        track = self.track(track_id)
+        if track is None:
+            raise ValueError('请选择一条音轨。')
+        a, b = number(start), number(end)
+        if a >= b:
+            raise ValueError('谱轨绑定区间无效。')
+        oct_val = track.score_octave if octave is None else int(octave)
+        retained = []
+        for item in self.lane_bindings:
+            if item.track != track_id or item.end <= a or item.start >= b:
+                retained.append(item)
+                continue
+            if item.start < a:
+                retained.append(replace(item, end=a))
+            if item.end > b:
+                retained.append(replace(item, start=b))
+        if lane:
+            retained.append(LaneBinding(track_id, a, b, str(lane), oct_val))
+        ordered = tuple(sorted(retained, key=lambda x: (x.track, x.start, x.end)))
+        return replace(self, lane_bindings=ordered)
 
     def to_document(self, *, base_dir=None):
         document = asdict(self)
@@ -481,13 +547,20 @@ class ChorusProject:
         edits = tuple(Edit(str(row['track']), str(row['kind']), number(row['start']),
                            number(row['end']), number(row['value']),
                            tuple((number(x), number(y)) for x, y in row.get('points', ())),
-                           str(row.get('source', '')), bool(row.get('manual', False)), str(row.get('basis', '')))
+                           str(row.get('source', '')), bool(row.get('manual', False)), str(row.get('basis', '')),
+                           None if row.get('source_start') is None else number(row['source_start']),
+                           number(row.get('fade_in', .016)), number(row.get('fade_out', .016)))
                       for row in data['edits'] if row['track'] in ids and
                       (row['kind'] != 'take' or any(item.id == row.get('source') and item.role == 'take'
                                                    for item in records)))
         note_edits = tuple(
             NoteEdit(str(row['track']), str(row['kind']), number(row['start']), number(row['end']))
             for row in data.get('note_edits', ()) if row.get('track') in ids
+        )
+        lane_bindings = tuple(
+            LaneBinding(str(row['track']), number(row['start']), number(row['end']),
+                        str(row['lane']), int(row.get('octave', 0) or 0))
+            for row in data.get('lane_bindings', ()) if row.get('track') in ids and row.get('lane')
         )
         rate = int(data['rate'])
         if not 8000 <= rate <= 384000:
@@ -507,4 +580,4 @@ class ChorusProject:
             raise ValueError('修音引擎无效。')
         return cls(str(data['title']), str(data['id']), rate, tuple(records), score,
                    str(data['guide']) if data['guide'] in ids else '', phrases, edits, engine, language,
-                   pitch_engine, note_edits)
+                   pitch_engine, note_edits, lane_bindings)
