@@ -447,6 +447,9 @@
                 "reference_voicing": {
                   "type": "boolean"
                 },
+                "reference_falsetto": {
+                  "type": "boolean"
+                },
                 "stabilize_pitch_intonation": {
                   "type": "boolean"
                 },
