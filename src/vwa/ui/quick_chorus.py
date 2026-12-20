@@ -199,8 +199,8 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             focus_revision=getattr(self, '_focus_revision', 0),
         )
         plans = self._take_plans
-        if plans and plans[:3] == (self.project, self._selected, self._selection):
-            view['takePlans'] = [row for row, _ in plans[3]]
+        if plans and plans[:4] == (self.project, self._selected, self._selection, self._variant):
+            view['takePlans'] = [row for row, _ in plans[4]]
         return view
 
     @Property('QVariantMap', notify=changed)
@@ -626,6 +626,7 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         if self.monitor_worker.kind:
             self.monitor_worker.cancel()
         self._requested = None
+        self._take_plans = None
         self._cache.clear()
         self._curves.clear()
         self._notes_cache.clear()

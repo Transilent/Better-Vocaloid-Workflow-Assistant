@@ -201,6 +201,40 @@ class PrecisionTests(unittest.TestCase):
         repair(copy[:, None], rate, [Edit('v', 'repair', .1, .8, .95, basis='depop')], 0, no_cancel)
         self.assertLess(np.std(copy[8000:12000]), .16 * np.std(low[8000:12000]))
 
+    def test_p0_p1_regressions_metadata_dither_restore_and_cycles(self):
+        from vwa.chorus.chorus_comp import rank_takes
+        from vwa.chorus.chorus_cycles import suitable
+        rate = self.rate
+        # 1. analysis_recording must preserve score_octave, muted, phrase_reference_only
+        main = replace(self.record('v', tone(rate, 165)),
+                       score_lane='0', score_octave=-12, muted=True, phrase_reference_only=True)
+        alt = self.record('alt', tone(rate, 165), 'take')
+        proj = replace(ChorusProject.fresh().add((main, alt)),
+                       edits=(Edit('v', 'repair', .1, .6, .95, basis='depop'),))
+        eff = audio.effective_recording(proj, main)
+        self.assertEqual(eff.score_octave, -12)
+        self.assertTrue(eff.muted)
+        self.assertTrue(eff.phrase_reference_only)
+        # 2. rank_takes with quiet dithered silent reference + context must not raise IndexError
+        rng = np.random.default_rng(7)
+        ref = (rng.standard_normal((round(rate * .5), 1)) * 1e-7).astype('f')
+        ctx = np.vstack([ref, tone(rate, 220, 1.0)[:, None]])
+        lib_take = self.record('lib', np.r_[np.zeros(rate // 2, dtype='f'), tone(rate, 220, 1.5), np.zeros(rate // 2, dtype='f')], 'take')
+        hits = rank_takes(ref, rate, (lib_take,), no_cancel, 2, context=ctx)
+        self.assertTrue(hits)
+        self.assertIsNotNone(hits[0]['context_similarity'])
+        # 3. cycle suitable() caps sustained shifts at 2.0 st / transient peaks at 2.5 st
+        self.assertTrue(suitable(np.full(1000, 1.9)))
+        self.assertFalse(suitable(np.full(1000, 2.6)))
+        # 4. checkpoint restore must push current state to .history so it is undoable
+        proj.save(self.target)
+        self.op('checkpoint', label='base')
+        rev_before = self.op('set_pitch_engine', engine='cycle')['revision']
+        self.op('restore', label='base')
+        self.assertEqual(ChorusProject.open(self.target).pitch_engine, 'auto')
+        self.op('undo')
+        self.assertEqual(self.op('status')['revision'], rev_before)
+
 
 if __name__ == '__main__':
     unittest.main()

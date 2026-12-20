@@ -121,7 +121,25 @@ def _log(path, action, args, before):
     return row['revision']
 
 
-def _restore_snapshot(target, snapshot, args):
+def _push_history_snapshot(target: Path) -> None:
+    if not target.is_file():
+        return
+    hdir = _snapshot_dir(target)
+    hdir.mkdir(parents=True, exist_ok=True)
+    stamp = time.time_ns()
+    snap = hdir / f'{stamp}.vwachorus'
+    seq = 1
+    while snap.exists():
+        snap = hdir / f'{stamp}-{seq:02d}.vwachorus'
+        seq += 1
+    atomic_write_bytes(snap, target.read_bytes())
+    # Retain latest 25 snapshots
+    snaps = sorted(hdir.glob('*.vwachorus'))
+    for old in snaps[:-25]:
+        old.unlink(missing_ok=True)
+
+
+def _restore_snapshot(target, snapshot, args, *, push_history=False):
     # Relative sources in history are relative to the project, not .history.
     # Verify the snapshot and its source hashes before touching the live file.
     data = snapshot.read_bytes()
@@ -133,6 +151,8 @@ def _restore_snapshot(target, snapshot, args):
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('修音工程快照不完整。') from error
     _guard(target, args)
+    if push_history:
+        _push_history_snapshot(target)
     atomic_write_bytes(target, data, backups=2)
     return project
 
@@ -142,7 +162,7 @@ def _audition_path(path, project, target):
     protected = [target, *(Path(track.path) for track in project.tracks)]
     if project.score is not None:
         protected.append(Path(project.score.path))
-    if output in protected or (output.exists() and any(output.samefile(p) for p in protected)):
+    if output in protected or (output.exists() and any(p.exists() and output.samefile(p) for p in protected)):
         raise ValueError('试听输出不能覆盖工程、源录音或乐谱。')
     return output
 
@@ -151,16 +171,8 @@ def _save_project(project: ChorusProject, project_path: str | Path, *, push_hist
     target = Path(project_path).expanduser().resolve()
     if not 8000 <= project.rate <= 384000:
         raise ValueError('工程采样率无效。')
-    if push_history and target.is_file():
-        hdir = _snapshot_dir(target)
-        hdir.mkdir(parents=True, exist_ok=True)
-        stamp = f'{time.time_ns()}.vwachorus'
-        snap = hdir / stamp
-        snap.write_bytes(target.read_bytes())
-        # Retain latest 25 snapshots
-        snaps = sorted(hdir.glob('*.vwachorus'))
-        for old in snaps[:-25]:
-            old.unlink(missing_ok=True)
+    if push_history:
+        _push_history_snapshot(target)
     return project.save(target)
 
 
@@ -481,7 +493,7 @@ def _apply_mutation(project: ChorusProject, action: str, args: dict, curve_cache
         score_path = Path(args['path']).expanduser().resolve(strict=True)
         score = Score.read(score_path, confirmed=bool(args.get('confirmed', True)))
         if 'offset' in args and args['offset'] is not None:
-            score = replace(score, offset=float(args['offset']))
+            score = replace(score, offset=number(args['offset']))
         updated = replace(project, score=score)
         recs = {}
         if args.get('auto_bind'):
@@ -546,53 +558,81 @@ def _apply_mutation(project: ChorusProject, action: str, args: dict, curve_cache
         return updated, {'pitch_edits': len(updated.edits_for(tr.id, 'pitch'))}
 
     if action == 'set_note_target':
+        from vwa.chorus.chorus_notes import VocalNote, effective_note_offset
         tr = _resolve_track(project, args['track'])
-        target_midi = float(args['target_midi'])
+        target_midi = number(args['target_midi'])
         midi, step = _extract_curve(effective_recording(project, tr), curve_cache)
         updated = project
         applied = 0
         for a, b in args['spans']:
-            a, b = float(a), float(b)
+            a, b = number(a), number(b)
             seg = midi[max(0, round(a / step)):min(len(midi), max(1, round(b / step)))]
             fin = seg[np.isfinite(seg)]
             if not len(fin):
                 continue
             center = float(np.median(fin))
-            delta_cents = (target_midi - center) * 100.0
+            cur_cents, _, _, _ = effective_note_offset(
+                VocalNote(a, b, center, center, center), updated.edits_for(tr.id, 'pitch'))
+            delta_cents = (target_midi - (center + cur_cents / 100.0)) * 100.0
             updated = shift_vocal_notes(updated, tr.id, [(a, b)], delta_cents)
             applied += 1
         return updated, {'applied': applied, 'pitch_edits': len(updated.edits_for(tr.id, 'pitch'))}
 
     if action == 'snap_notes':
+        from vwa.chorus.chorus_notes import VocalNote, effective_note_offset
         tr = _resolve_track(project, args['track'])
         mode = str(args.get('mode', 'score'))
+        if mode not in ('score', 'semitone'):
+            raise ValueError(f'无效吸附模式：{mode}')
         midi, step = _extract_curve(effective_recording(project, tr), curve_cache)
         updated = project
         applied = 0
+        raw_lanes = {ln.id: ln.notes for ln in project.score.lanes} if project.score is not None else {}
+        shifted_lanes = {}
         for a, b in args['spans']:
-            a, b = float(a), float(b)
+            a, b = number(a), number(b)
             seg = midi[max(0, round(a / step)):min(len(midi), max(1, round(b / step)))]
             fin = seg[np.isfinite(seg)]
             if not len(fin):
                 continue
             center = float(np.median(fin))
+            cur_cents, _, _, _ = effective_note_offset(
+                VocalNote(a, b, center, center, center), updated.edits_for(tr.id, 'pitch'))
             if mode == 'semitone':
                 target = float(round(center))
             else:
                 if project.score is None:
                     raise ValueError('工程尚未绑定乐谱。')
-                mid_t = 0.5 * (a + b) + tr.offset
+                out_a = precise.output_time(project, tr, a)
+                out_b = precise.output_time(project, tr, b)
+                mid_t = 0.5 * (out_a + out_b)
                 b_lane, b_oct = project.score_binding_for(tr.id, mid_t)
-                from vwa.chorus.chorus_notes import VocalNote
-                vn = VocalNote(a, b, center, float(np.percentile(fin, 10)), float(np.percentile(fin, 90)))
-                hit = match_note_across_lanes(vn, project.score, octave=b_oct,
-                                              time_to_output=lambda x, y: (precise.output_time(project, tr, x),
-                                                                        precise.output_time(project, tr, y)),
-                                              max_cents=450.0)
-                if hit is None:
-                    continue
-                target = float(hit['targetMidi'])
-            delta_cents = (target - center) * 100.0
+                target = None
+                if b_lane and b_lane in raw_lanes:
+                    cache_key = (b_lane, b_oct)
+                    if cache_key not in shifted_lanes:
+                        shifted_lanes[cache_key] = shift_score_notes(
+                            raw_lanes[b_lane], offset=project.score.offset, octave_semitones=b_oct)
+                    best_sn = max(
+                        (sn for sn in shifted_lanes[cache_key]
+                         if min(out_b, sn.end) - max(out_a, sn.start) > 0.025),
+                        key=lambda sn: min(out_b, sn.end) - max(out_a, sn.start),
+                        default=None,
+                    )
+                    if best_sn is not None and abs((float(best_sn.pitch) - center) * 100.0) <= 450.0:
+                        target = float(best_sn.pitch)
+                if target is None:
+                    vn = VocalNote(a, b, center, float(np.percentile(fin, 10)), float(np.percentile(fin, 90)))
+                    hit = match_note_across_lanes(
+                        vn, project.score, octave=b_oct,
+                        time_to_output=lambda x, y: (precise.output_time(project, tr, x),
+                                                     precise.output_time(project, tr, y)),
+                        max_cents=450.0,
+                    )
+                    if hit is None:
+                        continue
+                    target = float(hit['targetMidi'])
+            delta_cents = (target - (center + cur_cents / 100.0)) * 100.0
             updated = shift_vocal_notes(updated, tr.id, [(a, b)], delta_cents)
             applied += 1
         return updated, {'applied': applied, 'mode': mode}
@@ -769,18 +809,42 @@ def _apply_mutation(project: ChorusProject, action: str, args: dict, curve_cache
 
 def dispatch_op(project_path: str | Path, action: str, args: dict | None = None) -> dict:
     """Execute one fine-grained chorus operation against a .vwachorus project file."""
+    from vwa.app.vwa_io import exclusive_sidecar
+
     args = dict(args or {})
     target = Path(project_path).expanduser().resolve()
     if action == 'describe_capabilities':
         return precise.describe(args.get('name', ''))
+    readonly_actions = frozenset((
+        'get_changes', 'list_checkpoints', 'status', 'scan_recordings',
+        'detect_artifacts', 'measure_rendered', 'find_takes', 'inspect_window',
+        'diff_report', 'find_issues', 'report_accuracy', 'render_clip',
+        'render_ab_matrix', 'export_stems',
+    ))
+    if action in readonly_actions:
+        return _dispatch_op_unlocked(target, action, args)
+    lock_dir = _snapshot_dir(target)
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    with exclusive_sidecar(lock_dir / '.lock', blocking=True, timeout=15.0):
+        return _dispatch_op_unlocked(target, action, args)
+
+
+def _dispatch_op_unlocked(target: Path, action: str, args: dict) -> dict:
     before = _revision(target)
     _guard(target, args)
     if action == 'get_changes':
         log = _snapshot_dir(target) / 'edits.jsonl'
         changes = []
         if log.is_file():
-            for line in log.read_text('utf-8').splitlines():
-                row = json.loads(line)
+            for line in log.read_text('utf-8', errors='replace').splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict) or 'revision' not in row:
+                    continue
                 changes.append(row)
                 if args.get('since') == row['revision']:
                     changes.clear()
@@ -808,6 +872,7 @@ def dispatch_op(project_path: str | Path, action: str, args: dict | None = None)
                 'status': _project_status(project, compact=bool(args.get('compact', True)))}
 
     if action == 'checkpoint':
+        _load_project(target)
         label = _safe_label(args['label'])
         cdir = _checkpoint_dir(target)
         cdir.mkdir(parents=True, exist_ok=True)
@@ -829,7 +894,7 @@ def dispatch_op(project_path: str | Path, action: str, args: dict | None = None)
         src = _checkpoint_dir(target) / f'{label}.vwachorus'
         if not src.is_file():
             raise ValueError(f'找不到检查点：{label}')
-        project = _restore_snapshot(target, src, args)
+        project = _restore_snapshot(target, src, args, push_history=True)
         _log(target, action, args, before)
         return {'project': str(target), 'restored': label, 'status': _project_status(project)}
 
@@ -925,9 +990,12 @@ def dispatch_op(project_path: str | Path, action: str, args: dict | None = None)
             if e.track == tr.id and ((e.kind in ('pitch', SYLLABLE_GAIN) and e.end > take_a and e.start < take_b)
                 or (e.kind not in ('pitch', SYLLABLE_GAIN) and e.end > start and e.start < end))
         ]
-        svp_pd_times = [pt[0] for rows in svp_pitch_delta.values() for pt in rows]
+        score_offset = project.score.offset if project.score is not None else 0.0
+        svp_pd_times = [pt[0] + score_offset for rows in svp_pitch_delta.values() for pt in rows]
         for row in notes_out:
-            if any(row['start'] <= t_pd <= row['end'] for t_pd in svp_pd_times):
+            out_a = precise.output_time(project, tr, row['start'])
+            out_b = precise.output_time(project, tr, row['end'])
+            if any(out_a <= t_pd <= out_b for t_pd in svp_pd_times):
                 row['has_svp_pitch_delta'] = True
         result = {
             'track': _track_summary(project, tr),
@@ -1144,9 +1212,12 @@ def dispatch_op(project_path: str | Path, action: str, args: dict | None = None)
                     if len(cl) * step_u < 0.25:
                         continue
                     ta_s, tb_s = float(grid[cl[0]]), float(grid[cl[-1]])
-                    if include_edits and (_is_harmonized_note(project, ta.id, ta_s, tb_s)
-                                          or _is_harmonized_note(project, tb.id, ta_s, tb_s)):
-                        continue
+                    if include_edits:
+                        ta_spans = precise.take_spans(project, ta, (ta_s, tb_s))
+                        tb_spans = precise.take_spans(project, tb, (ta_s, tb_s))
+                        if (any(_is_harmonized_note(project, ta.id, sa, sb) for sa, sb in ta_spans)
+                                or any(_is_harmonized_note(project, tb.id, sa, sb) for sa, sb in tb_spans)):
+                            continue
                     peak_u = float(np.percentile(np.abs(diff_c[cl]), 90))
                     issues.append({
                         'priority': 3, 'type': 'unison_spread',
@@ -1318,20 +1389,21 @@ def dispatch_op(project_path: str | Path, action: str, args: dict | None = None)
             if 'engine' in cand:
                 sub_project, _ = _apply_mutation(sub_project, 'set_pitch_engine', cand, curve_cache)
             for op in cand.get('ops', ()):
-                if op.get('action') not in precise.TRIAL_OPS:
+                if not isinstance(op, dict) or op.get('action') not in precise.TRIAL_OPS:
                     raise ValueError('此操作不能用于临时试听。')
                 sub_project, info = _apply_mutation(sub_project, op['action'], op, curve_cache)
                 metrics.setdefault('edits', []).append(info)
             if 'harmony_mode' in cand and cand.get('harmony_track'):
                 ht = _resolve_track(sub_project, cand['harmony_track'])
                 curve = _extract_curve(effective_recording(sub_project, ht), curve_cache)
-                sub_project, metrics = harmony_region_to_score(
+                sub_project, harmony_metrics = harmony_region_to_score(
                     sub_project, ht, curve, start, end,
                     mode=str(cand['harmony_mode']),
                     lane_id=str(cand.get('lane_id', '')),
                     target_octave=None if cand.get('target_octave') is None else int(cand['target_octave']),
                     pitch_strength=float(cand.get('pitch_strength', 0.88)),
                 )
+                metrics.update(harmony_metrics)
             out_wav = _audition_path(out_wav, sub_project, target)
             if out_wav.parent != out_dir:
                 raise ValueError('候选试听输出超出了目标目录。')

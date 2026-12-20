@@ -91,11 +91,13 @@ def rank_takes(reference, rate, takes, check, limit=5, *, context=None):
         score = _similarity(query, lib)
         j = int(np.argmax(score))
         context_score = None
-        if extended is not None:
-            if len(lib) >= len(extended):
-                longer = _similarity(extended, lib)
-                if empty:
-                    score = longer
+        if extended is not None and len(lib) >= len(extended):
+            longer = _similarity(extended, lib)
+            if empty:
+                score = longer
+                j = int(np.argmax(score))
+                context_score = float(longer[j])
+            else:
                 combined = .45 * score[:len(longer)] + .55 * longer
                 best = int(np.argmax(combined))
                 if combined[best] >= .64 * score[j]:

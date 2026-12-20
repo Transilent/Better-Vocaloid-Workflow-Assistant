@@ -1313,7 +1313,7 @@ class QuickChorusEditsMixin:
     def findTakes(self):
         from vwa.chorus.chorus_precision_ops import audition_takes
 
-        track, project, span = self._selected_vocal(), self.project, self._selection
+        track, project, span, variant = self._selected_vocal(), self.project, self._selection, self._variant
         if track is None:
             return
         takes = [t for t in project.tracks if t.role == 'take']
@@ -1324,8 +1324,8 @@ class QuickChorusEditsMixin:
             return audition_takes(project, track, takes, args, lambda: _check(stop))
 
         def done(plans):
-            if (project, track.id, span) == (self.project, self._selected, self._selection):
-                self._take_plans = (project, track.id, span, plans)
+            if (project, track.id, span, variant) == (self.project, self._selected, self._selection, self._variant):
+                self._take_plans = (project, track.id, span, variant, plans)
                 self._say('请选择候选录音。' if plans else '没有覆盖选区的候选录音。')
                 self.changed.emit()
 
@@ -1335,9 +1335,10 @@ class QuickChorusEditsMixin:
     def applyTakePlan(self, index):
         from vwa.chorus.chorus_comp import apply_take
         plans = self._take_plans
-        if (not self.worker.kind and plans and plans[:3] == (self.project, self._selected, self._selection)
-                and 0 <= index < len(plans[3])):
-            self._commit(apply_take(self.project, self._selected_vocal(), plans[3][index][1]))
+        if (not self.worker.kind and plans
+                and plans[:4] == (self.project, self._selected, self._selection, self._variant)
+                and 0 <= index < len(plans[4])):
+            self._commit(apply_take(self.project, self._selected_vocal(), plans[4][index][1]))
             self._say('已切换此段录音')
 
     @Slot(str)
@@ -1351,6 +1352,7 @@ class QuickChorusEditsMixin:
             edits = () if kind == 'clear' else (Edit(track.id, 'repair', a, b,
                     .94 if kind == 'depop' else 1., manual=True, basis=kind),)
             self._commit(self.project.replace_region(track.id, 'repair', a, b, edits))
+            self._say('已移除选区修复' if kind == 'clear' else '已应用选区录音修复')
 
     @Slot(str)
     def chooseTake(self, identity):

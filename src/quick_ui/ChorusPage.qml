@@ -734,7 +734,12 @@ Rectangle {
                                 from: 0; to: 100; stepSize: 1; resetValue: 50
                                 valueText: Math.round(value) + "%"
                             }
+                            Small {
+                                visible: page.currentLayer === 0
+                                text: page.t("底层引擎")
+                            }
                             UiComboBox {
+                                id: chorusPitchEngine
                                 objectName: "chorusPitchEngine"
                                 theme: page.theme; Layout.fillWidth: true
                                 visible: page.currentLayer === 0
@@ -743,9 +748,13 @@ Rectangle {
                                         {label: page.t("周期同步（实验）"), value: "cycle"},
                                         {label: "Signalsmith 8 kHz", value: "signalsmith"},
                                         {label: "VWA", value: "vwa"}]
-                                currentIndex: Math.max(0, indexOfValue(page.view.pitchEngine || "auto"))
                                 enabled: !page.view.busy
                                 onActivated: page.controller.setPitchEngine(currentValue)
+                                Binding {
+                                    target: chorusPitchEngine
+                                    property: "currentIndex"
+                                    value: Math.max(0, chorusPitchEngine.indexOfValue(page.view.pitchEngine || "auto"))
+                                }
                             }
                             Amount {
                                 visible: page.currentLayer === 1
@@ -938,6 +947,12 @@ Rectangle {
                                 enabled: page.selectedRange && page.takes.length > 0
                                 onClicked: page.controller.findTakes()
                             }
+                            Small {
+                                visible: !!(page.view.takePlans || []).length
+                                Layout.fillWidth: true
+                                text: page.t("应用候选并重置该段音高")
+                                wrapMode: Text.Wrap; elide: Text.ElideNone
+                            }
                             UiComboBox {
                                 objectName: "chorusTakePlans"
                                 theme: page.theme; Layout.fillWidth: true
@@ -951,7 +966,14 @@ Rectangle {
                                     })))
                                 currentIndex: 0
                                 enabled: page.selectedRange
-                                onActivated: if (currentValue >= 0) page.controller.applyTakePlan(currentValue)
+                                onActivated: {
+                                    var picked = currentValue;
+                                    currentIndex = 0;
+                                    if (picked >= 0) page.controller.applyTakePlan(picked);
+                                }
+                            }
+                            Small {
+                                text: page.t("修复选区录音")
                             }
                             UiComboBox {
                                 objectName: "chorusSourceRepair"
@@ -963,7 +985,11 @@ Rectangle {
                                         {label: page.t("移除选区修复"), value: "clear"}]
                                 currentIndex: 0
                                 enabled: page.selectedRange
-                                onActivated: if (currentValue) page.controller.repairSelection(currentValue)
+                                onActivated: {
+                                    var picked = currentValue;
+                                    currentIndex = 0;
+                                    if (picked) page.controller.repairSelection(picked);
+                                }
                             }
                         }
                         Section {
@@ -1132,9 +1158,13 @@ Rectangle {
                 UiDivider { theme: page.theme; Layout.fillWidth: true }
                 Rectangle {
                     color: page.theme.glassChrome
-                    Layout.fillWidth: true; Layout.preferredHeight: 34
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.max(34, footerEngineRow.implicitHeight + 10)
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 6
+                        id: footerEngineRow
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 10; anchors.rightMargin: 6
                         Small {
                             Layout.fillWidth: true
                             text: page.t("底层引擎") + " · " + (page.view.pitchEngine === "cycle"

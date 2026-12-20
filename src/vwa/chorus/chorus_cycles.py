@@ -3,10 +3,10 @@ import numpy as np
 
 
 def suitable(shift):
-    """Tolerate short overshoots on scoops, route sustained large changes as a unit."""
+    """Tolerate short overshoots on scoops, route sustained large changes to formant-preserving DSP."""
     mag = np.abs(shift)
-    return (np.max(mag, initial=0.) <= 3.5 and
-            np.count_nonzero(mag > 2.5) <= .04 * np.count_nonzero(mag > 1.e-7))
+    return (np.max(mag, initial=0.) <= 2.5 and
+            np.count_nonzero(mag > 2.0) <= .04 * np.count_nonzero(mag > 1.e-7))
 
 
 def _trace(peaks, strengths):
@@ -68,7 +68,7 @@ def _periods(audio, rate, check, f0):
         score = np.where(peaks, mid - .105 * lags / hi, -2.)
         if f0 is not None:
             hz = prior[part, None]
-            guided = mid - .23 * ((lags * hz / sr - 1.) / .10) ** 2
+            guided = np.where(peaks, mid - .23 * ((lags * hz / sr - 1.) / .10) ** 2, -2.)
             score = np.where((hz >= 60) & (hz <= 1150), guided, score)
         top = np.argpartition(score, -6, axis=1)[:, -6:]
         rows = np.arange(len(top))[:, None]
@@ -130,13 +130,21 @@ def render_cycles(clip, rate, shift, check, f0_hz=None):
                   * np.sin(np.pi / 2 * np.clip((voice - .05) / .78, 0., 1.)) ** 2)
         drift = np.cumsum(np.expm1(shift[a:b] * (np.log(2.) / 12.)) * np.minimum(1., voice * 2)
                           / np.interp(t, pos, period))
-        # Return to the nearest dry phase on the release. Do not introduce a
-        # last-moment bend when there is little or no voicing left to crossfade.
-        release = np.clip(1. - (b - 1 - t) / min(.055 * rate, (b - a) * .42), 0., 1.)
+        # Return to the nearest dry phase on the release only when the phase
+        # rewind stays pitch-inaudible (<= 0.18 st peak perturbation); short or
+        # low-frequency notes rely on the smooth 9 ms release fade instead.
+        rel_samples = min(.055 * rate, (b - a) * .42)
+        release = np.clip(1. - (b - 1 - t) / max(1., rel_samples), 0., 1.)
         ease = release ** 2 * (3. - 2. * release)
         correction = drift[-1] - np.rint(drift[-1])
-        if voice[-1] >= .35:
-            drift -= correction * ease
+        if voice[-1] >= .35 and rel_samples > 0:
+            tail_period = float(np.mean(np.interp(t[t >= b - rel_samples], pos, period)))
+            f_tail = rate / max(1., tail_period)
+            max_corr = (2. ** (.18 / 12.) - 1.) * f_tail * (rel_samples / rate) / 1.5
+            if abs(correction) <= max_corr:
+                drift -= correction * ease
+            elif max_corr > 0.:
+                drift -= np.sign(correction) * max_corr * ease
         fraction = drift % 1.
         phase = phi[a - left:b - left] + fraction
         ahead, behind = (np.interp(phase - d, phi, idx) for d in (0., 1.))

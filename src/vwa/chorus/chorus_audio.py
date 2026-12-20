@@ -108,8 +108,12 @@ def _comped_audio(project, track, rate, check):
             _crossfade(audio[start:end], alternate, min(round(.016 * rate), (end - start) // 2))
             previous = None
             continue
-        if pos < 0 or pos + end - start > len(alternatives[take.id]) + 1:
+        if pos < -2 or pos + end - start > len(alternatives[take.id]) + 2:
             raise ValueError('备选录音没有覆盖此选段。')
+        pos = max(0, min(pos, max(0, len(alternatives[take.id]) - (end - start))))
+        alternate = _window(alternatives[take.id], pos, end - start)
+        if alternate.shape[1] != audio.shape[1]:
+            alternate = alternate.mean(axis=1, keepdims=True)
         blend_take(audio[start:end], alternate, rate, choice)
         if previous is not None and previous[0] == start:
             # Contiguous edits must fade directly into one another without
@@ -176,10 +180,13 @@ def analysis_recording(project, track, folder, check):
             staged = scratch / 'comp.wav'
             sf.write(staged, audio, track.rate, subtype='FLOAT')
             check()
-            staged.replace(path)
+            from vwa.app.vwa_io import replace_file
+            replace_file(staged, path)
     derived = Recording.read(path, track.role, identity=track.id)
     return replace(derived, name=track.name, part=track.part, offset=track.offset,
-                   score_lane=track.score_lane, timing_ref=track.timing_ref)
+                   score_lane=track.score_lane, score_octave=track.score_octave,
+                   timing_ref=track.timing_ref, muted=track.muted,
+                   phrase_reference_only=track.phrase_reference_only)
 
 
 PITCH_CONTEXT_S = .09
@@ -471,9 +478,25 @@ def _shift_pitch(samples, rate, regions, check, *, engine='auto', f0_hz=None, ne
         if resolved_engine == 'cycle' and suitable(shift):
             # Level compensation and edge mixing must not touch dry guards.
             # Zero crossings of an active bend still have accumulated phase.
-            # Restore only samples the synchronous renderer actually bypassed.
+            # Restore only samples the synchronous renderer actually bypassed,
+            # and softly feather the active side adjacent to any restored guard
+            # so level compensation differences cannot create a step click.
             off = np.all(edited[interval] == dry[interval], axis=1) & (np.abs(shift[interval]) < 1.e-7)
-            mixed[interval][off] = dry[interval][off]
+            if np.any(off):
+                view_mixed = mixed[interval]
+                view_dry = dry[interval]
+                view_mixed[off] = view_dry[off]
+                feather = max(1, round(.004 * rate))
+                active_runs = np.flatnonzero(np.diff(np.r_[False, ~off, False])).reshape(-1, 2)
+                for a, b in active_runs:
+                    if a > 0 and off[a - 1]:
+                        n = min(feather, b - a)
+                        ramp = np.sin(np.linspace(0., np.pi / 2, n, endpoint=False))[:, None] ** 2
+                        view_mixed[a:a + n] = view_dry[a:a + n] * (1. - ramp) + view_mixed[a:a + n] * ramp
+                    if b < len(off) and off[b]:
+                        n = min(feather, b - a)
+                        ramp = np.sin(np.linspace(0., np.pi / 2, n, endpoint=False))[::-1, None] ** 2
+                        view_mixed[b - n:b] = view_dry[b - n:b] * (1. - ramp) + view_mixed[b - n:b] * ramp
         rendered_interval = np.ascontiguousarray(mixed[interval], dtype=np.float32)
         save_pitch_span(cache_key, rendered_interval)
         samples[span_start:span_end] = rendered_interval
@@ -1017,18 +1040,25 @@ def export_stems(project, folder, variant, selection, check, progress, *,
         for index, track in enumerate(rows, 1):
             check()
             progress(index - 1, total, track.name)
-            data = render_track(project, track, variant, check)[start:stop]
             balance_gain_db = 0.0
-            if balance_vocals:
-                # Measure macro balance BEFORE artistic phrase/region gain edits so intentional
-                # ducks (e.g. -5 dB on a harmony vocal) are never undone by stem balancing.
-                if variant == 'processed' and project.edits_for(track.id, 'gain'):
-                    ref_pcm = render_track(project, track, variant, check, phrase_gain=False)[start:stop]
-                    _, balance_gain_db = balance_vocal_level(ref_pcm)
+            if balance_vocals and variant == 'processed' and project.edits_for(track.id, 'gain'):
+                # Measure macro balance BEFORE artistic phrase/region gain edits without
+                # rendering the whole track twice, and still honor peak_ceiling after gains.
+                rendered = render_track(project, track, variant, check, phrase_gain=False)
+                _, balance_gain_db = balance_vocal_level(rendered[start:stop])
+                _phrase_gains(project, track, rendered, project.first_frame, project.rate, variant, True, check)
+                data = rendered[start:stop]
+                peak = float(np.max(np.abs(data), initial=0.0))
+                if balance_gain_db and peak > 0.0:
+                    gain_lin = float(10.0 ** (balance_gain_db / 20.0))
+                    if balance_gain_db > 0.0:
+                        gain_lin = min(gain_lin, 0.891 / peak)
+                    balance_gain_db = round(float(20.0 * np.log10(gain_lin)), 2) if gain_lin > 0.0 else 0.0
                     if balance_gain_db:
-                        gain_lin = float(10.0 ** (balance_gain_db / 20.0))
                         data = np.ascontiguousarray(data * np.float32(gain_lin), dtype=np.float32)
-                else:
+            else:
+                data = render_track(project, track, variant, check)[start:stop]
+                if balance_vocals:
                     data, balance_gain_db = balance_vocal_level(data)
             filename = f'{index:02d} {_stem_name(track.name)}.wav'
             destination = stage / filename

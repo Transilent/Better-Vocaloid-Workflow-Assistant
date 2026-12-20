@@ -52,20 +52,35 @@ def main(argv=None) -> int:
 
     from vwa.chorus.chorus_agent_ops import dispatch_op
 
-    try:
-        if ns.action == 'batch' and ns.batch_jsonl:
-            lines = [ln.strip() for ln in Path(ns.batch_jsonl).read_text(encoding='utf-8-sig').splitlines() if ln.strip()]
-            payload = {'ops': [json.loads(ln) for ln in lines]}
+    # Keep stdout clean JSON by redirecting library print() calls to stderr.
+    json_out = sys.stdout
+    sys.stdout = sys.stderr
+
+    def emit(obj: dict) -> None:
+        text = json.dumps(obj, ensure_ascii=False, indent=2 if ns.pretty else None, allow_nan=False) + '\n'
+        buf = getattr(json_out, 'buffer', None)
+        if buf is not None:
+            buf.write(text.encode('utf-8'))
+            buf.flush()
         else:
-            payload = _parse_args_payload(ns.args_json, ns.args_file)
+            json_out.write(text)
+            json_out.flush()
+
+    try:
+        payload = _parse_args_payload(ns.args_json, ns.args_file)
+        if ns.batch_jsonl:
+            if ns.action != 'batch':
+                raise ValueError('--batch-jsonl 仅支持 batch 操作。')
+            lines = [ln.strip() for ln in Path(ns.batch_jsonl).read_text(encoding='utf-8-sig').splitlines() if ln.strip()]
+            payload['ops'] = [json.loads(ln) for ln in lines]
         result = dispatch_op(ns.project, ns.action, payload)
-        out = {'ok': True, 'data': result}
-        print(json.dumps(out, ensure_ascii=False, indent=2 if ns.pretty else None, allow_nan=False))
+        emit({'ok': True, 'data': result})
         return 0
     except Exception as exc:
-        err = {'ok': False, 'error': type(exc).__name__, 'message': str(exc)}
-        print(json.dumps(err, ensure_ascii=False, indent=2 if ns.pretty else None))
+        emit({'ok': False, 'error': type(exc).__name__, 'message': str(exc)})
         return 1
+    finally:
+        sys.stdout = json_out
 
 
 if __name__ == '__main__':

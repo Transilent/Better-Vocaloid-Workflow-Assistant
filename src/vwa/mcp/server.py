@@ -175,18 +175,29 @@ def analyze_and_correct_chorus(scope, *, source, output, project=None, layer='bo
 def chorus_ops(scope, *, source, action, args=None, project=None):
     from vwa.chorus.chorus_agent_ops import dispatch_op
 
-    job = scope.job(project) if project else None
-    target = scope.asset(source, job)
+    if args is not None and not isinstance(args, dict):
+        raise ValueError('args 必须是对象。')
     payload = dict(args or {})
-    def resolve_fields(item):
+    if action == 'init' and payload.get('overwrite'):
+        raise ValueError('MCP 初始化修音工程请使用新文件名，不支持覆盖已有文件。')
+    job = scope.job(project) if project else None
+    target = scope.new_file(source, job) if action == 'init' else scope.asset(source, job)
+    if target in (job, scope.exchange_root) or target.is_dir():
+        raise ValueError('source 必须指向允许目录内的修音工程文件。')
+    def resolve_fields(item, *, top_action=''):
+        out = dict(item)
         for key in ('path', 'output', 'output_dir'):
-            if item.get(key):
-                item[key] = str(scope.asset(item[key], job))
+            if out.get(key):
+                resolver = scope.new_file if (key == 'output' and top_action == 'render_clip') else scope.asset
+                out[key] = str(resolver(out[key], job))
         for key in ('ops', 'candidates'):
-            for child in item.get(key, ()):
-                resolve_fields(child)
-    resolve_fields(payload)
-    return dispatch_op(target, action, payload)
+            if key in out and out[key] is not None:
+                children = out[key]
+                if not isinstance(children, list) or not all(isinstance(c, dict) for c in children):
+                    raise ValueError(f'{key} 必须是对象数组。')
+                out[key] = [resolve_fields(child) for child in children]
+        return out
+    return dispatch_op(target, action, resolve_fields(payload, top_action=action))
 
 
 def export_mixdown(scope, *, request, project=None, keep_audition=False):

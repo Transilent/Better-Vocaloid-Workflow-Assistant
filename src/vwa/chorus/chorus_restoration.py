@@ -28,7 +28,7 @@ def _predict(x, mask, rate, clipped):
     order = max(12, round(.00068 * rate))
     for a, b in _runs(mask):
         size = b - a
-        if size > .001 * rate or a < order or b + order > len(x):
+        if size > round(.001 * rate) + 2 or a < order or b + order > len(x):
             continue
         start, end = max(0, a - round(.035 * rate)), min(len(x), b + round(.035 * rate))
         data = x[start:end].astype(float)
@@ -72,7 +72,7 @@ def repair(audio, rate, edits, origin, check):
                 delta = -low[band] * env
             else:
                 if e.basis == 'declick':
-                    if b - a > .001 * rate:
+                    if (e.end - e.start) > .001 + 1e-6 or b - a > round(.001 * rate) + 2:
                         raise ValueError('单次脉冲修复区间需在 1 毫秒以内。')
                     mask = np.zeros(len(x), bool)
                     mask[band] = True

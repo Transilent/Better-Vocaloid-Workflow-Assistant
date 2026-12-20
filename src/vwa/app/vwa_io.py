@@ -298,6 +298,26 @@ def fast_json_loads(raw: bytes | bytearray | memoryview | str):
     return json.loads(text)
 
 
+def _has_nonfinite_float(obj) -> bool:
+    """Fast iterative check for NaN/Inf floats without rebuilding JSON strings."""
+    import math
+
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        t = type(cur)
+        if t is float:
+            if not math.isfinite(cur):
+                return True
+        elif t is dict:
+            stack.extend(cur.values())
+        elif t is list or t is tuple:
+            stack.extend(cur)
+        elif isinstance(cur, float) and not math.isfinite(cur):
+            return True
+    return False
+
+
 def fast_json_dumps_bytes(data, *, indent: bool = False, sort_keys: bool = False) -> bytes:
     """Serialize strict JSON (no NaN/Infinity) to UTF-8 bytes via orjson with stdlib fallback."""
     if _orjson is not None:
@@ -308,12 +328,12 @@ def fast_json_dumps_bytes(data, *, indent: bool = False, sort_keys: bool = False
             option |= _orjson.OPT_SORT_KEYS
         try:
             encoded = _orjson.dumps(data, option=option)
-            # orjson silently converts non-finite floats to null. Only pay for
-            # strict validation when the output could contain such a value.
-            if b'null' in encoded:
-                json.dumps(data, allow_nan=False)
+            # orjson silently converts non-finite floats to null. Only scan when
+            # the output actually contains null, and never re-serialize the JSON.
+            if b'null' in encoded and _has_nonfinite_float(data):
+                raise ValueError('Out of range float values are not JSON compliant')
             return encoded
-        except (TypeError, ValueError):
+        except TypeError:
             pass
     if indent:
         text = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=sort_keys, allow_nan=False)

@@ -290,6 +290,48 @@ class ChorusAgentOpsTests(unittest.TestCase):
         self.assertEqual(info['unmatched_notes'], 1)
         self.assertEqual(info['coverage_pct'], 50.0)
 
+        # 4. set_note_target / snap_notes must be idempotent (never double-stack offsets)
+        from unittest.mock import patch
+        from vwa.chorus.chorus_notes import VocalNote, effective_note_offset
+        idem = self.root / 'idem.vwachorus'
+        dispatch_op(idem, 'init', {'title': 'idem'})
+        dispatch_op(idem, 'add_track', {'path': str(self.wav), 'role': 'vocal', 'name': 'v'})
+        fake_curve = (np.full(300, 60.4, dtype=np.float32), 0.01)
+        with patch('vwa.chorus.chorus_agent_ops._extract_curve', return_value=fake_curve):
+            dispatch_op(idem, 'set_note_target', {'track': 'v', 'spans': [[0.2, 0.8]], 'target_midi': 62.0})
+            dispatch_op(idem, 'set_note_target', {'track': 'v', 'spans': [[0.2, 0.8]], 'target_midi': 62.0})
+            p_idem = ChorusProject.open(idem)
+            off, _, _, _ = effective_note_offset(VocalNote(0.2, 0.8, 60.4, 60.4, 60.4), p_idem.edits_for(p_idem.tracks[0].id, 'pitch'))
+            self.assertAlmostEqual(off, 160.0, delta=2.0)
+            dispatch_op(idem, 'snap_notes', {'track': 'v', 'spans': [[0.2, 0.8]], 'mode': 'semitone'})
+            dispatch_op(idem, 'snap_notes', {'track': 'v', 'spans': [[0.2, 0.8]], 'mode': 'semitone'})
+            p_idem2 = ChorusProject.open(idem)
+            off2, _, _, _ = effective_note_offset(VocalNote(0.2, 0.8, 60.4, 60.4, 60.4), p_idem2.edits_for(p_idem2.tracks[0].id, 'pitch'))
+            self.assertAlmostEqual(off2, -40.0, delta=2.0)
+            with self.assertRaises(ValueError):
+                dispatch_op(idem, 'snap_notes', {'track': 'v', 'spans': [[0.2, 0.8]], 'mode': 'invalid_mode'})
+
+        # 5. Explicit lane_binding must override default-lane harmony detection in proposals()
+        p_lb = ChorusProject(**{**ChorusProject.fresh('lb').add((rec,)).__dict__, 'score': score})
+        p_lb = p_lb.update_track('v1', score_lane='0', score_octave=0)
+        p_lb = p_lb.set_lane_binding('v1', 1.0, 2.2, '1', 0)
+        # Vocal sings 64.4 (40c sharp of L1=64, and a consonant 3rd above L0=60)
+        midi_lb = np.full(300, np.nan, dtype=np.float32)
+        midi_lb[105:210] = 64.4
+        _, sugs_lb = proposals(
+            p_lb, (p_lb.track('v1'),), (1.0, 2.2), 'pitch', 0.8, 0.3,
+            {}, {'v1': (midi_lb, step)}, lambda: None, lambda *_: None, lane_mode='track',
+        )
+        self.assertTrue(sugs_lb)
+        self.assertTrue(any('L1' in s.detail for s in sugs_lb), [s.detail for s in sugs_lb])
+
+        # 6. get_changes tolerates corrupted JSONL lines
+        log_path = idem.parent / f'.{idem.stem}.history' / 'edits.jsonl'
+        with log_path.open('a', encoding='utf-8') as stream:
+            stream.write('{broken json line\n')
+        res = dispatch_op(idem, 'get_changes', {'limit': 5})
+        self.assertTrue(res['changes'])
+
 
 if __name__ == '__main__':
     unittest.main()

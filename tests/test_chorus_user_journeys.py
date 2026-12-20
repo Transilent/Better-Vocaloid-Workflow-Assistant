@@ -278,10 +278,17 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
             self.assertEqual(ctrl.project.edits_for('main', 'take')[0].source, 'alt')
             ctrl.repairSelection('depop')
             self.assertEqual(ctrl.project.edits_for('main', 'repair')[0].basis, 'depop')
+            self.assertEqual(ctrl.view['notice'], '已应用选区录音修复')
             ctrl.undo()
             self.assertFalse(ctrl.project.edits_for('main', 'repair'))
             ctrl.undo()
             self.assertFalse(ctrl.project.edits_for('main', 'take'))
+            # Variant switch must invalidate cached take plans
+            ctrl.findTakes()
+            self._pump(lambda: not ctrl.worker.kind, label='matching takes again')
+            self.assertTrue(ctrl.view.get('takePlans'))
+            ctrl.setVariant('processed')
+            self.assertFalse(ctrl.view.get('takePlans'))
 
     def test_full_chorus_user_journeys_end_to_end(self):
         if not self._qt_available:

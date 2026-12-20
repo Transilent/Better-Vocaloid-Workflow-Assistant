@@ -101,6 +101,17 @@ class ServerTests(unittest.TestCase):
         bad = self.call('chorus_ops', source='demo.vwachorus', action='nonexistent_action')
         self.assertTrue(bad['isError'])
         self.assertEqual(bad['structuredContent']['code'], 'invalid_input')
+        # Sandbox hardening: reject directory/root escape, init overwrite, existing render_clip output, malformed ops
+        for bad_call, expected_code in (
+            (dict(source='.', action='get_changes'), 'invalid_input'),
+            (dict(source='.', action='checkpoint', args={'label': 'escape'}), 'invalid_input'),
+            (dict(source='demo.vwachorus', action='init', args={'overwrite': True}), 'invalid_input'),
+            (dict(source='demo.vwachorus', action='batch', args={'ops': ['bad']}), 'invalid_input'),
+            (dict(source='demo.vwachorus', action='render_clip', args={'start': 0, 'end': 1, 'output': 'demo.vwachorus'}), 'file_error'),
+        ):
+            denied = self.call('chorus_ops', **bad_call)
+            self.assertTrue(denied['isError'], bad_call)
+            self.assertEqual(denied['structuredContent']['code'], expected_code, bad_call)
         self.assertEqual(self.call('unknown')['structuredContent']['code'], 'unknown_tool')
         writer = io.StringIO()
         server.serve(self.scope, io.BytesIO(b'x\n'), writer)

@@ -646,37 +646,42 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                 all_notes_pool = tuple(sn for ln in score.lanes for sn in ln.notes)
                 phrase_scale = _score_scale_set(all_notes_pool)
             harmony_map = detect_harmony_phrases(in_range, lane, time_to_output=to_output) if lane is not None else {}
+            shifted_lane_cache = {}
             resolved = []
             for note in in_range:
-                start, finish = max(begin, track.offset + note.start), min(end, track.offset + note.end)
-                dur = finish - start
-                if dur <= 0:
-                    resolved.append((note, None, '', None))
+                oa, ob = to_output(note.start, note.end)
+                out_start, out_finish = max(begin, oa), min(end, ob)
+                if out_finish <= out_start:
+                    resolved.append((note, None, '', None, False))
                     continue
-                mid_t = 0.5 * (start + finish)
+                mid_t = 0.5 * (out_start + out_finish)
                 b_lane, b_oct = project.score_binding_for(track.id, mid_t)
                 bound_hit = next((b for b in track_bindings if b.start <= mid_t < b.end), None)
                 if bound_hit is not None and b_lane in raw_lanes:
-                    sub_lane = shift_score_notes(raw_lanes[b_lane], offset=score.offset, octave_semitones=b_oct)
+                    cache_key = (b_lane, b_oct)
+                    if cache_key not in shifted_lane_cache:
+                        shifted_lane_cache[cache_key] = shift_score_notes(
+                            raw_lanes[b_lane], offset=score.offset, octave_semitones=b_oct)
+                    sub_lane = shifted_lane_cache[cache_key]
                     best_note = max(
-                        (sn for sn in sub_lane if min(finish, sn.end) - max(start, sn.start) > 0.025),
-                        key=lambda sn: min(finish, sn.end) - max(start, sn.start),
+                        (sn for sn in sub_lane if min(out_finish, sn.end) - max(out_start, sn.start) > 0.025),
+                        key=lambda sn: min(out_finish, sn.end) - max(out_start, sn.start),
                         default=None,
                     )
-                    resolved.append((note, int(best_note.pitch) if best_note is not None else None, b_lane, None))
+                    resolved.append((note, int(best_note.pitch) if best_note is not None else None, b_lane, None, True))
                 elif lane_mode != 'all_lanes' and lane is not None:
                     best_note = max(
-                        (sn for sn in lane if min(finish, sn.end) - max(start, sn.start) > 0.025),
-                        key=lambda sn: min(finish, sn.end) - max(start, sn.start),
+                        (sn for sn in lane if min(out_finish, sn.end) - max(out_start, sn.start) > 0.025),
+                        key=lambda sn: min(out_finish, sn.end) - max(out_start, sn.start),
                         default=None,
                     )
-                    resolved.append((note, int(best_note.pitch) if best_note is not None else None, track.score_lane, None))
+                    resolved.append((note, int(best_note.pitch) if best_note is not None else None, track.score_lane, None, False))
                 else:
                     hit = match_note_across_lanes(note, score, octave=b_oct, time_to_output=to_output, max_cents=450.0)
                     resolved.append((note, hit['targetMidi'] if hit is not None else None,
-                                     hit['laneId'] if hit is not None else '', hit))
+                                     hit['laneId'] if hit is not None else '', hit, False))
 
-            for n_idx, (note, target_midi, src_lane_id, _hit) in enumerate(resolved):
+            for n_idx, (note, target_midi, src_lane_id, _hit, is_explicit_bound) in enumerate(resolved):
                 start, finish = max(begin, track.offset + note.start), min(end, track.offset + note.end)
                 dur = finish - start
                 if dur <= 0:
@@ -686,7 +691,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                                                 tr('可用的音高帧不足，请试听并手动定音。'),
                                                 True, True, category='match_review', severity='medium'))
                     continue
-                if n_idx in harmony_map:
+                if n_idx in harmony_map and not is_explicit_bound:
                     if dur < .085 or _note_body_span(midi, step, note) > 2.20:
                         continue
                     local_scale = _local_score_scale(lane, start, finish, fallback=phrase_scale)
@@ -1083,9 +1088,26 @@ def transpose_region_to_score(project, track, curve, start, end, *, shift_hint=N
     oct_val = track.score_octave if target_octave is None else int(target_octave)
     lane = shift_score_notes(raw_lane, offset=score.offset, octave_semitones=oct_val)
     midi, step = curve
+    applied_timing = project.edits_for(track.id, 'timing')
+
+    def to_output(take_a, take_b):
+        sa, sb = track.offset + take_a, track.offset + take_b
+        center = 0.5 * (sa + sb)
+        mapping = next((row for row in applied_timing
+                        if row.source_time(row.start) <= center < row.source_time(row.end)), None)
+        if mapping:
+            oa, ob = mapping.output_time(sa), mapping.output_time(sb)
+            return (oa, ob) if ob > oa else (ob, oa)
+        return sa, sb
+
+    def to_take(out_t):
+        mapping = next((row for row in applied_timing if row.start <= out_t < row.end), None)
+        src = mapping.source_time(out_t) if mapping else out_t
+        return src - track.offset
+
     # Slice region strictly inside [start, end] (output/project seconds -> take seconds).
-    take_start = max(0.0, float(start) - track.offset)
-    take_end = min(track.duration, float(end) - track.offset)
+    take_start = max(0.0, min(to_take(float(start)), to_take(float(end))))
+    take_end = min(track.duration, max(to_take(float(start)), to_take(float(end))))
     if take_end <= take_start:
         return project, {'applied': 0, 'shift_semitones': 0, 'lane_id': chosen_lane, 'octave': oct_val}
 
@@ -1095,8 +1117,10 @@ def transpose_region_to_score(project, track, curve, start, end, *, shift_hint=N
         for sn in lane:
             if sn.end <= float(start) or sn.start >= float(end):
                 continue
-            a = max(0, int(round((max(take_start, sn.start - track.offset)) / step)))
-            b = min(len(midi), int(round((min(take_end, sn.end - track.offset)) / step)))
+            sa_take = max(take_start, to_take(max(float(start), sn.start)))
+            sb_take = min(take_end, to_take(min(float(end), sn.end)))
+            a = max(0, int(round(sa_take / step)))
+            b = min(len(midi), int(round(sb_take / step)))
             if b - a < 3:
                 continue
             seg = midi[a:b]
@@ -1112,7 +1136,6 @@ def transpose_region_to_score(project, track, curve, start, end, *, shift_hint=N
                  if n.end > take_start and n.start < take_end]
     if not raw_notes:
         return project, {'applied': 0, 'shift_semitones': shift_val, 'lane_id': chosen_lane, 'octave': oct_val}
-    to_output = lambda a, b: (track.offset + a, track.offset + b)
     shifted_midi = midi + np.float32(shift_val)
     raw_notes = expand_vocal_notes_for_score(raw_notes, lane, time_to_output=to_output, curve=(shifted_midi, step))
     rebuilt_raw = []
@@ -1190,7 +1213,7 @@ def _diatonic_step_shift(pitch: int, steps: int, scale_pcs: frozenset[int]) -> i
         p += direction
         if (p % 12) in scale_pcs:
             remaining -= 1
-    return p
+    return max(0, min(127, p))
 
 
 _CONSONANT_ABS_ST = frozenset((0, 3, 4, 5, 7, 8, 9, 12))
@@ -1232,16 +1255,45 @@ def harmony_region_to_score(project, track, curve, start, end, *,
         scale_set = frozenset(int(pc) % 12 for pc in scale_pcs)
 
     midi, step = curve
-    take_start = max(0.0, float(start) - track.offset)
-    take_end = min(track.duration, float(end) - track.offset)
+    applied_timing = project.edits_for(track.id, 'timing')
+
+    def to_output(take_a, take_b):
+        sa, sb = track.offset + take_a, track.offset + take_b
+        center = 0.5 * (sa + sb)
+        mapping = next((row for row in applied_timing
+                        if row.source_time(row.start) <= center < row.source_time(row.end)), None)
+        if mapping:
+            oa, ob = mapping.output_time(sa), mapping.output_time(sb)
+            return (oa, ob) if ob > oa else (ob, oa)
+        return sa, sb
+
+    def to_take(out_t):
+        mapping = next((row for row in applied_timing if row.start <= out_t < row.end), None)
+        src = mapping.source_time(out_t) if mapping else out_t
+        return src - track.offset
+
+    take_start = max(0.0, min(to_take(float(start)), to_take(float(end))))
+    take_end = min(track.duration, max(to_take(float(start)), to_take(float(end))))
     raw_notes = [n for n in segment_vocal_notes(midi, step, note_edits=project.note_edits_for(track.id))
                  if n.end > take_start and n.start < take_end and n.duration >= 0.04]
     paired = []
     for vn in raw_notes:
-        # A boundary may bisect a sustained note. Both score matching and the
-        # resulting edit must stay inside the requested part of that note.
-        vn = replace(vn, start=max(vn.start, take_start), end=min(vn.end, take_end))
-        out_a, out_b = track.offset + vn.start, track.offset + vn.end
+        # A boundary may bisect a sustained note. Recompute center pitch on the
+        # clipped segment so score matching and the edit stay inside the span.
+        ca, cb = max(vn.start, take_start), min(vn.end, take_end)
+        if cb - ca < 0.03:
+            continue
+        ia = max(0, round(ca / step))
+        ib = min(len(midi), max(ia + 1, round(cb / step)))
+        seg = midi[ia:ib]
+        fin = seg[np.isfinite(seg)]
+        vn = replace(
+            vn, start=ca, end=cb,
+            center_midi=float(np.median(fin)) if len(fin) else vn.center_midi,
+            low_midi=float(np.percentile(fin, 10)) if len(fin) else vn.low_midi,
+            high_midi=float(np.percentile(fin, 90)) if len(fin) else vn.high_midi,
+        )
+        out_a, out_b = to_output(vn.start, vn.end)
         best_sn = max(
             (sn for sn in lane if min(out_b, sn.end) - max(out_a, sn.start) > 0.02),
             key=lambda sn: min(out_b, sn.end) - max(out_a, sn.start),

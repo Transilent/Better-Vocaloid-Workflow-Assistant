@@ -863,10 +863,12 @@ def audio_and_cover(job, request):
                     "duration": info.duration, "source_kind": "local", "cover_kind": None})
         print(f"已解码完整本地音乐：{info.duration:.3f} 秒，44100Hz 双声道浮点 WAV。", flush=True)
         return
+    import http.client
+    import ssl
     from vwa.delivery.cover_art import job_cover
     try:
         image, art = job_cover(job)
-    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+    except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ssl.SSLError) as exc:
         # The full PCM is verified. Artwork is fetched independently at delivery.
         atomic_json(job / "audio-info.json", {"sample_rate": info.samplerate, "samples": info.frames,
                     "duration": info.duration, "cover_kind": "deferred"})

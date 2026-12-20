@@ -92,7 +92,7 @@ def _plan(track, take, dry, rate, a, b, args, check):
     else:
         origin = round(track.offset * rate)
         extra = min(12., max(0., number(args.get('context_s', 6.))))
-        context = dry[round(a * rate) - origin:round((b + extra) * rate) - origin] if np.max(abs(ref)) < 1e-6 else None
+        context = dry[round(a * rate) - origin:round((b + extra) * rate) - origin] if np.max(abs(ref), initial=0.) < 1e-6 else None
         hits = rank_takes(ref, rate, (take,), check, 1, context=context)
         if not hits:
             raise ValueError('此备选录音过短。')
@@ -231,7 +231,7 @@ def change(project, track, action, args, check=lambda: None):
             base = (np.interp(times, *zip(*old.points)) if old and old.points else old.value if old else 0.)
             amp = np.exp(-.5 * ((times - center) / width) ** 2)
             amp = np.maximum(0., amp - np.exp(-8.)) / (1. - np.exp(-8.))
-            pts = tuple(zip(times.tolist(), (amp * value + base).tolist()))
+            pts = tuple(zip(times.tolist(), np.clip(amp * value + base, -1200., 1200.).tolist()))
             out.append(Edit(track.id, 'pitch', l, r, 0., pts, manual=True, basis='nudge'))
         return project.replace_region(track.id, 'pitch', a, b, out), dict(take_window=[a, b], center=center)
     a, b = selection(project, track, args)
@@ -241,7 +241,7 @@ def change(project, track, action, args, check=lambda: None):
         return project.replace_region(track.id, 'pitch', l, r, (edit,)), dict(locked=True, take_window=[l, r])
     if action == 'repair_region':
         edit = Edit(track.id, 'repair', a, b, number(args.get('strength', 1.)), manual=True, basis=args['kind'])
-        if edit.basis == 'declick' and round(b * project.rate) - round(a * project.rate) > project.rate * .001:
+        if edit.basis == 'declick' and ((b - a) > .001 + 1e-6 or round(b * project.rate) - round(a * project.rate) > round(project.rate * .001) + 1):
             raise ValueError('单次脉冲修复区间需在 1 毫秒以内。')
         return project.replace_region(track.id, 'repair', a, b, (edit,)), dict(repair=edit.basis, window=[a, b])
     if args.get('path'):
