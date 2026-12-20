@@ -661,7 +661,7 @@ def prepared_pitch(path, waveform, rate, runner, infer, cancel_checker):
 def _estimate(paths, work, check, progress):
     import numpy as np
     from contextlib import ExitStack
-    from vwa.chorus.chorus_model_worker import model_batch
+    from vwa.app.model_batch import model_batch
 
     if effective_components_root(ROOT) == ROOT and ROOT != Path(__file__).resolve().parents[3]:
         model = ROOT / 'dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'

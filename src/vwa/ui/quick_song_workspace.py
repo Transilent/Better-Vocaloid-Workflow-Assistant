@@ -11,7 +11,7 @@ from vwa.app.common import ROOT, app_path, job_directories, remember_job
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state import legacy_reader
-from vwa.chorus.chorus_project import SCORE_SUFFIXES
+from vwa.formats.score_contract import SCORE_SUFFIXES
 from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, SPECS_BY_ID
 from vwa.formats.project_io import TUNING_SUFFIXES
 from vwa.state.project_state import (

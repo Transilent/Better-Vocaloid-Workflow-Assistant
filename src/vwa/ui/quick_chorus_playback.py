@@ -9,7 +9,7 @@ import threading
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard, make_wasapi_output
-from vwa.chorus.chorus_model_worker import safe_rmtree
+from vwa.app.model_batch import safe_rmtree
 from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, PITCH_ENGINES, ROLES, SYLLABLE_GAIN, VARIANTS,
                             ChorusProject, Edit, Lyric, Recording, Score, number)
 from vwa.chorus.chorus_review_service import _analysis_sources, _check, _meter

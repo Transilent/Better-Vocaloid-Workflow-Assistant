@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
-from vwa.chorus.chorus_model_worker import resilient_tempdir
+from vwa.app.model_batch import resilient_tempdir
 from vwa.chorus.chorus_pitch_dsp import signalsmith_available
 from vwa.chorus.chorus_precision import mapped_time, phrase_for
 

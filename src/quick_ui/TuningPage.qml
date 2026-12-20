@@ -638,6 +638,20 @@ Rectangle {
                                 helpText: page.withKey("重做", "tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"])
                             }
                             Tool {
+                                glyph: "copy"
+                                helpText: page.t("复制为 commonnote")
+                                Accessible.name: helpText
+                                enabled: page.hasProject
+                                onClicked: page.controller.copyNotesAsCommonNote()
+                            }
+                            Tool {
+                                glyph: "clipboard"
+                                helpText: page.t("粘贴 commonnote") + " · " + page.t("追加到当前轨道末尾")
+                                Accessible.name: helpText
+                                enabled: page.hasProject
+                                onClicked: page.controller.pasteNotesFromCommonNote()
+                            }
+                            Tool {
                                 objectName: "tuningReferenceTransportButton"
                                 visible: page.hasProject && page.controller.referenceTransportAvailable
                                 leftPadding: 6; rightPadding: 6

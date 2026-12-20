@@ -78,7 +78,7 @@ def same_text(a, b):
 
 
 def speech_batch(clips, operation, cache, check, progress, *, aligner='auto', source=None):
-    from vwa.chorus.chorus_model_worker import model_batch
+    from vwa.app.model_batch import model_batch
     from vwa.app.common import resolve_component_path
 
     runtime = resolve_component_path('dependencies/vocal2midi2')

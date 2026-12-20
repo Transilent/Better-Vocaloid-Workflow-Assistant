@@ -10,7 +10,7 @@ from vwa.app.common import job_directories
 from vwa.app.i18n import tr
 from vwa.app.process_control import job_lock
 from vwa.app.vwa_io import checked_tree, rmtree_checked
-from vwa.chorus.chorus_project import SCORE_SUFFIXES
+from vwa.formats.score_contract import SCORE_SUFFIXES
 from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, SPECS_BY_ID
 from vwa.formats.project_io import TUNING_SUFFIXES
 from vwa.state import task_contract, task_store

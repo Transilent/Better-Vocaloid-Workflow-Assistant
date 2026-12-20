@@ -48,6 +48,7 @@ CONFIG_DEFAULTS: dict[str, Any] = {
     "download_source": "auto",
     "network_proxy_mode": "system",
     "check_for_updates": True,
+    "show_chorus_workspace": True,
     "auto_download_updates": True,
     "auto_restart_updates": True,
     "theme": "system",
@@ -63,7 +64,7 @@ CONFIG_CHOICES: dict[str, tuple[Any, ...]] = {
     "attribution": ("source_and_upstream", "source_only", "none"),
 }
 
-_BOOL_KEYS = ("mdx_denoise", "check_for_updates", "auto_download_updates", "auto_restart_updates")
+_BOOL_KEYS = ("show_chorus_workspace", "mdx_denoise", "check_for_updates", "auto_download_updates", "auto_restart_updates")
 _STRING_KEYS = (
     "python",
     "vocal2midi",
@@ -79,7 +80,7 @@ _STRING_KEYS = (
 
 _SECTIONS = {
     'general': {'language': 'zh_CN', 'theme': 'system', 'material': 'auto',
-                'ui_scale': 1.0, 'reduced_motion': False},
+                'ui_scale': 1.0, 'reduced_motion': False, 'show_chorus_workspace': True},
     'hardware': {'audio_device_id': 'auto', 'gpu_backend': 'auto', 'cpu_threads': 0,
                  'qt_graphics_api': 'auto',
                  'alignment_engine': 'tifa'},
@@ -91,6 +92,7 @@ _SECTIONS = {
 _ALIASES = {
     'ui_language': ('general', 'language'), 'theme': ('general', 'theme'),
     'material': ('general', 'material'), 'ui_scale': ('general', 'ui_scale'),
+    'show_chorus_workspace': ('general', 'show_chorus_workspace'),
     'reduce_motion': ('general', 'reduced_motion'), 'render_backend': ('hardware', 'qt_graphics_api'),
     'audio_output_device': ('hardware', 'audio_device_id'), 'network_proxy_mode': ('network_storage', 'proxy_mode'),
     'download_source': ('network_storage', 'preferred_mirror'),
@@ -415,6 +417,7 @@ APPEARANCE_DEFAULTS = {
     'ui_scale': 100,
     'material': 'auto',
     'reduce_motion': False,
+    'show_chorus_workspace': True,
     'ui_language': 'zh-CN',
     'render_backend': 'auto',
 }
@@ -430,8 +433,9 @@ def normalize_appearance(values):
         result['ui_scale'] = values['ui_scale']
     if values.get('material') in ('auto', 'glass', 'solid'):
         result['material'] = values['material']
-    if type(values.get('reduce_motion')) is bool:
-        result['reduce_motion'] = values['reduce_motion']
+    for key in ('reduce_motion', 'show_chorus_workspace'):
+        if type(values.get(key)) is bool:
+            result[key] = values[key]
     if values.get('render_backend') in ('auto', 'd3d11', 'opengl', 'software'):
         result['render_backend'] = values['render_backend']
     return result

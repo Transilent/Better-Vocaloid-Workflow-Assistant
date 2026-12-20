@@ -15,7 +15,7 @@ if __name__ == '__main__':
     extra = os.environ.get('VWA_MIXDOWN_EXTRA_PATHS', '').split(os.pathsep)
     sys.path[:0] = [str(Path(__file__).resolve().parents[2]), *(path for path in extra if path)]
 
-from vwa.chorus.chorus_model_worker import resilient_tempdir
+from vwa.app.model_batch import resilient_tempdir
 from vwa.chorus.chorus_project import Edit, Recording, SYLLABLE_GAIN, VARIANTS, sha256 as source_digest
 
 
@@ -922,7 +922,7 @@ def render_monitor(project, variant, solo, cache, check, progress):
     if not pitch:
         return render_mix(project, variant, solo, check, progress)
 
-    from vwa.chorus.chorus_model_worker import model_batch
+    from vwa.app.model_batch import model_batch
 
     spec = _render_spec(project, variant, solo=solo)
     labels = [track.name for track in rows]
@@ -987,7 +987,7 @@ def _publish_stems(stage, folder, title):
 def export_delivery(project, folder, variant, selection, cache, check, progress, *,
                     include_mix=False, balance_vocals=False, vocal_ids=None):
     """Render delivery in a child process so the desktop stays responsive."""
-    from vwa.chorus.chorus_model_worker import model_batch
+    from vwa.app.model_batch import model_batch
 
     folder = Path(folder).expanduser().resolve(strict=True)
     rows = [track.name for track in project.tracks if track.role == 'vocal'

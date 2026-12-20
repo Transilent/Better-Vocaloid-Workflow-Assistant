@@ -24,6 +24,24 @@ def _iter_source_py():
                                             if path.name != '__init__.py')]
 
 
+def test_core_domains_do_not_import_chorus():
+    offenders = []
+    for domain in ('app', 'analysis', 'preparation', 'tuning', 'mixdown', 'delivery', 'formats', 'state'):
+        for path in (SRC / 'vwa' / domain).rglob('*.py'):
+            for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                if isinstance(node, ast.Import):
+                    names = [item.name for item in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    base = path.relative_to(SRC).parts[:-node.level] if node.level else ()
+                    prefix = '.'.join((*base, node.module or '')).rstrip('.')
+                    names = [prefix + '.' + item.name for item in node.names]
+                else:
+                    continue
+                if any(name == 'vwa.chorus' or name.startswith('vwa.chorus.') for name in names):
+                    offenders.append(f'{path.relative_to(SRC)}:{node.lineno}')
+    assert not offenders, offenders
+
+
 def test_no_qt_in_domain_modules():
     offenders = []
     for path in _iter_source_py():
@@ -392,6 +410,7 @@ def test_no_pedalboard_import_in_src():
 
 
 def main():
+    test_core_domains_do_not_import_chorus()
     test_no_qt_in_domain_modules()
     test_no_silent_except_exception()
     test_circular_import_ratchet()

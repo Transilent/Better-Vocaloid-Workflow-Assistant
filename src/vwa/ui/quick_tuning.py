@@ -17,7 +17,9 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from vwa.app.common import DATA_ROOT, ROOT, atomic_json, file_hash, native_path, output_directory, validate_job_root, workspace_state
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.formats import commonnote
 from vwa.formats.project_io import copy_project_data
+from vwa.tuning.tuning_clock import SV_QUARTER
 from vwa.tuning.preset_documents import PresetError
 from vwa.tuning.review_audio_preview import ReviewAudioPreview, resolve_review_audio_sources
 from vwa.state.preset_store import PresetStore
@@ -461,6 +463,59 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             self._schedule_studio_curves()
         if notify:
             self.changed.emit()
+
+    def _clipboard_notice(self, text, kind='warning'):
+        self.message = text
+        self.changed.emit()
+        if hasattr(self.parent(), 'pushToast'):
+            self.parent().pushToast(text, kind)
+
+    @Slot(result=bool)
+    def copyNotesAsCommonNote(self):
+        if not self.project or not self.project.score_editor:
+            return False
+        selected = set(self._selected_notes)
+        notes = [n for n in self.project.notes.values()
+                 if (n['id'] in selected if selected else n['trackId'] == self._active)]
+        try:
+            payload = commonnote.from_tuning_notes(notes, self.project.score_editor.clock)
+            QGuiApplication.clipboard().setText(commonnote.dumps_commonnote(payload))
+        except ValueError:
+            self._clipboard_notice(tr('无法复制音符，请检查选区和音符数量。'))
+            return False
+        self._clipboard_notice(tr('已复制为 commonnote。粘贴到 SynthV、OpenUtau 等软件需要原生支持或配套脚本。'), 'info')
+        return True
+
+    @Slot(result=bool)
+    def pasteNotesFromCommonNote(self):
+        if self._editing_blocked:
+            return False
+        if reason := self._score_block():
+            self._clipboard_notice(tr(reason))
+            return False
+        track = self.project.tracks[self._active]['index']
+        editor = self.project.score_editor
+        step = next((part[2] for (index, _), part in editor.parts.items() if index == track), None)
+        if not step:
+            self._clipboard_notice(tr('当前轨道没有可写入的片段。'))
+            return False
+        try:
+            notes = commonnote.to_tuning_notes(QGuiApplication.clipboard().text(), resolution=SV_QUARTER // step)
+        except ValueError:
+            self._clipboard_notice(tr('剪贴板中没有有效的 commonnote 音符，请重新复制。'))
+            return False
+        # Preserve gaps within the phrase and append without overlapping existing notes.
+        end = max((n['end'] for n in self.project.notes.values() if n['trackId'] == self._active), default=0.)
+        shift = round(editor.clock.to_position(end) / step) - min(n['onset'] for n in notes)
+        inserts = [dict(n, onset=n['onset'] + shift, op='insert', insert_id='ins_' + uuid4().hex[:16],
+                        track_index=track) for n in notes]
+        try:
+            return self._commit_structural_edits(
+                [*self.project.note_edits, *inserts], tr('音符已粘贴到轨道末尾，可一次撤销。'),
+                selected=[n['insert_id'] for n in inserts])
+        except ValueError as error:
+            self._clipboard_notice(tr(str(error)))
+            return False
 
     def _error(self, error):
         if isinstance(error, SourceChanged):

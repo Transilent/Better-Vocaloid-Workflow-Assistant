@@ -29,7 +29,7 @@ _CHOICES = {
     'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
 }
-_BOOL = {'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates'}
+_BOOL = {'show_chorus_workspace', 'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates'}
 _CONFIG = {'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates',
            'auto_download_updates', 'auto_restart_updates', 'proxy_url', 'gpu_backend', 'cpu_threads',
            'alignment_engine', 'update_channel'}

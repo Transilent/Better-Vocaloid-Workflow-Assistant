@@ -754,6 +754,10 @@
       "source": "src/vwa/app/mirror_probe.py"
     },
     {
+      "file": "src/vwa/app/model_batch.py",
+      "source": "src/vwa/app/model_batch.py"
+    },
+    {
       "file": "src/vwa/app/multi_file_commit.py",
       "source": "src/vwa/app/multi_file_commit.py"
     },
@@ -946,6 +950,10 @@
       "source": "src/vwa/formats/acep_adapter.py"
     },
     {
+      "file": "src/vwa/formats/commonnote.py",
+      "source": "src/vwa/formats/commonnote.py"
+    },
+    {
       "file": "src/vwa/formats/conversion_registry.py",
       "source": "src/vwa/formats/conversion_registry.py"
     },
@@ -1000,6 +1008,10 @@
     {
       "file": "src/vwa/formats/project_score_reader.py",
       "source": "src/vwa/formats/project_score_reader.py"
+    },
+    {
+      "file": "src/vwa/formats/score_contract.py",
+      "source": "src/vwa/formats/score_contract.py"
     },
     {
       "file": "src/vwa/formats/score_ir.py",
@@ -1160,6 +1172,10 @@
     {
       "file": "src/vwa/mixdown/mixdown_workspace_state.py",
       "source": "src/vwa/mixdown/mixdown_workspace_state.py"
+    },
+    {
+      "file": "src/vwa/mixdown/reaper_rpp.py",
+      "source": "src/vwa/mixdown/reaper_rpp.py"
     },
     {
       "file": "src/vwa/preparation/__init__.py",

@@ -261,7 +261,7 @@ def change(project, track, action, args, check=lambda: None):
 
 
 def observe(project, track, action, args, infer):
-    from vwa.chorus.chorus_model_worker import resilient_tempdir
+    from vwa.app.model_batch import resilient_tempdir
     from vwa.chorus.chorus_cache import _cache_root
     from tempfile import gettempdir
     import soundfile as sf

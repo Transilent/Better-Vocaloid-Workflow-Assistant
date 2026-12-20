@@ -57,19 +57,24 @@ ApplicationWindow {
         const s = Math.max(0, Math.floor(Number(seconds) || 0))
         return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0")
     }
+    readonly property bool showChorus: preferences.show_chorus_workspace !== false
+    readonly property bool hiddenChorusActive: !showChorus && controller.route === "chorus"
+    onHiddenChorusActiveChanged: if (hiddenChorusActive) Qt.callLater(() => {
+        if (window.hiddenChorusActive) window.controller.navigate("processing")
+    })
     readonly property var pipeline: [
         {stage: "preparation", route: "processing", label: window.t("分离/扒谱")},
         {stage: "tuning", route: "tuning", label: window.t("调教")},
         {stage: "chorus", route: "chorus", label: window.t("修音")},
         {stage: "mixdown", route: "audio_mixdown", label: window.t("混音")},
         {stage: "delivery", route: "video_mixdown", label: window.t("导出")}
-    ]
+    ].filter(step => window.showChorus || step.route !== "chorus")
     readonly property var navGroups: [
         {label: window.t("前期与人声"), pages: [
             {route: "processing", label: window.t("分离与扒谱"), short: window.t("扒谱"), icon: "nav_processing"},
             {route: "tuning", label: window.t("虚拟歌手调教"), short: window.t("调教"), icon: "nav_tuning"},
             {route: "chorus", label: window.t("真人人声修音"), short: window.t("修音"), icon: "nav_chorus"}
-        ]},
+        ].filter(item => window.showChorus || item.route !== "chorus")},
         {label: window.t("混音与导出"), pages: [
             {route: "audio_mixdown", label: window.t("混音"), short: window.t("混音"), icon: "nav_mixdown"},
             {route: "video_mixdown", label: window.t("导出视频"), short: window.t("导出"), icon: "nav_publishing"}
@@ -315,7 +320,7 @@ ApplicationWindow {
     }
     Shortcut { sequences: window.shortcutKeys("nav_processing"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("processing") }
     Shortcut { sequences: window.shortcutKeys("nav_tuning"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("tuning") }
-    Shortcut { sequences: window.shortcutKeys("nav_chorus"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("chorus") }
+    Shortcut { sequences: window.shortcutKeys("nav_chorus"); enabled: window.showChorus && !window.keyboard.shortcutRecording; onActivated: window.go("chorus") }
     Shortcut { sequences: window.shortcutKeys("nav_mixdown"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("audio_mixdown") }
     Shortcut { sequences: window.standardShortcutKeys.nav_delivery; enabled: !window.keyboard.shortcutRecording; onActivated: window.go("video_mixdown") }
 
@@ -1084,7 +1089,7 @@ ApplicationWindow {
                     run: () => safeExitDialog.open()},
                 {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
                     run: () => window.controller.support.showDiagnostics()}
-            ]
+            ].filter(cmd => window.showChorus || cmd.icon !== "nav_chorus")
             if (window.controller.songs.current.id) {
                 cmds.unshift({
                     group: window.t("快捷命令"), label: window.t("打开当前歌曲目录"), icon: "folder",

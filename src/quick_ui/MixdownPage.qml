@@ -203,6 +203,13 @@ Rectangle {
                 }
                 Tool { visible: !!page.view.busy; leadingGlyph: "close"; text: page.t("取消处理"); onClicked: page.controller.cancel() }
                 Button {
+                    objectName: "mixdownExportReaperButton"
+                    text: page.t("导出 REAPER (.rpp)")
+                    enabled: !!page.view.hasMedia && !page.view.busy
+                    helpText: page.t("引用原始 WAV 分轨，保留音量、声像和偏移，不包含混音效果。")
+                    onClicked: reaperPicker.open()
+                }
+                Button {
                     objectName: "mixdownExport"
                     primary: true; leadingGlyph: "export_file"; text: page.t("导出混音 WAV")
                     enabled: page.view.canExport
@@ -962,6 +969,14 @@ Rectangle {
             ? [page.t("音频") + " (*.wav *.mp3 *.m4a *.flac *.aiff *.ogg)"] : ["WAV (*.wav)"]
         captureContext: () => page.pickerTrack
         onChosen: f => page.controller.chooseSource(chosenContext, f)
+    }
+    VwaFileDialog {
+        id: reaperPicker
+        title: page.t("导出 REAPER (.rpp)")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "rpp"
+        nameFilters: ["REAPER (*.rpp)"]
+        onChosen: f => page.controller.exportReaperProject(f)
     }
     VwaFileDialog {
         id: outputPicker

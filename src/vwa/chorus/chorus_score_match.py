@@ -10,7 +10,7 @@ _LOG = logging.getLogger(__name__)
 
 import numpy as np
 
-from vwa.chorus.chorus_project import SCORE_SUFFIXES
+from vwa.formats.score_contract import SCORE_SUFFIXES
 
 
 @dataclass(frozen=True)

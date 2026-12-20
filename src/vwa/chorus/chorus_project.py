@@ -10,12 +10,12 @@ from uuid import uuid4
 
 from vwa.app.vwa_io import atomic_json, read_json_with_recovery
 from vwa.app.vwa_paths import DEFAULT_JOBS_ROOT, app_path
+from vwa.formats.score_contract import SCORE_SUFFIXES as SCORE_SUFFIXES
 
 
 ROLES = ('vocal', 'guide', 'backing', 'take')
 VARIANTS = ('original', 'timing', 'pitch', 'processed')
 SYLLABLE_GAIN = 'syllable_gain'
-SCORE_SUFFIXES = ('.mid', '.midi', '.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata')
 LYRIC_LANGUAGES = ('ja', 'zh', 'en', 'yue')
 ALIGNMENT_ENGINES = ('auto', 'tifa')
 PITCH_ENGINES = ('auto', 'signalsmith', 'vwa', 'cycle')

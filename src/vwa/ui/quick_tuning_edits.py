@@ -954,7 +954,9 @@ class QuickTuningEditsMixin:
                     self._restore_review_focus(restored_review)
                 return
             if self.project.note_edits != project.note_edits and self._selected_notes:
-                self._start, self._end = self._note_bounds(project, self._selected_notes)
+                self._selected_notes = tuple(key for key in self._selected_notes if key in project.notes)
+                self._start, self._end = (self._note_bounds(project, self._selected_notes)
+                                          if self._selected_notes else (0., 0.))
             previous = {row['id']: row for row in self._regions}
             restored.extend(row for row in rows if previous.get(row['id']) != row
                             or (row['id'] in muted) != (row['id'] in self._muted_regions))

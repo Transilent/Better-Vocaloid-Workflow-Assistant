@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 from typing import Any
 
 _LOG = logging.getLogger(__name__)
@@ -205,3 +206,58 @@ def headless_project_status(
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout or f'TuneLab CLI exited with {proc.returncode}').strip())
     return _parse_json_output(proc.stdout)
+
+
+def probe_cli_capabilities(configured_path: str = '', *, sandbox_dir: str | Path | None = None,
+                           sample_project: str | Path | None = None, timeout: float = 20.0) -> dict[str, Any]:
+    """Measure a clean installation. Never attach to an editor or use an existing profile."""
+    info = discover(configured_path)
+    commands = {}
+    report = {'discovery': info, 'commands': commands, 'audio_bytes': 0, 'non_silent': False}
+    if not info['cli']:
+        return report
+    cli = str(Path(info['cli']).resolve())
+    if sandbox_dir is not None:
+        Path(sandbox_dir).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=sandbox_dir, prefix='vwa-tunelab-', ignore_cleanup_errors=True) as tmp:
+        folder = Path(tmp).resolve()
+        env = dict(os.environ, TUNELAB_DATA_DIR=str(folder / 'data'))
+
+        def run(key, *args):
+            try:
+                result = subprocess.run(
+                    [cli, '--headless', *args], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                    capture_output=True, timeout=timeout, text=True, encoding='utf-8', errors='replace',
+                    creationflags=_no_window_flags(),
+                )
+                commands[key] = {'returncode': result.returncode, 'stdout': result.stdout[:8192],
+                                 'stderr': result.stderr[:2048]}
+            except (OSError, subprocess.TimeoutExpired) as error:
+                commands[key] = {'returncode': None, 'stdout': '', 'stderr': str(error)[:2048]}
+
+        run('help', '--help')
+        report['mcp_listed'] = 'tunelab mcp' in commands['help']['stdout']
+        run('app_info', 'app', 'info', '--json')
+        run('export_help', 'project', 'export', '--help')
+        run('audio_help', 'project', 'export-audio', '--help')
+        for group in ('script', 'preset', 'source'):
+            run(group + '_list', group, 'list', '--json')
+        project = []
+        if sample_project is not None:
+            sample = folder / 'sample.tlpx'
+            shutil.copyfile(sample_project, sample)
+            project = ['--project', str(sample)]
+        run('status', *project, 'project', 'status', '--json')
+        audio = folder / 'render.wav'
+        run('audio', *project, 'project', 'export-audio', '--path', str(audio), '--timeoutSeconds',
+            str(max(10, min(3600, int(timeout)))), '--yes' if project else '--dry-run', '--json')
+        if audio.is_file():
+            import soundfile as sf
+
+            report['audio_bytes'] = audio.stat().st_size
+            try:
+                peak = max((float(abs(block).max()) for block in sf.blocks(audio, blocksize=65536)), default=0.)
+                report.update(peak=peak, non_silent=peak > 0)
+            except (OSError, RuntimeError, ValueError) as error:
+                report['audio_error'] = str(error)
+    return report

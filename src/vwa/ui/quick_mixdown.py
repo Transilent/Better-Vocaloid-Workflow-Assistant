@@ -51,6 +51,7 @@ from vwa.mixdown.mixdown_workspace_state import (
 )
 from vwa.state.preset_store import PresetStore
 from vwa.app.common import DATA_ROOT, ROOT
+from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_work import WorkerLane, prepared_import_identity
@@ -502,6 +503,42 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
     def _monitor_volume(gain_db: Any) -> float:
         gain = max(-60.0, min(0.0, float(gain_db)))
         return 0.0 if gain <= -60.0 else min(100.0, 100.0 * (10.0 ** (gain / 20.0)))
+
+    @Slot(QUrl)
+    def exportReaperProject(self, url):
+        from vwa.mixdown.reaper_rpp import export_reaper_project
+
+        if not url.isLocalFile():
+            self._notice(tr('请选择本机文件。'))
+            return
+        with self._lock:
+            params = {'vocals': [dict(row) for row in self._state.active_vocals()],
+                      'instrumental': dict(self._state.instrumental())}
+            rate = int(self._state.sample_rate)
+            job = self._state.job or None
+        path = url.toLocalFile()
+
+        def work(stop, _send):
+            if stop.is_set():
+                raise InterruptedError
+            return export_reaper_project(params, path, sample_rate=rate)
+
+        def finish(report, error):
+            if error is not None:
+                message = tr('导出 REAPER 工程失败，请检查 WAV 分轨、偏移和保存位置。')
+            else:
+                songs = getattr(self.parent(), 'songs', None)
+                if songs is not None:
+                    songs.record_stage_output('mixdown', {'last_reaper_path': report['path']},
+                                              job=job, source=report['path'])
+                message = tr('已导出 REAPER 工程，共 {0} 轨，其中 {1} 轨使用相对路径。',
+                             report['track_count'], report['relative_count'])
+            self._notice(message)
+            if hasattr(self.parent(), 'pushToast'):
+                self.parent().pushToast(message, 'warning' if error else 'info')
+
+        if not self._start_owned('mixdown-reaper', work, finish):
+            self._notice(tr('已有混音后台操作正在运行。'))
 
     def _notice(self, message: Any) -> None:
         with self._lock:

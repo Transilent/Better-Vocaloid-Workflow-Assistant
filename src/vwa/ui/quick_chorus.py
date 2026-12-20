@@ -15,7 +15,7 @@ from PySide6.QtGui import QDesktopServices
 from vwa.state.project_state import read_project, resolve_paths, song_directory
 from vwa.ui.quick_undo import QtUndoHistory
 from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard, make_wasapi_output
-from vwa.chorus.chorus_model_worker import safe_rmtree
+from vwa.app.model_batch import safe_rmtree
 from vwa.chorus.chorus_precision import mapped_time, phrase_for
 from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, PITCH_ENGINES, ROLES, SYLLABLE_GAIN, VARIANTS,
                             ChorusProject, Edit, Lyric, Recording, Score, number)
@@ -270,7 +270,7 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         entries = [(path, 'vocal') for path in vocals if path and path.is_file()]
         if 'instrumental' in source and source['instrumental'].is_file():
             entries.append((source['instrumental'], 'backing'))
-        from vwa.chorus.chorus_project import SCORE_SUFFIXES
+        from vwa.formats.score_contract import SCORE_SUFFIXES
 
         scores = [Path(row['path']) for row in score_assets
                   if Path(row['path']).suffix.casefold() in SCORE_SUFFIXES and Path(row['path']).is_file()]
