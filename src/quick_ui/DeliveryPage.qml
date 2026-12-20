@@ -112,7 +112,7 @@ Item {
                 Caption {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: qsTr("对齐成品混音与原视频，整理发布资料。")
+                    text: qsTr("合成成品视频（换音轨 / 做歌词 PV / 一图流），并一键整理投稿封面与文案。")
                 }
             }
         }
@@ -133,7 +133,7 @@ Item {
                         theme: page.theme
                         Layout.fillWidth: true
                         enabled: !page.busy
-                        labels: [qsTr("替换原视频"), qsTr("动态文字 PV"), qsTr("曲绘一图流")]
+                        labels: [qsTr("替换原视频音频"), qsTr("动态歌词 PV"), qsTr("曲绘静态视频")]
                         currentIndex: Math.max(0, page.pvModes.indexOf(page.pvMode))
                         onActivated: idx => page.controller.edit("pv_mode", page.pvModes[idx])
                     }
@@ -318,8 +318,9 @@ Item {
                                     objectName: "deliveryAdoptOffset"
                                     visible: typeof page.draft.suggested_offset_ms === "number"
                                     enabled: !page.busy
+                                    primary: true
                                     leadingGlyph: "check"
-                                    text: qsTr("采用建议偏移")
+                                    text: qsTr("应用建议偏移")
                                     onClicked: page.controller.adoptOffset()
                                 }
                             }
@@ -369,7 +370,7 @@ Item {
                                 Action {
                                     objectName: "deliveryExportMp4"
                                     leadingGlyph: "nav_video"
-                                    text: qsTr("封装导出 MP4")
+                                    text: qsTr("导出成品 MP4（不损原画质）")
                                     enabled: page.canProcess
                                     primary: !page.draft.last_mp4_path || page.draft.export_stale
                                     onClicked: page.draft.job ? page.controller.export("") : outputFile.open()
@@ -397,11 +398,11 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 10
                                 visible: page.pvMode === "jizura"
-                                Heading { text: qsTr("动态文字 PV（JIZURA 离线工作台）") }
+                                Heading { text: qsTr("动态歌词 PV 工作台") }
                                 Caption {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
-                                    text: qsTr("自动载入当前混音音频与工程精准歌词轴（免手打轴），支持 1,700+ 动态排版，按 R 键一键换风格，导出 MP4 自动回流交付页。")
+                                    text: qsTr("自动载入混音与工程歌词时间轴（免手打轴），内置 1,700+ 动态排版，按 R 键随机换风格，导出后自动回到本页。")
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true

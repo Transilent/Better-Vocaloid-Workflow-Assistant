@@ -41,7 +41,7 @@ Dialog {
         spacing: Math.round(8 * theme.scale)
         Text {
             Layout.fillWidth: true
-            text: dialog.tr("本机诊断与问题反馈")
+            text: dialog.tr("问题排查与反馈")
             color: dialog.theme.text
             font.pixelSize: Math.round(18 * theme.scale)
             font.weight: Font.DemiBold
@@ -59,7 +59,7 @@ Dialog {
                 spacing: Math.round(4 * theme.scale)
                 Text {
                     Layout.fillWidth: true
-                    text: dialog.tr("遇到报错、卡住或闪退？点下方「导出诊断包（.zip）」，把文件直接发到 QQ 群 490619616 或 GitHub 即可。不会自动上传，已自动隐藏歌名、歌词、本地路径与账号。")
+                    text: dialog.tr("遇到报错、卡住或闪退？点下方「导出反馈压缩包（.zip）」，把文件发到 QQ 群 490619616 或 GitHub 即可。不会自动上传，已自动隐藏歌名、歌词、本地路径与账号隐私。")
                     color: dialog.theme.text
                     font.pixelSize: Math.round(12 * theme.scale)
                     wrapMode: Text.Wrap
@@ -129,14 +129,15 @@ Dialog {
                 objectName: "exportDiagnosticsBundle"
                 theme: dialog.theme
                 primary: true
-                text: dialog.tr("导出诊断包（.zip）")
-                helpText: dialog.tr("打包脱敏摘要、近期事件、更新状态与最近失败日志，适合直接发给作者排查。")
+                text: dialog.tr("导出反馈压缩包（.zip）")
+                helpText: dialog.tr("打包近期错误记录与环境信息（已自动隐藏隐私），适合直接发给作者排查。")
                 enabled: !dialog.diagnostic.busy && !!dialog.diagnostic.text
                 onClicked: exportBundleDialog.open()
             }
             UiButton {
                 objectName: "copyLocalAgentPrompt"
                 theme: dialog.theme
+                quiet: true
                 text: dialog.tr("复制 AI 排障提示词")
                 helpText: dialog.tr("复制含 VWA 4.x 目录说明与当前摘要的只读排查提示词，粘贴给本地 AI 工具使用。")
                 enabled: !dialog.diagnostic.busy && !!dialog.diagnostic.text

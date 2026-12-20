@@ -12,7 +12,7 @@ Rectangle {
     readonly property bool chorusTarget: !mixdownPriority && !!recovery && recovery.hasChorusDraft
     readonly property bool mixdownTarget: !chorusTarget && !!recovery && recovery.hasMixdownDraft
     readonly property bool active: chorusTarget || mixdownTarget
-    readonly property string workspaceTag: chorusTarget ? controller.text("修音工作台") : controller.text("简易混音")
+    readonly property string workspaceTag: chorusTarget ? controller.text("真人人声修音") : controller.text("混音")
     readonly property string draftLabel: chorusTarget
         ? (recovery ? recovery.chorusDraftLabel : "")
         : (recovery ? recovery.mixdownDraftLabel : "")
@@ -69,7 +69,7 @@ Rectangle {
 
         Label {
             Layout.fillWidth: true
-            text: banner.controller.text("发现上次异常退出前的未保存草稿")
+            text: banner.controller.text("检测到上次退出前有未保存的进度")
                 + "（" + banner.workspaceTag + "）"
                 + (banner.draftLabel ? "：" + banner.draftLabel : "")
             color: banner.theme.text

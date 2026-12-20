@@ -425,7 +425,7 @@ Rectangle {
                                 theme: page.theme
                                 Layout.preferredWidth: Math.min(implicitWidth,
                                     Math.max(0, parent.width - resetTrackButton.implicitWidth - parent.spacing * 2))
-                                labels: ["EQ", page.t("动态与去齿音"), page.t("混响"), page.t("波形对齐")]
+                                labels: [page.t("音色 EQ"), page.t("响度平衡与去齿音"), page.t("混响空间"), page.t("节拍对齐")]
                                 currentIndex: page.tab
                                 onActivated: index => page.setTab(index)
                                 Accessible.name: page.t("切换音效")
@@ -774,14 +774,17 @@ Rectangle {
                 Tool {
                     objectName: "mixdownGlobalCompare"
                     leadingGlyph: "headphones"
-                    text: page.t("全局 A/B 对比效果"); selected: page.view.selection === "A"
+                    text: page.view.selection === "A" ? page.t("对比：正在听原声") : page.t("对比：混音后")
+                    helpText: page.t("一键切换原声与混音效果，方便对比听感。")
+                    selected: page.view.selection === "A"
                     onClicked: page.controller.toggleStudioBypass()
                 }
                 Tool {
                     objectName: "mixdownLoudnessMatch"
                     readonly property string matchState: (page.view.loudnessMatch || {}).status || ""
                     leadingGlyph: "activity"
-                    text: matchState === "measuring" ? page.t("正在匹配响度…") : page.t("响度匹配 A/B")
+                    text: matchState === "measuring" ? page.t("正在匹配响度…") : page.t("等音量对比")
+                    helpText: page.t("对比原声与混音时自动拉齐音量，避免因声音变大产生好听错觉。")
                     selected: matchState === "ready" || matchState === "measuring"
                     enabled: selected || page.view.canMatchLoudness
                     onClicked: page.controller.toggleLoudnessMatch()
@@ -793,14 +796,14 @@ Rectangle {
                 }
                 Tool {
                     visible: !!page.view.result && !page.view.resultStale
-                    text: page.t("去交付封装 MP4"); trailingGlyph: "arrow_right"
+                    text: page.t("去做视频与发布"); trailingGlyph: "arrow_right"
                     onClicked: page.controller.openStudioDelivery()
                 }
                 Tool {
                     objectName: "mixdownLoudness"
                     font.features: ({"tnum": 1})
-                    text: page.t("总响度") + " " + page.valueText(page.reading.integrated_lufs, 1)
-                        + " LUFS · " + page.t("真峰值") + " " + page.valueText(page.reading.true_peak_dbtp, 1) + " dBTP"
+                    text: page.t("音量") + " " + page.valueText(page.reading.integrated_lufs, 1)
+                        + " LUFS · " + page.t("防爆音峰值") + " " + page.valueText(page.reading.true_peak_dbtp, 1) + " dB"
                     selected: page.hot
                     selectedTint: page.theme.error
                     leadingGlyph: page.hot ? "issues" : ""
@@ -905,7 +908,7 @@ Rectangle {
         title: page.t("导出混音 WAV")
         standardButtons: Dialog.Ok | Dialog.Cancel
         contentItem: UiSegmentedControl {
-            theme: page.theme; labels: ["24-bit", "16-bit"]
+            theme: page.theme; labels: [page.t("24-bit（推荐，无损）"), page.t("16-bit（体积较小）")]
             currentIndex: page.bits === 24 ? 0 : 1
             onActivated: index => page.bits = index === 0 ? 24 : 16
         }

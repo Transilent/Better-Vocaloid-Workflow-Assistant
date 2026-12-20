@@ -25,7 +25,7 @@ Rectangle {
     readonly property bool ready: view.count > 0
     readonly property bool canProcess: view.vocals > 0 && !view.busy
     readonly property var layers: ["pitch", "timing", "gain"]
-    readonly property var actions: [t("自动修正音高"), t("自动对齐节奏"), t("自动均衡力度")]
+    readonly property var actions: [t("自动修正音高"), t("自动对齐节奏"), t("自动平衡音量")]
     readonly property var issues: (view.issues || []).filter(row => row.kind === layers[currentLayer])
     readonly property int processTrackCount: inspectAll ? (view.vocals || 0) : (view.take.role === "vocal" ? 1 : 0)
     readonly property var editedTrack: controller.tracks.find(row => row.id === settingsTrack) || ({})
@@ -338,8 +338,8 @@ Rectangle {
                     anchors.centerIn: parent
                     width: parent.width - 28
                     theme: page.theme; glyph: "nav_chorus"
-                    title: page.t("先放入一条人声干声")
-                    detail: page.t("可一次放入多条分轨。准备好的主唱、和声和伴奏也可从当前歌曲带入。")
+                    title: page.t("先放入一条真人人声干声")
+                    detail: page.t("可一次放入多条干声 WAV，或从当前歌曲带入分离好的分轨。若要编辑 SynthV / VOCALOID 工程，请前往左侧「虚拟歌手调教」。")
                     actionText: page.t("导入人声干声 WAV…")
                     onTriggered: page.pick("vocal")
                 }
@@ -742,7 +742,7 @@ Rectangle {
                             }
                             Amount {
                                 visible: page.currentLayer === 2
-                                key: "gainTarget"; fieldLabel: page.t("均衡目标")
+                                key: "gainTarget"; fieldLabel: page.t("目标音量")
                                 from: -30; to: -12; stepSize: 1; resetValue: -18
                                 valueText: Math.round(value) + " dB"
                             }
@@ -951,16 +951,16 @@ Rectangle {
                                 }
                             }
                             Small {
-                                text: page.t("修复选区录音")
+                                text: page.t("去爆音与喷麦")
                             }
                             UiComboBox {
                                 objectName: "chorusSourceRepair"
                                 theme: page.theme; Layout.fillWidth: true
-                                fieldLabel: page.t("修复选区录音")
+                                fieldLabel: page.t("去爆音与喷麦")
                                 model: [{label: page.t("选择处理方式"), value: ""},
-                                        {label: page.t("重建削波峰值"), value: "declip"},
-                                        {label: page.t("减弱扑麦低频"), value: "depop"},
-                                        {label: page.t("移除选区修复"), value: "clear"}]
+                                        {label: page.t("修复爆音破音（去削波）"), value: "declip"},
+                                        {label: page.t("消除喷麦噗声"), value: "depop"},
+                                        {label: page.t("撤销此处修复"), value: "clear"}]
                                 currentIndex: 0
                                 enabled: page.selectedRange
                                 onActivated: {
@@ -1012,14 +1012,21 @@ Rectangle {
                         Section {
                             objectName: "chorusSyllables"
                             visible: page.currentLayer === 2
-                            title: page.t("逐音节响度")
+                            title: page.t("逐字调音量")
                             Action {
                                 Layout.fillWidth: true
                                 leadingGlyph: "dynamics"
                                 text: page.t("分析这句各字的音量")
                                 enabled: page.selectedRange && !!page.syllables.ready
-                                helpText: page.t("按已确认的歌词逐字测量并给出增益建议。")
+                                helpText: page.t("按已确认的歌词逐字测量并给出音量建议。")
                                 onClicked: page.controller.analyzeGain()
+                            }
+                            Small {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                visible: !(page.selectedRange && !!page.syllables.ready)
+                                text: !page.selectedRange
+                                    ? page.t("请先在上方波形拖选一句人声。")
+                                    : page.t("请先在上方「选区歌词」识别并确认这句歌词。")
                             }
                             Repeater {
                                 model: (page.syllables.rows || []).length
@@ -1216,7 +1223,8 @@ Rectangle {
                 Tool {
                     objectName: "chorusCompare"
                     leadingGlyph: "headphones"
-                    text: page.t("A/B 对比原声")
+                    text: page.view.variant === "original" ? page.t("正在听原声") : page.t("正在听修后")
+                    helpText: page.t("点击切换试听「原声」或「修后效果」。")
                     selected: page.view.variant === "original"
                     enabled: page.ready
                     onClicked: page.controller.setVariant(selected ? "processed" : "original")

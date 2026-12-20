@@ -766,7 +766,7 @@ CoreTimelineCanvas {
         theme: lane.theme
         visible: lane.view.take?.role === "vocal" && !(lane.curve.midi || []).length
         enabled: !lane.view.busy
-        text: lane.t("查看实测音高")
+        text: lane.t("识别音高并开始修音")
         onClicked: lane.controller.inspectPitch()
     }
     Text {

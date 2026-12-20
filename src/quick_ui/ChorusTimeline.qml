@@ -252,11 +252,20 @@ Rectangle {
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
                                 }
-                                UiBadge {
-                                    visible: row.modelData.wetWarning
-                                    height: 15
-                                    theme: editor.theme; ink: editor.theme.warning
-                                    text: editor.t("湿声提醒")
+                                Row {
+                                    spacing: 4
+                                    UiBadge {
+                                        height: 15
+                                        theme: editor.theme
+                                        ink: row.ink
+                                        text: editor.roleName(row.modelData)
+                                    }
+                                    UiBadge {
+                                        visible: row.modelData.wetWarning
+                                        height: 15
+                                        theme: editor.theme; ink: editor.theme.warning
+                                        text: editor.t("含混响")
+                                    }
                                 }
                             }
                             Row {

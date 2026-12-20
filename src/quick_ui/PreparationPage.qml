@@ -182,15 +182,15 @@ Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(820, parent.width - 32)
                 spacing: 10
-                Label { text: page.t("准备素材"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
+                Label { text: page.t("分离与扒谱"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
                 Caption { text: page.t("分离人声伴奏，或扒谱生成虚拟歌手工程") }
                 Action {
                     id: presetButton
                     objectName: "preparationPresetButton"
                     leadingGlyph: "sparkles"
                     enabled: !page.locked
-                    text: page.t("准备方案")
-                    helpText: page.t("按本机硬件一键选用智能场景方案，或保存与切换你的自定义方案。")
+                    text: page.t("快捷预设")
+                    helpText: page.t("按本机硬件一键选用快速/均衡/精细预设，或保存与切换常用配置。")
                     onClicked: recommendationDialog.open()
                 }
             }
@@ -338,7 +338,7 @@ Rectangle {
                                 enabled: !page.locked
                                 leadingGlyph: "refresh"
                                 selected: !!page.source.selectedDownload
-                                text: page.t("复用本地已有素材")
+                                text: page.t("用之前下过的原视频")
                                 onClicked: page.sources.selectDownload(page.source.downloads[0].job)
                             }
                             Action {
@@ -347,14 +347,14 @@ Rectangle {
                                 glyph: "lock"
                                 padding: 0
                                 implicitWidth: 32; implicitHeight: 32
-                                text: page.t("导入 Cookie…")
+                                text: page.t("导入 B 站登录文件…")
                                 onClicked: cookies.open()
                             }
                         }
                         Action {
                             quiet: true
                             disclosure: page.showStems ? 1 : 0
-                            text: page.t("已有分轨 WAV 导入")
+                            text: page.t("已有干声？跳过分离直接导入（WAV）")
                             onClicked: page.showStems = !page.showStems
                         }
                         ColumnLayout {
@@ -539,16 +539,16 @@ Rectangle {
                     Setting {
                         objectName: "preparationSvpVersionRow"
                         visible: page.projectMode && (page.draft.project_formats || []).includes("svp")
-                        title: page.t("SVP 版本格式")
-                        detail: page.t("SV1 通用版兼容 SV1/SV2 且支持调音页手绘音高；SV2 原生版输出绝对音高控制点，适合 SynthV 2 直接打开。")
+                        title: page.t("SynthV 工程版本")
+                        detail: page.t("SV1 通用版在 SV1/SV2 都能开且支持在 VWA 手绘音高；SV2 专用版写入原生绝对音高，在 VWA 里只读。")
                         action: UiSegmentedControl {
                             objectName: "preparationSvpVersion"
                             theme: page.theme; implicitWidth: 424
                             enabled: !page.locked
-                            labels: [page.t("SV1 通用版（推荐）"), page.t("SV2 原生版（pitchControls）")]
+                            labels: [page.t("SV1 通用版（推荐）"), page.t("SV2 专用版（原生音高）")]
                             tooltips: [
-                                page.t("兼容 Synthesizer V 1/2，保留 VWA 调音页手绘音高能力。"),
-                                page.t("使用 SynthV 2 原生 pitchControls 连续音高，无相对偏移失真；在 VWA 调音页中音高线保持只读。")
+                                page.t("兼容 Synthesizer V 1/2，保留 VWA 调教页手绘音高能力。"),
+                                page.t("直接写入 SynthV 2 原生连续音高；在 VWA 调教页中音高线保持只读。")
                             ]
                             currentIndex: (page.draft.svp_version || "sv1_compat") === "sv2_native" ? 1 : 0
                             onActivated: index => page.set("svp_version", index === 1 ? "sv2_native" : "sv1_compat")
@@ -960,7 +960,7 @@ Rectangle {
                         Setting {
                             objectName: "preparationAnalysisDereverbRow"
                             visible: page.projectMode
-                            title: page.t("扒谱前自动去混响（仅分析）")
+                            title: page.t("扒谱前自动去混响（不影响导出干声）")
                             detail: page.t("高混响人声自动生成干声供扒谱与音高提取，不改变导出的干声音频。")
                             action: RowLayout {
                                 spacing: 8

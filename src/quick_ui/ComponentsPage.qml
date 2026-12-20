@@ -236,7 +236,7 @@ Rectangle {
                 checkable: true
                 checked: page.viewMode === "bundles"
                 selected: checked
-                text: page.t("能力与语言套件（按需一键下齐）")
+                text: page.t("功能扩展包（推荐）")
                 onClicked: page.viewMode = "bundles"
             }
             Action {
@@ -244,7 +244,7 @@ Rectangle {
                 checkable: true
                 checked: page.viewMode === "atomic"
                 selected: checked
-                text: page.t("底层组件与完整性校验")
+                text: page.t("高级：单个组件管理")
                 onClicked: page.viewMode = "atomic"
             }
             Item { Layout.fillWidth: true }
@@ -584,7 +584,7 @@ Rectangle {
                                         objectName: "componentInstall"
                                         visible: !!page.current.can_install && page.current.status !== "ready"
                                         enabled: page.idle; primary: true; leadingGlyph: "plus"
-                                        text: page.current.id === "expression" ? page.t("安装或修复 WORLD") : page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
+                                        text: page.current.id === "expression" ? page.t("安装或修复唱腔组件") : page.t("下载安装"); helpText: page.t("下载安装当前选择的版本。")
                                         onClicked: { page.selectCurrent(); page.controller.installSelected() }
                                     }
                                     Action {
@@ -597,14 +597,14 @@ Rectangle {
                                     Action {
                                         visible: !!page.current.can_install
                                         enabled: page.idle; quiet: true; leadingGlyph: "refresh"; trailingGlyph: "chevron_down"
-                                        text: page.t("换源重试"); helpText: page.t("换一个下载源，保留可继续下载的部分。")
+                                        text: page.t("换线路重试"); helpText: page.t("当前下载慢或失败时换一个节点继续下，已下载进度会保留。")
                                         onClicked: { page.selectCurrent(); sourceMenu.popup() }
                                     }
                                     Action {
                                         objectName: "componentVerify"
                                         visible: !!page.current.can_verify
                                         enabled: page.idle; quiet: true; leadingGlyph: "check_circle"
-                                        text: page.t("校验完整性"); helpText: page.t("逐份核对组件文件是否完整。")
+                                        text: page.t("检查文件是否损坏"); helpText: page.t("逐份核对组件文件是否完整。")
                                         onClicked: { page.selectCurrent(); page.controller.verifySelected() }
                                     }
                                     Action {
@@ -618,7 +618,7 @@ Rectangle {
                                         objectName: "copyComponentFailure"
                                         visible: !!page.current.has_shared_failure && page.current.id !== page.operation.component
                                         quiet: true; leadingGlyph: "copy"
-                                        text: page.t("复制脱敏诊断")
+                                        text: page.t("复制报错信息（不含隐私）")
                                         helpText: page.t("仅复制组件、操作阶段、错误码和所选下载源，不上传信息。")
                                         onClicked: page.controller.copyComponentFailure(page.current.id)
                                     }

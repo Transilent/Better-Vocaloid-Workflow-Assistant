@@ -404,7 +404,7 @@ Rectangle {
                         : (page.editStatus.draftSavedAt
                             ? page.t("已自动保存 · {0}").replace("{0}", page.editStatus.draftSavedAt)
                             : page.t("自动保存已开启"))
-                    helpText: page.t("编辑会自动防抖保存草稿；点击可立即保存当前进度。")
+                    helpText: page.t("修改会自动保存草稿；点击可立即手动保存。")
                     onClicked: page.controller.saveDraftRevision()
                 }
                 Tool {
@@ -771,7 +771,7 @@ Rectangle {
                             id: tuningEmpty; anchors.centerIn: parent; width: parent.width - 40
                             theme: page.theme; glyph: "nav_tuning"; title: page.t("打开虚拟歌手工程")
                             detail: projectDrop.containsDrag ? page.t("松开即可打开虚拟歌手工程。")
-                                : page.t("拖入本地工程，或从当前歌曲挑一个工程继续编辑。")
+                                : page.t("拖入 SVP / USTX / VPR / VSQX 工程继续调教。如果要修真人录音 WAV，请前往左侧「真人人声修音」。")
                             actionText: page.t("选择工程文件…"); onTriggered: projectPicker.open()
                         }
                     }
@@ -1302,9 +1302,9 @@ Rectangle {
                                 text: page.referenceActive && page.hasReference ? page.t("正在使用参考模仿")
                                     : page.hasReference
                                         ? (page.controller.studioPreparedReferenceRetained
-                                            ? page.t("已保留准备参考 · 拖动滑块将从底稿干净重调")
+                                            ? page.t("已载入原唱干声 · 拖动下方滑块将重新生成模仿曲线（保留手绘）")
                                             : page.t("已载入干声，可启用模仿或直接调整滑块。"))
-                                        : page.t("绑定干声后可调整这四项模仿强度。")
+                                        : page.t("选择原唱干声后可调整以下模仿强度。")
                             }
                             Button {
                                 objectName: "tuningToggleReferenceEffect"
@@ -1321,8 +1321,8 @@ Rectangle {
                                 }
                             }
                             Repeater {
-                                model: [{key:"loudness", label:"动态力度"}, {key:"tension", label:"张力"},
-                                        {key:"breathiness", label:"气声"}, {key:"voicing", label:"发声强度"}]
+                                model: [{key:"loudness", label:"响度/力度"}, {key:"tension", label:"张力"},
+                                        {key:"breathiness", label:"气声"}, {key:"voicing", label:"实声比例"}]
                                 delegate: StudioAmount {
                                     required property var modelData
                                     objectName: "tuningReferenceAmount_" + channel
@@ -1352,13 +1352,13 @@ Rectangle {
                                         {key: "stabilize_pitch_intonation", name: "tuningStabilizePitch",
                                             label: page.t("修正原唱微跑调（保留滑音颤音）")},
                                         {key: "reference_phoneme_timing", name: "tuningPhonemeTiming",
-                                            label: page.t("音素咬字微时序")},
+                                            label: page.t("模仿原唱咬字快慢")},
                                         {key: "reference_mouth_opening", name: "tuningMouthOpening",
-                                            label: page.t("开口度参考（SV2）")},
+                                            label: page.t("模仿原唱开口度（SV2）")},
                                         {key: "reference_auto_breath", name: "tuningAutoBreath",
-                                            label: page.t("自动检测句间换气（br）")},
+                                            label: page.t("自动插入句间换气（br）")},
                                         {key: "reference_falsetto", name: "tuningFalsetto",
-                                            label: page.t("假声参考（ACEP）")}
+                                            label: page.t("模仿原唱真假声（ACEP）")}
                                     ]
                                     delegate: UiCheckBox {
                                         required property var modelData
@@ -1573,7 +1573,7 @@ Rectangle {
                         }
                         Tool {
                             visible: page.reviewProgress.autoGhostCount > 0; enabled: !page.view.busy
-                            text: page.t("清理幽灵碎音（{0}）").replace("{0}", page.reviewProgress.autoGhostCount)
+                            text: page.t("清理误识别碎音（{0}）").replace("{0}", page.reviewProgress.autoGhostCount)
                             onClicked: page.controller.cleanAllHighConfidenceGhosts()
                         }
                     }
@@ -1662,7 +1662,7 @@ Rectangle {
                         Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.bottomMargin: 8
                         enabled: page.hasProject && !page.view.busy
                         primary: true; leadingGlyph: "export_file"
-                        text: page.t("导出候选工程")
+                        text: page.t("导出虚拟歌手工程")
                         onClicked: page.exportProject()
                     }
                 }

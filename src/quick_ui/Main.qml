@@ -58,21 +58,21 @@ ApplicationWindow {
         return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0")
     }
     readonly property var pipeline: [
-        {stage: "preparation", route: "processing", label: window.t("准备")},
-        {stage: "tuning", route: "tuning", label: window.t("调音")},
+        {stage: "preparation", route: "processing", label: window.t("分离/扒谱")},
+        {stage: "tuning", route: "tuning", label: window.t("调教")},
         {stage: "chorus", route: "chorus", label: window.t("修音")},
         {stage: "mixdown", route: "audio_mixdown", label: window.t("混音")},
-        {stage: "delivery", route: "video_mixdown", label: window.t("交付")}
+        {stage: "delivery", route: "video_mixdown", label: window.t("导出")}
     ]
     readonly property var navGroups: [
         {label: window.t("前期与人声"), pages: [
-            {route: "processing", label: window.t("准备"), short: window.t("准备"), icon: "nav_processing"},
-            {route: "tuning", label: window.t("虚拟歌手调音"), short: window.t("调音"), icon: "nav_tuning"},
-            {route: "chorus", label: window.t("人声修音"), short: window.t("修音"), icon: "nav_chorus"}
+            {route: "processing", label: window.t("分离与扒谱"), short: window.t("扒谱"), icon: "nav_processing"},
+            {route: "tuning", label: window.t("虚拟歌手调教"), short: window.t("调教"), icon: "nav_tuning"},
+            {route: "chorus", label: window.t("真人人声修音"), short: window.t("修音"), icon: "nav_chorus"}
         ]},
-        {label: window.t("后期与交付"), pages: [
+        {label: window.t("混音与导出"), pages: [
             {route: "audio_mixdown", label: window.t("混音"), short: window.t("混音"), icon: "nav_mixdown"},
-            {route: "video_mixdown", label: window.t("交付"), short: window.t("交付"), icon: "nav_publishing"}
+            {route: "video_mixdown", label: window.t("导出视频"), short: window.t("导出"), icon: "nav_publishing"}
         ]},
         {label: window.t("工具与系统"), pages: [
             {route: "project_convert", label: window.t("格式互转"), short: window.t("互转"), icon: "nav_convert"},
@@ -613,7 +613,7 @@ ApplicationWindow {
                 padding: 0
                 implicitWidth: 32
                 implicitHeight: 30
-                text: window.focusMode ? window.t("退出专注画布") : window.t("专注画布模式")
+                text: window.focusMode ? window.t("恢复侧栏") : window.t("隐藏侧栏（专注模式）")
                 helpText: window.withKey(text, "focus_mode")
                 onClicked: window.toggleFocusMode()
             }
@@ -628,8 +628,8 @@ ApplicationWindow {
                 padding: 0
                 implicitWidth: 32
                 implicitHeight: 30
-                text: window.t("产物栏")
-                helpText: window.withKey(window.drawerDocked ? window.t("收起产物栏") : window.t("打开产物栏"), "artifacts")
+                text: window.t("本曲文件")
+                helpText: window.withKey(window.drawerDocked ? window.t("收起本曲文件") : window.t("打开本曲文件"), "artifacts")
                 onClicked: window.toggleArtifacts()
             }
             UiDivider {

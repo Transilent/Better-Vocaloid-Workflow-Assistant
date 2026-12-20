@@ -100,7 +100,10 @@ UiDialog {
                     fieldLabel: dialog.vwaTr("歌曲版本")
                     displayText: currentIndex < 0 ? dialog.vwaTr("选择歌曲版本") : currentText
                     enabled: model.length > 0 && !dialog.view.busy
-                    onActivated: dialog.selectedSong = currentValue
+                    onActivated: {
+                        dialog.selectedSong = currentValue
+                        if (dialog.selectedSong) dialog.controller.previewSong(dialog.selectedSong)
+                    }
                 }
                 UiButton {
                     objectName: "previewNeteaseLyrics"

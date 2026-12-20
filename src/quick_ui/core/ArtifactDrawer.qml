@@ -61,7 +61,7 @@ Rectangle {
             Layout.fillWidth: true
             Label {
                 Layout.fillWidth: true
-                text: drawer.t("产物栏")
+                text: drawer.t("本曲文件")
                 color: drawer.theme.text
                 font.family: drawer.theme.uiFont
                 font.pixelSize: 15
@@ -74,7 +74,7 @@ Rectangle {
                 padding: 0
                 implicitWidth: 32
                 implicitHeight: 32
-                text: drawer.t("收起产物栏")
+                text: drawer.t("收起本曲文件")
                 onClicked: drawer.closeRequested()
             }
         }

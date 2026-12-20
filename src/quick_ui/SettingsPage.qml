@@ -261,15 +261,6 @@ Rectangle {
                                                                              ["auto", "d3d11", "opengl", "software"]) }
                 }
             }
-            Group {
-                UiInspectorSection {
-                    Layout.fillWidth: true
-                    theme: page.theme
-                    expanded: false
-                    title: page.t("对齐引擎（一般无需修改）")
-                    Setting { title: page.t("对齐分析模型"); action: Choice { key: "alignment_engine"; model: page.options(["TiFA"], ["tifa"]) } }
-                }
-            }
         }
     }
 
@@ -331,12 +322,12 @@ Rectangle {
                     }
                 }
                 Setting {
-                    title: page.t("已登记工程目录")
-                    detail: page.t("任务列表会自动扫描默认目录与所有已登记目录；移除登记不会删除磁盘文件。")
+                    title: page.t("额外扫描的歌曲文件夹")
+                    detail: page.t("历史工程列表会自动扫描默认目录与以下文件夹；移出列表不会删除本地文件。")
                     action: Action {
                         objectName: "registerJobFolderButton"
                         leadingGlyph: "folder"
-                        text: page.t("登记目录…")
+                        text: page.t("添加文件夹…")
                         onClicked: registerJobDialog.open()
                     }
                 }

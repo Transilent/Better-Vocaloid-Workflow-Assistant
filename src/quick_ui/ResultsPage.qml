@@ -131,7 +131,7 @@ Item {
                 Action {
                     objectName: "registerExternalJobFolder"
                     leadingGlyph: "folder"
-                    text: qsTr("登记目录…")
+                    text: qsTr("导入已有目录…")
                     quiet: true
                     onClicked: registerFolderDialog.open()
                 }
@@ -543,7 +543,7 @@ Item {
                                             }
                                             Action {
                                                 glyph: "close"; quiet: true
-                                                text: qsTr("移除关联（不删原文件）")
+                                                text: qsTr("移出列表（不删本地文件）")
                                                 visible: !!fileLine.modelData.removable && (fileHover.hovered || file.showActions || activeFocus)
                                                 onClicked: page.history.fileAction("unlink", fileLine.modelData.path)
                                             }
@@ -560,7 +560,7 @@ Item {
                                                                                          fileLine.modelData.path)
                                                 }
                                                 UiMenuItem {
-                                                    text: qsTr("移除关联（不删原文件）")
+                                                    text: qsTr("移出列表（不删本地文件）")
                                                     visible: !!fileLine.modelData.removable
                                                     height: visible ? implicitHeight : 0
                                                     onTriggered: page.history.fileAction("unlink", fileLine.modelData.path)
@@ -587,7 +587,7 @@ Item {
                         Layout.preferredHeight: implicitHeight
                         spacing: 6
                         Action {
-                            text: qsTr("关联外部文件…")
+                            text: qsTr("添加外部文件到此歌…")
                             leadingGlyph: "link"
                             enabled: !page.busy
                             onClicked: { linkFile.job = page.selected; linkFile.open() }
