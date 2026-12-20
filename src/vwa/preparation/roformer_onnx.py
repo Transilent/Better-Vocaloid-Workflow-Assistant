@@ -205,6 +205,11 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
     )
     active_providers = session.get_providers()
     active_provider = active_providers[0] if active_providers else 'CPUExecutionProvider'
+    initial_provider = active_provider
+    fallback_chunk = None
+    fallback_reason = ''
+    completed_gpu_chunks = 0
+    completed_cpu_chunks = 0
     if device == 'webgpu' and active_provider != 'WebGpuExecutionProvider':
         raise RuntimeError('当前环境无法使用 WebGPU，请改选“自动”或“CPU”。')
 
@@ -252,10 +257,16 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
         except Exception as run_exc:
             if device != 'auto' or active_provider == 'CPUExecutionProvider':
                 raise
+            fallback_chunk = idx
+            fallback_reason = f'{type(run_exc).__name__}: {run_exc}'
             print(f'Mel-Band RoFormer Duality+KARA2 推理中途失败（{run_exc}），已自动回退至 CPU 继续完成。', flush=True)
             session = ort.InferenceSession(str(model_path), sess_options=_make_options(), providers=['CPUExecutionProvider'])
             active_provider = 'CPUExecutionProvider'
             masks = session.run([out_name], {in_name: inp})[0]
+        if active_provider == 'CPUExecutionProvider':
+            completed_cpu_chunks += 1
+        else:
+            completed_gpu_chunks += 1
         m0 = masks[0, :, :, 0] + 1j * masks[0, :, :, 1]
         m1 = masks[1, :, :, 0] + 1j * masks[1, :, :, 1]
         voc_c = p_in * m0
@@ -327,6 +338,12 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
         'model': model_path.name,
         'engine': 'onnx-webgpu',
         'provider': active_provider,
+        'initial_provider': initial_provider,
+        'final_provider': active_provider,
+        'fallback_chunk': fallback_chunk,
+        'fallback_reason': fallback_reason,
+        'completed_gpu_chunks': completed_gpu_chunks,
+        'completed_cpu_chunks': completed_cpu_chunks,
         'method': 'duality_single_pass_vocals' if merge else 'duality_single_pass_3stem',
         'sample_rate': rate,
         'samples': len(audio),
@@ -503,6 +520,11 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
     )
     active_providers = session.get_providers()
     active_provider = active_providers[0] if active_providers else 'CPUExecutionProvider'
+    initial_provider = active_provider
+    fallback_chunk = None
+    fallback_reason = ''
+    completed_gpu_chunks = 0
+    completed_cpu_chunks = 0
     if device == 'webgpu' and active_provider != 'WebGpuExecutionProvider':
         raise RuntimeError('当前环境无法使用 WebGPU，请改选“自动”或“CPU”。')
 
@@ -563,10 +585,16 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
         except Exception as run_exc:
             if device != 'auto' or active_provider == 'CPUExecutionProvider':
                 raise
+            fallback_chunk = idx
+            fallback_reason = f'{type(run_exc).__name__}: {run_exc}'
             print(f'BS-RoFormer ONNX 推理中途失败（{run_exc}），已自动回退至 CPU 继续完成。', flush=True)
             session = ort.InferenceSession(str(model_path), sess_options=_make_options(), providers=['CPUExecutionProvider'])
             active_provider = 'CPUExecutionProvider'
             spec_out = session.run([output_name], {input_name: spec_in})[0]
+        if active_provider == 'CPUExecutionProvider':
+            completed_cpu_chunks += 1
+        else:
+            completed_gpu_chunks += 1
         if spec_out.dtype != np.float32:
             spec_out = spec_out.astype(np.float32, copy=False)
         wave_out = transform.inverse(spec_out, chunk_size)[:, :seg_len]
@@ -619,6 +647,12 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
         'experimental': True,
         'precision': precision,
         'provider': active_provider,
+        'initial_provider': initial_provider,
+        'final_provider': active_provider,
+        'fallback_chunk': fallback_chunk,
+        'fallback_reason': fallback_reason,
+        'completed_gpu_chunks': completed_gpu_chunks,
+        'completed_cpu_chunks': completed_cpu_chunks,
         'method': 'original_mix_to_lead_and_remainder' if input_kind == 'mix' else 'total_vocals_then_karaoke',
         'input_kind': input_kind,
         'sample_rate': rate,
@@ -717,10 +751,19 @@ def separate_vocals(source, directory, job, device: str = 'auto', *, input_kind:
 
 
 def run_pipeline_separation(mode: str, job: Path, request: dict[str, Any],
-                            report: dict[str, Any], *, merge=False) -> None:
+                            report: dict[str, Any], *, merge=False,
+                            source_wav: Path | None = None,
+                            output_dir: Path | None = None,
+                            vocals_wav: Path | None = None) -> None:
     """Run the selected separator and retain only the requested stems."""
     independent = not merge and request.get('separation_flow', 'cascade') == 'independent'
-    source_wav = job / ('audio/source.wav' if independent else 'audio/vocals.wav')
+    resolved_source = (
+        Path(source_wav) if source_wav is not None
+        else job / ('audio/source.wav' if independent else 'audio/vocals.wav')
+    )
+    resolved_out = Path(output_dir) if output_dir is not None else (job / 'audio')
+    resolved_out.mkdir(parents=True, exist_ok=True)
+    resolved_vocals = Path(vocals_wav) if vocals_wav is not None else (job / 'audio/vocals.wav')
     separator = separate_vocals
     if mode != 'roformer_onnx':
         from vwa.preparation.roformer import separate_vocals as separator
@@ -730,9 +773,9 @@ def run_pipeline_separation(mode: str, job: Path, request: dict[str, Any],
         from vwa.app.common import native_path
         from vwa.app.vwa_io import resilient_tempdir
 
-        with resilient_tempdir(job / 'audio', prefix='merged-vocals-') as scratch:
+        with resilient_tempdir(resolved_out, prefix='merged-vocals-') as scratch:
             target = Path(scratch)
-            report['chorus'] = separator(source_wav, target, job, device, input_kind='vocals')
+            report['chorus'] = separator(resolved_source, target, job, device, input_kind='vocals')
             pending = target / 'vocals.wav'
             with (sf.SoundFile(str(target / 'lead.wav')) as lead,
                   sf.SoundFile(str(target / 'backing.wav')) as backing):
@@ -743,14 +786,14 @@ def run_pipeline_separation(mode: str, job: Path, request: dict[str, Any],
                         cancelled(job)
                         output.write(block + backing.read(len(block), dtype='float32', always_2d=True))
             cancelled(job)
-            pending.replace(native_path(source_wav))
+            pending.replace(native_path(resolved_out / 'vocals.wav'))
         report.update(method='merged_vocals', maximum_model_depth=2, model_invocations=2)
         return
-    target = job / 'temp/direct-lead' if independent else job / 'audio'
-    report['chorus'] = separator(source_wav, target, job, device, input_kind='mix' if independent else 'vocals')
+    target = job / 'temp/direct-lead' if independent else resolved_out
+    report['chorus'] = separator(resolved_source, target, job, device, input_kind='mix' if independent else 'vocals')
     if independent:
         from vwa.preparation.roformer import combine_independent
-        report['combination'] = combine_independent(job / 'audio/vocals.wav', target / 'lead.wav', job / 'audio', job)
+        report['combination'] = combine_independent(resolved_vocals, target / 'lead.wav', resolved_out, job)
         for name in ('lead.wav', 'backing.wav'):
             try:
                 (target / name).unlink(missing_ok=True)

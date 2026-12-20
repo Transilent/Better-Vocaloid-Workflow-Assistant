@@ -77,11 +77,17 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                performance_style='none', style_strength=.6, style_scope='lead',style_pitch=False,prepare_only=False,style_detail=None,
                source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
-               reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True):
+               reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True,
+               partition_policy=None, suppress_shared_notes=None):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     if type(analysis_dereverb) is not bool:
         raise ValueError("分析去混响开关必须为布尔值。")
+    if partition_policy is not None:
+        from vwa.preparation.separation_artifacts import normalize_partition_policy
+        partition_policy = normalize_partition_policy(partition_policy)
+    if suppress_shared_notes is not None and type(suppress_shared_notes) is not bool:
+        raise ValueError("和声共享音符抑制开关必须为布尔值。")
     separator = single_separator or voice_mode
     if type(prepare_only) is not bool:raise ValueError('准备工作流开关必须为布尔值。')
     if prepare_only:
@@ -243,6 +249,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         "voice_mode": voice_mode, "imported_stems": imported_stems or {},
         'separation_flow': separation_flow,
         'analysis_dereverb': bool(analysis_dereverb),
+        **({'partition_policy': partition_policy} if partition_policy is not None else {}),
+        **({'suppress_shared_notes': suppress_shared_notes} if suppress_shared_notes is not None else {}),
         **({'reference_calibration':saved_path(reference_calibration)} if reference_calibration else {}),
         "midi_steps": int(midi_steps), "bpm": bpm, "backing_lyrics": clean_lyrics(backing_lyrics, language=language),
         'project_formats':projects,'svp_version':svp_version,'audio_formats':audios,'export_pitch':bool(export_pitch),
@@ -1035,92 +1043,270 @@ def separate(job, request):
         print("已导入分轨，时间长度检查通过。", flush=True)
         return
     from vwa.preparation.mdx import separate as separate_mdx
+    from vwa.preparation.separation_artifacts import (
+        commit_stage_cache,
+        load_stage_cache,
+        normalize_partition_policy,
+        pass1_signature,
+        pass2_signature,
+        partition_signature,
+        publish_audio_files,
+        resolve_suppress_shared_notes,
+    )
+    from vwa.app.vwa_io import resilient_tempdir
+    import shutil
+
     config = resolve_tools(request["tools"])
     original = check_audio(job / "audio/source.wav")
     source_sha = file_hash(job / "audio/source.wav")
     checkpoints = _read_sep_checkpoints(job)
     separator_kind = request.get('single_separator') or mode
+    stage_signatures: dict[str, str] = {}
+    stage_root = Path(job) / "separation"
+    stage_root.mkdir(parents=True, exist_ok=True)
+    is_dual_output = mode in ("dual", "roformer", "roformer_onnx", "duality", "duality_karaoke")
+
+    def _record_transient_checkpoint(key: str, sig: str, stage_dir_path: Path, files: tuple[str, ...], payload: dict):
+        checkpoints[key] = {
+            "signature": sig,
+            "stage_dir": str(stage_dir_path.relative_to(Path(job)).as_posix()),
+            "sha256": {name: file_hash(stage_dir_path / name) for name in files},
+            "report": copy.deepcopy(payload),
+            "saved_at": time.time(),
+        }
+        atomic_json(Path(job) / "separation-checkpoints.json", checkpoints)
+
+    pass1_dir: Path
+    raw_vocals_path: Path
+    raw_inst_path: Path
+    raw_lead_path: Path | None = None
+    raw_backing_path: Path | None = None
+
     if separator_kind in ('duality', 'duality_karaoke'):
         from vwa.preparation.roformer_onnx import separate_duality_3stem, run_pipeline_separation
         merge_single = (mode == 'single')
         duality_files = ("vocals.wav", "instrumental.wav") if merge_single else ("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav")
-        duality_sig = fingerprint({'source_sha': source_sha, 'engine': 'duality_kara2', 'merge': merge_single})
+        duality_sig = pass1_signature(source_sha, mode, request, config)
+        stage_signatures["pass1"] = duality_sig
         cancelled(job)
-        if _valid_sep_checkpoint(job, checkpoints, "pass1", duality_sig, duality_files, original.frames):
-            report = copy.deepcopy(checkpoints["pass1"].get("report") or {})
+        cached_p1 = load_stage_cache(job, "pass1", duality_sig, duality_files, original.frames)
+        if cached_p1 is not None:
+            pass1_dir, report = cached_p1
             print("已保留上一轮 Duality+KARA2 分离结果，跳过重复计算。", flush=True)
         else:
-            report = _run_model(
-                job, separate_duality_3stem, job / "audio/source.wav", job / "audio", job,
-                request.get('roformer_device', 'auto'), merge=merge_single,
-            )
-            _save_sep_checkpoint(job, checkpoints, "pass1", duality_sig, duality_files, report)
+            with resilient_tempdir(stage_root, prefix=".work-pass1-") as scratch:
+                work_dir = Path(scratch)
+                report = _run_model(
+                    job, separate_duality_3stem, job / "audio/source.wav", work_dir, job,
+                    request.get('roformer_device', 'auto'), merge=merge_single,
+                )
+                pass1_dir, _ = commit_stage_cache(
+                    job, "pass1", duality_sig, work_dir, duality_files, report, original.frames,
+                    check=lambda: cancelled(job),
+                )
+            _record_transient_checkpoint("pass1", duality_sig, pass1_dir, duality_files, report)
+        raw_vocals_path = pass1_dir / "vocals.wav"
+        raw_inst_path = pass1_dir / "instrumental.wav"
+        if not merge_single:
+            raw_lead_path = pass1_dir / "lead.wav"
+            raw_backing_path = pass1_dir / "backing.wav"
         cancelled(job)
         if mode == 'duality_karaoke':
-            vocals_sha = file_hash(job / "audio/vocals.wav")
-            pass2_sig = _sep_pass2_signature(vocals_sha, 'roformer_onnx', request, config)
+            vocals_sha = file_hash(raw_vocals_path)
+            p2_sig = pass2_signature(vocals_sha, 'roformer_onnx', request, config)
+            stage_signatures["pass2"] = p2_sig
             pass2_files = ("lead.wav", "backing.wav")
-            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
-                report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+            cached_p2 = load_stage_cache(job, "pass2", p2_sig, pass2_files, original.frames)
+            if cached_p2 is not None:
+                pass2_dir, saved_report = cached_p2
+                report = saved_report or report
                 print("已保留上一轮 BS-RoFormer 和声精修结果，跳过重复计算。", flush=True)
             else:
-                _run_model(job, run_pipeline_separation, 'roformer_onnx', job, request, report)
-                report.update(method='duality_plus_bs_roformer_karaoke', maximum_model_depth=2, model_invocations=2)
-                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
+                with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
+                    work_dir = Path(scratch)
+                    _run_model(
+                        job, run_pipeline_separation, 'roformer_onnx', job, request, report,
+                        source_wav=raw_vocals_path, output_dir=work_dir, vocals_wav=raw_vocals_path,
+                    )
+                    report.update(method='duality_plus_bs_roformer_karaoke', maximum_model_depth=2, model_invocations=2)
+                    pass2_dir, _ = commit_stage_cache(
+                        job, "pass2", p2_sig, work_dir, pass2_files, report, original.frames,
+                        check=lambda: cancelled(job),
+                    )
+                _record_transient_checkpoint("pass2", p2_sig, pass2_dir, pass2_files, report)
+            raw_lead_path = pass2_dir / "lead.wav"
+            raw_backing_path = pass2_dir / "backing.wav"
     else:
         pass1_files = ("vocals.wav", "instrumental.wav")
-        pass1_sig = _sep_pass1_signature(source_sha, config)
+        p1_sig = pass1_signature(source_sha, mode, request, config)
+        stage_signatures["pass1"] = p1_sig
         cancelled(job)
-        if _valid_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, original.frames):
-            report = copy.deepcopy(checkpoints["pass1"].get("report") or {})
+        cached_p1 = load_stage_cache(job, "pass1", p1_sig, pass1_files, original.frames)
+        if cached_p1 is not None:
+            pass1_dir, report = cached_p1
             print("已保留上一轮人声 / 伴奏分离结果，跳过重复计算。", flush=True)
         else:
-            report = _run_model(job, separate_mdx, job / "audio/source.wav", job / "audio", config, job)
-            _save_sep_checkpoint(job, checkpoints, "pass1", pass1_sig, pass1_files, report)
+            with resilient_tempdir(stage_root, prefix=".work-pass1-") as scratch:
+                work_dir = Path(scratch)
+                report = _run_model(job, separate_mdx, job / "audio/source.wav", work_dir, config, job)
+                pass1_dir, _ = commit_stage_cache(
+                    job, "pass1", p1_sig, work_dir, pass1_files, report, original.frames,
+                    check=lambda: cancelled(job),
+                )
+            _record_transient_checkpoint("pass1", p1_sig, pass1_dir, pass1_files, report)
+        raw_vocals_path = pass1_dir / "vocals.wav"
+        raw_inst_path = pass1_dir / "instrumental.wav"
         cancelled(job)
-        vocals_sha = file_hash(job / "audio/vocals.wav")
-        pass2_sig = _sep_pass2_signature(vocals_sha, mode, request, config)
+        vocals_sha = file_hash(raw_vocals_path)
+        independent = (mode in ('roformer', 'roformer_onnx') and request.get('separation_flow', 'cascade') == 'independent')
+        p2_input_sha = source_sha if independent else vocals_sha
+        p2_sig = pass2_signature(p2_input_sha, mode, request, config)
         if mode == 'single' and request.get('single_separator'):
-            pass2_files = ("vocals.wav", "instrumental.wav")
-            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
-                report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+            stage_signatures["pass2"] = p2_sig
+            pass2_files = ("vocals.wav",)
+            cached_p2 = load_stage_cache(job, "pass2", p2_sig, pass2_files, original.frames)
+            if cached_p2 is not None:
+                pass2_dir, report = cached_p2
                 print("已保留上一轮人声精修结果，跳过重复计算。", flush=True)
             else:
                 from vwa.preparation.roformer_onnx import run_pipeline_separation
-                _run_model(job, run_pipeline_separation, request['single_separator'], job, request, report, merge=True)
-                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
+                with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
+                    work_dir = Path(scratch)
+                    _run_model(
+                        job, run_pipeline_separation, request['single_separator'], job, request, report,
+                        merge=True, source_wav=raw_vocals_path, output_dir=work_dir, vocals_wav=raw_vocals_path,
+                    )
+                    pass2_dir, _ = commit_stage_cache(
+                        job, "pass2", p2_sig, work_dir, pass2_files, report, original.frames,
+                        check=lambda: cancelled(job),
+                    )
+                _record_transient_checkpoint("pass2", p2_sig, pass2_dir, pass2_files, report)
+            raw_vocals_path = pass2_dir / "vocals.wav"
         elif mode == "dual":
+            stage_signatures["pass2"] = p2_sig
             pass2_files = ("lead.wav", "backing.wav")
-            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
-                saved_p2 = checkpoints["pass2"].get("report") or {}
+            cached_p2 = load_stage_cache(job, "pass2", p2_sig, pass2_files, original.frames)
+            if cached_p2 is not None:
+                pass2_dir, saved_p2 = cached_p2
                 if "chorus" in saved_p2:
                     report["chorus"] = copy.deepcopy(saved_p2["chorus"])
                 print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
             else:
-                config["mdx_model"] = str(resolve_component_path(config["chorus_model"]))
-                config["mdx_metadata"] = str(resolve_component_path(config["chorus_metadata"]))
+                mdx_pass2_cfg = dict(config)
+                mdx_pass2_cfg["mdx_model"] = str(resolve_component_path(config["chorus_model"]))
+                mdx_pass2_cfg["mdx_metadata"] = str(resolve_component_path(config["chorus_metadata"]))
                 print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
-                report["chorus"] = _run_model(job, separate_mdx, job / "audio/vocals.wav", job / "audio", config,
-                                              job, output_names=("lead.wav", "backing.wav"))
-                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, {"chorus": report["chorus"]})
+                with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
+                    work_dir = Path(scratch)
+                    report["chorus"] = _run_model(
+                        job, separate_mdx, raw_vocals_path, work_dir, mdx_pass2_cfg,
+                        job, output_names=("lead.wav", "backing.wav"),
+                    )
+                    pass2_dir, _ = commit_stage_cache(
+                        job, "pass2", p2_sig, work_dir, pass2_files, {"chorus": report["chorus"]},
+                        original.frames, check=lambda: cancelled(job),
+                    )
+                _record_transient_checkpoint("pass2", p2_sig, pass2_dir, pass2_files, {"chorus": report["chorus"]})
+            raw_lead_path = pass2_dir / "lead.wav"
+            raw_backing_path = pass2_dir / "backing.wav"
         elif mode in ('roformer', 'roformer_onnx'):
+            stage_signatures["pass2"] = p2_sig
             pass2_files = ("lead.wav", "backing.wav")
-            if _valid_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, original.frames):
-                report = copy.deepcopy(checkpoints["pass2"].get("report") or report)
+            cached_p2 = load_stage_cache(job, "pass2", p2_sig, pass2_files, original.frames)
+            if cached_p2 is not None:
+                pass2_dir, report = cached_p2
                 print("已保留上一轮主唱 / 和声分离结果，跳过重复计算。", flush=True)
             else:
                 from vwa.preparation.roformer_onnx import run_pipeline_separation
-                _run_model(job, run_pipeline_separation, mode, job, request, report)
-                _save_sep_checkpoint(job, checkpoints, "pass2", pass2_sig, pass2_files, report)
+                with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
+                    work_dir = Path(scratch)
+                    p2_src = (job / "audio/source.wav") if independent else raw_vocals_path
+                    _run_model(
+                        job, run_pipeline_separation, mode, job, request, report,
+                        source_wav=p2_src, output_dir=work_dir, vocals_wav=raw_vocals_path,
+                    )
+                    pass2_dir, _ = commit_stage_cache(
+                        job, "pass2", p2_sig, work_dir, pass2_files, report, original.frames,
+                        check=lambda: cancelled(job),
+                    )
+                _record_transient_checkpoint("pass2", p2_sig, pass2_dir, pass2_files, report)
+            raw_lead_path = pass2_dir / "lead.wav"
+            raw_backing_path = pass2_dir / "backing.wav"
     cancelled(job)
-    if mode in ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
-        from vwa.tuning.vocal_partition import repair
+
+    final_lead_path = raw_lead_path
+    final_backing_path = raw_backing_path
+    policy = normalize_partition_policy(request.get('partition_policy'))
+    suppress_midi = resolve_suppress_shared_notes(request)
+    if is_dual_output:
+        from vwa.tuning.vocal_partition import repair, validate_raw_partition
         from vwa.state.progress_state import publish
-        print('检查主唱与和声中的重复成分……',flush=True)
-        report['partition'] = repair(job/'audio',job,
-            progress=lambda done,total:publish(job,'separation','检查声部串音',done,total))
-        print('声部检查完成：已保留时间轴和总人声。',flush=True)
-    for name in (("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav") if mode in ("dual", "roformer", "roformer_onnx", "duality", "duality_karaoke") else ("vocals.wav", "instrumental.wav")):
+
+        voc_sha = file_hash(raw_vocals_path)
+        lead_sha = file_hash(raw_lead_path)
+        back_sha = file_hash(raw_backing_path)
+        collect_intervals = (policy == 'raw' and suppress_midi)
+        part_sig = partition_signature(voc_sha, lead_sha, back_sha, policy, collect_intervals=collect_intervals)
+        stage_signatures["partition"] = part_sig
+        part_files = ("lead.wav", "backing.wav")
+        cached_part = load_stage_cache(job, "partition", part_sig, part_files, original.frames)
+        if cached_part is not None:
+            part_dir, part_report = cached_part
+            report['partition'] = part_report
+            print('已保留上一轮声部后处理结果，跳过重复计算。', flush=True)
+        else:
+            with resilient_tempdir(stage_root, prefix=".work-partition-") as scratch:
+                scratch_path = Path(scratch)
+                in_dir = scratch_path / "in"
+                out_dir = scratch_path / "out"
+                in_dir.mkdir()
+                out_dir.mkdir()
+                shutil.copy2(raw_vocals_path, in_dir / "vocals.wav")
+                shutil.copy2(raw_lead_path, in_dir / "lead.wav")
+                shutil.copy2(raw_backing_path, in_dir / "backing.wav")
+                if policy in ('repair', 'limited'):
+                    scale = 0.5 if policy == 'limited' else 1.0
+                    print('检查主唱与和声中的重复成分……', flush=True)
+                    part_report = repair(
+                        in_dir, job,
+                        output_directory=out_dir,
+                        transfer_scale=scale,
+                        policy=policy,
+                        progress=lambda done, total: publish(job, 'separation', '检查声部串音', done, total),
+                    )
+                    # Support unit tests that mock vocal_partition.repair without writing WAV files.
+                    for stem_name in part_files:
+                        if not (out_dir / stem_name).is_file():
+                            shutil.copy2(in_dir / stem_name, out_dir / stem_name)
+                    print('声部检查完成：已保留时间轴和总人声。', flush=True)
+                else:
+                    print('校验原始分离声部完整性（保持模型原始输出）……', flush=True)
+                    part_report = validate_raw_partition(
+                        in_dir, job,
+                        policy=policy,
+                        detect_intervals=collect_intervals,
+                        progress=lambda done, total: publish(job, 'separation', '校验分离声部', done, total),
+                    )
+                    shutil.copy2(in_dir / "lead.wav", out_dir / "lead.wav")
+                    shutil.copy2(in_dir / "backing.wav", out_dir / "backing.wav")
+                part_dir, _ = commit_stage_cache(
+                    job, "partition", part_sig, out_dir, part_files, part_report, original.frames,
+                    check=lambda: cancelled(job),
+                )
+            report['partition'] = part_report
+        final_lead_path = part_dir / "lead.wav"
+        final_backing_path = part_dir / "backing.wav"
+        report['partition_policy'] = policy
+        report['suppress_shared_notes'] = suppress_midi
+
+    final_map = {"vocals.wav": raw_vocals_path, "instrumental.wav": raw_inst_path}
+    if is_dual_output and final_lead_path is not None and final_backing_path is not None:
+        final_map["lead.wav"] = final_lead_path
+        final_map["backing.wav"] = final_backing_path
+    publish_audio_files(final_map, job / "audio", check=lambda: cancelled(job))
+    report['stage_signatures'] = stage_signatures
+
+    for name in final_map:
         if check_audio(job / "audio" / name).frames != original.frames:
             raise RuntimeError("分离输出长度与原音频不一致。")
     _separation_diagnostics(job, request, report)

@@ -13,6 +13,8 @@ from vwa.app.multi_file_commit import (
 ALGORITHM_VERSION = 3
 MAX_REPORTED_SAMPLE_RANGES = 8
 SUM_RECONSTRUCTION_TOLERANCE = 1e-4
+PARTITION_POLICIES = ('repair', 'limited', 'raw', 'keep_unison')
+POLICY_TRANSFER_SCALES = {'repair': 1.0, 'limited': 0.5, 'raw': 0.0, 'keep_unison': 0.0}
 
 
 _ERROR_META = {
@@ -379,7 +381,159 @@ def _validate_committed_partition(paths, check):
     check()
 
 
-def repair(directory, job=None, *, cancel_checker=None, progress=None):
+def validate_raw_partition(
+    directory,
+    job=None,
+    *,
+    cancel_checker=None,
+    progress=None,
+    policy='raw',
+    detect_intervals=False,
+):
+    """Validate finite samples and complementarity without mutating lead/backing audio."""
+    import numpy as np
+    import soundfile as sf
+    from contextlib import ExitStack
+
+    directory = Path(directory)
+
+    def check():
+        if cancel_checker is not None and cancel_checker():
+            raise InterruptedError('声部检查已取消。')
+        if job is not None:
+            from vwa.app.common import cancelled
+            cancelled(job)
+
+    check()
+    started = time.monotonic()
+    names = ('vocals', 'lead', 'backing')
+    paths = [directory / (name + '.wav') for name in names]
+    metadata = [sf.info(str(p)) for p in paths]
+    shape = lambda info: (info.frames, info.samplerate, info.channels)
+    if (not metadata[0].frames or metadata[0].samplerate != 44100 or metadata[0].channels != 2
+            or any(shape(info) != shape(metadata[0]) for info in metadata)):
+        raise ValueError('声部检查失败：总人声、主唱和和声的格式或长度不一致。')
+    rate, frames = 44100, metadata[0].frames
+    block, context = 10 * rate, rate // 2
+    metrics, input_error = [], 0.0
+    numeric_guard = {
+        'negative_power_values_clamped': 0,
+        'minimum_power_before_guard': None,
+        'maximum_power_roundoff_tolerance': 0.0,
+    }
+    with ExitStack() as stack:
+        sources = [stack.enter_context(sf.SoundFile(str(p))) for p in paths]
+        for start in range(0, frames, block):
+            check()
+            left = max(0, (start - context) // 512 * 512) if detect_intervals else start
+            right = min(frames, math.ceil((start + block + context) / 512) * 512) if detect_intervals else min(frames, start + block)
+            arrays = []
+            for source in sources:
+                source.seek(left)
+                arrays.append(source.read(right - left, dtype='float32', always_2d=True))
+            vocals, lead, backing = arrays
+            bad_inputs = [
+                detail for role, path, audio in zip(names, paths, arrays)
+                if (detail := _nonfinite_audio_detail(role, path, audio, left)) is not None
+            ]
+            if bad_inputs:
+                raise VocalPartitionError(
+                    '分离结果包含无效采样，已保留原文件。',
+                    code='nonfinite_input_samples',
+                    details={'block_range': [left, right], 'files': bad_inputs,
+                             'repair_hint': '重新运行分离；若必须保留现有文件，请检查所列通道与样本区间并重新分离，不能直接清零。'},
+                )
+            delta = np.abs(lead.astype(np.float64) + backing.astype(np.float64) - vocals.astype(np.float64))
+            error = float(np.max(delta))
+            input_error = max(input_error, error)
+            if error > SUM_RECONSTRUCTION_TOLERANCE:
+                channel, sample = (int(value) for value in np.unravel_index(np.argmax(delta), delta.shape))
+                raise VocalPartitionError(
+                    '主唱与和声无法还原总人声，已停止声部检查。',
+                    code='non_complementary_inputs',
+                    details={'files': [str(path) for path in paths],
+                             'block_range': [left, right],
+                             'sample_range': [left + sample, left + sample + 1],
+                             'channel': channel, 'max_abs_error': error,
+                             'samples_over_threshold': int((delta > SUM_RECONSTRUCTION_TOLERANCE).sum()),
+                             'threshold': SUM_RECONSTRUCTION_TOLERANCE,
+                             'repair_hint': '重新运行分离生成同一时间轴上的互补主唱/和声；不要通过放宽阈值继续。'},
+                )
+            if detect_intervals:
+                block_diagnostics = {}
+                moved = coherent_transfer(lead, backing, rate, input_paths=paths[1:], diagnostics=block_diagnostics)
+                numeric_guard['negative_power_values_clamped'] += block_diagnostics.get('negative_power_values_clamped', 0)
+                minimum = block_diagnostics.get('minimum_power_before_guard')
+                if minimum is not None:
+                    previous = numeric_guard['minimum_power_before_guard']
+                    numeric_guard['minimum_power_before_guard'] = minimum if previous is None else min(previous, minimum)
+                numeric_guard['maximum_power_roundoff_tolerance'] = max(
+                    numeric_guard['maximum_power_roundoff_tolerance'],
+                    block_diagnostics.get('power_roundoff_tolerance', 0.0),
+                )
+                a, b = start - left, min(frames, start + block) - left
+                backing_slice = backing[a:b]
+                secondary = backing_slice - moved[a:b]
+                for pos in range(0, b - a, rate // 4):
+                    old = backing_slice[pos:pos + rate // 4]
+                    new = secondary[pos:pos + rate // 4]
+                    before = float(np.mean(old ** 2))
+                    after = float(np.mean(new ** 2))
+                    reduction = 10 * math.log10((before + 1e-20) / (after + 1e-20))
+                    if before > 1e-10 and reduction >= 3.0:
+                        metrics.append({
+                            'start': (start + pos) / rate,
+                            'end': min(frames, start + pos + len(old)) / rate,
+                            'backing_reduction_db': round(reduction, 2),
+                        })
+            if progress:
+                progress(min(frames, start + block), frames)
+    intervals = []
+    for row in metrics:
+        if intervals and row['start'] - intervals[-1]['end'] < .001:
+            intervals[-1]['end'] = row['end']
+            intervals[-1]['max_backing_reduction_db'] = max(
+                intervals[-1]['max_backing_reduction_db'], row['backing_reduction_db']
+            )
+        else:
+            intervals.append({
+                'start': row['start'],
+                'end': row['end'],
+                'max_backing_reduction_db': row['backing_reduction_db'],
+            })
+    return {
+        'algorithm_version': ALGORITHM_VERSION,
+        'method': 'coherent_shared_components' if detect_intervals else 'raw_passthrough',
+        'policy': policy,
+        'status': 'bypassed',
+        'audio_modified': False,
+        'transfer_scale': 0.0,
+        'sample_rate': rate,
+        'samples': frames,
+        'processing_seconds': round(time.monotonic() - started, 3),
+        'input_sum_max_error': input_error,
+        'sum_max_error': input_error,
+        'input_sum_tolerance': SUM_RECONSTRUCTION_TOLERANCE,
+        'transferred_energy_fraction': 0.0,
+        'intervals': intervals,
+        'coherence_floor': .94,
+        'phase_floor': .95,
+        'normalization': False,
+        'timeline_offset_seconds': 0,
+        'numeric_guard': numeric_guard,
+    }
+
+
+def repair(
+    directory,
+    job=None,
+    *,
+    cancel_checker=None,
+    progress=None,
+    output_directory=None,
+    transfer_scale=1.0,
+    policy='repair',
+):
     """Check model outputs and commit a complementary pair after all checks.
 
     Imported stems bypass this operation at the pipeline boundary. Original
@@ -389,6 +543,11 @@ def repair(directory, job=None, *, cancel_checker=None, progress=None):
     import soundfile as sf
     from contextlib import ExitStack
     directory = Path(directory)
+    target_dir = directory if output_directory is None else Path(output_directory)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    scale = float(transfer_scale)
+    if not math.isfinite(scale) or not 0.0 <= scale <= 1.0:
+        raise ValueError('声部串音修复比例须在 0 到 1 之间。')
     def check():
         if cancel_checker is not None and cancel_checker():
             raise InterruptedError('声部检查已取消。')
@@ -399,6 +558,7 @@ def repair(directory, job=None, *, cancel_checker=None, progress=None):
     started = time.monotonic()
     names = ('vocals','lead','backing')
     paths = [directory/(name+'.wav') for name in names]
+    target_paths = [paths[0], target_dir/'lead.wav', target_dir/'backing.wav']
     metadata = [sf.info(str(p)) for p in paths]
     shape = lambda info:(info.frames,info.samplerate,info.channels)
     if (not metadata[0].frames or metadata[0].samplerate!=44100 or metadata[0].channels!=2
@@ -406,7 +566,7 @@ def repair(directory, job=None, *, cancel_checker=None, progress=None):
         raise ValueError('声部检查失败：总人声、主唱和和声的格式或长度不一致。')
     rate, frames = 44100, metadata[0].frames
     block, context = 10*rate, rate//2
-    pending = [directory/(name+'.partition.pending.wav') for name in ('lead','backing')]
+    pending = [target_dir/(name+'.partition.pending.wav') for name in ('lead','backing')]
     preserve_pending = False
     metrics, moved_energy, backing_energy, input_error, sum_error = [],0.,0.,0.,0.
     numeric_guard = {'negative_power_values_clamped':0,'minimum_power_before_guard':None,'maximum_power_roundoff_tolerance':0.0}
@@ -460,6 +620,8 @@ def repair(directory, job=None, *, cancel_checker=None, progress=None):
                     block_diagnostics.get('power_roundoff_tolerance',0.0))
                 a,b = start-left,min(frames,start+block)-left
                 lead,backing,moved = lead[a:b],backing[a:b],moved[a:b]
+                if scale != 1.0:
+                    moved = (moved * scale).astype(np.float32, copy=False)
                 primary,secondary = lead+moved,backing-moved
                 output_bad = []
                 for role,path,audio in (('primary',paths[1],primary),('secondary',paths[2],secondary)):
@@ -488,13 +650,13 @@ def repair(directory, job=None, *, cancel_checker=None, progress=None):
                             'backing_reduction_db':round(reduction,2)})
                 if progress:progress(min(frames,start+block),frames)
         check()
-        backups = [directory / (name + '.partition.previous.wav') for name in ('lead', 'backing')]
+        backups = [target_dir / (name + '.partition.previous.wav') for name in ('lead', 'backing')]
         try:
             commit_file_pair(
                 pending,
-                paths[1:],
+                target_paths[1:],
                 backup_paths=backups,
-                validate=lambda _targets: _validate_committed_partition(paths, check),
+                validate=lambda _targets: _validate_committed_partition(target_paths, check),
             )
         except FileTransactionError as error:
             preserve_pending = error.preserve_staging
@@ -530,6 +692,7 @@ def repair(directory, job=None, *, cancel_checker=None, progress=None):
                 'max_backing_reduction_db':row['backing_reduction_db']})
     fraction=moved_energy/max(backing_energy,1e-30)
     return {'algorithm_version':ALGORITHM_VERSION,'method':'coherent_shared_components',
+        'policy':policy,'transfer_scale':scale,'audio_modified':bool(fraction>1e-6 and scale>0.0),
         'status':'applied' if fraction>1e-6 else 'unchanged',
         'sample_rate':rate,'samples':frames,'processing_seconds':round(time.monotonic()-started,3),
         'input_sum_max_error':input_error,'sum_max_error':sum_error,

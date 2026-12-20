@@ -77,6 +77,10 @@ def stage_signature(job, request, key):
         if mode in ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
             from vwa.tuning.vocal_partition import ALGORITHM_VERSION as partition_algorithm_version
             data['partition_adapter'] = partition_algorithm_version
+            if request.get('partition_policy') not in (None, '', 'repair'):
+                data['partition_policy'] = request.get('partition_policy')
+            if request.get('suppress_shared_notes') is not None:
+                data['suppress_shared_notes'] = bool(request.get('suppress_shared_notes'))
     elif key == 'subtitles':
         data['reference_lines'] = [request.get('lyric_lines', []), request.get('backing_lyric_lines', [])]
         voices = ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')

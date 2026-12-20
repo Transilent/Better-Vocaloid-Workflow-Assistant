@@ -272,9 +272,14 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='partition-') as temp:
         tools[model_name] = str(fixture)
     request={'voice_mode':'dual','tools':tools}
     def separate(source,directory,config,task,output_names=('vocals.wav','instrumental.wav')):
+        out = Path(directory)
         if output_names[0]=='lead.wav':
-            sf.write(audio/'lead.wav',lead,sr,subtype='FLOAT')
-            sf.write(audio/'backing.wav',backing,sr,subtype='FLOAT')
+            sf.write(out/'lead.wav',lead,sr,subtype='FLOAT')
+            sf.write(out/'backing.wav',backing,sr,subtype='FLOAT')
+        else:
+            total = lead + backing
+            sf.write(out/'vocals.wav',total,sr,subtype='FLOAT')
+            sf.write(out/'instrumental.wav',total*0,sr,subtype='FLOAT')
         return {'model':'fixture'}
     with patch('vwa.preparation.mdx.separate',side_effect=separate):pipeline.separate(job,request)
     result=json.loads((job/'separation-report.json').read_text(encoding='utf-8'))

@@ -124,6 +124,10 @@ def lead_check_context(job, request):
     """Only consume the current, hash-verified lead analysis from this task."""
     from vwa.app.common import completed_voice
     from vwa.analysis.pitch_accuracy import load_pitch
+    from vwa.preparation.separation_artifacts import resolve_suppress_shared_notes
+
+    if not resolve_suppress_shared_notes(request):
+        return None
     if not completed_voice(job,request,'lead'):
         return None
     separation=job/'separation-report.json'

@@ -1230,6 +1230,10 @@
       "source": "src/vwa/preparation/roformer_onnx_component.py"
     },
     {
+      "file": "src/vwa/preparation/separation_artifacts.py",
+      "source": "src/vwa/preparation/separation_artifacts.py"
+    },
+    {
       "file": "src/vwa/preparation/source_contract.py",
       "source": "src/vwa/preparation/source_contract.py"
     },

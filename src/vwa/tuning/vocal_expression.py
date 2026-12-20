@@ -237,13 +237,14 @@ def detect_breaths(audio_path, intervals, *, rmvpe_pitch=None, side_mid_db=None)
         previous_end = max(previous_end, end)
         if right - left < round(.18 * rate):
             continue
-        mono = audio[left:right].mean(axis=1)
-        windows = np.lib.stride_tricks.sliding_window_view(mono, width)[::hop_samples]
-        power = abs(np.fft.rfft(windows * window, axis=1)) ** 2
+        segment = audio[left:right]
+        # Aggregate spectral and RMS energy in the power domain so wide or anti-phase stereo breaths do not cancel.
+        channel_windows = np.lib.stride_tricks.sliding_window_view(segment, width, axis=0)[::hop_samples]
+        power = (abs(np.fft.rfft(channel_windows * window, axis=2)) ** 2).mean(axis=1)
         power_sum = np.maximum(power[:, audible].sum(axis=1), 1e-20)
         ratio = power[:, band].sum(axis=1) / power_sum
         tonal = power[:, audible].max(axis=1) / power_sum
-        amplitude = 10. * np.log10(np.maximum(np.mean(windows ** 2, axis=1), 1e-12))
+        amplitude = 10. * np.log10(np.maximum(np.mean(channel_windows ** 2, axis=(1, 2)), 1e-12))
         level = gaussian_filter1d(amplitude, .012 / hop, mode='nearest')
         peak = int(np.argmax(level))
         peak_db = float(level[peak])
@@ -439,6 +440,39 @@ def _parameter_statuses(output, reports, requested):
     return reports
 
 
+def _resolve_breath_pitch(source, binding):
+    """Reuse an already-measured RMVPE pitch object for voiced-breath exclusion without re-running inference."""
+    if binding is not None:
+        measure = binding[0] if isinstance(binding, (tuple, list)) and binding else binding
+        if hasattr(measure, 'midi_pitch') and hasattr(measure, 'time_step_seconds'):
+            return measure, 'pitch_binding'
+    direct = source.get('rmvpe_pitch') if isinstance(source, dict) else None
+    if direct is not None and hasattr(direct, 'midi_pitch') and hasattr(direct, 'time_step_seconds'):
+        return direct, 'source_rmvpe'
+    candidates = []
+    if isinstance(source, dict) and source.get('pitch_path'):
+        candidates.append(Path(source['pitch_path']))
+    if isinstance(source, dict) and source.get('path'):
+        audio_path = Path(source['path'])
+        voice = str(source.get('voice') or '')
+        job_root = audio_path.parent.parent if audio_path.parent.name == 'audio' else None
+        if job_root is not None and (job_root / 'midi').is_dir():
+            if voice == 'vocals':
+                candidates.append(job_root / 'midi/vocals.pitch.npz')
+            elif voice in ('lead', 'backing'):
+                candidates.append(job_root / 'midi' / voice / f'{voice}.pitch.npz')
+    for sidecar in candidates:
+        if sidecar.is_file():
+            try:
+                from vwa.analysis.pitch_accuracy import load_pitch
+                loaded = load_pitch(sidecar)
+                if hasattr(loaded, 'midi_pitch') and hasattr(loaded, 'time_step_seconds'):
+                    return loaded, 'cached_sidecar'
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+    return None, 'unavailable'
+
+
 def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None,
                   density_mode='dense', finalize=True, phoneme_timing=False, auto_breath=False,
                   pitch_bindings=None):
@@ -473,12 +507,12 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                   {'status': 'skipped', 'reason': 'disabled', 'points': []})
         result.update(voice=source['voice'], track_name=track['name'])
         reports.append(result)
+        binding = pitch_bindings[index] if pitch_bindings and index < len(pitch_bindings) else None
         if timbre:
             from vwa.tuning.vocal_timbre import analyze as analyze_timbre, phonetic_context
             notes = [(a, b, note['pitch']) for (a, b), note in zip(intervals, group['notes'])]
             database = track.get('mainRef', {}).get('database', {})
             language = database.get('languageOverride') or database.get('language')
-            binding = pitch_bindings[index] if pitch_bindings else None
             nuclei = None
             if 'tension' in timbre or 'mouthOpening' in timbre:
                 try:
@@ -534,13 +568,21 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
         if auto_breath:
             cancel()
             first_end = min((b for _, b in intervals), default=math.inf)
-            breaths = [row for row in detect_breaths(source['path'], intervals) if row['start'] >= first_end]
+            breath_pitch, breath_pitch_source = _resolve_breath_pitch(source, binding)
+            breaths = [
+                row for row in detect_breaths(source['path'], intervals, rmvpe_pitch=breath_pitch)
+                if row['start'] >= first_end
+            ]
             combined = insert_svp_breath_notes(group['notes'], breaths, clock, offset=offset)
             original_onsets = {note['onset'] for note in group['notes']}
             inserted = [note for note in combined if note['onset'] not in original_onsets]
             if inserted:
                 group['notes'] = combined
             result['inserted_breath_notes'] = inserted
+            result['breath_diagnostics'] = {
+                'voiced_exclusion_used': breath_pitch is not None,
+                'pitch_source': breath_pitch_source,
+            }
     if finalize:
         from vwa.tuning.tuning_expression_helpers import finalize_expression
         density = finalize_expression(output, mode=density_mode, cancel=cancel)
