@@ -117,10 +117,10 @@ Rectangle {
         onRejected: page.controller.discardPreparedSongPreview()
     }
 
-    Shortcut { sequences: page.shortcut("mix_eq", ["Alt+1"]); enabled: page.visible; onActivated: page.setTab(0) }
-    Shortcut { sequences: page.shortcut("mix_dynamics", ["Alt+2"]); enabled: page.visible; onActivated: page.setTab(1) }
-    Shortcut { sequences: page.shortcut("mix_reverb", ["Alt+3"]); enabled: page.visible; onActivated: page.setTab(2) }
-    Shortcut { sequences: page.shortcut("mix_alignment", ["Alt+4"]); enabled: page.visible; onActivated: page.setTab(3) }
+    Shortcut { sequences: page.shortcut("mix_eq", ["Ctrl+1"]); enabled: page.visible; onActivated: page.setTab(0) }
+    Shortcut { sequences: page.shortcut("mix_dynamics", ["Ctrl+2"]); enabled: page.visible; onActivated: page.setTab(1) }
+    Shortcut { sequences: page.shortcut("mix_reverb", ["Ctrl+3"]); enabled: page.visible; onActivated: page.setTab(2) }
+    Shortcut { sequences: page.shortcut("mix_alignment", ["Ctrl+4"]); enabled: page.visible; onActivated: page.setTab(3) }
     Shortcut { sequences: page.shortcut("mix_play", ["Space"]); enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
     Shortcut { sequence: "Home"; enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.commitSeek(0) }
     Shortcut { sequences: page.shortcut("mix_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.view.canUndoPreset && !page.view.busy; onActivated: page.controller.undoPreset() }
@@ -431,10 +431,10 @@ Rectangle {
                                 Accessible.name: page.t("切换音效")
                                 ToolTip.visible: effectsHover.hovered
                                 ToolTip.delay: 500
-                                ToolTip.text: [page.withKey("均衡器", "mix_eq", ["Alt+1"]),
-                                    page.withKey("动态与去齿音", "mix_dynamics", ["Alt+2"]),
-                                    page.withKey("混响", "mix_reverb", ["Alt+3"]),
-                                    page.withKey("波形对齐", "mix_alignment", ["Alt+4"])].join("\n")
+                                ToolTip.text: [page.withKey("音色 EQ", "mix_eq", ["Ctrl+1"]),
+                                    page.withKey("响度平衡与去齿音", "mix_dynamics", ["Ctrl+2"]),
+                                    page.withKey("混响空间", "mix_reverb", ["Ctrl+3"]),
+                                    page.withKey("节拍对齐", "mix_alignment", ["Ctrl+4"])].join("\n")
                                 HoverHandler { id: effectsHover }
                             }
                             Item { Layout.fillWidth: true }
@@ -458,13 +458,19 @@ Rectangle {
                         ColumnLayout {
                             spacing: 4
                             RowLayout {
+                                visible: page.selectedId !== "instrumental"
                                 Small { text: page.t("人声起点") }
                                 Repeater {
-                                    model: [page.t("清澈"), page.t("贴耳"), page.t("温暖")]
+                                    model: [
+                                        {label: page.t("清澈"), tip: page.t("减少闷感，提亮人声细节")},
+                                        {label: page.t("贴耳"), tip: page.t("突出人声存在感，更靠前")},
+                                        {label: page.t("温暖"), tip: page.t("柔和顺滑，减少尖锐刺耳")}
+                                    ]
                                     delegate: Tool {
-                                        required property int index; required property string modelData
-                                        text: modelData
-                                        onClicked: page.controller.startStudioEq(page.selectedId,index)
+                                        required property int index; required property var modelData
+                                        text: modelData.label
+                                        helpText: modelData.tip
+                                        onClicked: page.controller.startStudioEq(page.selectedId, index)
                                     }
                                 }
                                 Item { Layout.fillWidth: true }

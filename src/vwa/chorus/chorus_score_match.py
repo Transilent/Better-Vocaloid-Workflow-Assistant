@@ -647,7 +647,7 @@ def detect_track_key_mismatch(midi_curve, step, raw_score_notes, *,
         'last_time': round(last_t, 3),
         'reason': (f'整轨疑似唱偏调：相对 MIDI（{oct_label}）整体{direction}约 {abs(shift_st)} 半音'
                    f'（移调 {shift_st:+d} 半音后中位误差可由 {cur_err:.1f} 降至 {best_err:.2f} 半音）'),
-        'action_hint': f'点「接受建议」可一键切至 {oct_label} 并移调修音对齐 MIDI；若属特殊和声请点「保留原样」',
+        'action_hint': f'点「一键移调修音」或「修这句」可自动切至 {oct_label} 并对齐 MIDI；若属特殊和声请点「保留原样」',
     }
 
 

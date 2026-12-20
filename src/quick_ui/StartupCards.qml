@@ -20,7 +20,7 @@ Item {
         id: guide
         objectName: "quickWelcomeGuide"
         theme: cards.theme
-        width: Math.min(655, parent.width - 48)
+        width: Math.min(720, parent.width - 48)
         title: cards.t("欢迎使用 VWA 4.0")
         property bool choseScene: false
         onAboutToShow: choseScene = false
@@ -38,14 +38,17 @@ Item {
                 text: cards.t("从今天要做的事开始。")
                 color: cards.theme.muted
             }
-            RowLayout {
+            GridLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                columns: 2
+                columnSpacing: 8
+                rowSpacing: 8
                 Repeater {
                     model: [
-                        {label:"我要翻唱", detail:"导入歌曲，分出人声与伴奏。", icon:"nav_processing", route:"processing"},
-                        {label:"我要修音", detail:"调整录音的音高、节奏与力度。", icon:"nav_chorus", route:"chorus"},
-                        {label:"我要混音", detail:"平衡人声与伴奏，导出成品。", icon:"nav_mixdown", route:"audio_mixdown"}
+                        {label:"我要扒谱 / 翻调", detail:"分离干声并生成 SynthV / OpenUtau / VOCALOID 工程。", icon:"nav_processing", route:"processing"},
+                        {label:"我要调教虚拟歌手", detail:"打开 SVP / USTX / VPR 工程，套用风格或模仿原唱。", icon:"nav_tuning", route:"tuning"},
+                        {label:"我要修真人录音", detail:"修复干声的音准、节奏与音量，去爆音和喷麦。", icon:"nav_chorus", route:"chorus"},
+                        {label:"我要混音与出视频", detail:"平衡人声与伴奏，导出成品并制作 PV 视频。", icon:"nav_mixdown", route:"audio_mixdown"}
                     ]
                     delegate: UiButton {
                         required property var modelData

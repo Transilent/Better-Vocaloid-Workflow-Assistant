@@ -730,31 +730,9 @@ Rectangle {
                             }
                             Amount {
                                 visible: page.currentLayer === 0
-                                key: "smooth"; fieldLabel: page.t("漂移修正")
+                                key: "smooth"; fieldLabel: page.t("长音稳音")
                                 from: 0; to: 100; stepSize: 1; resetValue: 50
                                 valueText: Math.round(value) + "%"
-                            }
-                            Small {
-                                visible: page.currentLayer === 0
-                                text: page.t("底层引擎")
-                            }
-                            UiComboBox {
-                                id: chorusPitchEngine
-                                objectName: "chorusPitchEngine"
-                                theme: page.theme; Layout.fillWidth: true
-                                visible: page.currentLayer === 0
-                                fieldLabel: page.t("底层引擎")
-                                model: [{label: page.t("自动选择"), value: "auto"},
-                                        {label: page.t("周期同步（实验）"), value: "cycle"},
-                                        {label: "Signalsmith 8 kHz", value: "signalsmith"},
-                                        {label: "VWA", value: "vwa"}]
-                                enabled: !page.view.busy
-                                onActivated: page.controller.setPitchEngine(currentValue)
-                                Binding {
-                                    target: chorusPitchEngine
-                                    property: "currentIndex"
-                                    value: Math.max(0, chorusPitchEngine.indexOfValue(page.view.pitchEngine || "auto"))
-                                }
                             }
                             Amount {
                                 visible: page.currentLayer === 1
@@ -1128,8 +1106,35 @@ Rectangle {
                                                 enabled: modelData.canApply && !page.view.busy
                                                 onClicked: page.controller.acceptIssueAt(modelData.id)
                                             }
+                                            Tool {
+                                                text: page.t("保留原样")
+                                                enabled: !page.view.busy
+                                                onClicked: page.controller.keepIssueAt(modelData.id)
+                                            }
                                         }
                                     }
+                                }
+                            }
+                        }
+                        Section {
+                            title: page.t("高级音质设置")
+                            expanded: false
+                            Small { text: page.t("修音算法") }
+                            UiComboBox {
+                                id: chorusPitchEngine
+                                objectName: "chorusPitchEngine"
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("修音算法")
+                                model: [{label: page.t("自动推荐"), value: "auto"},
+                                        {label: page.t("轻修原味 · 周期同步（实验）"), value: "cycle"},
+                                        {label: page.t("高频清晰 · Signalsmith 8 kHz"), value: "signalsmith"},
+                                        {label: page.t("经典人声 · VWA"), value: "vwa"}]
+                                enabled: !page.view.busy
+                                onActivated: page.controller.setPitchEngine(currentValue)
+                                Binding {
+                                    target: chorusPitchEngine
+                                    property: "currentIndex"
+                                    value: Math.max(0, chorusPitchEngine.indexOfValue(page.view.pitchEngine || "auto"))
                                 }
                             }
                         }
@@ -1152,31 +1157,6 @@ Rectangle {
                             text: page.t("打开分轨目录")
                             leadingGlyph: "folder"
                             onClicked: page.controller.openExport()
-                        }
-                    }
-                }
-                UiDivider { theme: page.theme; Layout.fillWidth: true }
-                Rectangle {
-                    color: page.theme.glassChrome
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.max(34, footerEngineRow.implicitHeight + 10)
-                    RowLayout {
-                        id: footerEngineRow
-                        anchors.left: parent.left; anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 10; anchors.rightMargin: 6
-                        Small {
-                            Layout.fillWidth: true
-                            text: page.t("底层引擎") + " · " + (page.view.pitchEngine === "cycle"
-                                  ? page.t("周期同步（实验）") : page.view.pitchEngine === "vwa" ? "VWA"
-                                  : page.view.pitchEngine === "signalsmith" ? "Signalsmith 8 kHz" : page.t("自动选择"))
-                            wrapMode: Text.Wrap; elide: Text.ElideNone
-                        }
-                        Tool {
-                            glyph: "sliders"
-                            text: page.t("去设置")
-                            helpText: page.t("去设置")
-                            onClicked: page.controller.openHardwareSettings()
                         }
                     }
                 }

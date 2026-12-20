@@ -71,6 +71,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                reference_mode='local', subtitles_mode='midi', dml_adapter=None, cpu_threads=None,
                reference_dynamics=False, dynamics_strength=.6,
                reference_tension=False, reference_breathiness=False, reference_voicing=False,
+               reference_falsetto=False,
                separation_flow='cascade', reference_calibration=None, bpm=None, expression_density='dense',
                project_export_enabled=None, audio_export_enabled=None, export_preferences=None,
                performance_style='none', style_strength=.6, style_scope='lead',style_pitch=False,prepare_only=False,style_detail=None,
@@ -85,7 +86,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     if type(prepare_only) is not bool:raise ValueError('准备工作流开关必须为布尔值。')
     if prepare_only:
         if expression_tier is None:
-            reference_dynamics = reference_tension = reference_breathiness = reference_voicing = False
+            reference_dynamics = reference_tension = reference_breathiness = reference_voicing = reference_falsetto = False
         performance_style = 'none'
         style_pitch = False
         style_detail = None
@@ -124,7 +125,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     from vwa.tuning.vocal_expression import expression_settings
     expression = {'reference_dynamics':reference_dynamics, 'dynamics_strength':dynamics_strength,
                   'reference_tension':reference_tension, 'reference_breathiness':reference_breathiness,
-                  'reference_voicing':reference_voicing}
+                  'reference_voicing':reference_voicing, 'reference_falsetto':reference_falsetto}
     from vwa.preparation.workflow import REFERENCE_DETAIL_DEFAULTS, REFERENCE_FLAGS, expression_options, requires_world
     tier_options = expression_options({**expression, 'expression_tier': expression_tier,
                                        'export_pitch': True if export_pitch is None else export_pitch,

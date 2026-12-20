@@ -118,6 +118,7 @@ class DeliveryAndConversionTests(unittest.TestCase):
         self.assertEqual(_export_status(draft), 'stale')
 
     def test_legacy_export_is_unverified_not_stale(self):
+        from vwa.ui.quick_delivery import _export_status, _pv_provenance
         output, cover = self.file('previous.mp4'), self.file('cover.jpg')
         update_project(self.job, {'delivery': dict(last_mp4_path=str(output), cover_path=str(cover), title='Legacy')})
         panel = self.load_delivery()
@@ -125,6 +126,11 @@ class DeliveryAndConversionTests(unittest.TestCase):
         self.assertFalse(panel.view['export_stale'])
         self.assertFalse(panel.view['pack_blocker'])
         self.assertTrue(self.item('deliveryExportUnverified').property('visible'))
+        # Still-image and kinetic PV exports carry format-2 provenance and report current
+        pv_stamp = _pv_provenance(str(output), 'still')
+        self.assertEqual(_export_status({'last_mp4_path': str(output), 'export_provenance': pv_stamp}), 'current')
+        output.write_bytes(b'replaced pv bytes')
+        self.assertEqual(_export_status({'last_mp4_path': str(output), 'export_provenance': pv_stamp}), 'stale')
 
     def test_known_losses_follow_selection_and_split_mode(self):
         info = {'format': 'svp', 'instrumentalTrackCount': 0, 'tracks': [

@@ -35,7 +35,7 @@ _CHOICES = {
 _TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
          'lyrics_lookup': 4096}
 _BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
-         *workflow.REFERENCE_DETAIL_DEFAULTS}
+         *workflow.REFERENCE_FLAGS, *workflow.REFERENCE_DETAIL_DEFAULTS}
 _FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
 _FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
@@ -46,7 +46,7 @@ _PERSIST_OPTION_KEYS = (
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version',
     'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch', 'analysis_dereverb',
     'include_instrumental', 'subtitles_mode', 'expression_tier', 'dynamics_strength',
-    *workflow.REFERENCE_DETAIL_DEFAULTS,
+    *workflow.REFERENCE_FLAGS, *workflow.REFERENCE_DETAIL_DEFAULTS,
 )
 
 
@@ -72,6 +72,9 @@ def make_preset_document(draft, name):
     label = _preset_label(name)
     values = effective_preparation_options(draft.preferences())
     options = {key: deepcopy(values[key]) for key in PREPARATION_KEYS}
+    if values.get('expression_tier') == 'full_reference' and not all(values.get(k) for k in workflow.REFERENCE_FLAGS):
+        for key in workflow.REFERENCE_FLAGS:
+            options[key] = bool(values.get(key))
     slots = []
     if options['voice_mode'] == 'import':
         slots.append({'id': 'stems', 'kind': 'separated_stems', 'required': True})
@@ -267,7 +270,14 @@ class PreparationDraft:
         fields = {**self.fields, name: value}
         if name == 'export_pitch':
             fields['expression_tier'] = 'pitch_only' if value else 'notes_only'
-        if name in ('expression_tier', 'export_pitch'):
+        if name in workflow.REFERENCE_FLAGS:
+            if value:
+                fields['expression_tier'] = 'full_reference'
+            elif fields.get('expression_tier') == 'full_reference' and not any(
+                fields.get(key) for key in workflow.REFERENCE_FLAGS
+            ):
+                fields['expression_tier'] = 'pitch_only'
+        if name in ('expression_tier', 'export_pitch', *workflow.REFERENCE_FLAGS):
             fields.update(workflow.expression_options(fields))
         if name == 'lyrics' and not value.strip():
             fields['reference_mode'] = 'local'

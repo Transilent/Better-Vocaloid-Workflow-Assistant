@@ -61,12 +61,25 @@ def _export_provenance(path, video, audio, offset_ms, inputs):
             'output_stamp': _file_stamp(path)}
 
 
+def _pv_provenance(path, mode):
+    return {'format': 2, 'mode': mode, 'output_path': path, 'output_stamp': _file_stamp(path)}
+
+
 def _export_status(draft):
     output = draft['last_mp4_path']
     if not output:
         return 'none'
     receipt = draft.get('export_provenance')
-    if not isinstance(receipt, dict) or receipt.get('format') != 1:
+    if not isinstance(receipt, dict):
+        return 'unknown'
+    if receipt.get('format') == 2 and receipt.get('mode') in ('still', 'jizura'):
+        if _path_key(receipt.get('output_path')) != _path_key(output):
+            return 'unknown'
+        old, now = receipt.get('output_stamp'), _file_stamp(output)
+        if not isinstance(old, list) or len(old) != 2 or any(type(v) is not int for v in old) or now is None:
+            return 'unknown'
+        return 'current' if old == now else 'stale'
+    if receipt.get('format') != 1:
         return 'unknown'
     if any(not isinstance(receipt.get(key), str) or not receipt[key]
            for key in ('output_path', 'video_path', 'mix_audio_path')) or type(receipt.get('offset_ms')) is not int:
@@ -584,10 +597,17 @@ class QuickDelivery(QObject):
                 )
 
         def finish(receipt):
-            self._change(last_mp4_path=receipt['output'], export_provenance=None)
+            self._change(last_mp4_path=receipt['output'], export_provenance=_pv_provenance(receipt['output'], 'still'))
             self.flush()
             self.bridge.songs.refreshFiles()
-            self.message = tr('一图流 PV 已导出（{0}），可直接检查或整理发布包。', receipt.get('encoder', 'h264'))
+            enc_map = {
+                'h264_nvenc': 'NVIDIA 显卡加速',
+                'h264_amf': 'AMD 显卡加速',
+                'h264_qsv': 'Intel 核显加速',
+                'libx264': 'CPU 渲染',
+            }
+            enc_label = enc_map.get(receipt.get('encoder', 'h264'), receipt.get('encoder', 'h264'))
+            self.message = tr('一图流 PV 已导出（{0}），可直接检查或整理投稿资料包。', enc_label)
             self.bridge.pushToast('一图流 PV 导出完成。', 'success')
 
         self._start('still-pv', '生成一图流 PV', work, finish,
@@ -595,11 +615,12 @@ class QuickDelivery(QObject):
 
     def _on_jizura_mp4_saved(self, saved_path: Path):
         def _apply():
-            self._change(last_mp4_path=str(saved_path.resolve()), export_provenance=None)
+            resolved = str(saved_path.resolve())
+            self._change(last_mp4_path=resolved, export_provenance=_pv_provenance(resolved, 'jizura'))
             self.flush()
             self.bridge.songs.refreshFiles()
-            self.message = tr('动态文字 PV 已自动回流：{0}', saved_path.name)
-            self.bridge.pushToast(f'PV 成品已回流至交付页：{saved_path.name}', 'success')
+            self.message = tr('动态歌词 PV 已导入成品：{0}', saved_path.name)
+            self.bridge.pushToast(f'动态歌词 PV 已就绪：{saved_path.name}', 'success')
         QTimer.singleShot(0, _apply)
 
     def _on_jizura_project_saved(self, saved_path: Path):

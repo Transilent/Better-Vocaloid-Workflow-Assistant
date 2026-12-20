@@ -360,7 +360,7 @@ Item {
                                 objectName: "deliveryExportUnverified"
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
                                 visible: page.draft.export_status === "unknown"
-                                text: qsTr("此成品与当前音视频及偏移未核验，请在发布前检查。")
+                                text: qsTr("此视频不是由当前参数刚生成的，发布前建议先播一遍确认音画同步。")
                             }
                             Flow {
                                 Layout.fillWidth: true
@@ -562,6 +562,34 @@ Item {
                                         checked: !!page.draft.pv_still_zoom
                                         enabled: !page.busy
                                         onToggled: page.controller.edit("pv_still_zoom", checked)
+                                    }
+                                }
+                                ColumnLayout {
+                                    visible: !!page.draft.pv_still_subtitles
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Heading { text: qsTr("字幕歌词来源") }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        UiComboBox {
+                                            objectName: "deliveryStillLyricsCombo"
+                                            theme: page.theme
+                                            Layout.fillWidth: true
+                                            model: page.lyricOptions
+                                            currentIndex: page.lyricOptions.findIndex(row => row.value === page.draft.pv_effective_lyrics)
+                                            displayText: currentIndex < 0 ? qsTr("未检测到歌词文件（点右侧选择 LRC / SRT 或工程）") : currentText
+                                            enabled: !page.busy && count > 0
+                                            onActivated: page.controller.pick("pv_lyrics_path", page.fileUrl(currentValue))
+                                        }
+                                        Action {
+                                            glyph: "folder"
+                                            padding: 0
+                                            implicitWidth: 34; implicitHeight: 34
+                                            text: qsTr("选择本地歌词或工程…")
+                                            enabled: !page.busy
+                                            onClicked: pvLyricsFile.open()
+                                        }
                                     }
                                 }
                                 Flow {
@@ -819,8 +847,8 @@ Item {
                     Caption {
                         objectName: "deliveryPublishUnverified"
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        visible: page.draft.export_status === "unknown"
-                        text: qsTr("此成品与当前音视频及偏移未核验，请在发布前检查。")
+                        visible: page.draft.export_status === "unknown" && page.pvMode !== "remux"
+                        text: qsTr("此视频不是由当前参数刚生成的，发布前建议先播一遍确认音画同步。")
                     }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
                     Flow {

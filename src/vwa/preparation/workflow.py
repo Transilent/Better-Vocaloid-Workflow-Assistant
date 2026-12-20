@@ -13,28 +13,37 @@ from vwa.preparation.workflow_graph import LINKS, NODES, default_graph, validate
 EXPRESSION_TIERS = ('notes_only', 'pitch_only', 'full_reference')
 SVP_VERSIONS = ('sv1_compat', 'sv2_native')
 DEFAULT_SVP_VERSION = 'sv1_compat'
-REFERENCE_FLAGS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
+REFERENCE_FLAGS = (
+    'reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing',
+    'reference_falsetto',
+)
 
 
 def expression_options(options):
     """Resolve the preparation tier and its derived export options."""
     tier = options.get('expression_tier')
     pitch = options.get('export_pitch', True)
-    flags = [options.get(key, False) for key in REFERENCE_FLAGS]
-    if type(pitch) is not bool or any(type(flag) is not bool for flag in flags):
+    flags = {key: options.get(key, False) for key in REFERENCE_FLAGS}
+    if type(pitch) is not bool or any(type(flag) is not bool for flag in flags.values()):
         raise ValueError('工程导出参数无效。')
     if tier is None:
-        tier = 'full_reference' if any(flags) else 'pitch_only' if pitch else 'notes_only'
+        tier = 'full_reference' if any(flags.values()) else 'pitch_only' if pitch else 'notes_only'
     if tier not in EXPRESSION_TIERS:
         raise ValueError('选项无效。')
     strength = options.get('dynamics_strength', .6)
     if (isinstance(strength, bool) or not isinstance(strength, (int, float))
             or not math.isfinite(strength) or not 0 <= strength <= 1):
         raise ValueError('参考强度必须是 0 到 1 之间的有限数值。')
+    if tier != 'full_reference':
+        resolved_flags = dict.fromkeys(REFERENCE_FLAGS, False)
+    elif any(flags.values()):
+        resolved_flags = flags
+    else:
+        resolved_flags = dict.fromkeys(REFERENCE_FLAGS, True)
     return {'expression_tier': tier, 'export_pitch': tier != 'notes_only',
             'dynamics_strength': float(strength),
             **reference_detail_options(options),
-            **dict.fromkeys(REFERENCE_FLAGS, tier == 'full_reference')}
+            **resolved_flags}
 
 
 def requires_world(options):
@@ -53,12 +62,13 @@ DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 
                    'style_technique':style_catalog.DEFAULT_TECHNIQUE_ID,'technique_strength':.6,'technique_pitch':True,
                    'reference_dynamics':False,'dynamics_strength':.6,
                    'reference_tension':False,'reference_breathiness':False,'reference_voicing':False,
+                   'reference_falsetto':False,
                    'reference_mode':'local','subtitles_mode':'midi','dml_adapter':'auto','cpu_threads':0,
                    **REFERENCE_DETAIL_DEFAULTS}
 EXPORT_PREFERENCE_KEYS = ('project_export_enabled', 'audio_export_enabled', 'project_formats', 'audio_formats',
                           'svp_version',
                           'expression_tier', 'export_pitch', 'include_instrumental', 'reference_dynamics', 'reference_tension',
-                          'reference_breathiness', 'reference_voicing', 'dynamics_strength', 'expression_density',
+                          'reference_breathiness', 'reference_voicing', 'reference_falsetto', 'dynamics_strength', 'expression_density',
                           'performance_style', 'style_strength', 'style_scope','style_pitch','style_detail',
                           'style_technique','technique_strength','technique_pitch', *REFERENCE_DETAIL_DEFAULTS)
 

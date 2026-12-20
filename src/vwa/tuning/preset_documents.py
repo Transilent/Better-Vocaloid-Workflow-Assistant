@@ -55,8 +55,11 @@ VERSION_PATTERN = (
     r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
 )
 SHA_PATTERN = r'^[0-9a-f]{64}$'
+_PREPARATION_REFERENCE_KEYS = (
+    'reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing',
+    'reference_falsetto',
+)
 _PREPARATION_EXPRESSION_KEYS = ('expression_tier', 'dynamics_strength', *REFERENCE_DETAIL_DEFAULTS)
-_PREPARATION_REFERENCE_KEYS = ('reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing')
 PREPARATION_KEYS = (
     'language', 'recognize_lyrics', 'zh_lyric_mode', 'voice_mode', 'midi_steps',
     'midi_backend', 'alignment_engine', 'project_formats', 'audio_formats',

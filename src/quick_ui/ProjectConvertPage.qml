@@ -297,8 +297,8 @@ Rectangle {
                                     onToggled: page.controller.setLyricMode(checked ? "adapt" : "raw")
                                 }
                                 Toggle {
-                                    theme: page.theme; text: page.t("每轨输出一个文件")
-                                    helpText: page.t("让每条已选人声轨各保存为一个文件。")
+                                    theme: page.theme; text: page.t("每条人声轨单独存为一个文件")
+                                    helpText: page.t("让每条已选人声轨各保存为一个独立文件。")
                                     checked: !!page.view.splitTracks; enabled: !page.view.busy
                                     onToggled: page.controller.setSplitTracks(checked)
                                 }

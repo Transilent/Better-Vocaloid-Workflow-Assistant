@@ -64,10 +64,10 @@ _SHORTCUTS = {
         'chorus_redo': ('重做', 'Ctrl+Y', 'Ctrl+Shift+Z'),
     },
     '混音': {
-        'mix_eq': ('打开均衡器', 'Alt+1'),
-        'mix_dynamics': ('打开动态与去齿音', 'Alt+2'),
-        'mix_reverb': ('打开混响', 'Alt+3'),
-        'mix_alignment': ('打开波形对齐', 'Alt+4'),
+        'mix_eq': ('打开音色 EQ', 'Ctrl+1'),
+        'mix_dynamics': ('打开响度平衡与去齿音', 'Ctrl+2'),
+        'mix_reverb': ('打开混响空间', 'Ctrl+3'),
+        'mix_alignment': ('打开节拍对齐', 'Ctrl+4'),
         'mix_play': ('播放或暂停', 'Space'),
         'mix_undo': ('撤销', 'Ctrl+Z'),
         'mix_export': ('导出混音 WAV', 'Ctrl+E'),
@@ -82,9 +82,6 @@ _RESERVED_SHORTCUTS = {'Esc', 'Tab', 'Shift+Tab', 'Backtab', 'Alt+F4'}
 
 def _overlap(first, second):
     a, b = _SHORTCUT_GROUP[first], _SHORTCUT_GROUP[second]
-    if ((a == '混音' and second in _NAV_WITH_MIX_TABS)
-            or (b == '混音' and first in _NAV_WITH_MIX_TABS)):
-        return False
     return a == b or '全局' in (a, b)
 
 

@@ -789,13 +789,17 @@ def _write_native_reference(path, job, request, tracks, fmt):
     if not indices or not request['dynamics_strength']:
         return details
     controls = reference_controls(fmt, vpr_standard=fmt == 'vpr' and all_standard_vpr(data['tracks'], indices))
+    selected = {'reference_' + name: bool(request.get('reference_' + name, True)) for name in controls}
+    phoneme_timing = fmt == 'ustx' and bool(request.get('reference_phoneme_timing', False))
+    if not any(selected.values()) and not phoneme_timing:
+        return details
     options = settings({
         'expression_mode': 'reference', 'track_indices': indices,
         'dynamics_strength': request['dynamics_strength'],
-        'reference_phoneme_timing': fmt == 'ustx' and request['reference_phoneme_timing'],
+        'reference_phoneme_timing': phoneme_timing,
         'reference_sources': [prepared_reference_source(job, track.index, row) for track, row in mapped
                               if track.index in indices],
-        **{'reference_' + name: True for name in controls},
+        **selected,
     })
     cancel = lambda: cancelled(job)
     output, changes, skips, report = apply_native_source(

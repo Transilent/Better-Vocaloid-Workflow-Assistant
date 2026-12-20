@@ -110,6 +110,7 @@ def _build_models():
         reference_tension: bool = False
         reference_breathiness: bool = False
         reference_voicing: bool = False
+        reference_falsetto: bool = False
         separation_flow: str = "cascade"
         analysis_dereverb: bool = True
         reference_calibration: Any = None

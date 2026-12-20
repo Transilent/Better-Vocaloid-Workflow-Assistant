@@ -12,7 +12,7 @@ from vwa.tuning.tuning_expression_helpers import density_settings, reference_det
 
 from vwa import APP_ROOT as ROOT
 
-PREPARATION_NATIVE_REFERENCE_FORMATS = frozenset(('ustx', 'acep', 'vpr', 'vsqx'))
+PREPARATION_NATIVE_REFERENCE_FORMATS = frozenset(('ustx', 'acep', 'vpr', 'vprx', 'vsqx'))
 EXPORT_RECEIPT_SCHEMA_VERSION = 6  # Bump when export receipt cache-key structure or exporter adapters change.
 PROJECT_EXPORTS_VERSION = 2
 VPRX_ADAPTER_VERSION = 1
@@ -102,7 +102,7 @@ def project_signatures(job, request):
             STYLE_ADAPTER_VERSIONS.get(fmt, 1),
             expression_algorithm_version,
             analyzer_format_version,
-            enabled, timbre,
+            enabled, timbre, bool(request.get('reference_falsetto', False)),
             [timbre_algorithm_version, LOADER_VERSION, SPEC['sha256']] if timbre else [],
             {voice: file_hash(job / 'audio' / (voice + '.wav')) for voice in voices_for(request)},
             {voice: load_job_phonemes(job, voice) for voice in voices_for(request)},

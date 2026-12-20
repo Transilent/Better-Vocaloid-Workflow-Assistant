@@ -869,7 +869,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                         track.id, 'pitch', start, finish, cents * pitch_strength,
                         f'偏离 MIDI 过大（{cents / 100.:+.1f} 半音：{src_name} → {dst_name}），疑似唱偏或错八度',
                         True, True, category='pitch_large', severity='high',
-                        action_hint=f'建议试听确认：若确实唱偏可点「接受建议」拉至 {dst_name}，若属和声/加花请点「保留原样」',
+                        action_hint=f'建议试听确认：若确实唱偏可点「修这句」拉至 {dst_name}，若属和声/加花请点「保留原样」',
                     ))
                     continue
                 if abs(cents) > 230. and local_scale is not None:
@@ -923,7 +923,7 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                         if '错八度' in match.reason:
                             detail_txt = f'疑似错八度（实测 {src_name} vs MIDI {dst_name}，差 {cents / 100.:+.1f} 半音）'
                             cat, sev = 'pitch_large', 'high'
-                            hint = '请先在右侧「音轨」或 MIDI 菜单核对本轨八度参照（0 / -12 / +12 半音）'
+                            hint = '请点击该轨左侧齿轮「轨道设置」调整「八度偏移（0 / -12 / +12）」'
                         elif '和弦' in match.reason:
                             detail_txt = f'MIDI 同轨存在重叠和弦（{src_name} → {dst_name}）'
                             cat, sev = 'pitch_large', 'medium'
@@ -931,12 +931,12 @@ def proposals(project, targets, selection, kind, strength, radius, features, cur
                         elif '草稿' in match.reason:
                             detail_txt = f'导唱提取草稿待核对（{src_name} → {dst_name}，{cents:+.0f}¢）'
                             cat, sev = 'score_draft', 'medium'
-                            hint = '确认乐谱起点与目标音高无误后，点顶栏「确认乐谱」即可批量自动修音'
+                            hint = '确认参考谱起点与目标音高无误后，点右侧「对谱修音」即可批量自动修音'
                         elif abs(cents) > 200.:
                             detail_txt = f'修音幅度较大（{cents / 100.:+.1f} 半音：{src_name} → {dst_name}），防误拉暂未自动应用'
                             cat = 'pitch_jump' if dur < .15 else 'pitch_large'
                             sev = 'high' if abs(cents) > 280. else 'medium'
-                            hint = f'建议试听：若确实唱偏可点「接受建议」修到 {dst_name}，若觉得拉完太生硬请点「保留原样」'
+                            hint = f'建议试听：若确实唱偏可点「修这句」修到 {dst_name}，若觉得拉完太生硬请点「保留原样」'
                         else:
                             detail_txt = f'{match.reason}（{src_name} → {dst_name}，{cents:+.0f}¢）'
                             cat, sev = 'pitch_large', 'medium'

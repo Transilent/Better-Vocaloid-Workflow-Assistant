@@ -81,8 +81,7 @@ Rectangle {
         && (!missingSeparator || componentPlan.builtinReady)
         && missingItems.every(row =>
             (missingSeparator && separatorComponentIds.includes(row.id))
-            || lyricsComponentIds.includes(row.id)
-            || (fullReference && row.id === "expression"))
+            || lyricsComponentIds.includes(row.id))
     readonly property bool canOfferQuickInstall: missingItems.every(row =>
         separatorComponentIds.includes(row.id) || row.id === "chinese" || row.id === "expression")
     readonly property bool needsComponents: !done && !task.can_retry && (hasInput || queue.length > 0)
@@ -558,13 +557,18 @@ Rectangle {
                     Setting {
                         objectName: "preparationStyleHint"
                         visible: page.projectMode
-                        title: page.t("原唱参考")
-                        detail: page.t("准备完成后可一键收藏为个人风格，跨歌曲复用；不会自动写入预设库。")
+                        title: page.t("音高与参数写入")
+                        detail: page.t("控制导出的工程是否带原唱音高线，以及是否自动填入响度、气声等参数。")
                         action: UiSegmentedControl {
                             objectName: "preparationExpressionTier"
                             theme: page.theme; implicitWidth: 385
                             enabled: !page.locked
-                            labels: [page.t("纯音符底稿"), page.t("原唱音高"), page.t("原唱唱腔参考")]
+                            labels: [page.t("不带音高线"), page.t("带音高线"), page.t("带音高和参数")]
+                            tooltips: [
+                                page.t("只导出干净音符和歌词，适合从零手调。"),
+                                page.t("写入原唱音高线，不写入响度、气声等其他参数。"),
+                                page.t("同时写入原唱音高线，以及下方勾选的响度、气声、张力等参数。")
+                            ]
                             currentIndex: Math.max(0, page.expressionTiers.indexOf(page.draft.expression_tier || "pitch_only"))
                             onActivated: index => page.set("expression_tier", page.expressionTiers[index])
                         }
@@ -574,23 +578,60 @@ Rectangle {
                         visible: page.projectMode && page.fullReference
                         Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
                         theme: page.theme; compact: true; enabled: !page.locked
-                        fieldLabel: page.t("唱腔强度")
+                        fieldLabel: page.t("参数强度")
                         from: 0; to: 1; stepSize: .01; resetValue: .6
                         value: page.draft.dynamics_strength ?? .6
                         valueText: Math.round(value * 100) + "%"
                         onMoved: page.set("dynamics_strength", value)
                     }
+                    ColumnLayout {
+                        visible: page.projectMode && page.fullReference
+                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
+                        spacing: 6
+                        Flow {
+                            Layout.fillWidth: true; spacing: 12
+                            Repeater {
+                                model: [
+                                    {key: "reference_dynamics", name: "preparationRefDynamics", label: page.t("响度/力度"),
+                                        tip: page.t("同步原唱强弱起伏（SVP / USTX / ACEP / VPR / VPRX / VSQX）")},
+                                    {key: "reference_breathiness", name: "preparationRefBreathiness", label: page.t("气声"),
+                                        tip: page.t("同步原唱气声与换气质感（SVP / USTX / ACEP / VPR / VSQX）")},
+                                    {key: "reference_tension", name: "preparationRefTension", label: page.t("张力"),
+                                        tip: page.t("同步原唱发声紧实度（SVP / USTX / ACEP）")},
+                                    {key: "reference_voicing", name: "preparationRefVoicing", label: page.t("实声比例"),
+                                        tip: page.t("同步原唱实声与清浊音比例（SVP / USTX）")},
+                                    {key: "reference_falsetto", name: "preparationRefFalsetto", label: page.t("真假声 (ACEP)"),
+                                        tip: page.t("同步原唱假声通道（仅 ACE Studio 生效）")}
+                                ]
+                                delegate: Toggle {
+                                    required property var modelData
+                                    objectName: modelData.name
+                                    theme: page.theme
+                                    enabled: !page.locked
+                                    text: modelData.label
+                                    helpText: modelData.tip
+                                    checked: !!page.draft[modelData.key]
+                                    onToggled: page.set(modelData.key, checked)
+                                }
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            color: page.theme.muted; font.pixelSize: 11
+                            text: page.t("进阶细节（咬字快慢、SV2 开口度、自动换气 br）可在下方「高级选项」中按需勾选。")
+                        }
+                    }
                     Setting {
                         visible: page.projectMode && (page.done ? !!page.task.reference_notice
                             : page.fullReference && (page.draft.project_formats || []).some(format => format !== "svp"))
-                        detail: page.t(page.task.reference_notice || "SVP、USTX 与 ACEP 写入各自支持的唱腔曲线；VPR、VSQX 支持力度与气声，其他格式按能力保留音高。")
+                        detail: page.t(page.task.reference_notice || "不同格式支持的参数略有差异：SVP / USTX / ACEP 支持完整唱腔参数，VPR / VSQX 支持响度与气声，VPRX 支持响度，其余格式保留音高线。")
                     }
                     Setting {
                         visible: page.projectMode && page.missingWorld
-                        title: page.t("WORLD 分析器尚未就绪")
+                        title: page.t("唱腔分析组件尚未就绪")
                         action: Action {
                             enabled: !page.locked
-                            text: page.t("安装或修复 WORLD")
+                            text: page.t("一键安装唱腔组件")
                             onClicked: page.controller.installPreparationComponent("expression")
                         }
                     }
@@ -874,11 +915,11 @@ Rectangle {
                                 {key: "stabilize_pitch_intonation", name: "preparationStabilizePitch",
                                     label: page.t("修正原唱微跑调（保留滑音颤音）")},
                                 {key: "reference_phoneme_timing", name: "preparationPhonemeTiming",
-                                    label: page.t("音素咬字微时序（实验）")},
+                                    label: page.t("还原原唱咬字快慢（仅 SVP / USTX · 实验）")},
                                 {key: "reference_mouth_opening", name: "preparationMouthOpening",
-                                    label: page.t("开口度参考 · SV2（实验）")},
+                                    label: page.t("还原原唱开口度（仅 SynthV 2 · 实验）")},
                                 {key: "reference_auto_breath", name: "preparationAutoBreath",
-                                    label: page.t("自动检测句间换气 br（实验）")}
+                                    label: page.t("自动标出句间换气 br（仅 SVP · 实验）")}
                             ]
                             delegate: Setting {
                                 id: referenceDetail
@@ -1619,8 +1660,9 @@ Rectangle {
                 wrapMode: Text.Wrap
                 color: page.theme.text
                 font.pixelSize: 13
-                text: (page.missingSeparator ? page.t("• 当前所选分离引擎尚未安装（可切换为内置 Karaoke 2 立即运行）。") + "\n" : "")
-                    + (page.missingChineseAsr ? page.t("• 中文自动歌词识别需要 Qwen3-ASR 组件（也可先关闭“写入歌词”直接扒谱生成工程）。") : "")
+                text: (page.missingSeparator ? page.t("• 当前所选分离引擎尚未安装（可切换为内置快速分离立即运行）。") + "\n" : "")
+                    + (page.missingChineseAsr ? page.t("• 中文自动歌词识别需要歌词识别组件（也可先关闭“写入歌词”直接扒谱生成工程）。") + "\n" : "")
+                    + (page.missingWorld ? page.t("• 导出虚拟歌手工程需要唱腔分析组件（点击下方一键安装即可）。") : "")
             }
             RowLayout {
                 Layout.fillWidth: true; spacing: 6

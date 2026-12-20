@@ -268,6 +268,22 @@ class PreparationPresetTests(unittest.TestCase):
         validated = preparation.validate_imported_stems(value)
         self.assertEqual(set(validated), {'lead', 'backing', 'instrumental'})
 
+    def test_full_reference_supports_individual_parameter_toggles(self):
+        draft = preparation.PreparationDraft().edit('expression_tier', 'full_reference')
+        self.assertTrue(all(draft.view[k] for k in REFERENCE_FLAGS))
+        draft = draft.edit('reference_tension', False).edit('reference_voicing', False)
+        self.assertEqual(draft.view['expression_tier'], 'full_reference')
+        self.assertTrue(draft.view['reference_dynamics'])
+        self.assertTrue(draft.view['reference_breathiness'])
+        self.assertFalse(draft.view['reference_tension'])
+        self.assertFalse(draft.view['reference_voicing'])
+        # Unchecking every parameter automatically steps down to pitch_only
+        for key in REFERENCE_FLAGS:
+            if draft.view[key]:
+                draft = draft.edit(key, False)
+        self.assertEqual(draft.view['expression_tier'], 'pitch_only')
+        self.assertTrue(draft.view['export_pitch'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

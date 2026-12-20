@@ -71,8 +71,8 @@ def build_issues_list(project, suggestions, resolved: set[int]) -> list[dict[str
                 category = row.category or ('timing' if row.kind == 'timing' else 'review')
                 severity = row.severity or ('high' if category in ('transpose', 'octave', 'large_shift') else 'medium')
                 hint = row.action_hint or (
-                    '可点击接受建议自动应用，或跳转钢琴窗试听微调' if row.can_apply
-                    else '点击跳转钢琴窗定位该处并试听修正'
+                    '可点「修这句」自动修正，或点「定位」试听微调' if row.can_apply
+                    else '可点「定位」跳到该处试听并手动修正，或点「保留原样」跳过'
                 )
                 short_name = (track.name[len(shared_prefix):].strip()
                               if shared_prefix and track.name.startswith(shared_prefix) else track.name)

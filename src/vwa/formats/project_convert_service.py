@@ -653,12 +653,12 @@ def build_precheck_warnings(
 
     if target.group == 'lyrics':
         if len(active_vocals) > 1 and not opts['split_tracks']:
-            warnings.append(f'已选 {len(active_vocals)} 条人声轨：{target.short_label} 为单轨歌词格式，默认仅导出首条选中轨；如需各轨单独导出请开启「按人声轨拆分」。')
+            warnings.append(f'已选 {len(active_vocals)} 条人声轨：{target.short_label} 为单轨歌词格式，默认仅导出首条选中轨；如需各轨单独导出请开启「每条人声轨单独存为一个文件」。')
         if active_vocals and not any(t.get('hasLyrics') for t in active_vocals):
             warnings.append('所选轨道未检测到有效歌词文字，导出的歌词文件可能只有占位符或为空。')
     else:
         if not target.supports_multitrack and len(active_vocals) > 1 and not opts['split_tracks']:
-            warnings.append(f'{target.short_label} 仅支持单轨工程：建议开启「按人声轨拆分」或仅勾选 1 条主唱轨。')
+            warnings.append(f'{target.short_label} 仅支持单轨工程：建议开启「每条人声轨单独存为一个文件」或仅勾选 1 条主唱轨。')
         if inspection.get('format') != 'mid' and opts['pitch_mode'] == 'keep' and not target.supports_pitch and any(t.get('hasPitch') for t in active_vocals):
             warnings.append(f'{target.short_label} 不承载连续音高曲线，转换时将只保留音符、时值与歌词。')
         if opts['include_instrumental'] and inspection.get('instrumentalTrackCount', 0) > 0 and not target.supports_instrumental:
