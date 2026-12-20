@@ -5,7 +5,8 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 ---
 
 ## 1. Quick Start & Contributors
-- [Agent & Contributor Constitution (`AGENTS.md`)](../AGENTS.md) · [Claude Code Entry (`CLAUDE.md`)](../CLAUDE.md)
+- [Agent & Contributor Constitution (`AGENTS.md`)](../AGENTS.md) · [Claude Code Entry (`CLAUDE.md`)](../CLAUDE.md) · [Scout-Before-Build Skill](../.agents/skills/vwa-tech-scout/SKILL.md)
+- [Roadmap (`ROADMAP.md`)](ROADMAP.md) · [Quick Start (ZH)](QuickStart.zh-CN.md)
 - [Developer Guide (ZH)](DeveloperGuide.zh-CN.md) · [Contributing (EN)](../CONTRIBUTING.md) · [贡献规范 (ZH)](../CONTRIBUTING.zh-CN.md)
 - [User Guide (EN)](UserGuide.en.md) · [用户指南 (ZH)](UserGuide.zh-CN.md)
 - [Portable Packages (EN)](Portable.en.md) · [便携版说明 (ZH)](Portable.zh-CN.md)
@@ -13,7 +14,7 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 
 ## 2. Architecture, Invariants & ADRs (Start Here for Code Changes)
 - [Canonical Domain Invariants (`invariants.json`)](invariants.json) — machine-verified in CI via `tools/verify_invariants.py`
-- [Architecture Decision Records (`adr/`)](adr/README.md) — concise 1-page "why we built it this way" records
+- [Architecture Decision Records (`adr/`)](adr/README.md) — concise 1-page "why we built it this way" records (incl. [ADR-0006](adr/0006-production-hub-anti-nih-and-declarative-backends.md))
 - [Architecture Overview (EN)](Architecture.en.md) · [架构说明 (ZH)](Architecture.zh-CN.md)
 - [Frontend Architecture (EN)](Frontend.en.md) · [前端架构 (ZH)](Frontend.zh-CN.md)
 - [Task Contracts (EN)](TaskContracts.en.md) · [任务契约 (ZH)](TaskContracts.zh-CN.md)

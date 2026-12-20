@@ -40,11 +40,12 @@ Sentinel tests are alarms, not obstacles. When one fires, fix the root cause (or
    - Keep `README*.md`, `docs/Portable.*.md`, and `docs/UserGuide.*.md` version-agnostic (use `<version>` placeholders and `releases/latest` links) so patch releases do not churn docs.
    - Publish via `python -B tools/release_orchestrator.py` (never fabricate mirrors or skip Stage 2 `rev_meta` pinning).
 6. **No secrets or personal data**: Never commit tokens, `config.json`, `jobs/`, models, songs, or local memory files.
+7. **Scout-Before-Build (anti-NIH gate)**: Before adding a new feature, algorithm/model, format parser, or editor bridge, load `.agents/skills/vwa-tech-scout/SKILL.md`, spend 15 minutes checking mature upstream solutions, and record an explicit **Adopt / Wrap / Port Algorithm / Build** decision. Do not hand-roll new per-model separation runners or duplicate upstream format/bridge ecosystems; keep adapters thin and retire superseded glue code.
 
 ## Verification commands (aligned with `.github/workflows/ci.yml`)
 
 - Inside a local maintenance root providing `VWA.ps1`, prefer **`.\VWA.ps1 check`** (parallel 1-line PASS; `--fast` skips packaging safety when untouched; auto-runs `tier1_infra`/`source_layout` on infra diffs), **`.\VWA.ps1 run-test <name...>`** (parallel isolated runner), and **`.\VWA.ps1 map <path>`** / **`--refs <token>`** (compact Python/QML line-number skeleton before reading large files).
-- Reusable task workflows live in **`.agents/skills/`** (`vwa-release`, `vwa-add-format`, `vwa-ui-change`, `vwa-diagnostics`); load only the matching skill when needed.
+- Reusable task workflows live in **`.agents/skills/`** (`vwa-tech-scout`, `vwa-release`, `vwa-add-format`, `vwa-ui-change`, `vwa-diagnostics`); load only the matching skill when needed.
 
 ```powershell
 # Preflight gate (covers source layout, version sync, release docs, manifests, i18n, pyc hygiene, QML bindings, component catalog)

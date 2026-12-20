@@ -1,5 +1,7 @@
 # VWA 4.0 本地 MCP
 
+> 演进规划：当前 MCP 已深度支持真人修音闭环（`chorus_ops`）；后续将在 **v4.2（Song-Level MCP 2.0）** 扩展全歌曲准备/调音/混音客观 Diff/PV 操控与实时 GUI Command Bridge，详见 [路线图](ROADMAP.md)。
+
 从 VWA 安装目录执行以下命令，生成客户端配置。VWA 使用现有 Python 和音频运行库。
 
     ./tools/Setup-AgentMCP.ps1 -ExchangeRoot C:\VWA-Exchange

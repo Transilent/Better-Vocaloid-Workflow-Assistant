@@ -56,17 +56,17 @@ VWA (Vocaloid Workflow Assistant) is a song-centric Windows desktop tool that gr
 - **Preparation (Separation, Transcription & Lyrics)**
   - Import local audio/video files or paste Bilibili BV IDs/URLs, with a batch queue for multiple songs.
   - Lead / backing vocal / instrumental separation (single- or dual-vocal modes) plus optional analysis-only dereverb that leaves exported stems untouched.
-  - Automatic tempo estimation, note transcription, reference pitch extraction, and **Mandarin / Cantonese / Japanese / English** lyric recognition or reference alignment.
+  - Automatic tempo estimation, note transcription, reference pitch extraction, format-aware vocal expression parameter toggles (loudness, breathiness, tension, voicing, falsetto), and **Mandarin / Cantonese / Japanese / English** lyric recognition or reference alignment.
   - Open the output folder directly or send exported projects straight to **TuneLab** or **ACE Studio**.
 - **Vocal Synth Tuning & Batch Lyrics**
   - Non-destructive 3-layer editing (notes, style/reference regions, drawn pitch curves) with optional vocal pitch and openness references.
-  - Batch lyric fill (up to 4,096 notes) supporting whole-track, forward-from-selection, multi-selection, repeat fill, and per-character splitting.
+  - Batch lyric fill (up to 4,096 notes) supporting whole-track, forward-from-selection, multi-selection, loop fill, and flexible split modes (auto, space-separated, Chinese Pinyin, etc.).
   - **Toneless Chinese Pinyin** mode (`ü→v` and common polyphone disambiguation) for importing into VOCALOID editors.
 - **Vocal Repair (Chorus Workbench)**
-  - Continuous-pitch piano roll for adjusting pitch, timing, and gain of recorded vocal stems with A/B auditioning.
+  - Continuous-pitch piano roll for adjusting pitch, timing, and gain of recorded vocal stems, plus region cleanup, take comping, and A/B auditioning.
 - **Multitrack Mixdown**
   - Built-in 16-track realtime mixer (native audio core, no external VST setup required) with volume, pan, 4-band EQ, de-esser, compressor, reverb, loudness-matched A/B comparison, and live spectrum.
-  - Automatic vocal/instrumental alignment (±30 s) with ±5,000 ms manual fine-tuning.
+  - Automatic vocal/instrumental alignment (±30 s) with waveform drag and fine offset control.
 - **PV & Video Delivery**
   - **Kinetic-text PV (offline JIZURA)**: downloads a ~3 MB offline bundle on first use; extracts timed lyrics from supported project formats and `.lrc`/`.srt`/`.vtt`/`.csv` and preloads audio and cover art.
   - **Still-image PV**: 16:9 or 9:16 layouts with blurred background, audio waveform, and `.ass` subtitles, using hardware video encoding when available with software fallback.

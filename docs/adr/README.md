@@ -9,6 +9,7 @@ Short, durable 1-page records explaining **why** VWA 4.0 is designed the way it 
 | [ADR-0003](0003-song-centric-handoffs-and-draft-boundaries.md) | Song-Centric State, Zero-Race Navigation & Zero Orphan `jobs/` | Accepted |
 | [ADR-0004](0004-silent-resumable-updates-and-catalog-compat.md) | Silent Resumable Updates (`< 150 MB`) & Backward-Compatible Catalogs | Accepted |
 | [ADR-0005](0005-dual-layer-project-memory-and-scoped-agents.md) | Dual-Layer Project Memory & Scoped `AGENTS.md` for Multi-Agent Continuity | Accepted |
+| [ADR-0006](0006-production-hub-anti-nih-and-declarative-backends.md) | Song Production Hub Positioning, Scout-Before-Build Gate & Declarative Backends | Accepted |
 
 ## Adding a New ADR
 Keep each ADR under ~60 lines: **Context → Decision → Alternatives Rejected → Consequences & Guardrails**.

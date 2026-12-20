@@ -53,7 +53,7 @@ Qt Quick 使用共享主题、语义配色和缓存背景。窗口保留系统�
 
 ## 配置与数据
 
-`config.json` 保存应用设置，干净发行包使用相对程序目录的路径。`dependencies/manifest.json` 保存固定依赖和 SHA-256；`source-files.json` 记录仓库，`portable-files.json` 选择入包运行文件，并把简明中英文指南映射为包内 README。ZIP 内另有完整文件清单 `release-inventory.json`。
+`config.json` 保存应用设置，干净发行包使用相对程序目录的路径。`dependencies/manifest.json` 保存固定依赖和 SHA-256；`packaging/package-rules.json` 定义声明式打包规则并生成 `packaging/portable-files.json`（含包内 README 映射）。ZIP 内另有完整文件清单 `release-inventory.json`。路线图与防造轮子工程决策见 [路线图](ROADMAP.md) 与 [ADR-0006](adr/0006-production-hub-anti-nih-and-declarative-backends.md)。
 
 当前开发入口为 `launch.py` → `quick_app.py`。完整 Quick 便携包另含独立的 `runtime/qt6`，处理 Python 中的旧 Qt 5 文件不进入新包。诊断脚本进入同一应用。已发布的 1.1.0 和其首跳协议属于历史发行；它们的制品与冻结客户端保持不变。
 
