@@ -24,6 +24,7 @@ from vwa.app.vwa_paths import (
 from vwa.preparation import check_dependencies
 from vwa.app import dependency_profiles
 from vwa.preparation import dereverb_analysis
+from vwa.delivery import jizura_studio
 from vwa.preparation import download_sources
 from vwa.analysis import expression_component
 from vwa.app import feature_components
@@ -38,7 +39,7 @@ from vwa.preparation.preparation_languages import (
 
 _CATEGORIES = {
     'separation': '人声分离', 'lyrics': '歌词与语言',
-    'analysis': '扒谱与对齐', 'runtime': '基础引擎',
+    'analysis': '扒谱与对齐', 'delivery': '交付与 PV', 'runtime': '基础引擎',
 }
 _COMPONENTS = {
     'builtin': ('separation', '内置快速分离（Karaoke 2）', '快速拆分主唱与和声'),
@@ -48,6 +49,7 @@ _COMPONENTS = {
     'roformer_onnx': ('separation', '和声深度精修（BS-RoFormer ONNX）', '支持全品牌显卡加速，适合多层叠唱精修'),
     'duality_kara2': ('separation', '高质三轨人声分离（Mel-Band RoFormer）', '推荐：约 230 MB，一步分离主唱、和声与伴奏'),
     'dereverb_foxjoy': ('analysis', '扒谱前自动去混响（FoxJoy）', '约 64 MB：仅用于提升扒谱与音高纯度，不改动导出干声'),
+    'jizura_pv': ('delivery', '动态文字 PV 工作台（JIZURA）', '约 3.2 MB：纯本地离线动态歌词 PV 创作工具'),
     'uvr_inst': ('separation', '人声伴奏基础分离（UVR Inst HQ 3）', '把完整原曲拆为人声和伴奏'),
     'romaji_asr': ('lyrics', '日语自动听词（RomajiASR）', '按节拍识别日语歌词'),
     'kashi_g2p': ('lyrics', '日语汉字读音（kashi-g2p）', '自动判断日语歌词中汉字的假名读音'),
@@ -1022,6 +1024,60 @@ def _dereverb_foxjoy_row():
     )
 
 
+def _jizura_pv_row():
+    try:
+        state = jizura_studio.jizura_status()
+        items = [jizura_studio.JIZURA_SPEC]
+        download = _nonnegative_int(jizura_studio.JIZURA_SPEC.get('bytes'))
+        required = download * 4 + 32 * 1024**2
+    except Exception as exc:
+        return _error_row('jizura_pv', exc)
+
+    ready = bool(state.get('ready'))
+    cached = 0
+    try:
+        cached = feature_components.resumable_cache_bytes(
+            jizura_studio.COMPONENT / 'downloads', jizura_studio.JIZURA_SPEC,
+        )
+    except OSError:
+        cached = None
+    health = {
+        'cache_bytes': cached,
+        'installed_estimate': ready,
+        'scope': 'JIZURA v0.14.0 离线动态歌词 PV 工作台页面与清单 SHA-256 校验（MIT）',
+        'source': 'ModelScope 固定提交镜像（JIZURA v0.14.0）',
+    }
+    if ready:
+        installed_bytes = _nonnegative_int(state.get('installed_bytes')) or download
+        return _row(
+            'jizura_pv', 'ready',
+            detail='已就绪：可在「交付与发布」页一键打开离线动态文字 PV 工作台，导出 MP4 将自动回流交付页。',
+            download=download, installed=installed_bytes, required=required,
+            can_install=True, can_verify=True, can_use=True,
+            health=health, download_items=items,
+        )
+    status = _tree_presence(
+        jizura_studio.COMPONENT,
+        damaged_names=('current',),
+        partial_names=('downloads', 'staging', 'previous'),
+    )
+    if status == 'damaged':
+        detail = '动态文字 PV 工作台目录存在但缺少必需文件；可重新安装或校验。'
+        can_verify = True
+    elif status == 'partial':
+        detail = '检测到未完成的动态文字 PV 工作台下载；可继续安装。'
+        can_verify = False
+    else:
+        detail = '约 3.2 MB 纯本地离线动态文字 PV 工作台（MIT）；在交付页点击“安装并打开”或在此一键安装后即可离线使用。'
+        can_verify = False
+    return _row(
+        'jizura_pv', status, detail=detail,
+        download=download, installed=0, required=required,
+        can_install=True, can_verify=can_verify, can_use=False,
+        health=health, download_items=items,
+    )
+
+
 def preparation_catalog(core_ids, *, alternate=None, check=None):
     """Read only readiness and the relevant optional component's install estimates."""
     rows = []
@@ -1062,6 +1118,7 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
         lambda: _roformer_onnx_row(onnx_precision),
         _duality_kara2_row,
         _dereverb_foxjoy_row,
+        _jizura_pv_row,
         *(lambda key=key: _core_row(key, check) for key in _CORE_FILES if key != 'builtin'),
     )
     for read in readers:
@@ -1073,6 +1130,7 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
             'roformer_onnx': roformer_onnx_component.COMPONENT,
             'duality_kara2': roformer_onnx_component.DUALITY_COMPONENT,
             'dereverb_foxjoy': dereverb_analysis.COMPONENT,
+            'jizura_pv': jizura_studio.COMPONENT,
             'chinese': effective_components_root(feature_components.ROOT),
             'expression': expression_component.COMPONENT if row['health'].get('source') != 'bundled' else None,
         }.get(row['id'])
@@ -1152,6 +1210,15 @@ def _build_strategy_registry():
             callback, check, force=bool(force), source=source,
         ),
         verify=lambda cid, *, progress, check, **_: dereverb_analysis.full_verify(
+            progress=progress, check=check,
+        ),
+    )
+    registry.register(
+        'jizura_pv',
+        install=lambda cid, *, callback, check, force, source, **_: jizura_studio.install(
+            callback, check, force=bool(force), source=source,
+        ),
+        verify=lambda cid, *, progress, check, **_: jizura_studio.full_verify(
             progress=progress, check=check,
         ),
     )
@@ -1236,6 +1303,10 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
         owner = dereverb_analysis.COMPONENT
         target = owner / 'current'
         lock = dereverb_analysis._component_lock(owner)
+    elif component_id == 'jizura_pv':
+        owner = jizura_studio.COMPONENT
+        target = owner / 'current'
+        lock = jizura_studio._component_lock(owner)
     else:
         raise ValueError('这个组件不能单独卸载。')
     checked_tree(owner, effective_components_root(ROOT))

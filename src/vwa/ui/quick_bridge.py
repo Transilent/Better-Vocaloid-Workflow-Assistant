@@ -56,7 +56,8 @@ _PREPARATION_STEP_LABELS = {
 }
 _ACTIVITY_LABELS = {
     'preparation': '准备歌曲', 'delivery-align': '计算音画对齐',
-    'delivery-export': '封装导出 MP4', 'project-convert-inspect': '读取虚拟歌手工程',
+    'delivery-export': '封装导出 MP4', 'delivery-jizura-studio': '准备动态文字 PV 工作台',
+    'project-convert-inspect': '读取虚拟歌手工程',
     'project-convert-run': '互转虚拟歌手工程', 'component-remove': '卸载组件',
 }
 
@@ -64,7 +65,7 @@ _ACTIVITY_LABELS = {
 _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
 _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'interrupted'))
-_COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'runtime')
+_COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'delivery', 'runtime')
 
 
 from vwa.ui.quick_models import RowsModel

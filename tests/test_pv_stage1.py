@@ -179,9 +179,65 @@ class Stage1PvTests(unittest.TestCase):
         self.assertEqual(parsed[0].text, '你好世界')
 
     def test_catalog_covers_jizura_pv_with_pinned_modelscope_mirror(self):
+        from vwa.app import component_operations
         report = audit_mirror_coverage()
         self.assertIn('jizura_pv', report['components'])
         self.assertTrue(report['components']['jizura_pv']['modelscope_covered'])
+        self.assertIn('jizura_pv', component_operations.COMPONENT_IDS)
+
+    def test_install_jizura_verify_and_component_lifecycle(self):
+        import hashlib
+        import zipfile
+        from unittest.mock import patch
+        from vwa.app import component_operations
+
+        with tempfile.TemporaryDirectory(prefix='vwa-jizura-inst-', ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp).resolve()
+            archive = root / 'mock-jizura.zip'
+            with zipfile.ZipFile(archive, 'w') as zf:
+                zf.writestr('zh-hans.html', '<html><body>zh</body></html>')
+                zf.writestr('en.html', '<html><body>en</body></html>')
+                zf.writestr('ja.html', '<html><body>ja</body></html>')
+                zf.writestr('LICENSE', 'MIT')
+                zf.writestr('VERSION', '0.14.0')
+            blob = archive.read_bytes()
+            sha = hashlib.sha256(blob).hexdigest()
+            spec = {**jizura_studio.JIZURA_SPEC, 'bytes': len(blob), 'sha256': sha}
+
+            def fake_download(item, folder, progress, check=None, source='auto', **_kw):
+                out = Path(folder) / item['name']
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(blob)
+                if callable(progress):
+                    progress(len(blob), len(blob), '已下载模拟包')
+                return out
+
+            events = []
+            owned = root / 'dependencies' / 'optional' / 'jizura'
+            with patch.object(jizura_studio, 'JIZURA_SPEC', spec), \
+                    patch.object(jizura_studio, 'COMPONENT', owned), \
+                    patch.object(jizura_studio, 'download_optional_file', side_effect=fake_download), \
+                    patch.object(component_operations, 'effective_components_root', return_value=root):
+                st = jizura_studio.install_jizura(root=root, progress=events.append)
+                self.assertTrue(st['ready'])
+                self.assertEqual(st['version'], '0.14.0')
+                self.assertTrue(any(ev.get('phase') == 'download' for ev in events))
+                ver = jizura_studio.full_verify(root=root)
+                self.assertTrue(ver['verified'], ver)
+                self.assertEqual(ver['state'], 'verified')
+
+                # Tampering with an extracted file must be caught by full_verify
+                (owned / 'current' / 'zh-hans.html').write_text('corrupted', encoding='utf-8')
+                bad = jizura_studio.full_verify(root=root)
+                self.assertFalse(bad['verified'])
+                self.assertEqual(bad['state'], 'corrupt')
+
+                # Component operations reinstall + verify + uninstall roundtrip
+                component_operations.install('jizura_pv', force=True, source='auto')
+                ver2 = component_operations.verify('jizura_pv')
+                self.assertTrue(ver2['verified'], ver2)
+                component_operations.uninstall('jizura_pv')
+                self.assertFalse(jizura_studio.jizura_status(root)['ready'])
 
     def test_jizura_bridge_server_offline_html_auth_and_save_callbacks(self):
         with tempfile.TemporaryDirectory(prefix='vwa-jizura-test-') as tmp:

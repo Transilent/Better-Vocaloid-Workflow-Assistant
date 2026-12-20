@@ -60,7 +60,13 @@ def catalog(runtime='cuda', *, core=CORE, check_result=PASSED,
          patch.object(operations.feature_components, 'specification', return_value=CHINESE_MANIFEST), \
          patch.object(operations.expression_component, 'status', return_value=expression), \
          patch.object(operations.expression_component, 'SPEC', {'bytes': 70}), \
-         patch.object(operations.expression_component, 'COMPONENT', expression_root):
+         patch.object(operations.expression_component, 'COMPONENT', expression_root), \
+         patch.object(operations.jizura_studio, 'jizura_status', return_value={
+             'id': 'jizura_pv', 'ready': False, 'version': '', 'expected_version': '0.14.0',
+             'install_dir': 'missing-jizura/current', 'download_bytes': 3326084, 'installed_bytes': 0,
+             'missing': ['zh-hans.html'],
+         }), \
+         patch.object(operations.jizura_studio, 'COMPONENT', Path('missing-jizura')):
         return operations.catalog(runtime)
 
 
@@ -69,7 +75,7 @@ assert [row['id'] for row in rows] == list(operations.COMPONENT_IDS)
 assert all(tuple(row) == operations.ROW_KEYS for row in rows)
 assert all(set(row) == set(operations.ROW_KEYS) for row in rows)
 assert all(row['status'] in operations.STATUSES for row in rows)
-assert Counter(row['category'] for row in rows) == {'separation': 5, 'lyrics': 3, 'analysis': 5, 'runtime': 2}
+assert Counter(row['category'] for row in rows) == {'separation': 5, 'lyrics': 3, 'analysis': 5, 'delivery': 1, 'runtime': 2}
 assert all(row['category_label'] == operations._CATEGORIES[row['category']] for row in rows)
 assert {row['id'] for row in rows if row['managed_kind'] == 'builtin_core'} == operations.CORE_COMPONENT_IDS
 for row in rows:
@@ -97,6 +103,7 @@ assert by_id['chinese']['status'] == 'partial'
 assert by_id['chinese']['installed_bytes'] == 250
 assert by_id['chinese']['can_verify']
 assert by_id['expression']['status'] == 'missing'
+assert by_id['jizura_pv']['status'] == 'missing' and by_id['jizura_pv']['can_install']
 
 world = operations.expression_component
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:

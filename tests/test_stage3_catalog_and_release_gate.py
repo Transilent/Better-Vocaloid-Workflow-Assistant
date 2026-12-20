@@ -106,9 +106,10 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
     def test_unified_catalog_covers_all_known_components_and_audits_mirrors(self):
         cat = component_catalog.load_catalog(ROOT)
         self.assertEqual(cat["schema"], 1)
-        # Every component in component_operations must be in catalog.json (GPL pedalboard retired in Wave 4)
+        # Every component in catalog.json must be wired into component_operations (bidirectional 1:1 parity)
         expected_ids = set(component_operations.COMPONENT_IDS)
-        self.assertTrue(expected_ids.issubset(set(cat["components"])), expected_ids - set(cat["components"]))
+        catalog_ids = set(cat["components"])
+        self.assertEqual(expected_ids, catalog_ids, f"diff ops-cat={expected_ids - catalog_ids}, cat-ops={catalog_ids - expected_ids}")
         self.assertNotIn("pedalboard", cat["components"])
 
         audit = component_catalog.audit_mirror_coverage(ROOT)

@@ -48,6 +48,7 @@ _LABELS = {
     'qt': ('界面运行', 'updates'),
     'project-convert': ('工程互转', 'project_convert'),
     'project-inspect': ('工程分析', 'project_convert'),
+    'delivery-jizura-studio': ('动态文字 PV 工作台', 'video_mixdown'),
 }
 _PREFIXES = {
     'preparation-': ('准备工作流', 'processing'),
@@ -56,6 +57,7 @@ _PREFIXES = {
     'chorus-': ('修音工作台', 'chorus'),
     'convert-': ('工程互转', 'project_convert'),
     'video-': ('合成视频', 'video_mixdown'),
+    'delivery-': ('交付与发布', 'video_mixdown'),
     'publication-': ('发布准备', 'publishing'),
     'calibration-': ('声库拟合', 'tuning_workshop'),
     'workshop-': ('调音工坊', 'tuning_workshop'),
@@ -77,7 +79,7 @@ _CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'asr_timeout', '
                     'http', 'checksum', 'range', 'disk_full', 'file_busy', 'permission',
                     'file_missing', 'file_exists', 'dependency', 'device', 'memory', 'child_exit',
                     'io', 'runtime', 'callback', 'qt', 'log_unavailable'))
-_COMPONENTS = ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'chinese', 'expression', 'builtin')
+_COMPONENTS = ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'jizura_pv', 'chinese', 'expression', 'builtin')
 _SOURCES = ('auto', 'direct', 'mirror', 'modelscope', 'github-release', 'hf-mirror',
             'pypi-tuna', 'pypi-aliyun', 'pypi-ustc', 'pytorch-sjtu', 'gitproxy', 'gh-proxy', 'r2')
 _EVENT_TEXT = {
@@ -111,7 +113,7 @@ _PUBLIC_FILE = re.compile(
     r'VWA-Repair-[a-z0-9]+(?:[_-][a-z0-9]+){0,3}-[a-f0-9]{16}\.zip|'
     r'VWA-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-(?:(?:win|stable|beta)-)?(?:full|delta)\.nupkg|'
     r'VWA-(?:win|stable|beta)-(?:Setup\.exe|Portable\.zip)|releases\.(?:stable|beta)\.json|'
-    r'UVR[_-][a-zA-Z0-9_.-]{1,96}\.onnx|mdx-model-data\.json|'
+    r'UVR[_-][a-zA-Z0-9_.-]{1,96}\.onnx|mdx-model-data\.json|jizura-pv-\d+\.\d+\.\d+\.zip|'
     r'(?:pymss(?:_core)?|av|filelock|networkx|jinja2|markupsafe|fsspec|sympy|torch|pyworld|onnxruntime_webgpu)'
     r'-[0-9][a-zA-Z0-9_.+\-]{1,96}\.whl)\Z')
 _TOKEN = re.compile(r'[a-z][a-z0-9-]{0,47}\Z')

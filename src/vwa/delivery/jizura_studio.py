@@ -1,6 +1,7 @@
 """Offline JIZURA (MIT) kinetic-typography PV studio: component installer, local bridge server, and app launcher."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,8 +19,17 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 import zipfile
 
-from vwa.app.common import ROOT, atomic_json, load_config
-from vwa.app.vwa_io import resilient_tempdir
+from vwa.app import component_health
+from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
+from vwa.app.optional_components import (
+    cancelled as check_cancelled,
+    download as download_optional_file,
+    remove_owned_tree,
+    replace_verified_tree,
+)
+from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
+
+COMPONENT = COMPONENTS_ROOT / 'dependencies' / 'optional' / 'jizura'
 
 JIZURA_SPEC = {
     'id': 'jizura_pv',
@@ -242,13 +252,46 @@ def _build_bridge_script(token: str) -> str:
 </script>"""
 
 
+def jizura_component_root(root: Path | str | None = None) -> Path:
+    """Return the managed component directory (owning ``current/``, ``downloads/``, ``staging/``)."""
+    if root is not None:
+        base = Path(root).resolve()
+        return base / 'dependencies' / 'optional' / 'jizura'
+    return COMPONENT.resolve()
+
+
 def jizura_install_dir(root: Path | str | None = None) -> Path:
-    base = Path(ROOT if root is None else root).resolve()
-    return base / 'dependencies' / 'optional' / 'jizura' / 'current'
+    return jizura_component_root(root) / 'current'
+
+
+def _candidate_install_dirs(root: Path | str | None = None) -> tuple[Path, ...]:
+    if root is not None:
+        base = Path(root).resolve()
+        cands = (
+            base / 'dependencies' / 'optional' / 'jizura' / 'current',
+            base / 'current',
+            base,
+        )
+        return tuple(dict.fromkeys(cands))
+    primary = COMPONENT.resolve() / 'current'
+    legacy = Path(ROOT).resolve() / 'dependencies' / 'optional' / 'jizura' / 'current'
+    return (primary,) if primary == legacy else (primary, legacy)
+
+
+def _dir_ready(target: Path) -> bool:
+    return target.is_dir() and all((target / name).is_file() for name in _REQUIRED_FILES)
+
+
+def _resolve_ready_dir(root: Path | str | None = None) -> Path | None:
+    for cand in _candidate_install_dirs(root):
+        if _dir_ready(cand):
+            return cand
+    return None
 
 
 def jizura_status(root: Path | str | None = None) -> dict[str, Any]:
-    target = jizura_install_dir(root)
+    resolved = _resolve_ready_dir(root)
+    target = resolved if resolved is not None else jizura_install_dir(root)
     missing = [name for name in _REQUIRED_FILES if not (target / name).is_file()]
     ready = not missing
     version = ''
@@ -270,9 +313,10 @@ def jizura_status(root: Path | str | None = None) -> dict[str, Any]:
     }
 
 
-def _safe_extract_zip(archive: Path, dest: Path) -> None:
+def _safe_extract_zip(archive: Path, dest: Path) -> dict[str, str]:
     dest.mkdir(parents=True, exist_ok=True)
     dest_resolved = dest.resolve()
+    hashes: dict[str, str] = {}
     with zipfile.ZipFile(archive, 'r') as zf:
         for info in zf.infolist():
             if info.is_dir():
@@ -281,10 +325,153 @@ def _safe_extract_zip(archive: Path, dest: Path) -> None:
             if rel.is_absolute() or '..' in rel.parts:
                 raise ValueError(f'压缩包路径不安全：{info.filename}')
             out = (dest_resolved / rel).resolve()
-            if not str(out).startswith(str(dest_resolved)):
+            if not out.is_relative_to(dest_resolved):
                 raise ValueError(f'压缩包路径越界：{info.filename}')
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(zf.read(info))
+            data = zf.read(info)
+            out.write_bytes(data)
+            hashes[rel.as_posix()] = hashlib.sha256(data).hexdigest()
+    return hashes
+
+
+@contextmanager
+def _component_lock(root: Path | str | None = None):
+    owned = Path(COMPONENT if root is None else root)
+    lock_path = component_health.component_lock_path(owned)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with exclusive_sidecar(lock_path):
+            yield owned
+    except SidecarBusy:
+        raise RuntimeError('动态文字 PV 工作台（JIZURA）正在安装、校验或卸载，请稍后重试。') from None
+
+
+def full_verify(root: Path | str | None = None, progress=None, check=None) -> dict[str, Any]:
+    """Verify required JIZURA offline files and recorded SHA-256 digests."""
+    callback = progress if callable(progress) else (lambda _d, _t, _m: None)
+    target = _resolve_ready_dir(root)
+    if target is None:
+        return {
+            'component': JIZURA_SPEC['id'],
+            'level': 'full',
+            'verified': False,
+            'state': 'corrupt',
+            'errors': [{'path': JIZURA_SPEC['name'], 'message': '缺少 JIZURA 动态文字 PV 工作台文件。'}],
+            'corrupted': [],
+        }
+    manifest_files: dict[str, str] = {}
+    meta_path = target / 'component.json'
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding='utf-8-sig'))
+            if isinstance(meta, dict) and isinstance(meta.get('files'), dict):
+                manifest_files = {str(k): str(v) for k, v in meta['files'].items() if k and v}
+        except (OSError, ValueError):
+            manifest_files = {}
+
+    check_list = list(manifest_files.items()) if manifest_files else [(name, '') for name in _REQUIRED_FILES]
+    total = max(1, len(check_list))
+    corrupted: list[dict[str, str]] = []
+    checked = 0
+    for rel, expected_sha in check_list:
+        if check and check():
+            return {'component': JIZURA_SPEC['id'], 'level': 'full', 'verified': False, 'state': 'cancelled'}
+        path = target / rel
+        callback(checked, total, f'正在校验 {rel}')
+        if not path.is_file():
+            corrupted.append({'path': rel, 'message': '文件缺失。'})
+        elif expected_sha and file_hash(path, check=check) != expected_sha.lower():
+            corrupted.append({'path': rel, 'message': 'SHA-256 校验不匹配。'})
+        checked += 1
+    callback(total, total, '动态文字 PV 工作台校验完成')
+    ok = not corrupted
+    return {
+        'component': JIZURA_SPEC['id'],
+        'level': 'full',
+        'verified': ok,
+        'state': 'verified' if ok else 'corrupt',
+        'checked_files': checked,
+        'errors': [],
+        'corrupted': corrupted,
+    }
+
+
+def install(
+    progress=print,
+    check=None,
+    root: Path | str | None = None,
+    *,
+    force: bool = False,
+    source: str = 'auto',
+) -> dict[str, Any]:
+    """Component-manager install contract (progress(done, total, message), owned component root)."""
+    owned = Path(COMPONENT if root is None else root).resolve()
+    route_source = normalize_component_source(source)
+    callback = progress if callable(progress) else (lambda _d, _t, _m: None)
+    with _component_lock(owned):
+        dest = owned / 'current'
+        if not force and _dir_ready(dest):
+            callback(JIZURA_SPEC['bytes'], JIZURA_SPEC['bytes'], '动态文字 PV 工作台已就绪')
+            return {
+                'id': JIZURA_SPEC['id'],
+                'ready': True,
+                'version': JIZURA_SPEC['version'],
+                'expected_version': JIZURA_SPEC['version'],
+                'install_dir': str(dest),
+                'download_bytes': JIZURA_SPEC['bytes'],
+                'installed_bytes': sum(p.stat().st_size for p in dest.glob('*') if p.is_file()),
+                'missing': [],
+            }
+        total = JIZURA_SPEC['bytes']
+        owned.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(owned).free < total * 4 + 32 * 1024**2:
+            raise OSError('磁盘空间不足，安装动态文字 PV 工作台至少需要 50 MB 可用空间。')
+        stage = owned / 'staging'
+        backup = owned / 'previous'
+        downloads_dir = owned / 'downloads'
+        remove_owned_tree(stage, owned)
+        stage.mkdir(parents=True, exist_ok=True)
+        try:
+            check_cancelled(check)
+            dl_path = download_optional_file(
+                pinned_component_item(JIZURA_SPEC),
+                downloads_dir,
+                callback,
+                check,
+                source=route_source,
+            )
+            check_cancelled(check)
+            callback(total, total, '正在校验动态文字 PV 工作台压缩包…')
+            if file_hash(dl_path, check=check) != JIZURA_SPEC['sha256'].lower():
+                dl_path.unlink(missing_ok=True)
+                raise ValueError('JIZURA 引擎文件校验失败，请切换下载源重试。')
+            callback(total, total, '正在安装动态文字 PV 工作台…')
+            extracted_hashes = _safe_extract_zip(dl_path, stage)
+            if not _dir_ready(stage):
+                raise ValueError('JIZURA 引擎压缩包缺少必需的离线页面文件。')
+            atomic_json(stage / 'component.json', {
+                'id': JIZURA_SPEC['id'],
+                'version': JIZURA_SPEC['version'],
+                'bytes': JIZURA_SPEC['bytes'],
+                'sha256': JIZURA_SPEC['sha256'],
+                'files': extracted_hashes,
+            })
+            replace_verified_tree(stage, dest, backup, owned, _dir_ready)
+            dl_path.unlink(missing_ok=True)
+            remove_owned_tree(downloads_dir, owned)
+            callback(total, total, '动态文字 PV 工作台安装完成')
+        finally:
+            remove_owned_tree(stage, owned)
+    return {
+        'id': JIZURA_SPEC['id'],
+        'ready': _dir_ready(dest),
+        'version': JIZURA_SPEC['version'],
+        'expected_version': JIZURA_SPEC['version'],
+        'install_dir': str(dest),
+        'download_bytes': JIZURA_SPEC['bytes'],
+        'installed_bytes': sum(p.stat().st_size for p in dest.glob('*') if p.is_file()) if dest.is_dir() else 0,
+        'missing': [name for name in _REQUIRED_FILES if not (dest / name).is_file()],
+    }
 
 
 def install_jizura(
@@ -293,69 +480,28 @@ def install_jizura(
     source: str | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
     cancel: Callable[[], bool] | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Download and SHA-256 verify the ~3.2 MB offline JIZURA v0.14.0 pack via VWA download sources."""
-    from vwa.preparation.download_sources import download_component_file
+    cfg = load_config(resolve_paths=False)
+    route_source = normalize_component_source(source or cfg.get('download_source', 'auto'))
+    owned = jizura_component_root(root)
 
-    base = Path(ROOT if root is None else root).resolve()
-    target = jizura_install_dir(base)
-    cfg = load_config()
-    route_source = source or cfg.get('download_source', 'auto')
-
-    with resilient_tempdir(prefix='vwa-jizura-dl-') as tmp:
-        archive = tmp / JIZURA_SPEC['name']
-
-        def _cb(done: int, total: int, *_args: Any) -> None:
-            if cancel and cancel():
-                raise InterruptedError('已取消下载动态文字 PV 引擎。')
-            if progress:
-                progress({
-                    'phase': 'download',
-                    'message': '正在下载 JIZURA 动态文字 PV 引擎（约 3.2 MB）…',
-                    'done': done,
-                    'total': total or JIZURA_SPEC['bytes'],
-                    'unit': 'bytes',
-                })
-
-        download_component_file(
-            JIZURA_SPEC,
-            archive,
-            source=route_source,
-            progress=_cb,
-            stop_check=cancel,
-        )
+    def _cb(done: int, total: int, message: str = '') -> None:
         if cancel and cancel():
             raise InterruptedError('已取消下载动态文字 PV 引擎。')
-        actual_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if actual_sha.lower() != JIZURA_SPEC['sha256'].lower():
-            raise ValueError('JIZURA 引擎文件校验失败，请切换下载源重试。')
-
-        stage = target.parent / f'.staging-{secrets.token_hex(4)}'
-        try:
-            _safe_extract_zip(archive, stage)
-            atomic_json(stage / 'component.json', {
-                'id': JIZURA_SPEC['id'],
-                'version': JIZURA_SPEC['version'],
-                'bytes': JIZURA_SPEC['bytes'],
-                'sha256': JIZURA_SPEC['sha256'],
+        if progress:
+            phase = 'install' if message.startswith('正在安装') else ('verify' if message.startswith('正在校验') else 'download')
+            progress({
+                'phase': phase,
+                'message': message or '正在下载 JIZURA 动态文字 PV 引擎（约 3.2 MB）…',
+                'done': done,
+                'total': total or JIZURA_SPEC['bytes'],
+                'unit': 'bytes',
             })
-            backup = target.parent / f'.backup-{secrets.token_hex(4)}'
-            if target.exists():
-                target.rename(backup)
-            try:
-                stage.rename(target)
-            except Exception:
-                if backup.exists() and not target.exists():
-                    backup.rename(target)
-                raise
-            finally:
-                if backup.exists():
-                    shutil.rmtree(backup, ignore_errors=True)
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage, ignore_errors=True)
 
-    return jizura_status(base)
+    install(progress=_cb, check=cancel, root=owned, force=force, source=route_source)
+    return jizura_status(root)
 
 
 def render_offline_html(html_path: Path, token: str) -> bytes:

@@ -36,6 +36,7 @@ Rectangle {
         {label: t("人声分离"), value: "separation"},
         {label: t("歌词与语言"), value: "lyrics"},
         {label: t("扒谱与对齐"), value: "analysis"},
+        {label: t("交付与 PV"), value: "delivery"},
         {label: t("基础引擎"), value: "runtime"}
     ]
     readonly property var current: railView.current || ({})
@@ -56,6 +57,9 @@ Rectangle {
         dereverb_foxjoy: [page.t("仅在扒谱与音高提取前生成分析专用去混响干声（64 MB ONNX），不改动导出的原干声音频。"),
             page.t("准备页默认自动检测高混响人声；未安装该组件时会自动跳过，不影响正常出谱。"),
             page.t("通过 DirectML 或 CPU 运行，无需 PyTorch，也无需额外 WebGPU 运行库。")],
+        jizura_pv: [page.t("内置开源 JIZURA v0.14.0 离线动态文字 PV 工作台（约 3.2 MB，MIT 协议），安装后纯本地秒开。"),
+            page.t("在交付与发布页打开时会自动载入当前歌曲混音、精准歌词轴与可选曲绘背景。"),
+            page.t("导出 MP4 与工程文件将自动回流交付页，无需联网也不占用显卡算力。")],
         chinese: [page.t("识别人声里的中文、英文与粤语歌词，供你校对并写入虚拟歌手工程。"),
             page.t("在准备页开启中/英/粤歌词识别时使用。已有歌词时可直接提供参考。"),
             page.t("按设置中的本机算力运行（含原生加速引擎）。模型体积较大，安装前请确认磁盘空间。")],
@@ -481,6 +485,7 @@ Rectangle {
                                         UiIcon {
                                             Layout.preferredWidth: 16; Layout.preferredHeight: 16
                                             glyph: entry.row.category === "runtime" ? "nav_components"
+                                                : entry.row.category === "delivery" ? "nav_video"
                                                 : entry.row.category === "lyrics" ? "file" : "waveform"
                                             tint: entry.selected ? page.theme.accent : page.theme.muted
                                         }

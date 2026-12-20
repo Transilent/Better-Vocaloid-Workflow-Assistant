@@ -999,10 +999,10 @@ def _ensure_dry_wav(audio_path, tmp_dir, span=None, cancel=lambda: None):
         except (OSError, RuntimeError):
             pass
     import subprocess
-    from vwa.app.common import find_ffmpeg
+    from vwa.app.common import load_config, resolve_tools
 
-    ffmpeg = find_ffmpeg()
-    if not ffmpeg:
+    ffmpeg = resolve_tools(load_config(resolve_paths=False)).get('ffmpeg')
+    if not ffmpeg or not Path(ffmpeg).is_file():
         raise ValueError('需要 FFmpeg 才能解码非 WAV 干声音频。')
     cmd = [
         str(ffmpeg), '-y', '-hide_banner', '-loglevel', 'error',

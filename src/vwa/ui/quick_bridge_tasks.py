@@ -16,7 +16,7 @@ from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_ex
 _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
 _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'interrupted'))
-_COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'runtime')
+_COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'delivery', 'runtime')
 def _component_result(request, stop, send): return _task_actions.component_result(request, stop, send)
 def _preparation_style_result(view):
     job = view.get('job')
@@ -127,6 +127,8 @@ class QuickBridgeTasksMixin:
             self.pushToast('已卸载组件。' if error is None else '未能卸载，请关闭正在使用此组件的窗口后重试。',
                            'success' if error is None else 'warning')
             self._sources.invalidate_component_check()
+            if component_id == 'jizura_pv' and (dlv := self.loaded_panel('delivery')) is not None:
+                dlv.invalidate_jizura_status()
             self.refresh()
         self._component_work.start('component-remove', work, finish, route='components')
 
@@ -366,6 +368,8 @@ class QuickBridgeTasksMixin:
             elif request.action == 'install':
                 self._component_checks.pop(key, None)
                 self._sources.invalidate_component_check()
+                if request.component_id == 'jizura_pv' and (dlv := self.loaded_panel('delivery')) is not None:
+                    dlv.invalidate_jizura_status()
             self.state.complete(request.operation_id, status, message)
             self.componentCardsChanged.emit()
             self.selectionChanged.emit()

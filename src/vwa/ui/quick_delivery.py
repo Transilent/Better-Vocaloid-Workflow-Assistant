@@ -629,6 +629,10 @@ class QuickDelivery(QObject):
             self.changed.emit()
         QTimer.singleShot(0, _apply)
 
+    def invalidate_jizura_status(self):
+        self._jizura_ready_cache = None
+        self.changed.emit()
+
     @Slot()
     def openJizuraStudio(self):
         from vwa.app.i18n import current_language
@@ -686,7 +690,10 @@ class QuickDelivery(QObject):
             }
 
         def finish(payload):
+            was_ready = bool((self._jizura_ready_cache or {}).get('ready'))
             self._jizura_ready_cache = payload['status']
+            if not was_ready and payload['status'].get('ready'):
+                self.bridge.refresh()
             sess = payload['session']
             install_dir = Path(payload['status']['install_dir'])
             if self._jizura_server is None:
