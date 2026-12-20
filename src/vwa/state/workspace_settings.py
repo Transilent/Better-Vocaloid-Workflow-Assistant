@@ -14,6 +14,7 @@ from vwa.app.support_info import QQ_GROUP
 from vwa.state.task_store import format_size
 
 from vwa.app import updater
+from vwa.app.updater_errors import classify_update_error, format_update_error, normalize_update_error_code
 
 
 _CHOICES = {
@@ -90,11 +91,17 @@ def load_update_recovery(root=DATA_ROOT):
     last_result = None
     just_updated = None
     if last.get('state') == 'failed':
+        raw_code = _bounded_text(last.get('error_code') or last.get('reason'), 160)
+        raw_error = _bounded_text(last.get('error'), 1600)
+        code = (normalize_update_error_code(raw_code) if raw_code
+                else classify_update_error(raw_error))
         last_result = {
             'state': 'failed',
             'version': _bounded_text(last.get('version'), 80),
-            'error': _bounded_text(last.get('error'), 1600),
-            'reason': _bounded_text(last.get('reason'), 160),
+            'error': raw_error,
+            'reason': raw_code or code,
+            'error_code': code,
+            'rolled_back': bool(last.get('rolled_back')),
         }
     elif last.get('state') == 'passed' and not last.get('acknowledged'):
         ver = _bounded_text(last.get('version'), 80)
@@ -110,6 +117,7 @@ def load_update_recovery(root=DATA_ROOT):
                 'version': ver,
                 'notes': notes,
                 'runtime_patched': bool(last.get('runtime_patched')),
+                'health_verified': bool(last.get('health_verified', True)),
             }
             if pending is None:
                 try:
@@ -243,6 +251,9 @@ class SettingsState:
             'restart_remaining': self.restart_remaining,
             'operation_blockers': list(self.operation_blockers),
             'last_update_state': self.last_update_result.get('state', ''),
+            'last_update_error_code': self.last_update_result.get('error_code', ''),
+            'last_update_rolled_back': bool(self.last_update_result.get('rolled_back')),
+            'error_code': str(self.update.get('error_code') or self.last_update_result.get('error_code') or ''),
             'qq_group': QQ_GROUP,
         }
 
@@ -282,11 +293,16 @@ class SettingsState:
                 )
                 return True
         if self.last_update_result.get('state') == 'failed':
-            error = self.last_update_result.get('error') or self.last_update_result.get('reason') or '请重新检查更新。'
-            self.update.update(update_state='failed', message=f'上次更新未完成：{error}')
+            code = (self.last_update_result.get('error_code')
+                    or self.last_update_result.get('reason')
+                    or classify_update_error(self.last_update_result.get('error')))
+            rolled_back = bool(self.last_update_result.get('rolled_back'))
+            version = str(self.last_update_result.get('version') or '')
+            friendly = format_update_error(code, rolled_back=rolled_back, version=version)
+            self.update.update(update_state='failed', error_code=code, message=friendly)
         elif self.just_updated.get('version'):
             ver = self.just_updated['version']
-            self.update.update(update_state='current', message=f'已成功更新至 v{ver}。')
+            self.update.update(update_state='current', error_code='', message=f'已成功更新至 v{ver}。')
         return False
 
     def acknowledge_just_updated(self, root=DATA_ROOT):

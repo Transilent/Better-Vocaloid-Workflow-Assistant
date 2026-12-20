@@ -333,16 +333,113 @@ def _clear_bytecode_cache(root):
         pass
 
 
+class UpdateHealthError(RuntimeError):
+    """Raised when post-apply installation health verification fails."""
+
+    error_code = 'post_apply_health_failed'
+
+
+def _classify_apply_error(exc):
+    explicit = getattr(exc, 'error_code', None) or getattr(exc, 'code', None)
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip().lower()
+    if isinstance(exc, TimeoutError):
+        return 'wait_exit_timeout' if '退出' in str(exc) else 'download_timeout'
+    winerr = getattr(exc, 'winerror', None)
+    if getattr(exc, 'errno', None) == 28 or winerr in (112, 39):
+        return 'disk_space_insufficient'
+    if isinstance(exc, PermissionError) or winerr in (5, 32, 33):
+        return 'permission_or_file_lock'
+    text = str(exc)
+    if '健康检查' in text or '基础校验' in text:
+        return 'post_apply_health_failed'
+    if '空间不足' in text:
+        return 'disk_space_insufficient'
+    if '未能退出' in text:
+        return 'wait_exit_timeout'
+    if any(tok in text for tok in ('正在运行', '请先关闭', '仍有音乐任务', '仍在安装或使用中', '仍有语言模型在下载')):
+        return 'installation_busy'
+    if any(tok in text for tok in ('界面或 Qt', 'Qt 版本', 'Qt 运行库')):
+        return 'desktop_identity_mismatch'
+    if any(tok in text for tok in ('基础运行库版本已改变', '当前运行库版本已变化', '与当前运行库不匹配', '源版本不匹配')):
+        return 'runtime_changed'
+    if '不高于当前安装版本' in text:
+        return 'target_not_newer'
+    if '在线安装器或数据迁移器' in text:
+        return 'version_too_old'
+    if any(tok in text for tok in ('校验失败', '已改变', '校验信息无效', '与文件清单不一致', '超过限制', '重复文件', '未完成的更新临时文件')):
+        return 'package_integrity_failed'
+    if any(tok in text for tok in ('更新计划', '暂存目录', '目标版本', '版本号无效')):
+        return 'plan_invalid'
+    return 'apply_failed'
+
+
+def verify_installed_health(root, *, expected_version, expected_identity,
+                            expected_runtime_sha=None, entries=(), runtime_patch=False):
+    """Verify core installation integrity immediately after files are swapped."""
+    root = Path(root).resolve()
+    strict_syntax = os.environ.get('VWA_STRICT_UPDATE_HEALTH') == '1'
+    required_files = ('version.json',) if runtime_patch else sorted(QUICK_PROGRAM_REQUIRED)
+    for rel in required_files:
+        dest = validate_destination(root, rel)
+        if not dest.is_file() or dest.stat().st_size <= 0:
+            raise UpdateHealthError(f'安装后健康检查失败：缺少必要程序文件 {rel}。')
+    for entry in entries:
+        rel = entry['file']
+        dest = validate_destination(root, rel)
+        if not dest.is_file():
+            raise UpdateHealthError(f'安装后健康检查失败：已写入文件丢失 {rel}。')
+        if dest.stat().st_size != entry['bytes'] or sha(dest) != entry['sha256']:
+            raise UpdateHealthError(f'安装后健康检查失败：已写入文件校验不一致 {rel}。')
+    try:
+        installed = _installed_metadata(root)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise UpdateHealthError('安装后健康检查失败：version.json 无法读取或格式无效。') from exc
+    if installed.get('version') != expected_version or desktop_identity(installed) != expected_identity:
+        raise UpdateHealthError('安装后健康检查失败：安装后版本或界面标识不匹配。')
+    if expected_runtime_sha is not None:
+        manifest = validate_destination(root, 'dependencies/manifest.json')
+        if not manifest.is_file() or sha(manifest) != expected_runtime_sha:
+            raise UpdateHealthError('安装后健康检查失败：基础运行库清单校验不一致。')
+    for rel in sorted(QUICK_PROGRAM_REQUIRED):
+        dest = root / rel
+        if runtime_patch and not dest.is_file():
+            continue
+        if rel.endswith('.py'):
+            raw = dest.read_bytes()
+            if strict_syntax or b'\n' in raw or len(raw) >= 64:
+                try:
+                    source = raw.decode('utf-8-sig')
+                    compile(source, rel, 'exec')
+                except (UnicodeDecodeError, SyntaxError, ValueError) as exc:
+                    raise UpdateHealthError(f'安装后健康检查失败：核心脚本语法异常 {rel}。') from exc
+        elif rel.endswith('.qml'):
+            try:
+                text = dest.read_text(encoding='utf-8-sig')
+            except (OSError, UnicodeDecodeError) as exc:
+                raise UpdateHealthError(f'安装后健康检查失败：核心界面文件无法解码 {rel}。') from exc
+            if not text.strip():
+                raise UpdateHealthError(f'安装后健康检查失败：核心界面文件为空 {rel}。')
+
+
 def _rollback_files(touched):
+    failed = []
     for destination, saved, existed in reversed(touched):
         try:
             if existed:
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(saved, destination)
+                temporary = destination.with_name(destination.name + '.vwa-rollback')
+                try:
+                    shutil.copy2(saved, temporary)
+                    _replace_with_retry(temporary, destination)
+                finally:
+                    temporary.unlink(missing_ok=True)
             else:
                 destination.unlink(missing_ok=True)
         except OSError:
+            failed.append(str(destination))
             logging.getLogger(__name__).exception('Could not restore an update file')
+    return failed
 
 
 def _write_result(root, result):
@@ -370,7 +467,8 @@ def _installed_metadata(root):
 def _reject_target_version(root, plan_path, plan, installed, message):
     _clear_pending(root, plan_path)
     try:
-        _write_result(root, {'state': 'failed', 'reason': 'target_not_newer',
+        _write_result(root, {'state': 'failed', 'error_code': 'target_not_newer',
+                             'reason': 'target_not_newer', 'rolled_back': False,
                              'version': plan.get('version'), 'installed_version': installed,
                              'error': message})
     except OSError:
@@ -481,15 +579,27 @@ def apply_update(plan_path):
             shutil.copy2(destination, saved)
             touched.append((destination, saved, True))
             destination.unlink()
+        verify_installed_health(
+            root,
+            expected_version=plan['version'],
+            expected_identity=current,
+            expected_runtime_sha=plan['runtime_sha256'],
+            entries=entries,
+        )
         _clear_pending(root, plan_path)
         _clear_bytecode_cache(root)
-        result = {'state': 'passed', 'version': plan['version'], 'files': len(entries)}
+        result = {'state': 'passed', 'version': plan['version'], 'files': len(entries), 'health_verified': True}
         if removed_entries:
             result['removed'] = len(removed_entries) - len(skipped_removals)
             result['skipped_removals'] = skipped_removals
         return result
-    except BaseException:
-        _rollback_files(touched)
+    except BaseException as exc:
+        failed_rollback = _rollback_files(touched)
+        if isinstance(exc, Exception):
+            exc.rolled_back = bool(touched) and not failed_rollback
+            if failed_rollback:
+                exc.rollback_failed_files = failed_rollback
+                exc.error_code = 'rollback_incomplete'
         _clear_pending(root, plan_path)
         raise
 
@@ -1091,6 +1201,14 @@ def apply_runtime_patch(plan_path):
             shutil.copy2(destination, saved)
             touched.append((destination, saved, True))
             destination.unlink()
+        verify_installed_health(
+            root,
+            expected_version=plan['version'],
+            expected_identity=current,
+            expected_runtime_sha=plan['target_runtime_sha256'],
+            entries=entries,
+            runtime_patch=True,
+        )
         _clear_pending(root, plan_path)
         _clear_bytecode_cache(root)
         return {
@@ -1100,9 +1218,15 @@ def apply_runtime_patch(plan_path):
             'removed': len(removed_map) - len(skipped_removals),
             'skipped_removals': skipped_removals,
             'runtime_patched': True,
+            'health_verified': True,
         }
-    except BaseException:
-        _rollback_files(touched)
+    except BaseException as exc:
+        failed_rollback = _rollback_files(touched)
+        if isinstance(exc, Exception):
+            exc.rolled_back = bool(touched) and not failed_rollback
+            if failed_rollback:
+                exc.rollback_failed_files = failed_rollback
+                exc.error_code = 'rollback_incomplete'
         _clear_pending(root, plan_path)
         raise
 
@@ -1195,7 +1319,24 @@ def main():
                     version = pending.get('version')
             except (OSError, ValueError, KeyError, TypeError):
                 pass
-        result = {'state': 'failed', 'error': str(exc), 'version': version}
+        installed_ver = None
+        try:
+            installed_ver = _installed_metadata(root).get('version')
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        code = _classify_apply_error(exc)
+        result = {
+            'state': 'failed',
+            'error_code': code,
+            'reason': code,
+            'rolled_back': bool(getattr(exc, 'rolled_back', False)),
+            'error': str(exc),
+            'version': version,
+            'installed_version': installed_ver,
+        }
+        failed_rb = getattr(exc, 'rollback_failed_files', None)
+        if failed_rb:
+            result['rollback_failed_files'] = list(failed_rb)[:32]
     _clear_pending(root, args.plan)
     _write_result(root, result)
     launcher = root / 'VWA.exe'

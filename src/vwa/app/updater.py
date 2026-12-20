@@ -450,13 +450,13 @@ def _reject_pending(root, plan, receipt, installed, reason, message):
     # Remove only the receipt that points at this rejected plan. Staged files,
     # archives and a concurrently replaced pending receipt are left untouched.
     _discard_matching_pending(root, plan, target)
-    diagnostic = {'state': 'rejected', 'reason': reason, 'plan': str(plan),
+    diagnostic = {'state': 'rejected', 'error_code': reason, 'reason': reason, 'plan': str(plan),
                   'version': target, 'installed_version': installed, 'message': message}
     try:
         _write_cache_json(root, 'pending-rejected.json', diagnostic)
         _write_cache_json(root, 'last-result.json', {
-            'state': 'failed', 'reason': reason, 'version': target,
-            'installed_version': installed, 'error': message})
+            'state': 'failed', 'error_code': reason, 'reason': reason, 'rolled_back': False,
+            'version': target, 'installed_version': installed, 'error': message})
     except OSError:
         pass
 

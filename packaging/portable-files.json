@@ -794,6 +794,10 @@
       "source": "src/vwa/app/updater.py"
     },
     {
+      "file": "src/vwa/app/updater_errors.py",
+      "source": "src/vwa/app/updater_errors.py"
+    },
+    {
       "file": "src/vwa/app/v2m_runtime.py",
       "source": "src/vwa/app/v2m_runtime.py"
     },

@@ -17,6 +17,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from vwa.app import vwa_config as startup_preferences
 from vwa.state import storage
 from vwa.app import updater
+from vwa.app.updater_errors import classify_update_error, format_update_error
 from vwa.app.common import DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, environment_value, output_directory, registered_job_roots, resolve_component_path
 from vwa.preparation.download_sources import read_small
 from vwa.app.i18n import tr
@@ -375,7 +376,7 @@ class QuickSupport(QObject):
 
     def _apply_restart_plan(self):
         if self.state.update_plan is None:
-            self._error(ValueError('没有已校验的更新计划。'))
+            self._update_error(ValueError('没有已校验的更新计划。'), stage='apply')
             return False
         if not self.state.installed_quick_frontend():
             self.state.update.update(
@@ -399,7 +400,7 @@ class QuickSupport(QObject):
         try:
             updater.restart_to_apply(self.state.update_plan)
         except (OSError, ValueError) as exc:
-            self._error(exc)
+            self._update_error(exc, stage='apply')
             return False
         self.owner.closeReady.emit()
         return True
@@ -443,6 +444,18 @@ class QuickSupport(QObject):
 
     def _error(self, error):
         self.state.update.update(update_state='failed', message=str(error)[:1600])
+        self.startupChanged.emit()
+
+    def _update_error(self, error, *, stage=''):
+        code = classify_update_error(error)
+        rolled_back = bool(getattr(error, 'rolled_back', False))
+        version = str(self.state.release.get('version') or self.state.pending_version or '')
+        _LOG.warning('Updater %s failed (code=%s rolled_back=%s): %s', stage or 'op', code, rolled_back, error)
+        self.state.update.update(
+            update_state='failed',
+            error_code=code,
+            message=format_update_error(code, rolled_back=rolled_back, version=version, stage=stage),
+        )
         self.startupChanged.emit()
 
     def _storage_failed(self, error, prefix):
@@ -1260,7 +1273,7 @@ class QuickSupport(QObject):
         if self.discovery.kind or self.worker.kind == 'update-download':
             return
         if not startup:
-            self.state.update.update(update_state='checking', message='正在检查更新…', done=0, total=0)
+            self.state.update.update(update_state='checking', error_code='', message='正在检查更新…', done=0, total=0)
             self.startupChanged.emit()
         source = self.state.values['download_source']
 
@@ -1269,7 +1282,7 @@ class QuickSupport(QObject):
                 if startup:
                     _LOG.debug('Startup update check failed quietly: %s', error)
                     return
-                self._error(error)
+                self._update_error(error, stage='check')
                 return
             try:
                 self.state.set_release(release, startup=startup)
@@ -1277,7 +1290,7 @@ class QuickSupport(QObject):
                 if startup:
                     _LOG.debug('Startup update state failed quietly: %s', exc)
                     return
-                self._error(exc)
+                self._update_error(exc, stage='check')
                 return
             self.startupChanged.emit()
             if (startup and self.state.values.get('auto_download_updates', True)
@@ -1389,9 +1402,9 @@ class QuickSupport(QObject):
 
         def complete(plan, error):
             if isinstance(error, InterruptedError):
-                self.state.update.update(update_state='cancelled', message='已取消更新下载。')
+                self.state.update.update(update_state='cancelled', error_code='', message='已取消更新下载。')
             elif error is not None:
-                self._error(error)
+                self._update_error(error, stage='download')
                 return
             else:
                 self.state.set_update_plan(plan, release.get('version'))
@@ -1535,6 +1548,10 @@ class QuickSupport(QObject):
         accel_text = str(accel_status.get('accelerator') or 'CPU')
         if accel_status.get('acceleratorGpu') and accel_status.get('acceleratorGpuName'):
             accel_text += f' · {accel_status["acceleratorGpuName"]}'
+        upd_state = self.state.update['update_state']
+        upd_code = str(self.state.update.get('error_code') or self.state.last_update_result.get('error_code') or '')
+        if upd_code and upd_state == 'failed':
+            upd_state = f'{upd_state} ({upd_code})'
         lines = [
             f'VWA: {self.version} ({LAYOUT.mode})', f'Qt Quick: {qVersion()} · RHI={active_rhi} · DPR={dpr_text}',
             f'{tr("计算引擎")}: {accel_text}',
@@ -1542,7 +1559,7 @@ class QuickSupport(QObject):
             f'{tr("系统")}: {system} ({platform.machine()})',
             f'Python: {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
             f'{tr("界面语言")}: {self.state.values["ui_language"]}', f'{tr("界面缩放")}: {self.state.values["ui_scale"]}%',
-            f'{tr("准备任务状态")}: {task_state}', f'{tr("更新状态")}: {self.state.update["update_state"]}',
+            f'{tr("准备任务状态")}: {task_state}', f'{tr("更新状态")}: {upd_state}',
             f'{tr("网络代理模式")}: {proxy_mode}', f'{tr("并行下载数")}: {self.state.values["download_workers"]}',
             f'{tr("原生音频库")}: {native_status}', f'UTC: {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}',
             f'{tr("当前操作")}: {len(active)}',
