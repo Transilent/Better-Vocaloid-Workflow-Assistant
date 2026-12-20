@@ -20,6 +20,7 @@ from vwa.preparation.preparation_languages import (
 
 _STEMS = ('lead', 'backing', 'instrumental')
 _CHOICES = {
+    'partition_policy': workflow.PARTITION_POLICIES,
     'expression_tier': workflow.EXPRESSION_TIERS,
     'svp_version': workflow.SVP_VERSIONS,
     'input_mode': ('local', 'bilibili'),
@@ -34,13 +35,14 @@ _CHOICES = {
 }
 _TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
          'lyrics_lookup': 4096}
-_BOOL = {'recognize_lyrics', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
+_BOOL = {'suppress_shared_notes', 'recognize_lyrics', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
          *workflow.REFERENCE_FLAGS, *workflow.REFERENCE_DETAIL_DEFAULTS}
 _FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
 _FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
            'lyrics_lookup': '', 'advanced_expanded': False}
 _PERSIST_OPTION_KEYS = (
+    'partition_policy', 'suppress_shared_notes',
     'language', 'recognize_lyrics', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version',

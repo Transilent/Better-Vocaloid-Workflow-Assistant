@@ -68,6 +68,7 @@ def model_parameters(model_path, metadata_path):
 def separate(source, directory, config, job, log=print,
              output_names=("vocals.wav", "instrumental.wav")):
     import numpy as np
+    import time
     import onnxruntime as ort
     import soundfile as sf
 
@@ -88,15 +89,20 @@ def separate(source, directory, config, job, log=print,
     from vwa.app.runtime_devices import providers, session_threads
     effective_device, selected = providers(config, config.get('separation_device', 'cpu'))
     session_threads(options, default=4)
+    started = time.monotonic()
+    fallback_reason = ""
     try:
         session = ort.InferenceSession(config["mdx_model"], sess_options=options, providers=selected)
     except Exception as exc:
         if effective_device != 'cpu':
             log(f"DirectML 分离会话初始化失败（{exc}），自动切换 CPU 继续。", flush=True)
             effective_device = 'cpu'
+            fallback_reason = str(exc)
             session = ort.InferenceSession(config["mdx_model"], sess_options=options, providers=['CPUExecutionProvider'])
         else:
             raise
+    cold_load = time.monotonic() - started
+    initial_provider = session.get_providers()[0]
     shape = session.get_inputs()[0].shape
     if shape[1:] != [4, bins, frames]:
         raise ValueError(f"模型输入尺寸与 UVR 参数不匹配：{shape}")
@@ -137,6 +143,7 @@ def separate(source, directory, config, job, log=print,
             if effective_device != 'cpu':
                 log(f"DirectML 分离推理中断（{exc}），自动切换 CPU 继续当前片段。", flush=True)
                 effective_device = 'cpu'
+                fallback_reason = str(exc)
                 session = ort.InferenceSession(config["mdx_model"], sess_options=options, providers=['CPUExecutionProvider'])
                 input_name = session.get_inputs()[0].name
                 predicted = session.run(None, {input_name: tensor})[0]
@@ -183,6 +190,7 @@ def separate(source, directory, config, job, log=print,
             for path in pending: path.unlink(missing_ok=True)
     return {
         "model": config["mdx_model"], "model_hash": fingerprint,
+        "cold_load_sec": cold_load, "initial_provider": initial_provider, "fallback_reason": fallback_reason,
         "provider": session.get_providers()[0], "sample_rate": sr,
         'provider_options': session.get_provider_options(),
         "samples": len(audio), "duration": len(audio) / sr,

@@ -103,6 +103,12 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     navigationChanged = Signal()
     userManualRequested = Signal()
     draftChanged = Signal()
+    separationAuditionChanged = Signal()
+
+    @Property('QVariantMap', notify=separationAuditionChanged)
+    def separationAudition(self):
+        return dict(self._audition)
+
     selectionChanged = Signal()
     componentTaskPlanChanged = Signal()
     componentCardsChanged = Signal()
@@ -165,6 +171,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._bundle_state = {}
         self.selectionChanged.connect(self.componentSourceChanged)
         self._work = WorkerLane(self, 'vwa-preparation', journal=self.journal)
+        self._audition_play = WorkerLane(self, 'vwa-separation-playback')
+        self._init_audition()
         self._component_work = WorkerLane(self, 'vwa-component-work', journal=self.journal)
         self._update_work = WorkerLane(self, 'vwa-update-download', journal=self.journal)
         self._handoff_work = WorkerLane(self, 'vwa-handoffs', journal=self.journal)
@@ -1560,6 +1568,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._closed = True
         from vwa.app.process_control import set_app_closing
         set_app_closing(True)
+        self.stopSeparationAudition()
+        self._audition_player.cleanup()
         self.audio_focus.close()
         self.piano_tone.stop()
         deadline = monotonic() + max(0.0, float(timeout))

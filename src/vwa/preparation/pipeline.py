@@ -981,7 +981,7 @@ def _run_model(job, function, *args, **kwargs):
         return function(*args, **kwargs)
 
 
-def separate(job, request):
+def separate(job, request, *, audition=False, raw_stage=None):
     mode = request.get("voice_mode", "single")
     if request.get("imported_stems"):
         import numpy as np
@@ -1066,7 +1066,18 @@ def separate(job, request):
     stage_root.mkdir(parents=True, exist_ok=True)
     is_dual_output = mode in ("dual", "roformer", "roformer_onnx", "duality", "duality_karaoke")
 
+    computed = set()
+    model_seconds = 0.
+
+    def run_stage(*args, **kwargs):
+        nonlocal model_seconds
+        started = time.perf_counter()
+        result = _run_model(*args, **kwargs)
+        model_seconds += time.perf_counter() - started
+        return result
+
     def _record_transient_checkpoint(key: str, sig: str, stage_dir_path: Path, files: tuple[str, ...], payload: dict):
+        computed.add(key)
         checkpoints[key] = {
             "signature": sig,
             "stage_dir": str(stage_dir_path.relative_to(Path(job)).as_posix()),
@@ -1082,7 +1093,14 @@ def separate(job, request):
     raw_lead_path: Path | None = None
     raw_backing_path: Path | None = None
 
-    if separator_kind in ('duality', 'duality_karaoke'):
+    if audition and raw_stage is not None:
+        directory, report, reused, model_seconds = raw_stage(job, source_sha, original.frames)
+        if not reused:
+            computed.add('pass1')
+        raw_vocals_path = directory / 'vocals.wav'
+        raw_lead_path = directory / 'lead.wav'
+        raw_backing_path = directory / 'backing.wav'
+    elif separator_kind in ('duality', 'duality_karaoke'):
         from vwa.preparation.roformer_onnx import separate_duality_3stem, run_pipeline_separation
         merge_single = (mode == 'single')
         duality_files = ("vocals.wav", "instrumental.wav") if merge_single else ("vocals.wav", "instrumental.wav", "lead.wav", "backing.wav")
@@ -1096,7 +1114,7 @@ def separate(job, request):
         else:
             with resilient_tempdir(stage_root, prefix=".work-pass1-") as scratch:
                 work_dir = Path(scratch)
-                report = _run_model(
+                report = run_stage(
                     job, separate_duality_3stem, job / "audio/source.wav", work_dir, job,
                     request.get('roformer_device', 'auto'), merge=merge_single,
                 )
@@ -1124,7 +1142,7 @@ def separate(job, request):
             else:
                 with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
                     work_dir = Path(scratch)
-                    _run_model(
+                    run_stage(
                         job, run_pipeline_separation, 'roformer_onnx', job, request, report,
                         source_wav=raw_vocals_path, output_dir=work_dir, vocals_wav=raw_vocals_path,
                     )
@@ -1148,7 +1166,7 @@ def separate(job, request):
         else:
             with resilient_tempdir(stage_root, prefix=".work-pass1-") as scratch:
                 work_dir = Path(scratch)
-                report = _run_model(job, separate_mdx, job / "audio/source.wav", work_dir, config, job)
+                report = run_stage(job, separate_mdx, job / "audio/source.wav", work_dir, config, job)
                 pass1_dir, _ = commit_stage_cache(
                     job, "pass1", p1_sig, work_dir, pass1_files, report, original.frames,
                     check=lambda: cancelled(job),
@@ -1172,7 +1190,7 @@ def separate(job, request):
                 from vwa.preparation.roformer_onnx import run_pipeline_separation
                 with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
                     work_dir = Path(scratch)
-                    _run_model(
+                    run_stage(
                         job, run_pipeline_separation, request['single_separator'], job, request, report,
                         merge=True, source_wav=raw_vocals_path, output_dir=work_dir, vocals_wav=raw_vocals_path,
                     )
@@ -1198,7 +1216,7 @@ def separate(job, request):
                 print("进一步拆分主唱与和声（Karaoke 2）……", flush=True)
                 with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
                     work_dir = Path(scratch)
-                    report["chorus"] = _run_model(
+                    report["chorus"] = run_stage(
                         job, separate_mdx, raw_vocals_path, work_dir, mdx_pass2_cfg,
                         job, output_names=("lead.wav", "backing.wav"),
                     )
@@ -1221,7 +1239,7 @@ def separate(job, request):
                 with resilient_tempdir(stage_root, prefix=".work-pass2-") as scratch:
                     work_dir = Path(scratch)
                     p2_src = (job / "audio/source.wav") if independent else raw_vocals_path
-                    _run_model(
+                    run_stage(
                         job, run_pipeline_separation, mode, job, request, report,
                         source_wav=p2_src, output_dir=work_dir, vocals_wav=raw_vocals_path,
                     )
@@ -1298,6 +1316,13 @@ def separate(job, request):
         final_backing_path = part_dir / "backing.wav"
         report['partition_policy'] = policy
         report['suppress_shared_notes'] = suppress_midi
+
+    if audition:
+        # Keep the immutable padded stems. Auditions never publish into a song.
+        (Path(job) / "separation-checkpoints.json").unlink(missing_ok=True)
+        paths = dict(vocals=raw_vocals_path, raw_lead=raw_lead_path, raw_backing=raw_backing_path,
+                     lead=final_lead_path, backing=final_backing_path)
+        return paths, report, computed, model_seconds
 
     final_map = {"vocals.wav": raw_vocals_path, "instrumental.wav": raw_inst_path}
     if is_dual_output and final_lead_path is not None and final_backing_path is not None:

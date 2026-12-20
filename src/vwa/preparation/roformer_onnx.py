@@ -194,6 +194,7 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
         return opts
 
     requested = 'cpu' if device == 'cpu' else 'webgpu'
+    load_started = time.monotonic()
     _, session = create_session(
         model_path,
         _make_options(),
@@ -203,6 +204,7 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
         allow_cpu_fallback=(device == 'auto'),
         options_factory=_make_options,
     )
+    cold_load = time.monotonic() - load_started
     active_providers = session.get_providers()
     active_provider = active_providers[0] if active_providers else 'CPUExecutionProvider'
     initial_provider = active_provider
@@ -338,6 +340,7 @@ def _worker_separate_duality(source: Path, directory: Path, job: Path, model_pat
         'model': model_path.name,
         'engine': 'onnx-webgpu',
         'provider': active_provider,
+        'cold_load_sec': cold_load,
         'initial_provider': initial_provider,
         'final_provider': active_provider,
         'fallback_chunk': fallback_chunk,
@@ -509,6 +512,7 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
         return opts
 
     requested = 'cpu' if device == 'cpu' else 'webgpu'
+    load_started = time.monotonic()
     _, session = create_session(
         model_path,
         _make_options(),
@@ -518,6 +522,7 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
         allow_cpu_fallback=(device == 'auto'),
         options_factory=_make_options,
     )
+    cold_load = time.monotonic() - load_started
     active_providers = session.get_providers()
     active_provider = active_providers[0] if active_providers else 'CPUExecutionProvider'
     initial_provider = active_provider
@@ -647,6 +652,7 @@ def _worker_separate(source: Path, directory: Path, job: Path, environment: Path
         'experimental': True,
         'precision': precision,
         'provider': active_provider,
+        'cold_load_sec': cold_load,
         'initial_provider': initial_provider,
         'final_provider': active_provider,
         'fallback_chunk': fallback_chunk,

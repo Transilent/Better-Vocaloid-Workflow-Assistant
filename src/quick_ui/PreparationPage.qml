@@ -1084,6 +1084,94 @@ Rectangle {
                             }
                         }
                         Setting {
+                            visible: !page.importing && page.draft.voice_mode !== "single"
+                            title: page.t("和声串音处理")
+                            detail: page.t("原始保留分离结果，轻度减少重复人声，强化进一步清理串音。齐唱时可保留叠音。")
+                            action: Choice {
+                                objectName: "preparationPartitionPolicy"
+                                fieldLabel: page.t("和声串音处理")
+                                enabled: !page.locked
+                                model: [{label: page.t("保留原始分离"), value: "raw"},
+                                        {label: page.t("轻度串音修复"), value: "limited"},
+                                        {label: page.t("强化串音修复（默认）"), value: "repair"},
+                                        {label: page.t("保留齐唱叠音"), value: "keep_unison"}]
+                                currentIndex: page.indexOf(model, page.draft.partition_policy || "repair")
+                                onActivated: page.controller.switchSeparationAuditionPolicy(currentValue)
+                            }
+                        }
+                        Setting {
+                            visible: !page.importing && page.draft.voice_mode !== "single"
+                            title: page.t("扒谱时过滤与和声重叠音符")
+                            detail: page.t("只影响 MIDI 扒谱，不改变导出的音频分轨。")
+                            action: UiCheckBox {
+                                objectName: "preparationSuppressSharedNotes"
+                                theme: page.theme
+                                Accessible.name: page.t("扒谱时过滤与和声重叠音符")
+                                checked: page.draft.suppress_shared_notes ?? true
+                                enabled: !page.locked
+                                onToggled: page.set("suppress_shared_notes", checked)
+                            }
+                        }
+                        ColumnLayout {
+                            id: audition
+                            objectName: "preparationSeparationAudition"
+                            Layout.fillWidth: true
+                            visible: !page.importing && page.draft.voice_mode !== "single"
+                                && page.draft.input_mode === "local" && !!page.draft.music_path
+                            readonly property var view: page.controller.separationAudition
+                            readonly property var times: view.timings || ({})
+                            RowLayout {
+                                Caption { text: page.t("15 秒片段对比试听") }
+                                UiTextField {
+                                    id: auditionStart
+                                    objectName: "preparationAuditionStart"
+                                    theme: page.theme
+                                    implicitWidth: 114
+                                    placeholderText: page.t("起点（秒）")
+                                    Accessible.name: placeholderText
+                                    validator: RegularExpressionValidator { regularExpression: /[0-9]+([.][0-9]+)?/ }
+                                    enabled: !page.locked
+                                }
+                                Action {
+                                    objectName: "preparationAuditionRun"
+                                    leadingGlyph: "headphones"
+                                    text: page.t("15 秒试听分离")
+                                    enabled: !page.locked && (!auditionStart.text || auditionStart.acceptableInput)
+                                    onClicked: page.controller.runSeparationAudition(Number(auditionStart.text), 15)
+                                }
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: implicitHeight
+                                spacing: 4
+                                visible: audition.view.state === "ready"
+                                Repeater {
+                                    model: [{key: "lead", label: page.t("主唱")}, {key: "backing", label: page.t("和声")},
+                                            {key: "vocals", label: page.t("总人声")}, {key: "raw_lead", label: page.t("原始主唱")},
+                                            {key: "raw_backing", label: page.t("原始和声")}, {key: "source", label: page.t("原曲")}]
+                                    delegate: Action {
+                                        required property var modelData
+                                        text: modelData.label
+                                        enabled: audition.view.playingStem !== modelData.key
+                                        onClicked: page.controller.playSeparationAuditionStem(modelData.key)
+                                    }
+                                }
+                                Action {
+                                    text: page.t("停止")
+                                    enabled: !!audition.view.playingStem
+                                    onClicked: page.controller.stopSeparationAudition()
+                                }
+                            }
+                            Caption {
+                                visible: !!text
+                                text: audition.view.error || (audition.view.state === "ready"
+                                    ? audition.view.message + " · " + (audition.times.reused_separation
+                                        ? page.t("已复用分离结果") : page.t("分离耗时") + " " + Number(audition.times.inference_sec).toFixed(2) + " s")
+                                        + " · " + page.t("处理耗时") + " " + Number(audition.times.postprocess_sec).toFixed(2) + " s"
+                                    : audition.view.message)
+                            }
+                        }
+                        Setting {
                             objectName: "preparationAnalysisDereverbRow"
                             visible: page.projectMode
                             title: page.t("扒谱前自动去混响（不影响导出干声）")

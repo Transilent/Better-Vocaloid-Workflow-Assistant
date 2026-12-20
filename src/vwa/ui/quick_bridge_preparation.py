@@ -37,6 +37,115 @@ def _run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reus
 class QuickBridgePreparationMixin:
     """Vertical controller slice extracted from quick_bridge.py."""
 
+    def _init_audition(self):
+        from vwa.tuning.review_audio_preview import ReviewAudioPreview
+        self._audition_player = ReviewAudioPreview()
+        self._audition_timer = QTimer(self)
+        self._audition_timer.setSingleShot(True)
+        self._audition_timer.timeout.connect(self.stopSeparationAudition)
+        self._audition_identity = None
+        self._audition = dict(state='idle', startSec=0., durationSec=15., playingStem='',
+                              partitionPolicy='repair', stems={}, timings={}, message='', error='')
+        self.draftChanged.connect(self._check_audition)
+        self.navigationChanged.connect(self.stopSeparationAudition)
+
+    def _audition_input(self):
+        draft = preparation.configured_hardware(self.state.draft, load_config(False))
+        source = draft.music_path if draft.fields['input_mode'] == 'local' else ''
+        job = self.state.preparation_task.get('job')
+        if not source and job:
+            source = str(Path(job) / 'audio/source.wav')
+        options = {k: draft.fields[k] for k in ('separation_device', 'cpu_threads', 'dml_adapter')}
+        options.update(roformer_device=draft.roformer_device,
+                       separation_flow=draft.fields['separation_flow'] if draft.separator_model.startswith('roformer')
+                       else 'cascade')
+        return source, draft.separator_model, options, draft.voice_mode
+
+    def _check_audition(self):
+        if self._audition_identity and self._audition_identity != self._audition_input():
+            self._audition_identity = None
+            self.stopSeparationAudition()
+            self._audition.update(state='idle', stems={}, timings={}, message='', error='')
+            self.separationAuditionChanged.emit()
+
+    @Slot(float, float)
+    def runSeparationAudition(self, start_sec, duration_sec):
+        if self._closed or self.workBusy:
+            return
+        self.stopSeparationAudition()
+        identity = self._audition_identity = self._audition_input()
+        source, model, options, mode = identity
+        policy = self.state.draft.fields['partition_policy']
+        self._audition.update(state='running', startSec=start_sec, durationSec=duration_sec, stems={},
+                              partitionPolicy=policy, timings={}, message=tr('正在分离试听片段…'), error='')
+        self.separationAuditionChanged.emit()
+
+        def work(stop, _send):
+            from vwa.preparation.separation_audition import run_separation_audition
+            if not source or mode in ('single', 'import'):
+                raise ValueError(tr('请先选择本地音乐。'))
+            return run_separation_audition(source, start_sec, duration_sec, separator_model=model,
+                                           partition_policy=policy, options=options)
+
+        def finish(result, error):
+            if identity != self._audition_identity:
+                return
+            if error:
+                self._audition.update(state='error', error=str(error), message='')
+            else:
+                window = result['window']
+                self._audition.update(state='ready', stems=result['stems'], timings=result['timings'],
+                                      startSec=window['start_sec'], durationSec=window['duration_sec'],
+                                      message=tr('已匹配响度'))
+            self.separationAuditionChanged.emit()
+
+        if not self._work.start('separation-audition', work, finish, route='processing'):
+            self._audition_identity = None
+            self._audition.update(state='idle', message='', error='')
+            self.separationAuditionChanged.emit()
+
+    @Slot(str)
+    def switchSeparationAuditionPolicy(self, policy):
+        if self.workBusy or policy not in workflow.PARTITION_POLICIES:
+            return
+        self.setPreparationField('partition_policy', policy)
+        if self._audition['state'] == 'ready' and self._audition['partitionPolicy'] != policy:
+            self.runSeparationAudition(self._audition['startSec'], self._audition['durationSec'])
+
+    @Slot(str)
+    def playSeparationAuditionStem(self, stem_key):
+        stem = self._audition['stems'].get(stem_key)
+        if self._closed or not stem or self._audition_play.kind:
+            return
+        self.stopSeparationAudition()
+        duration = self._audition['durationSec']
+        self._audition.update(playingStem=stem_key, error='')
+        self.separationAuditionChanged.emit()
+
+        def play(stop, _send):
+            return self._audition_player.play(stem['path'], 0., duration, pad_sec=0.,
+                                               key=stem_key, cancelled=stop.is_set)
+
+        def finish(playing, error):
+            if self._audition['playingStem'] != stem_key:
+                return
+            if playing:
+                self._audition_timer.start(round(duration * 1000))
+            else:
+                self._audition.update(playingStem='', error=str(error or ''))
+                self.separationAuditionChanged.emit()
+
+        self._audition_play.start('audition-play', play, finish, route='processing')
+
+    @Slot()
+    def stopSeparationAudition(self):
+        self._audition_timer.stop()
+        self._audition_play.cancel()
+        self._audition_player.stop()
+        if self._audition['playingStem']:
+            self._audition['playingStem'] = ''
+            self.separationAuditionChanged.emit()
+
     def _refresh_preparation_presets(self):
         if self._closed:
             return

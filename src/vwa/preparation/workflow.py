@@ -6,6 +6,7 @@ from vwa.state.ui_state import save_ui_state
 from vwa.preparation.preparation_languages import (
     DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, LANGUAGES, effective_preparation_options,
 )
+from vwa.preparation.separation_artifacts import DEFAULT_PARTITION_POLICY, PARTITION_POLICIES, resolve_suppress_shared_notes
 from vwa.tuning import style_catalog
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, reference_detail_options
 from vwa.preparation.workflow_graph import LINKS, NODES, default_graph, validate_graph
@@ -52,7 +53,7 @@ def requires_world(options):
 
 DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi', 'yue_lyric_mode': 'hanzi',
                    'voice_mode': 'dual', 'midi_steps': 16, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
-                   'analysis_dereverb': True,
+                   'analysis_dereverb': True, 'partition_policy': DEFAULT_PARTITION_POLICY, 'suppress_shared_notes': True,
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
                    'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['ustx','vsqx','svp'],
                    'svp_version': DEFAULT_SVP_VERSION,
@@ -90,6 +91,9 @@ def validate_options(options):
                'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'), 'midi_steps': (8, 16, 32),
                'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'),
                'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml')}
+    choices.update(partition_policy=PARTITION_POLICIES)
+    if type(result['suppress_shared_notes']) is not bool:
+        raise ValueError('Invalid shared-note suppression flag')
     choices.update(reference_mode=('local','netease'),subtitles_mode=('midi','netease'))
     choices.update(separation_flow=('cascade','independent'),
                    svp_version=SVP_VERSIONS,
@@ -146,6 +150,7 @@ def export_preferences(preferences):
 def request_options(request):
     """Restore a task's saved choices; old tasks retain their effective settings."""
     values = {key: request[key] for key in DEFAULT_OPTIONS if key in request}
+    values['suppress_shared_notes'] = resolve_suppress_shared_notes(request)
     tools = request.get('tools', {})
     if not isinstance(tools, dict):
         raise ValueError('任务中的工具设置格式无效。')
