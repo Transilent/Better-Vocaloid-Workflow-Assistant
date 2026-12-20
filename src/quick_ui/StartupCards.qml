@@ -8,6 +8,9 @@ Item {
     required property QtObject theme
     required property QtObject controller
     readonly property var update: updateCard.visible ? controller.support.startup : ({})
+    readonly property bool updateActionable: !!cards.update.apply_ready
+        || (cards.update.update_state !== "failed"
+            && !!(cards.update.can_update || cards.update.can_full_migrate))
     property bool updateQueued: false
     function t(value) { return controller.text(value) }
     function openGuide() { if (!guide.visible) guide.open() }
@@ -121,14 +124,14 @@ Item {
                 UiButton {
                     objectName: "updateOpenSettings"
                     theme: cards.theme
-                    primary: !(cards.update.apply_ready || cards.update.can_update || cards.update.can_full_migrate)
+                    primary: !cards.updateActionable
                     text: cards.t("查看更新")
                     onClicked: { cards.controller.support.dismissUpdate(); updateCard.close(); cards.controller.openSettingsTab("about") }
                 }
                 UiButton {
                     objectName: "updateDirectAction"
                     theme: cards.theme; primary: true
-                    visible: !!(cards.update.apply_ready || cards.update.can_update || cards.update.can_full_migrate)
+                    visible: cards.updateActionable
                     enabled: !cards.controller.support.workBusy
                     text: cards.update.apply_ready ? cards.t("立即重启并安装")
                         : cards.update.can_update ? cards.t("下载更新")

@@ -90,6 +90,7 @@
   "更新安装后基础校验未通过，已自动回滚到更新前版本。请重新下载更新或从发布页获取完整包。": "Post-install verification failed and VWA automatically rolled back to the previous version. Please re-download the update or get the full package from Releases.",
   "更新安装后基础校验未通过，请前往发布页下载最新完整包覆盖修复。": "Post-install verification failed. Please download the latest full package from Releases to repair your installation.",
   "更新安装失败且部分文件未能完全回滚，请前往发布页下载完整包覆盖修复（你的任务与设置会保留）。": "Update installation failed and some files could not be fully rolled back. Please download the full package from Releases to repair (your songs and settings will be preserved).",
+  "更新安装程序启动失败，请关闭占用窗口或杀毒拦截后重试（更新文件已保留，可重试或重新检查更新）。": "Failed to launch the update installer. Please close blocking windows or security software and retry (downloaded update files were preserved).",
   "更新已校验，将在 {0} 秒后自动重启安装。": "Update verified; restarting automatically in {0} seconds to install.",
   "更新操作未能完成，请重试或前往发布页下载完整包。": "The update operation could not be completed. Please retry or download the full package from Releases.",
   "更新文件被系统或其他程序占用，请关闭占用的窗口或杀毒拦截后重试。": "Update files are locked by the system or another app. Please close blocking windows or security scans and retry.",

@@ -26,6 +26,8 @@ UPDATE_ERROR_CODES = frozenset({
     'network_error',
     'download_timeout',
     'permission_or_file_lock',
+    'helper_launch_failed',
+    'checksum_mismatch',
     'apply_failed',
 })
 
@@ -35,6 +37,7 @@ _CANONICAL_ALIASES = {
     'invalid_plan_version': 'plan_invalid',
     'version_mismatch': 'plan_invalid',
     'invalid_installed_version': 'plan_invalid',
+    'checksum_mismatch': 'package_integrity_failed',
 }
 
 
@@ -143,6 +146,8 @@ def format_update_error(
         return tr('更新请求未能完成，请检查网络连接或切换下载源后重试。')
     if canonical == 'permission_or_file_lock':
         return tr('更新文件被系统或其他程序占用，请关闭占用的窗口或杀毒拦截后重试。')
+    if canonical == 'helper_launch_failed':
+        return tr('更新安装程序启动失败，请关闭占用窗口或杀毒拦截后重试（更新文件已保留，可重试或重新检查更新）。')
     if rolled_back:
         return tr('上次更新安装未完成，已自动回滚到更新前版本。请重新检查更新或查看本机诊断。')
     return tr('更新操作未能完成，请重试或前往发布页下载完整包。')

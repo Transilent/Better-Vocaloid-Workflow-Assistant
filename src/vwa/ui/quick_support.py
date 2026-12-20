@@ -184,7 +184,7 @@ class QuickSupport(QObject):
         self.state = SettingsState(sources)
         self._appearance_writes = DeferredPreferenceWrites(
             self, startup_preferences.save_config_changes, self._error)
-        self.state.restore_update_recovery(load_update_recovery(ROOT))
+        self.state.restore_update_recovery(load_update_recovery(effective_data_root(ROOT)))
         self._registered_job_roots = None
         self.sources = sources
         self.version = updater.current_version()
@@ -376,13 +376,12 @@ class QuickSupport(QObject):
 
     def _apply_restart_plan(self):
         if self.state.update_plan is None:
-            self._update_error(ValueError('没有已校验的更新计划。'), stage='apply')
+            self.state.invalidate_update_plan('更新计划已失效，请重新检查更新。')
+            self.startupChanged.emit()
             return False
         if not self.state.installed_quick_frontend():
-            self.state.update.update(
-                update_state='downloaded',
-                message='当前运行入口未声明为 Quick 官方更新目标，请从发布页获取适用完整包。',
-            )
+            self.state.invalidate_update_plan(
+                '当前运行入口未声明为 Quick 官方更新目标，请重新检查更新或从发布页获取完整包。')
             self.startupChanged.emit()
             return False
         blockers = self._active_operation_names()
@@ -399,8 +398,22 @@ class QuickSupport(QObject):
             return False
         try:
             updater.restart_to_apply(self.state.update_plan)
-        except (OSError, ValueError) as exc:
-            self._update_error(exc, stage='apply')
+        except ValueError as exc:
+            _LOG.warning('Update plan was invalidated before apply: %s', exc)
+            self._restart_timer.stop()
+            self.state.invalidate_update_plan('更新计划已失效，请重新检查更新。')
+            self.startupChanged.emit()
+            return False
+        except OSError as exc:
+            # The spawn/launch itself failed (e.g. transient AV lock); keep the valid plan for retry.
+            _LOG.warning('Could not start the update helper; keeping the plan for retry: %s', exc)
+            self._restart_timer.stop()
+            self.state.update.update(
+                update_state='downloaded',
+                error_code='helper_launch_failed',
+                message=format_update_error('helper_launch_failed', stage='apply'),
+            )
+            self.startupChanged.emit()
             return False
         self.owner.closeReady.emit()
         return True
@@ -1200,7 +1213,8 @@ class QuickSupport(QObject):
         if (self.silent_update_lane.kind or self.worker.kind == 'update-download'
                 or self.state.update_plan is not None
                 or not self.state.installed_quick_frontend()
-                or not isinstance(release, dict) or not release.get('update')):
+                or not isinstance(release, dict) or not release.get('available')
+                or not isinstance(release.get('update'), dict)):
             return False
         if not force and not self.state.values.get('auto_download_updates', True):
             return False
@@ -1250,7 +1264,9 @@ class QuickSupport(QObject):
                 self.startupChanged.emit()
                 return
             self._pending_silent_release = None
-            self.state.set_silent_update_plan(plan, release.get('version'))
+            if not self.state.set_silent_update_plan(plan, release.get('version')):
+                self.startupChanged.emit()
+                return
             self.startupChanged.emit()
 
         return self.silent_update_lane.start(
@@ -1265,7 +1281,7 @@ class QuickSupport(QObject):
 
     @Slot(result=bool)
     def startBackgroundUpdateDownload(self):
-        if not self.state.release.get('update'):
+        if not self.state.can_download_update():
             return False
         return self._start_silent_download(dict(self.state.release), force=True)
 
@@ -1361,13 +1377,13 @@ class QuickSupport(QObject):
 
     @Slot()
     def downloadUpdate(self):
+        if not self.state.can_download_update():
+            return
         blockers = self._active_operation_names()
         if blockers:
             self.state.block_manual_restart(blockers)
             self.state.update.update(message='请等待' + '、'.join(blockers) + '结束后再下载程序更新。')
             self.startupChanged.emit()
-            return
-        if not self.state.release.get('update'):
             return
         if not self.state.installed_quick_frontend():
             self.state.update.update(
@@ -1407,7 +1423,9 @@ class QuickSupport(QObject):
                 self._update_error(error, stage='download')
                 return
             else:
-                self.state.set_update_plan(plan, release.get('version'))
+                if not self.state.set_update_plan(plan, release.get('version')):
+                    self.startupChanged.emit()
+                    return
             if error is None and self.state.values['auto_restart_updates']:
                 self.state.begin_auto_restart()
                 self._restart_timer.start()
@@ -1428,7 +1446,9 @@ class QuickSupport(QObject):
     @Slot()
     def applyUpdate(self):
         if self.state.update_plan is None:
-            self.state.update.update(message='没有可安装的已校验更新计划。'); self.startupChanged.emit(); return
+            self._restart_timer.stop()
+            self.state.invalidate_update_plan('更新计划已失效，请重新检查更新。')
+            self.startupChanged.emit(); return
         self._restart_timer.stop(); self.state.auto_restart_active = False
         save_flush = getattr(self.owner, '_save_all_and_flush', None)
         if callable(save_flush):

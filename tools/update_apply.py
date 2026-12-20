@@ -107,6 +107,16 @@ FILE_ATTRIBUTE_HIDDEN = 0x2
 FILE_ATTRIBUTE_NORMAL = 0x80
 
 
+class SupersededUpdate(ValueError):
+    """The staged target is already installed or older than the installed build."""
+
+    error_code = 'target_not_newer'
+
+    def __init__(self, message, *, installed_version=None):
+        super().__init__(message)
+        self.installed_version = installed_version
+
+
 def launcher_parent_id():
     return os.environ.get('VWA_LAUNCHER_PID', '0')
 
@@ -471,6 +481,39 @@ def _reject_target_version(root, plan_path, plan, installed, message):
     raise ValueError(message)
 
 
+def _mark_superseded(root, plan_path, plan, installed, message):
+    """Classify an already-installed/older target as superseded, not a failed install."""
+    _clear_pending(root, plan_path)
+    try:
+        _write_result(root, {
+            'state': 'superseded', 'error_code': 'target_not_newer', 'reason': 'target_not_newer',
+            'rolled_back': False, 'version': plan.get('version'),
+            'installed_version': installed, 'error': message,
+        })
+    except OSError:
+        pass
+    try:
+        diagnostic_path = validate_destination(root, 'cache/updates/pending-rejected.json')
+        payload = {
+            'state': 'superseded', 'error_code': 'target_not_newer', 'reason': 'target_not_newer',
+            'plan': str(plan_path), 'version': plan.get('version'),
+            'installed_version': installed, 'message': message,
+        }
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=diagnostic_path.parent,
+                                             prefix='pending-rejected-', suffix='.tmp', delete=False) as stream:
+                temporary = stream.name
+                json.dump(payload, stream, ensure_ascii=False)
+            os.replace(temporary, diagnostic_path)
+        finally:
+            if temporary:
+                Path(temporary).unlink(missing_ok=True)
+    except OSError:
+        pass
+    raise SupersededUpdate(message, installed_version=installed)
+
+
 def _require_forward_target(root, plan, plan_path):
     try:
         metadata = _installed_metadata(root)
@@ -483,10 +526,9 @@ def _require_forward_target(root, plan, plan_path):
     require_inplace_versions(installed, target)
     if target_key > installed_key:
         return
-    _reject_target_version(
+    _mark_superseded(
         root, plan_path, plan, installed,
-        f'更新目标 {target} 不高于当前安装版本 {installed}，已拒绝回放；'
-        '暂存文件已保留，请重新检查更新或使用完整便携包恢复。')
+        f'更新目标 {target} 不高于当前安装版本 {installed}，该更新计划已失效并已忽略。')
 
 
 def apply_update(plan_path):
@@ -886,7 +928,10 @@ def prepare_program_update(version, item, root, progress=lambda *args: None, che
     _asset_record(item)
     root = Path(root).resolve()
     installed = _installed_metadata(root)
-    require_inplace_versions(installed['version'], version)
+    installed_version = installed['version']
+    require_inplace_versions(installed_version, version)
+    if _version_key(version) <= _version_key(installed_version):
+        raise ValueError(f'更新目标 {version} 不高于当前安装版本 {installed_version}，无需下载；请重新检查更新。')
     identity = desktop_identity(installed)
     if not identity or desktop_identity(item) != identity:
         raise ValueError('此更新包与当前界面或 Qt 运行库不匹配，请下载适用的完整包。')
@@ -1006,7 +1051,10 @@ def prepare_runtime_patch(version, item, root, progress=lambda *args: None, chec
         raise ValueError('运行库增量补丁元数据无效。')
     root = Path(root).resolve()
     installed = _installed_metadata(root)
-    require_inplace_versions(installed['version'], version)
+    installed_version = installed['version']
+    require_inplace_versions(installed_version, version)
+    if _version_key(version) <= _version_key(installed_version):
+        raise ValueError(f'更新目标 {version} 不高于当前安装版本 {installed_version}，无需下载；请重新检查更新。')
     identity = desktop_identity(installed)
     if not identity or desktop_identity(item) != identity:
         raise ValueError('此运行库增量补丁与当前 Quick 界面或 Qt 版本不匹配。')
@@ -1305,6 +1353,20 @@ def main():
         parents_exited = True
         _, plan = _read_plan(args.plan)
         result = apply_update(args.plan)
+    except SupersededUpdate as exc:
+        version = plan.get('version')
+        if version is None:
+            try:
+                pending = json.loads((root / 'cache/updates/pending.json').read_text(encoding='utf-8-sig'))
+                if Path(pending['plan']).resolve() == args.plan.resolve():
+                    version = pending.get('version')
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        result = {
+            'state': 'superseded', 'error_code': 'target_not_newer', 'reason': 'target_not_newer',
+            'rolled_back': False, 'error': str(exc), 'version': version,
+            'installed_version': exc.installed_version,
+        }
     except Exception as exc:
         version = plan.get('version')
         if version is None:

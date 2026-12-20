@@ -79,6 +79,8 @@ VWA は、楽曲単位でカバー制作やボーカル処理の前後工程を 
 - [ドキュメント索引](docs/README.md) · [ロードマップ](docs/ROADMAP.md) · [コントリビュートガイド (EN)](CONTRIBUTING.md) · [開発者ガイド (ZH)](docs/DeveloperGuide.zh-CN.md)
 - 今後の重点開発テーマは **M6 ホワイトボックス原唱模倣**、**M7 楽曲単位 MCP 2.0＆デスクトップ連携**、**M8 SynthV 2 Pro ライブブリッジ**、各形式の互換性向上と日本語翻訳の充実です。
 
-## ライセンス
+## 謝辞・ライセンス
+
+コミュニティ貢献者の [@reqiqiu111](https://github.com/reqiqiu111)（ACE Studio ピッチ連携）、[@AU-ki](https://github.com/AU-ki)（BS-RoFormer ONNX / WebGPU 検証）、**@耀光听雪**（アップデーター状態整合性の調査・修正パッチ）をはじめ、すべてのオープンソース上流プロジェクトに感謝いたします。
 
 VWA 本体コードは [MIT ライセンス](LICENSE)です。サードパーティ製コンポーネントとモデル重みは各ライセンスに従います（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。

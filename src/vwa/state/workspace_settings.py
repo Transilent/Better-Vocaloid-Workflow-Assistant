@@ -73,9 +73,27 @@ def _bounded_text(value, limit=_TEXT_LIMIT):
     return str(value)[:limit] if isinstance(value, str) else ''
 
 
-def load_update_recovery(root=DATA_ROOT):
+def _version_not_newer(target, installed):
+    if not isinstance(target, str) or not isinstance(installed, str):
+        return False
+    try:
+        return updater.version_key(target) <= updater.version_key(installed)
+    except ValueError:
+        return False
+
+
+def _installed_version_for(root):
+    try:
+        ver_root = root if (root / 'version.json').is_file() else ROOT
+        return installation_version_data(ver_root).get('version')
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def load_update_recovery(root=None):
     """Return only validated executable pending state and a bounded failure receipt."""
-    root = Path(root).resolve()
+    root = Path(DATA_ROOT if root is None else root).resolve()
+    installed_ver = _installed_version_for(root)
     receipt = updater.pending_update(root)
     pending = None
     if isinstance(receipt, dict):
@@ -90,26 +108,52 @@ def load_update_recovery(root=DATA_ROOT):
     last = _bounded_json(root / 'cache/updates/last-result.json', limit=_UPDATE_RECEIPT_LIMIT)
     last_result = None
     just_updated = None
+    rejected_path = root / 'cache/updates/pending-rejected.json'
+    rejected = _bounded_json(rejected_path, limit=_UPDATE_RECEIPT_LIMIT)
+    if pending is None and rejected.get('state') == 'superseded':
+        updater.cleanup_stale_updates(root)
     if last.get('state') == 'failed':
+        target = _bounded_text(last.get('version'), 80)
         raw_code = _bounded_text(last.get('error_code') or last.get('reason'), 160)
-        raw_error = _bounded_text(last.get('error'), 1600)
-        code = (normalize_update_error_code(raw_code) if raw_code
-                else classify_update_error(raw_error))
-        last_result = {
-            'state': 'failed',
-            'version': _bounded_text(last.get('version'), 80),
-            'error': raw_error,
-            'reason': raw_code or code,
-            'error_code': code,
-            'rolled_back': bool(last.get('rolled_back')),
-        }
+        if raw_code == 'target_not_newer' and _version_not_newer(target, installed_ver):
+            try:
+                atomic_json(root / 'cache/updates/last-result.json', {
+                    'state': 'superseded', 'error_code': 'target_not_newer',
+                    'reason': 'target_not_newer', 'rolled_back': False,
+                    'version': target, 'installed_version': installed_ver,
+                })
+            except OSError:
+                pass
+            if (rejected.get('state') == 'rejected'
+                    and (rejected.get('error_code') or rejected.get('reason')) == 'target_not_newer'
+                    and _version_not_newer(_bounded_text(rejected.get('version'), 80), installed_ver)):
+                rejected.update({
+                    'state': 'superseded',
+                    'error_code': 'target_not_newer',
+                    'installed_version': installed_ver,
+                    'message': f'更新目标 {rejected.get("version")} 不高于当前安装版本 {installed_ver}，'
+                               '已按旧计划失效处理并清理暂存缓存。',
+                })
+                try:
+                    atomic_json(rejected_path, rejected)
+                except OSError:
+                    pass
+            if pending is None:
+                updater.cleanup_stale_updates(root)
+        else:
+            raw_error = _bounded_text(last.get('error'), 1600)
+            code = (normalize_update_error_code(raw_code) if raw_code
+                    else classify_update_error(raw_error))
+            last_result = {
+                'state': 'failed',
+                'version': target,
+                'error': raw_error,
+                'reason': raw_code or code,
+                'error_code': code,
+                'rolled_back': bool(last.get('rolled_back')),
+            }
     elif last.get('state') == 'passed' and not last.get('acknowledged'):
         ver = _bounded_text(last.get('version'), 80)
-        try:
-            ver_root = root if (root / 'version.json').is_file() else ROOT
-            installed_ver = installation_version_data(ver_root).get('version')
-        except (OSError, ValueError, TypeError):
-            installed_ver = None
         if ver and ver == installed_ver:
             notice = _bounded_json(root / 'cache/updates/last-notice.json', limit=_UPDATE_NOTICE_LIMIT)
             notes = _bounded_text(notice.get('notes')) if notice.get('version') == ver else ''
@@ -120,13 +164,9 @@ def load_update_recovery(root=DATA_ROOT):
                 'health_verified': bool(last.get('health_verified', True)),
             }
             if pending is None:
-                try:
-                    from vwa.app.vwa_paths import ensure_install_root_on_path
-                    ensure_install_root_on_path()
-                    from tools.update_apply import cleanup_stale_stages
-                    cleanup_stale_stages(root)
-                except (OSError, ValueError, ImportError):
-                    pass
+                updater.cleanup_stale_updates(root)
+    elif last.get('state') == 'superseded' and pending is None:
+        updater.cleanup_stale_updates(root)
     return {'pending': pending, 'last_result': last_result, 'just_updated': just_updated}
 
 
@@ -201,8 +241,57 @@ class SettingsState:
     def installed_channel(self):
         return updater.current_channel()
 
+    def _plan_target_is_newer(self, version=None):
+        candidate = self.pending_version if version is None else version
+        try:
+            return (isinstance(candidate, str) and bool(candidate)
+                    and updater.version_key(candidate) > updater.version_key(updater.current_version()))
+        except (OSError, KeyError, TypeError, ValueError):
+            return False
+
+    def can_download_update(self):
+        """Single UI/backend decision for whether a downloadable update exists."""
+        return bool(self.release.get('available')
+                    and isinstance(self.release.get('update'), dict)
+                    and not self.release.get('full_package_required'))
+
+    def invalidate_update_plan(self, message='更新计划已失效，请重新检查更新。', *, plan=None, error_code='plan_invalid'):
+        """Drop an unusable plan, clear all apply UI state, and reclaim its cache."""
+        target_plan = self.update_plan if plan is None else plan
+        had_plan = target_plan is not None or self.restart_pending
+        self.update_plan = None
+        self.pending_version = ''
+        self.pending_notes = ''
+        self.restart_pending = False
+        self.recovered_pending = False
+        self.pending_banner_dismissed = False
+        self.silent_download_state = ''
+        self.silent_download_done = 0
+        self.silent_download_total = 0
+        self.large_update_available = False
+        self.large_update_bytes = 0
+        self.auto_restart_active = False
+        self.restart_deferred = False
+        self.restart_remaining = None
+        self.operation_blockers = ()
+        if target_plan is not None:
+            try:
+                updater.discard_pending_plan(updater.ROOT, target_plan)
+            except (OSError, TypeError, ValueError):
+                pass
+        if self.release:
+            self.release = dict(self.release)
+            self.release.update(available=False, update=None, notes='',
+                                full_package_required=False, full_package_notice='')
+            self.release.pop('pending_plan', None)
+        if message:
+            self.update.update(update_state='failed', error_code=error_code, message=message, done=0, total=0)
+        return had_plan
+
     @property
     def startup_view(self):
+        apply_ready = bool(self.update_plan is not None and self.restart_pending
+                           and self._plan_target_is_newer())
         return {
             **self.update,
             'tour_open': self.tour_open,
@@ -210,17 +299,20 @@ class SettingsState:
             'tour_mode': getattr(self, 'tour_mode', 'scenarios'),
             'whats_new_open': bool(getattr(self, 'whats_new_open', False)),
             'version': self.release.get('version') or '',
-            'notes': _bounded_text(self.release.get('notes')),
+            'notes': (_bounded_text(self.release.get('notes'))
+                      if self.release.get('available') or self.release.get('legacy') else ''),
             'url': self.release.get('url') or '',
             'installed_channel': self.release.get('installed_channel') or self.installed_channel,
             'requested_channel': self.release.get('requested_channel') or self.values.get('update_channel', 'stable'),
             'release_channel': self.release.get('channel') or '',
             'awaiting_stable_graduation': bool(self.release.get('awaiting_stable_graduation')),
-            'can_update': bool(self.release.get('update')),
+            'can_update': self.can_download_update(),
             'can_full_migrate': bool(
                 self.release.get('available')
                 and not self.release.get('update')
                 and self.release.get('version')
+                and not self.restart_pending
+                and not self.release.get('pending_plan')
                 and self.installed_quick_frontend()
             ),
             'is_runtime_patch': bool(isinstance(self.release.get('update'), dict)
@@ -230,19 +322,18 @@ class SettingsState:
             'just_updated_version': _bounded_text(getattr(self, 'just_updated', {}).get('version'), 80),
             'just_updated_notes': _bounded_text(getattr(self, 'just_updated', {}).get('notes')),
             'can_cancel': self.update['update_state'] == 'downloading' or self.auto_restart_active,
-            'apply_ready': self.update_plan is not None,
+            'apply_ready': apply_ready,
             'restart_pending': self.restart_pending,
             'recovered_pending': self.recovered_pending,
             'pending_version': self.pending_version,
             'pending_banner_visible': bool(
-                self.recovered_pending and self.restart_pending
-                and self.update_plan is not None and not self.pending_banner_dismissed
+                self.recovered_pending and apply_ready and not self.pending_banner_dismissed
             ),
             'silent_download_state': self.silent_download_state,
             'silent_download_done': int(self.silent_download_done),
             'silent_download_total': int(self.silent_download_total),
             'update_ready_in_session': bool(
-                self.silent_download_state == 'ready' and self.update_plan is not None and not self.recovered_pending
+                self.silent_download_state == 'ready' and apply_ready and not self.recovered_pending
             ),
             'large_update_available': bool(self.large_update_available and not self.restart_pending),
             'large_update_size': format_size(self.large_update_bytes) if self.large_update_bytes else '',
@@ -263,10 +354,12 @@ class SettingsState:
         self.last_update_result = dict(recovery.get('last_result') or {})
         self.just_updated = dict(recovery.get('just_updated') or {})
         pending = recovery.get('pending')
+        stale_pending_plan = None
         if isinstance(pending, dict):
             version = pending.get('version')
             plan = pending.get('plan')
-            if isinstance(version, str) and isinstance(plan, str):
+            if (isinstance(version, str) and isinstance(plan, str)
+                    and self._plan_target_is_newer(version)):
                 self.update_plan = Path(plan)
                 self.pending_version = version
                 self.pending_notes = _bounded_text(pending.get('notes'))
@@ -287,11 +380,15 @@ class SettingsState:
                 self.update.update(
                     update_open=False,
                     update_state='downloaded',
+                    error_code='',
                     message=f'更新 {version} 已准备就绪；点击“立即重启并安装”即可完成更新。',
                     done=0,
                     total=0,
                 )
                 return True
+            stale_pending_plan = plan if isinstance(plan, str) else None
+        if stale_pending_plan is not None:
+            self.invalidate_update_plan('更新计划已失效，请重新检查更新。', plan=stale_pending_plan)
         if self.last_update_result.get('state') == 'failed':
             code = (self.last_update_result.get('error_code')
                     or self.last_update_result.get('reason')
@@ -388,11 +485,16 @@ class SettingsState:
         self.whats_new_open = False
 
     def set_release(self, release, *, startup):
+        release = updater.normalize_release(release)
         version = release.get('version')
         if version:
             updater.version_key(version)
+        if self.update_plan is not None and (
+                not self.restart_pending or not self._plan_target_is_newer()):
+            self.invalidate_update_plan('更新计划已失效，请重新检查更新。')
         available = bool(version and release.get('available'))
-        if self.restart_pending and self.pending_version and (not available or version == self.pending_version):
+        if (self.update_plan is not None and self.restart_pending and self.pending_version
+                and (not available or version == self.pending_version)):
             self.release = {
                 'version': self.pending_version,
                 'available': True,
@@ -403,15 +505,19 @@ class SettingsState:
             }
             self.update.update(
                 update_state='downloaded',
+                error_code='',
                 update_open=(not startup or appearance_state.reminder_due(self.pending_version, self.preferences)),
                 message=f'更新 {self.pending_version} 已下载并通过校验；确认后会重启安装。',
                 done=0,
                 total=0,
             )
             return
+        if available and version != self.pending_version and self.update_plan is not None:
+            self.invalidate_update_plan('')
         self.release = dict(release)
         if available and version != self.pending_version:
-            self.update_plan = None
+            self.pending_version = ''
+            self.pending_notes = ''
             self.restart_pending = False
             self.recovered_pending = False
             self.pending_banner_dismissed = False
@@ -421,6 +527,9 @@ class SettingsState:
             self.auto_restart_active = False
             self.restart_deferred = False
             self.restart_remaining = None
+        elif not self.restart_pending:
+            self.pending_version = ''
+            self.pending_notes = ''
         # This separately shipped Quick trial uses the official Release page.
         # In-place installation requires a Quick-aware official launcher and update route.
         if not self.installed_quick_frontend():
@@ -474,19 +583,30 @@ class SettingsState:
         )
 
     def set_update_plan(self, plan, version):
+        if not self._plan_target_is_newer(version):
+            self.invalidate_update_plan(plan=plan)
+            return False
         self.update_plan = Path(plan)
         self.pending_version = str(version or '')
+        self.pending_notes = (_bounded_text(self.release.get('notes'))
+                              if self.release.get('version') == self.pending_version else '')
         self.restart_pending = True
         self.large_update_available = False
         self.large_update_bytes = 0
         self.auto_restart_active = False
         self.restart_deferred = False
         self.restart_remaining = None
-        self.update.update(update_state='downloaded', message='下载完成，可重启安装更新。')
+        self.update.update(update_state='downloaded', error_code='', message='下载完成，可重启安装更新。')
+        return True
 
     def set_silent_update_plan(self, plan, version):
+        if not self._plan_target_is_newer(version):
+            self.invalidate_update_plan(plan=plan)
+            return False
         self.update_plan = Path(plan)
         self.pending_version = str(version or '')
+        self.pending_notes = (_bounded_text(self.release.get('notes'))
+                              if self.release.get('version') == self.pending_version else '')
         self.restart_pending = True
         self.silent_download_state = 'ready'
         self.large_update_available = False
@@ -497,11 +617,16 @@ class SettingsState:
         self.update.update(
             update_open=False,
             update_state='downloaded',
+            error_code='',
             message=f'更新 {version} 已在后台静默下载并校验完成；下次启动将提示重启安装，也可立即在设置中安装。',
         )
+        return True
 
     def begin_auto_restart(self):
         if not self.restart_pending or self.update_plan is None:
+            return False
+        if not self._plan_target_is_newer():
+            self.invalidate_update_plan()
             return False
         self.auto_restart_active = True
         self.restart_deferred = False
@@ -535,6 +660,9 @@ class SettingsState:
         blockers = tuple(blockers or ())
         self.operation_blockers = blockers
         if not self.auto_restart_active or not self.restart_pending or self.update_plan is None:
+            return False
+        if not self._plan_target_is_newer():
+            self.invalidate_update_plan()
             return False
         if blockers:
             self.defer_auto_restart('当前操作已开始（' + '、'.join(blockers) + '），自动安装已暂缓。')

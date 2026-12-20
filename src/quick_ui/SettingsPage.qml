@@ -471,10 +471,12 @@ Rectangle {
                     id: updateActions
                     objectName: "settingsUpdateActions"
                     Layout.margins: 12
+                    readonly property bool actionable: page.update.update_state !== "failed"
                     readonly property bool showDownload: !!page.update.can_update && !page.update.apply_ready
-                        && page.update.update_state !== "downloading" && page.update.silent_download_state !== "downloading"
+                        && actionable && page.update.update_state !== "downloading"
+                        && page.update.silent_download_state !== "downloading"
                     readonly property bool showApply: !!page.update.apply_ready
-                    readonly property bool showFullMigrate: !!page.update.can_full_migrate && !page.update.apply_ready
+                    readonly property bool showFullMigrate: !!page.update.can_full_migrate && !page.update.apply_ready && actionable
                     readonly property bool showRelease: !showFullMigrate
                         && (!page.update.can_update && !!page.update.url && page.update.update_state === "available")
                     readonly property bool showCancel: (page.update.update_state === "downloading"

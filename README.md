@@ -108,4 +108,6 @@ Visit the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-W
 
 ## License & Credits
 
+Special thanks to community contributors including [@reqiqiu111](https://github.com/reqiqiu111) (ACE Studio pitch bridge & ACEP2 anchors [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42)), [@AU-ki](https://github.com/AU-ki) (BS-RoFormer ONNX export & cross-vendor WebGPU verification), and **@耀光听雪** (updater state consistency diagnosis & fix patch).
+
 VWA's own source code is released under the [MIT License](LICENSE). Third-party components, runtimes, and model weights remain under their respective licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/ThirdPartyRuntime.md](docs/ThirdPartyRuntime.md).

@@ -237,7 +237,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
                 p.write_bytes(archive_bytes)
                 return p
 
-            plan = updater.prepare_update({'version': '4.1.0', 'notes': 'LibreSVIP 2.10', 'update': chosen},
+            plan = updater.prepare_update({'version': '4.1.0', 'available': True, 'notes': 'LibreSVIP 2.10', 'update': chosen},
                                           root=root, downloader=fake_dl)
             res = ua.apply_update(plan)
             self.assertEqual(res['state'], 'passed')
@@ -337,11 +337,11 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
 
     def test_07_silent_update_eligibility_large_threshold_and_next_launch_banner(self):
         small_rel = {
-            'version': '4.0.1', 'available': True,
+            'version': '9.0.1', 'available': True,
             'update': {'name': 'VWA-Program-Update.zip', 'bytes': 12 * 1024 * 1024},
         }
         large_rel = {
-            'version': '4.1.0', 'available': True,
+            'version': '9.1.0', 'available': True,
             'update': {'name': 'VWA-Runtime-Patch.zip', 'bytes': 220 * 1024 * 1024},
         }
         self.assertTrue(updater.is_silent_download_eligible(small_rel))
@@ -357,15 +357,15 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
             self.assertFalse(state.startup_view['large_update_available'])
 
             # Staging silently in current session: sets ready badge, does NOT pop next-launch banner yet
-            state.set_silent_update_plan(Path('C:/fake/plan.json'), '4.0.1')
+            self.assertTrue(state.set_silent_update_plan(Path('C:/fake/plan.json'), '9.0.1'))
             self.assertTrue(state.startup_view['update_ready_in_session'])
             self.assertFalse(state.startup_view['pending_banner_visible'])
 
             # On next launch: restore_update_recovery marks recovered_pending=True -> non-blocking top banner visible
             next_state = workspace_settings.SettingsState(update_source_options())
-            next_state.restore_update_recovery({
-                'pending': {'version': '4.0.1', 'plan': 'C:/fake/plan.json', 'notes': 'bugfixes'},
-            })
+            self.assertTrue(next_state.restore_update_recovery({
+                'pending': {'version': '9.0.1', 'plan': 'C:/fake/plan.json', 'notes': 'bugfixes'},
+            }))
             self.assertTrue(next_state.open_recovered_pending())
             self.assertTrue(next_state.startup_view['pending_banner_visible'])
             self.assertFalse(next_state.startup_view['update_open'])
