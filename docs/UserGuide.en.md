@@ -1,192 +1,99 @@
 # VWA 4.x User Guide
 
-[English](UserGuide.en.md) | [简体中文](UserGuide.zh-CN.md) | [README](../README.md)
+[English](UserGuide.en.md) | [简体中文](UserGuide.zh-CN.md) | [Roadmap](ROADMAP.md) | [README](../README.md)
 
-> **Quick tips**: Press `Ctrl+K` anywhere for the Command Palette, `Ctrl+/` for the shortcut reference, or drag and drop audio, video, or project files onto the window to route directly. Manage the [local preset library](PresetLibrary.en.md) under **Settings & support** (imports append by default).
+This guide follows the actual pages, buttons, and options in VWA's desktop UI — no command line required. Every export and edit creates a new file by default without overwriting your original audio or projects.
 
-## Installation & startup
+> VWA does not bundle commercial voicebanks or synthesis engines. Final vocal rendering still runs in Synthesizer V, VOCALOID, OpenUtau, TuneLab, ACE Studio, or your preferred editor.
 
-Download VWA from the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest):
+---
 
-- **Unified Setup & Upgrade Assistant (Recommended)**: Run `VWA-Setup-<version>-x64.exe` (~235 KB, zero dependencies) to choose **Core** (~512 MB, add AI packs on demand) or **Full** (~4.67 GB, all core recognition models bundled) visually with automatic mirror racing, multi-threaded HTTP Range resume, and SHA-256 verification.
-- **Portable ZIP**: Follow the [portable guide](Portable.en.md) to extract the single Core ZIP or merge the 3-part Full archive into a short writable folder.
+## 1. Getting Around the Window
 
-Launch **`VWA.exe`** inside the installation folder. Under **Music source**, choose **Bilibili BV/link** (batch queue supported) or **Local audio file** (copied before decoding so original files stay untouched).
+- **Left Sidebar**
+  - **Song switcher**: switch between songs or start a new song.
+  - **Pre-production & Vocals**: **Prepare**, **Vocal Synth Tuning**, **Vocal Repair** (optional — can be hidden in Settings if you only use virtual singers).
+  - **Post-production & Delivery**: **Mixdown**, **Delivery**.
+  - **Tools & System**: **Format Converter**, **History**, **Settings**.
+  - **Bottom status bar**: current hardware accelerator (`CUDA` / `DirectML` / `WebGPU` / `CPU`), built-in **User Guide (`?`)**, light/dark toggle, and sidebar collapse.
+- **Top Pipeline Bar**: jump directly across **Prepare → Tune → Repair → Mix → Deliver**.
+- **Top-Right Utilities**: **Command Palette (`Ctrl+K`)**, always-accessible **Local Diagnostics** (export redacted `.zip` bundle or copy AI troubleshooting prompt), **Models & Components**, **Save & Exit**, **Focus Canvas (`F11`)**, and the **Outputs Drawer**.
+- **Smart Drag & Drop**: drop audio, video, lyrics, or vocal synth project files anywhere onto the window to route straight to the matching page.
 
-## Upgrading
+---
 
-- **Earlier `v4.x` to latest**: Open **Settings → Updates & About → Check for updates** inside VWA for a fast ~3.5 MB in-place hotfix—no full download needed.
-- **`v3.0.0` / `v4.0.0` beta / older releases**: Close any running VWA instance, run **`VWA-Setup-<version>-x64.exe`**, and point it to your existing folder for a **zero-copy non-destructive in-place upgrade** (or install to a fresh folder and use the built-in **Offline Migration** tab). All `jobs/`, `config.json`, custom output paths, `user-presets/`, `cache/accounts/`, `publish-packages/`, and downloaded models are preserved while obsolete runtime files are cleaned up automatically. Back up active editor projects before upgrading, and never unpack incremental update ZIPs manually over an install.
+## 2. Prepare (Separation, Transcription & Lyrics)
 
-## Save location
+- **Add a Song**: drop local audio/video files (batch queue supported), paste a Bilibili BV ID/URL (with optional cookie import), or import pre-separated WAV stems.
+- **Target & Outputs**:
+  - Choose **Separate + Transcribe** or **Separate Stems Only**.
+  - Pick one or more project formats (`SVP` SV1/SV2, `USTX`, `VPR`, `VPRX`, `VSQX`, `ACEP`, `UFData`, `TLPX`, `MIDI`, `UST`, `SVIP`, `CCS`, `DS`, `DSPX`, `MusicXML`) plus optional `LRC`/`SRT` subtitles.
+  - Choose **Notes Only**, **Notes + Reference Pitch**, or **Notes + Pitch & Expression Parameters** (loudness, breathiness, tension, voicing, falsetto — dynamically filtered by your chosen formats).
+  - **Lyrics**: enable Mandarin (characters or Pinyin), Cantonese, Japanese, or English; search NetEase or drop a local `.lrc`/`.txt` reference for higher accuracy, or leave blank for automatic recognition.
+- **Vocal Split, Repair Policies & 15s Audition**:
+  - Choose **Lead + Backing (Dual)** or **Combined Vocals (Single)**.
+  - Switch between **4 non-destructive harmony-repair policies** (**Raw Separation / Light Leakage Repair / Strong Leakage Repair / Keep Unison**) with **zero model rerun** thanks to immutable stage checkpoints, and compare lead/backing/raw stems at matched loudness via the **15-second Excerpt Audition**.
+  - Toggle **MIDI Shared-Note Suppression** independently of audio leakage repair.
+- **Advanced Options**: analysis-only de-reverb (improves transcription without altering exported dry stems), micro-pitch centering, experimental phoneme timing / SV2 mouth openness / auto breath (`br`), and manual BPM.
+- **After Export**: click **Open Folder**, **Send to TuneLab**, or **Send to ACE Studio**. The flagged-note review list is optional.
 
-Under **输出内容** (Output) on Preparation, use **选择目录** (Choose folder) to set the save location, or enter a new folder path. This location applies to the entire task, including when audio export is off. The default is the assistant's `jobs` folder. Each task creates a separate subfolder containing the downloaded video (`video/source.mp4` for BV inputs), audio and MIDI. The assistant remembers the chosen location and earlier task folders. Resuming uses the original task folder; reprocessing creates a new task in the currently selected save location.
+---
 
-## Separation and transcription
+## 3. Vocal Synth Tuning & Batch Lyrics
 
-| Interface option | Meaning |
-| --- | --- |
-| 自动分离 · 主唱 / 和声双轨 | Two-stage model separation and two-part MIDI |
-| 导入外部分轨 | Use full-length lead, backing, and accompaniment WAV stems |
-| 合并人声 · 单轨 MIDI | Combined vocal transcription |
-| 普通话 / 粤语 / 日语 / 英文 | Mandarin, Cantonese, Japanese, or English lyric processing |
-| 中文歌词格式 | Characters or pinyin for both Chinese vocal tracks |
-| 识别歌词并写入 MIDI | Enable lyric recognition; unchecked gives notes only |
-| 准备工作流 → 歌词与音符 → 提取步数 | Choose 8, 16 or 32 GAME steps |
+- Open task outputs or local projects (`SVP` SV1/SV2, `USTX`, `VPR`, `VPRX`, `VSQX`, `ACEP`, `UFData`, etc.) for non-destructive 3-layer editing (notes, style/reference regions, drawn pitch curves).
+- **Piano Roll Toolbar**:
+  - **Undo / Redo**, **Copy as `commonnote`**, **Paste `commonnote`** (appends clipboard notes to the active track with single-step Undo/Redo; pasting into SynthV/OpenUtau requires native support or a companion script), zoom, pointer, style-region brush, pitch pen/eraser, grid snap, and parameter lanes.
+  - **Batch Lyric Fill** (up to 4,096 notes): fills whole track when unselected, forward from a single selected note, or selection-only for multi-select; includes **Toneless Chinese Pinyin** mode (`ü→v` and polyphone handling) for VOCALOID editors.
+- **Style & Mimicry Panel**: choose **Mimic Reference Vocal** or **Apply Singing Style**, blend optional accent styles, adjust strength/dynamics/tension/breathiness, and export as a new file.
 
-External stems must come from the same source and retain the full timeline from zero, including initial silence. Mono and 48 kHz WAVs are converted. A different duration is rejected; equal duration does not prove correct alignment.
+---
 
-Paste the sung text for each vocal part. English reference lyrics keep word boundaries, contractions and hyphens. Spell out numbers as sung. Leave the reference blank to transcribe that vocal part independently.
+## 4. Vocal Repair (Chorus Workbench)
 
-Choose **英文** (English) to use Vocal2Midi 2.0 and HubertFA. You can generate MIDI and optionally export USTX, SVP or VSQX. The first note carries the word. A `+` marks the next syllable, and a sustain uses `-` in MIDI or `+~` in USTX. Clear the project format selection for MIDI alone. Check the per-voice `*_alignment.json` for passages kept as notes only.
+- Continuous-pitch piano roll (powered by Signalsmith Stretch) for polishing recorded human vocals: pitch, timing, syllable loudness, take comping, and region cleanup (de-clip / de-pop / de-click) with A/B auditioning.
+- Only working with virtual singers? Hide this workspace anytime under **Settings → General & Appearance → Show "Vocal Repair" workspace** (your existing projects stay intact).
 
-- **USTX** uses an English phonemizer that matches your voicebank in OpenUtau.
-- **SVP** includes English pronunciation settings. In Synthesizer V Studio, select an English-capable voice for each singing track.
-- **VSQX** includes English phonemes and refers to CYBER DIVA by default. Select an installed English voice in VOCALOID. Unknown words retain their notes and text and use a temporary neutral vowel. Review the flagged words and positions in `exports/receipts.json`. VOCALOID 6 requires importing the backing WAV separately when opening VSQX.
+---
 
-Lyric search matches straight and curly apostrophes. Batch paste preserves contractions, hyphenated words and existing continuation notes. English VPR and VSQX edits use the bundled dictionary and update compatible continuation phonemes. Use VOCALOID for edits to locked or manually arranged pronunciations.
+## 5. Mixdown & REAPER Handoff
 
-Use **歌词与语言** (Lyrics and language) to search NetEase or import and edit local reference lyrics. Devices remain in the top toolbar's **设备设置**. Logs are available through **处理日志**.
+- Built-in 16-track realtime mixer powered by VWA's MIT native audio core (`vwa_mixdown_core.dll`, no external VST setup required): volume, pan, 4-band EQ with vocal starting points, de-esser (with delta listen), compressor, reverb, live spectrum, and loudness-matched A/B comparison (LUFS / dBTP).
+- **Waveform Alignment**: click **Auto Align** (±30 s range) and fine-tune by dragging the waveform or offset slider.
+- **Exports**: click **Export Mixdown WAV** or **Export REAPER (.rpp)** (creates a standard REAPER v7 project linking original dry WAV stems via relative paths with volume, pan, and offsets preserved — built-in FX are not baked).
 
-## Optional BS-RoFormer & WebGPU components
+---
 
-**Models & components** displays clear active-tier and readiness badges for every optional component:
+## 6. Delivery (Video, PV & Publishing Bundles)
 
-- **Mel-Band RoFormer 3-Stem Separation**: Separates lead, backing, and instrumental cleanly in one pass with cross-vendor GPU acceleration.
-- **Analysis-Only De-Reverb (FoxJoy)**: Lightweight 64 MB ONNX component that cleans reverberant vocals exclusively for transcription and pitch analysis without modifying your exported dry vocal stems.
-- **BS-RoFormer (PyTorch CUDA/CPU & ONNX WebGPU)**: Flexible per-GPU tiers; AMD, Intel, and other non-NVIDIA GPUs are supported via an isolated `onnxruntime-webgpu` backend without affecting DirectML or CUDA.
-- All downloads verify pinned sizes and SHA-256 digests with resume and cancellation; use **Full verification** to check installed file integrity anytime. Keep `dependencies/optional` when moving installations.
+- **Replace Video Audio**: mux your finished mixdown with an existing `MP4`/`MKV`/`MOV`, auto-compute A/V offset, preview a 5-second alignment clip, and export.
+- **Kinetic-Text PV (Offline JIZURA)**: installs a ~3 MB MIT offline component (also managed under Models & Components), automatically extracts timed lyrics from supported project formats or `.lrc`/`.srt`/`.vtt`/`.csv`, and preloads audio and cover art.
+- **Still-Image PV**: 16:9 or 9:16 layouts with blurred background, audio waveform, slow zoom, and `.ass` subtitles (hardware encoding with automatic software fallback).
+- **Publishing Package**: load reference credits from a BV ID, pick Bilibili / Xiaohongshu / General templates, copy formatted text, or assemble a local delivery folder.
 
-Models separate musical roles, not singer identities. Listen for leakage, missed notes, and lyric errors. More inference steps do not guarantee higher accuracy.
+---
 
-Chinese and English share Qwen3-ASR. Japanese uses the bundled Romaji ASR model followed by HubertFA alignment. Chunks without usable words or alignment keep their notes and appear in the alignment report. Short Japanese mora repairs bridge pauses of up to 150 ms.
+## 7. Format Converter
 
-Use **Models & Components → Mandarin / Cantonese / English Pack** to download, verify, or repair Qwen3-ASR. The Full edition bundles these weights; Core installations can install them in one click inside VWA. Japanese and notes-only extraction can run independently.
+- Convert across **16+ formats** (`SVP`, `USTX`, `VPR`, `VPRX`, `VSQX`, `UFData`, `MIDI`, `ACEP`, `UST`, `SVIP`, `CCS`, `DS`, `DSPX`, `TLPX`, `TLP`, `MusicXML`, `LRC`, `SRT`) without touching source files.
+- Choose tracks (**Lead Only** / **Select All**), keep pitch curves, adapt lyrics for the target format, split per track, and export companion `LRC`/`SRT` lyrics.
 
-## Run and recovery
+---
 
-**开始准备** starts a new job. In Tasks/Results, select a task and use **继续 / 重试**
-to resume its saved parameters or **用当前工作流重做** to create a new job with the
-current workflow and reuse its input. **取消处理** appears while running.
-Cooperative cancellation can take up to 30 seconds before forced termination.
-**打开结果目录** opens the selected job folder.
+## 8. History, Settings, Updates & Models
 
-Changed inputs, settings, or corrupted MIDI invalidate the affected cached result. A completed vocal part can be reused when resuming the other. Silent backing vocals produce an empty backing track with a message.
+- **History**: sort by recency/size/title, register existing folders, attach external deliverables, clear intermediate caches without losing outputs, or delete entire song folders with confirmation.
+- **Settings**:
+  - **General & Appearance**: language (`zh-CN` / `en` / `ja`), light/dark theme, window material, shortcuts, preset library, UI scale, **Show "Vocal Repair" workspace**, and reduce motion.
+  - **Hardware & Engine**: audio output device, GPU acceleration (`Auto` covers NVIDIA CUDA/DirectML, AMD/Intel DirectML/WebGPU, and CPU), CPU threads, and Qt graphics backend.
+  - **Downloads & Storage**: proxy mode, preferred mirror, parallel downloads, default jobs directory, cache cleanup, and legacy data migration.
+  - **Updates & About**: check for updates, silent background downloads for small hotfixes, `stable` / `beta` channel switch. In-app updates run an automatic **post-install health check** and automatically roll back to the previous version if verification fails.
+- **Models & Components**: install, verify SHA-256 integrity, switch mirrors, or uninstall capability packs (Separation, Lyrics & Languages, Transcription/Alignment, and Delivery & PV including JIZURA).
 
-## Outputs
+---
 
-| File within a job | Purpose |
-| --- | --- |
-| `audio/source.wav` | Full decoded input: 44.1 kHz stereo float WAV |
-| `audio/lead.wav`, `audio/backing.wav` | Vocal parts |
-| `audio/instrumental.wav`, `audio/vocals.wav` | Accompaniment and combined vocals |
-| `midi/voices.mid` | Two vocal note tracks plus tempo metadata |
-| `midi/lead/lead.mid`, `midi/backing/backing.mid` | Separate MIDI imports |
-| `midi/vocals.mid` | Single-part output |
-| `midi/lead/lead_alignment.json`, `midi/backing/backing_alignment.json` | Chunk times, alignment coverage and fallback reasons, without lyric text |
-| `midi/需要核对的音符.csv` | Time-based review hints; pitches are not automatically changed |
-| `original-cover.*` | Original Bilibili cover, for BV inputs |
-| `status.json` and logs | Stage state and diagnostics |
-| `exports/voices.ustx`, `voices.vsqx`, `voices.svp` | Editor projects, with optional pitch curves |
-| `exports/audio/` | Selected compressed stem formats; WAV uses `audio/` |
+## 9. Troubleshooting & Support
 
-Enable **手动指定 BPM** under **歌词与音符** to set a constant 20–400 BPM export tempo, including decimals. The setting applies to MIDI and all three editor formats, and is saved with presets and tasks. Absolute note, pitch-curve and accompaniment timing is preserved; audio is not stretched or quantized. Without a manual setting, the assistant retains the 120 BPM time reference. It does not detect song tempo or export a varying tempo map. Continuing an older task keeps its recorded setting; choose **用当前工作流重做** to apply a different BPM. The command-line equivalent is `--bpm 137.5`.
-
-In VOCALOID 6, create a project and use **File → Import** to import `voices.mid` or an individual vocal MIDI. **Open** is for project files. Select UTF-8 for embedded lyrics when the import dialog offers an encoding option; lyric import is supported from version 6.2. See the [official reference manual](https://rsc-net.vocaloid.com/assets/pdf_files/bb/VOCALOID_Reference_Manual_ENG.pdf) and [MIDI import support](https://www.vocaloid.com/en/support/faq/617).
-
-To keep the continuous pitch curve in VOCALOID 6, enable **Write continuous pitch curve**, export VSQX, and use **File → Open** on `voices.vsqx`. Generated pitch bends return to neutral at rests. When the original pitch measurements are available, VWA also keeps unvoiced gaps separate and corrects isolated spikes that meet the repair criteria. Manually edited source projects keep their pitch. See `exports/report.json` for the protection and readback results.
-
-## Tuning, Chorus Workbench, Project Converter & 16-Track Mixing
-
-- **Tuning**: Open task projects or local Synthesizer V Studio 1/2 SVP (`version: 203+` independent note groups supported; shared/cropped groups remain read-only), OpenUtau USTX, VOCALOID 5/6 VPR, VSQX, ACEP, or UFData. Save non-destructively alongside the matching `.tuning.json` sidecar.
-- **Chorus Workbench**: Load multi-track vocal stems and reference MIDI for phrase-by-phrase review, hand-drawn pitch editing, syllable dynamics, native high-fidelity Signalsmith Stretch auditioning, and stem delivery.
-- **Project Converter**: Standalone safe conversion across 12 singing-synthesis formats (including **direct ACE Studio pitch transfer**) with track splitting, post-convert readback checks, and timed LRC/SRT lyric export—source files are never overwritten.
-- **Simple Mixing (Built-in 16-track MIT native engine)**: Powered by VWA's built-in C++17 `vwa_mixdown_core.dll` with **zero external plugins**, WASAPI hot-plug reconnect, live spectrum, 60 fps waveforms, and draft crash recovery. See [Simple Mixing Component](SimpleMixingComponent.en.md).
-
-## Troubleshooting FAQ
-
-| Symptom | Suggested fix |
-| --- | --- |
-| **DirectML GPU reset during inference (e.g. `0x887A0005`)** | Inference automatically falls back to CPU; if resets recur, switch GPU mode or CPU under **Settings → Hardware & Engine**. Clicking **Retry with CPU** on a failed job preserves already-completed separation stems. |
-| **Slow downloads or timeouts** | Use **Auto Race** or **ModelScope Mirror** in `VWA-Setup` or **Settings → Downloads & Storage**, and verify your proxy mode (System / Direct / Custom). |
-| **Installer reports files in use** | Close all running `VWA.exe` windows and background tasks, then click **Retry (Resume)**—cached chunks are reused automatically. |
-| **Some SV2 note groups are read-only** | Shared and cropped SV2 groups remain read-only by design; independent groups on the same track can still be edited and saved safely. |
-| **Reporting a bug or crash** | Click **Settings → Updates & About → Export diagnostic bundle** (privacy-redacted, automatically includes the latest failed job traceback) and attach it per [SUPPORT.md](../.github/SUPPORT.md). |
-
-## Upload preparation
-
-Open **发布** (Publishing), after optional **合成视频** (Video assembly). Each page shows one step:
-
-1. **Finished video/source:** select the finished video and its source task, or fetch source information from a BV identifier.
-2. **Cover:** preview the original cover at a large size, choose a custom image, or capture a video frame. Local music tasks require a custom image unless BV source information is added.
-3. **Title/description:** edit the drafts for the selected platforms and check credits and character limits. To post on Xiaohongshu, enable its draft and check whether the video, audio, cover or text contains AI-generated or synthetic content.
-4. **Review and handoff:** select **生成发布资料** (Prepare assets), then follow the relevant steps. The main action stays visible at the bottom.
-
-- **Bilibili:** sign in, close the sign-in window, then select **打开 B站填写** (Open Bilibili to fill). Review the category, tags, credits and required fields before publishing manually. **继续填写当前页面** (Continue filling the open page) updates an open upload for the same video.
-- **Xiaohongshu:** select **核对小红书资料** (Check Xiaohongshu files), then copy the title, body or media paths, or open the package. You can open the Creator Center in your default browser or use the official app. Upload and fill the note yourself. If the note includes AI-generated or synthetic content, use the platform's note content disclosure; VWA's local selection does not set it on the platform. Check credits, attribution and permissions before posting.
-
-Original covers come from video metadata. Frame capture and custom images are separate choices. Cover conversion preserves the complete image with padding for 4:3 and 16:9 when needed.
-
-Regenerate publication files after changing a finished video, cover, draft or disclosure. Existing packages can still be opened. If an older package lacks the Xiaohongshu AI disclosure, confirm it and regenerate the package. VWA no longer uses the old Xiaohongshu browser session; you can sign out of unused web sessions in the official app's device settings.
-
-## CLI and diagnostics
-
-Run from the extracted folder:
-
-```powershell
-& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --source 'BV_IDENTIFIER' --voice-mode dual
-& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --audio-file 'D:\Music\song.mp3' --voice-mode dual
-& '.\dependencies\vocal2midi\python\python.exe' -B .\src\vwa\preparation\pipeline.py --job 'JOB_FOLDER'
-```
-
-`--notes-only` skips lyrics; `--midi-steps 8|16|32` selects inference steps; `--until separation` stops before MIDI. `--source`, `--audio-file` and `--job` are mutually exclusive.
-
-For portable CLI separation, use `pipeline.py --until separation`.
-
-Startup errors appear in `launcher.log`. Use Settings to choose hardware acceleration and Models and Components to check installed components.
-
-`cache/` holds temporary files and dedicated sign-in profiles, `jobs/` holds audio/MIDI, and `publish-packages/` holds cover assets, publication text and a verified reference to the finished video. The complete finished video is not copied. Keep it in place until upload; regenerate publication assets after moving or changing it. These private runtime directories are excluded from Git and clean releases. Sign in again on each new computer.
-
-## Downloads and program updates
-
-Models & components lists only the [download sources](DownloadSources.en.md) relevant to each installation. When Hugging Face is unreachable, choose **ModelScope weights + GitHub config** or **GitHub Release (weights and config)** for BS‑RoFormer. Each component remembers its source, and every file is checked against its fixed size and SHA‑256. Settings & support controls the app update source separately.
-
-During a long operation, the bottom status bar keeps showing the current step and elapsed time across workspaces. It displays measured bytes, items, or media time when available. Waiting for another progress update does not mark the task as failed. Open **Local Diagnostics** to copy recent technical events, or open the raw task log separately in Tasks & Results.
-
-VWA checks for updates on startup by default. The notice shows the changes and user QQ group before you choose **Update now** or **Later**. It downloads only after you agree. If installation fails, VWA attempts to restore the previous version. See the [startup and tour guide (Chinese)](StartupExperience.zh-CN.md).
-
-## Workflows, tasks and recovery
-
-The **准备工作流** (Preparation workflow) page groups Music source and Output compactly at the top. The separation mode stays visible while model details and imported-stem paths expand below it. The main **歌词与音符** (Lyrics and notes) area shows lead/backing text and recognition/note settings in adaptive columns, with a subtitle-tool entry. Narrow windows stack these columns and scroll. Open **设备设置** (Device settings) in the top toolbar to choose each engine's device. Presets save language, models, devices and output formats, without song paths or reference lyrics.
-
-The sidebar lists Preparation, Tuning, Simple mixing, Video assembly, and Publishing, with Tasks and results, Models and components, and Settings and support below. Tuning offers single-track editing and a multitrack view. Newer style edits take precedence where regions overlap on the same track. See the [tuning guide](TuningWorkflow.en.md).
-
-Device settings also provides a shared **DirectML 显卡** (DirectML adapter) selector and **CPU 线程数** (CPU threads). Auto prefers a dedicated graphics adapter and keeps each engine's thread defaults. An explicit thread limit applies to the relevant CPU operations; more threads may not improve speed. These choices are saved with presets.
-
-Disable MIDI/projects for an audio-only task. Project export can be switched off independently of MIDI. USTX, VSQX and SVP support optional RMVPE pitch curves and accompaniment references. Audio exports support WAV, FLAC, MP3 and OGG; WAV outputs reuse the task audio. Render the synthesized singing voice in your editor.
-
-Turning project or audio export off keeps the selected formats and expression options in presets and across restarts. Disabled options are excluded from the task; re-enabling restores the choices. Internal WAV stems remain available for processing even when audio export is off. The CLI option `--no-audio-export` requests no audio exports.
-
-When any stem exceeds full scale, FLAC, MP3 and OGG exports share peak attenuation to preserve the balance between vocals and accompaniment. The applied gain is recorded in `exports/report.json`. Original float WAV files retain their full signal.
-
-**任务与结果** (Tasks/results) offers search, filters, renaming, logs and retry actions. Continuing uses the task's recorded parameters; **用当前工作流重做** creates a new task with the current preset. Progress shows completed stages, elapsed time and measurable subtasks. Validated outputs are reused. Failed device operations offer a CPU retry.
-
-## Disk management and subtitles
-
-MIDI subtitle endings follow the selected vocal track's note releases, including connected melisma notes. An unrelated end-of-track tail or another vocal track does not extend the final cue. Timed lyric events without associated complete notes still need their suggested cue endings reviewed.
-
-Reprocessing reuses the cached original cover when its source and hash match. Publication preparation can then use that cover offline. Tasks without a valid original-cover cache remain usable; obtaining a missing cover requires a connection or a custom image.
-
-Before regenerating an output that has changed since export, the assistant preserves it under the task’s `backups/` folder and records the path in its report. This protects in-place MIDI and project edits. Unchanged generated files do not create backups. Keep your working editor project in a separate file when possible.
-
-Open **设置与支持 → 缓存与磁盘** (Settings and support → Cache/disk), scan usage and select disposable files to clean. Task outputs, model weights, presets and sign-in sessions are protected. Downloads and unfinished range segments can be cleaned after the active operation ends.
-
-WAV export uses the task's existing audio files. Compressed formats are stored separately. Continuing a task validates inputs and outputs before reuse; damaged exports are repaired individually. Reading source credits and the original cover does not download the full video. Video is retrieved when needed for frame capture or source-video access.
-
-In Preparation, enter the song name under **Lyrics and language**, then select **Search NetEase** or press Enter. Add an artist name to narrow the results. Choose a version by artist, album, and duration, preview its lyrics, and apply them to the lead vocal. Enter a song ID or link to preview that version directly. You can also import LRC/YRC/TXT or edit the lyrics directly. Empty fields use local recognition for that voice. Applying NetEase lyrics leaves the backing lyrics untouched. Reference text is aligned against vocal audio; song timestamps do not move MIDI notes.
-
-The **歌词转字幕** (Lyrics/subtitles) card has two inputs: **NetEase matching** uses an existing song lyric timeline, while **MIDI matching** uses lyric events and the MIDI tempo map. Select a vocal track when importing a multi-track MIDI. Each input keeps its own editable draft. Preview and adjust cue text/times and the overall offset before exporting UTF-8 SRT or WebVTT. Untimed plain text is rejected; its duration is never divided into estimated subtitles. Subtitle matching does not replace the transcription reference lyrics.
-
-## Files and next step
-
-Open **Tasks and results → Files and next step** to verify generated files and their dependencies. Register your completed editor project and Mixdown, then enter optional video assembly; an existing finished video can go straight to the publication workflow. A changed upstream file makes the old dependent selection require review. Removing a registration leaves the file untouched. Index reconstruction preserves a backup and retains manual selections. See [Task contracts](TaskContracts.en.md) for legacy-task and cleanup behavior.
+- **GPU error mid-job**: click **Retry with CPU** on the error banner — already-completed separation stems are reused automatically.
+- **Download or verification failure**: open **Models & Components**, select the item, and click **Switch Mirror & Retry** or **Verify Integrity**.
+- **Reporting issues**: click the always-available **Local Diagnostics** button (top-right waveform icon) to export a redacted diagnostic `.zip` bundle or copy a read-only AI troubleshooting prompt, then attach it on [GitHub Issues](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose) (or QQ Group `490619616`).

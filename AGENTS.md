@@ -28,6 +28,7 @@ Sentinel tests are alarms, not obstacles. When one fires, fix the root cause (or
 2. **Architecture & hygiene guards** (`tests/test_architecture_guards.py`):
    - Zero circular imports (direct pairs and Tarjan SCCs).
    - No `PySide6` / `PyQt*` imports outside `src/vwa/ui/`.
+   - No core-domain imports of `vwa.chorus` (`test_core_domains_do_not_import_chorus`).
    - No GPL `pedalboard` imports (retired in Wave 4).
    - No bare `except:` or silent `except Exception: pass/continue`.
    - Always pass `ignore_cleanup_errors=True` to `tempfile.TemporaryDirectory()`.

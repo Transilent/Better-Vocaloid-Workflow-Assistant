@@ -55,20 +55,23 @@ VWA (Vocaloid Workflow Assistant) is a song-centric Windows desktop tool that gr
 
 - **Preparation (Separation, Transcription & Lyrics)**
   - Import local audio/video files or paste Bilibili BV IDs/URLs, with a batch queue for multiple songs.
-  - Lead / backing vocal / instrumental separation (single- or dual-vocal modes) plus optional analysis-only dereverb that leaves exported stems untouched.
-  - Automatic tempo estimation, note transcription, reference pitch extraction, format-aware vocal expression parameter toggles (loudness, breathiness, tension, voicing, falsetto), and **Mandarin / Cantonese / Japanese / English** lyric recognition or reference alignment.
+  - Lead / backing vocal / instrumental separation (single- or dual-vocal modes) with immutable stage checkpoints, **4 selectable harmony-repair policies** (raw / light / strong / keep-unison — zero model rerun when switching), a **15-second loudness-matched A/B excerpt audition**, plus optional analysis-only dereverb that leaves exported stems untouched.
+  - Automatic tempo estimation, note transcription, reference pitch extraction, independent MIDI shared-note suppression, format-aware vocal expression parameter toggles (loudness, breathiness, tension, voicing, falsetto), and **Mandarin / Cantonese / Japanese / English** lyric recognition or reference alignment.
   - Open the output folder directly or send exported projects straight to **TuneLab** or **ACE Studio**.
 - **Vocal Synth Tuning & Batch Lyrics**
   - Non-destructive 3-layer editing (notes, style/reference regions, drawn pitch curves) with optional vocal pitch and openness references.
+  - **`commonnote` open clipboard JSON** copy/paste across singing editors with single-step Undo/Redo.
   - Batch lyric fill (up to 4,096 notes) supporting whole-track, forward-from-selection, multi-selection, loop fill, and flexible split modes (auto, space-separated, Chinese Pinyin, etc.).
   - **Toneless Chinese Pinyin** mode (`ü→v` and common polyphone disambiguation) for importing into VOCALOID editors.
 - **Vocal Repair (Chorus Workbench)**
   - Continuous-pitch piano roll for adjusting pitch, timing, and gain of recorded vocal stems, plus region cleanup, take comping, and A/B auditioning.
+  - Optional **Show Vocal Repair workspace** toggle under Settings so virtual-singer-only users can hide the Chorus entry anytime.
 - **Multitrack Mixdown**
   - Built-in 16-track realtime mixer (native audio core, no external VST setup required) with volume, pan, 4-band EQ, de-esser, compressor, reverb, loudness-matched A/B comparison, and live spectrum.
   - Automatic vocal/instrumental alignment (±30 s) with waveform drag and fine offset control.
+  - **REAPER `.rpp` multitrack export** preserving original WAV relative paths, volume, pan, and time offsets for seamless DAW handoff.
 - **PV & Video Delivery**
-  - **Kinetic-text PV (offline JIZURA)**: downloads a ~3 MB offline bundle on first use; extracts timed lyrics from supported project formats and `.lrc`/`.srt`/`.vtt`/`.csv` and preloads audio and cover art.
+  - **Kinetic-text PV (offline JIZURA)**: managed via Models & Components (~3 MB offline bundle); extracts timed lyrics from supported project formats and `.lrc`/`.srt`/`.vtt`/`.csv` and preloads audio and cover art.
   - **Still-image PV**: 16:9 or 9:16 layouts with blurred background, audio waveform, and `.ass` subtitles, using hardware video encoding when available with software fallback.
   - **Standard audio/video muxing**: replace video audio tracks with offset adjustment and export MP4/MKV/MOV.
 - **Project Format Conversion**
@@ -77,7 +80,7 @@ VWA (Vocaloid Workflow Assistant) is a song-centric Windows desktop tool that gr
 - **UI, Hardware & Component Management**
   - Qt 6 desktop interface with light/dark themes, Chinese/English/Japanese localization, `Ctrl+K` command palette, `F1` / `Ctrl+/` shortcut sheet, and a sidebar user guide button.
   - Automatic hardware detection (NVIDIA CUDA / DirectML, AMD/Intel DirectML / WebGPU, or CPU), with one-click CPU retry that preserves completed separation stems.
-  - Built-in component and model manager grouped by capability and language, with mirror selection, resumable downloads, and integrity verification.
+  - Built-in component and model manager grouped by capability and language (including offline JIZURA), with mirror selection, resumable downloads, integrity checks, and post-update health verification with automatic rollback.
 
 ---
 
@@ -97,6 +100,11 @@ Visit the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-W
 > Windows 10 / 11 x64 only. Do not manually unpack `VWA-Program-Update.zip` or GitHub's auto-generated Source code archives as full installs.
 
 ---
+
+## Docs & Contributing
+
+- **Documentation**: [Documentation Hub](docs/README.md) · [User Guide](docs/UserGuide.en.md) · [Roadmap](docs/ROADMAP.md) · [Portable Guide](docs/Portable.en.md) · [Architecture](docs/Architecture.en.md) · [Changelog](CHANGELOG.md)
+- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [Developer Guide (ZH)](docs/DeveloperGuide.zh-CN.md) for local setup, CI guardrails, and high-impact next tracks (**M6 White-Box Vocal Mimicry**, **M7 Song-Level MCP 2.0 & GUI Bridge**, **M8 SynthV 2 Pro live bridge**, format fidelity, and AMD/Intel WebGPU benchmarks).
 
 ## License & Credits
 

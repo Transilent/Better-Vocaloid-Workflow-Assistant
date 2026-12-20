@@ -31,9 +31,9 @@
 
 **本轮发现并修复的真实代码/契约问题**：
 1. 尽管两个候选文件名带 `fp16`，实测三者 ONNX 入口/出口张量类型均为 `tensor(float)`（内部权重 FP16 计算）；
-2. `PolarFormer` 官方 YAML 实际指定 `chunk_size = 588800`、`stft_hop_length = 512`、`zero_dc = true`，已同步到 [separation_registry.py](file:///C:/vwa/workspace/vwa/src/vwa/preparation/separation_registry.py)；
-3. 针对 WebGPU 中途输出 NaN/Inf 的真实故障，在 [separation_onnx.py](file:///C:/vwa/workspace/vwa/src/vwa/preparation/separation_onnx.py) 增加逐分块非有限值硬校验：强制 `device='webgpu'` 时立即诚实报错，默认 `device='auto'` 时于精确分块回退 CPU 并记录 `fallback_chunk` / `fallback_reason` / `inference_sec`；
-4. 在 [separation_ablation.py](file:///C:/vwa/workspace/vwa/src/vwa/preparation/separation_ablation.py) 与 [benchmark_separation_ablation.py](file:///C:/vwa/workspace/vwa/tools/benchmark_separation_ablation.py) 增加 `--device auto|webgpu|cpu` 透传，并在 [separation_audition.py](file:///C:/vwa/workspace/vwa/src/vwa/preparation/separation_audition.py) 让 `duality` / `duality_karaoke` 与候选组合共享不可变 `pass1` 缓存及逐阶段遥测。
+2. `PolarFormer` 官方 YAML 实际指定 `chunk_size = 588800`、`stft_hop_length = 512`、`zero_dc = true`，已同步到 [separation_registry.py](../src/vwa/preparation/separation_registry.py)；
+3. 针对 WebGPU 中途输出 NaN/Inf 的真实故障，在 [separation_onnx.py](../src/vwa/preparation/separation_onnx.py) 增加逐分块非有限值硬校验：强制 `device='webgpu'` 时立即诚实报错，默认 `device='auto'` 时于精确分块回退 CPU 并记录 `fallback_chunk` / `fallback_reason` / `inference_sec`；
+4. 在 [separation_ablation.py](../src/vwa/preparation/separation_ablation.py) 与 [benchmark_separation_ablation.py](../tools/benchmark_separation_ablation.py) 增加 `--device auto|webgpu|cpu` 透传，并在 [separation_audition.py](../src/vwa/preparation/separation_audition.py) 让 `duality` / `duality_karaoke` 与候选组合共享不可变 `pass1` 缓存及逐阶段遥测。
 
 ---
 
