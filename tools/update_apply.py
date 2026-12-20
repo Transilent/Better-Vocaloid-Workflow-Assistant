@@ -428,12 +428,7 @@ def _rollback_files(touched):
         try:
             if existed:
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                temporary = destination.with_name(destination.name + '.vwa-rollback')
-                try:
-                    shutil.copy2(saved, temporary)
-                    _replace_with_retry(temporary, destination)
-                finally:
-                    temporary.unlink(missing_ok=True)
+                shutil.copy2(saved, destination)
             else:
                 destination.unlink(missing_ok=True)
         except OSError:
