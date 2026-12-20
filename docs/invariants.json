@@ -98,8 +98,8 @@
       "id": "runtime.amd_roformer_onnx_isolation",
       "area": ["runtime", "roformer", "amd"],
       "severity": "must",
-      "rule": "Experimental BS-RoFormer ONNX MUST remain opt-in and isolated under dependencies/optional/ so default PyTorch CUDA/CPU BS-RoFormer is never disrupted.",
-      "anchor": "components/runtime-features.json"
+      "rule": "Optional WebGPU separation runtimes MUST remain isolated under dependencies/optional/ from the bundled DirectML runtime and legacy PyTorch environments. Default production separation MUST NOT require PyTorch or CUDA.",
+      "anchor": "components/roformer-onnx.json"
     },
     {
       "id": "tests.tempdir_and_qt_hygiene",

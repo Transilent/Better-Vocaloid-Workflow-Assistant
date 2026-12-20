@@ -1,26 +1,31 @@
-# ADR-0006: Song Production Hub Positioning, Scout-Before-Build Gate & Declarative Backends
+# ADR-0006: Song Production Hub Positioning, Scout-Before-Build Gate & Evidence-Gated Backends
 
-- **Status**: Accepted
+- **Status**: Accepted (Audited & Revised 2026-12-20)
 - **Date**: 2026-12-20
-- **Anchor**: `AGENTS.md`, `docs/ROADMAP.md`, `.agents/skills/vwa-tech-scout/SKILL.md`
+- **Anchor**: `AGENTS.md`, `docs/ROADMAP.md`, `.agents/skills/vwa-tech-scout/SKILL.md`, `docs/invariants.json`
 
 ## Context
 During VWA 4.0's rapid expansion, several structural pains emerged:
-1. **Fragmented separation stack**: Four hand-rolled separation runners/installers (`mdx.py`, `roformer.py`, `roformer_onnx.py`, `roformer_onnx_component.py`) accumulated 1,700+ lines while defaulting users to aging MDX models or a single-pass distilled student model (`duality_kara2`) plus mandatory `vocal_partition.repair()`, causing recurring user reports of either over-cutting lead vocals or failing to separate harmonies.
-2. **Thin editor bridges & uneven MCP surface**: Only `chorus_ops` exposed fine-grained closed-loop Agent controls, while tuning/preparation/mixdown/delivery remained coarse and offline-only (no live GUI Command Bridge), and live bridges to SynthV 2 / TuneLab rendering / REAPER were missing or one-way.
-3. **NIH ("reinventing the wheel") drift**: Format adapters grew past 11,000 lines alongside LibreSVIP, and new problems often triggered ad-hoc in-repo patches without checking mature 2024–2026 community solutions (`pymss`, SOTA two-stage RoFormer/PolarFormer/HyperACE, official off-vocal phase inversion + invert-clean, `commonnote`, `synthv-agent-bridge`, `TuneLab 2.1` Command Plane, `producer-pal` DSL, `SOFA`/`ROSVOT`).
+1. **Fragmented separation stack & checkpoint hazards**: Separation logic spanned four separate scripts (`mdx.py`, `roformer.py`, `roformer_onnx.py`, `roformer_onnx_component.py`), while in-place overwrites in `pipeline.py` (`duality_karaoke` pass2 and mandatory `vocal_partition.repair()`) invalidated earlier stage checkpoints and destroyed immutable baselines.
+2. **Thin editor bridges & unsafe live-GUI concurrency**: Only `chorus_ops` exposed fine-grained Agent controls, while offline MCP disk writes could silently race with unsaved desktop GUI memory states.
+3. **NIH drift & runtime bloat risks**: Format adapters grew past 11,000 lines alongside LibreSVIP, legacy PyTorch CUDA wheels cost 6.14 GB (`deprecated: true`), and unvetted upstream models risked reintroducing PyTorch dependencies or incompatible non-commercial licenses (`CC BY-NC-SA 4.0`) into default bundles.
 
 ## Decision
-1. **Product Positioning**: Focus VWA as a **Song Production Hub & Open Orchestration Bridge** anchored by **Cross-Engine White-Box Vocal Mimicry (next-gen open VocaListener)**—faithfully translating reference recordings or human guide vocals (pitch, phoneme timing, breath, dynamics, measured aspiration, vocal mode shifts) into editable curves across SynthV, OpenUtau, TuneLab, VOCALOID, and ACE Studio, while explicitly rejecting black-box voice cloning and never competing head-on with full synthesis editors, standalone DAWs, or 300-model separation suites.
-2. **Mandatory Scout-Before-Build Gate**: Add Rule 7 to `AGENTS.md` and `.agents/skills/vwa-tech-scout/SKILL.md`. Any new feature, algorithm/model swap, format parser, or bridge requires a 15-minute upstream check and explicit Adopt / Wrap / Port / Build decision.
-3. **Declarative Separation & Thin Adapters**: Converge separation backends toward a declarative SHA-256 model registry over unified ONNX/`pymss` execution, promote two-stage community SOTA + official-instrumental phase-inversion cleanup as first-class quality modes, and make `vocal_partition.repair()` opt-in.
-4. **Live Bridges, Voicebank Profiles & Song-Level MCP 2.0**: Prioritize `commonnote` clipboard, TuneLab headless render round-trip, SynthV 2 Pro file-IPC Lua bridge (fingerprint + single Undo), REAPER `.rpp` export, reusable Voicebank Response Profiles + guide-vocal transfer (`Aspiration` / `SOFA` / mHuBERT alignment), and a unified live GUI Command Bridge + measurable acoustic diff loop (closed-loop VocaListener 2.0) across all workspaces.
+1. **Product Positioning**: Focus VWA as a **Song Production Hub & Open Orchestration Bridge** anchored by **Cross-Engine White-Box Vocal Mimicry (next-gen open VocaListener)**—translating reference vocals into editable curves across SynthV, OpenUtau, TuneLab, VOCALOID, and ACE Studio, explicitly rejecting black-box voice cloning and never competing head-on with full synthesis editors or DAWs.
+2. **Mandatory Scout-Before-Build Gate**: Enforce Rule 7 in `AGENTS.md` and `.agents/skills/vwa-tech-scout/SKILL.md` (15-minute upstream & license check + explicit Adopt / Wrap / Port Algorithm / Build decision).
+3. **ONNX-First Isolated Separation & Evidence-Gated Promotion**:
+   - Production separation runs strictly in isolated ONNX Runtime workers (DirectML/WebGPU/CPU). `pymss` / PyTorch is an optional external research/reference backend only; **no production separation preset may require PyTorch or CUDA**.
+   - Separation stages (`pass1`, `pass2`, `partition`) persist immutable stage outputs with full weight/adapter SHA-256 signatures before atomic publication to `job/audio/`, with optional leakage correction decoupled from MIDI shared-note suppression.
+   - Model recommendations are strictly gated by exact weight contract, output semantics, real-device qualification (`inference_verified` + `device_qualified`), license audit, and matched-level blind listening.
+4. **Host Capability Negotiation**: Cross-engine expression mapping and editor bridges (`commonnote`, REAPER `.rpp`, TuneLab CLI, SynthV 2 Pro Lua bridge) negotiate actual host/voicebank capabilities and emit explicit partial-mapping or degradation receipts instead of assuming universal parameter schemas or unverified auto-bounce APIs.
+5. **Single-Writer GUI & Shared Command Layer**: Song-Level MCP 2.0 and desktop editing share a Qt-free domain command layer (`song_commands`, `song_revision`, `command_journal`). Active desktop sessions hold sole write ownership; locks wrap short commit windows only (`job_state_lock`); every write carries idempotency keys, revision checks, and explicit `indeterminate` recovery.
 
 ## Alternatives Rejected
-- Continuing to write bespoke per-model Python runners and forcing ultra-small distilled models as the sole recommended path (hurts quality and slows SOTA adoption).
-- Competing directly with SynthV/TuneLab/OpenUtau on deep synthesis editing or with REAPER on full DAW mixing (high maintenance tax, low differentiation).
+- Pulling `pymss` / PyTorch back into default production separation (reintroduces multi-GB runtime bloat and cross-vendor deployment failures).
+- Promoting unexported `.ckpt` weights, misclassified `vocals/other` models as karaoke splitters, or `CC BY-NC-SA` models as default bundled components.
+- Letting external MCP processes mutate disk project files while an unsaved desktop GUI session is open.
+- Splitting the ~19k-line Chorus workbench into a separate distributed sister product before proving independent user demand and shared-runtime upgrade safety (stay with progressive same-repo decoupling first).
 
 ## Consequences & Guardrails
-- Core installers stay lightweight while high-quality SOTA separation weights live in shared on-demand component runtimes.
-- Every major capability milestone budgets explicit retirement of superseded glue code.
-- Whether the 19k-line Vocal Repair (`Chorus`) workbench stays as a loosely coupled module or splits into a sibling standalone app is tracked as a dedicated architectural evaluation before any structural move.
+- Core installers remain lightweight and cross-vendor (NVIDIA/AMD/Intel/CPU) without PyTorch regressions.
+- Every major capability milestone budgets explicit retirement of superseded glue code and updates stale invariants (`runtime.amd_roformer_onnx_isolation`) so CI guards always reflect current truth.
