@@ -15,7 +15,7 @@ Item {
     ToolTip.delay: 500
     ToolTip.text: row.helpText || (row.explainTruncation && (heading.truncated || description.truncated)
         ? [row.title, row.detail].filter(Boolean).join("\n") : "")
-    implicitHeight: Math.max(48, line.implicitHeight + 16)
+    implicitHeight: Math.max((row.title || row.action) ? 48 : 28, line.implicitHeight + 16)
     implicitWidth: 260
 
     RowLayout {
@@ -32,6 +32,7 @@ Item {
             Text {
                 id: heading
                 Layout.fillWidth: true
+                visible: !!text
                 text: row.title
                 textFormat: Text.PlainText
                 font.family: row.theme.uiFont

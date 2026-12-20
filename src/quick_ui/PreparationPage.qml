@@ -35,7 +35,62 @@ Rectangle {
     property bool showReference: false
     property bool showHarmony: false
     property bool showStems: false
+    property bool showMoreFormats: false
+    property int _lastExtraSelectedCount: 0
     property string stemKey: "lead"
+    readonly property var coreProjectFormats: [
+        {id: "svp", label: "SVP · SynthV", shortName: "SVP", tip: "Synthesizer V 工程"},
+        {id: "ustx", label: "USTX · OpenUtau", shortName: "USTX", tip: "OpenUtau 工程"},
+        {id: "vpr", label: "VPR · V5/V6", shortName: "VPR", tip: "VOCALOID 5/6 工程"},
+        {id: "vsqx", label: "VSQX · V3/V4", shortName: "VSQX", tip: "VOCALOID 3/4 工程"},
+        {id: "acep", label: "ACEP · ACE", shortName: "ACEP", tip: "ACE Studio 工程"},
+        {id: "mid", label: "MIDI", shortName: "MIDI", tip: "标准 MIDI 乐谱（.mid）"}
+    ]
+    readonly property var extraProjectFormats: [
+        {id: "vprx", label: "VPRX · V7", shortName: "VPRX", tip: "VOCALOID 7 工程"},
+        {id: "tlpx", label: "TLPX · TuneLab", shortName: "TLPX", tip: "TuneLab 工程"},
+        {id: "ufdata", label: "UFData", shortName: "UFData", tip: "ACE Studio / UtaFormatix 交换格式"},
+        {id: "ust", label: "UST · UTAU", shortName: "UST", tip: "UTAU 单轨工程"},
+        {id: "svip", label: "SVIP · X Studio", shortName: "SVIP", tip: "X Studio 工程"},
+        {id: "ccs", label: "CCS · CeVIO", shortName: "CCS", tip: "CeVIO 工程"},
+        {id: "ds", label: "DS · DiffSinger", shortName: "DS", tip: "DiffSinger 工程"},
+        {id: "dspx", label: "DSPX · OpenVPI", shortName: "DSPX", tip: "OpenVPI / DiffScope 工程"},
+        {id: "musicxml", label: "MusicXML", shortName: "MusicXML", tip: "通用五线谱格式"}
+    ]
+    readonly property var selectedFormats: draft.project_formats || []
+    readonly property int extraSelectedCount: extraProjectFormats.filter(f => selectedFormats.includes(f.id)).length
+    onExtraSelectedCountChanged: {
+        if (extraSelectedCount > _lastExtraSelectedCount) showMoreFormats = true
+        _lastExtraSelectedCount = extraSelectedCount
+    }
+    Component.onCompleted: {
+        _lastExtraSelectedCount = extraSelectedCount
+        if (extraSelectedCount > 0) showMoreFormats = true
+    }
+    readonly property var paramCapableIds: ["svp", "ustx", "acep", "vpr", "vprx", "vsqx"]
+    readonly property var notesOnlyIds: ["mid", "musicxml"]
+    readonly property var selectedParamFormats: selectedFormats.filter(id => paramCapableIds.includes(id))
+    readonly property bool hasPitchFormat: selectedFormats.length === 0
+        || selectedFormats.some(id => !notesOnlyIds.includes(id))
+    readonly property bool hasParamFormat: selectedParamFormats.length > 0
+    readonly property bool sv2Selected: selectedFormats.includes("svp")
+        && (draft.svp_version || "sv1_compat") === "sv2_native"
+    readonly property var nonParamSelectedNames: selectedFormats
+        .filter(id => !paramCapableIds.includes(id))
+        .map(id => formatShortName(id))
+    function formatShortName(id) {
+        const hit = coreProjectFormats.find(f => f.id === id) || extraProjectFormats.find(f => f.id === id)
+        return hit ? hit.shortName : String(id || "").toUpperCase()
+    }
+    function paramMatches(supportedIds) {
+        return selectedParamFormats.filter(id => supportedIds.includes(id))
+    }
+    function paramScopeSuffix(supportedIds) {
+        const hits = paramMatches(supportedIds)
+        if (!hits.length || hits.length === selectedParamFormats.length) return ""
+        const names = hits.map(id => formatShortName(id)).join("/")
+        return " · " + t("仅 {0}").replace("{0}", names)
+    }
     color: theme.pageBackground ?? theme.bgBase
     clip: true
 
@@ -502,7 +557,7 @@ Rectangle {
                     }
                     ColumnLayout {
                         objectName: "preparationProjectFormats"; visible: page.projectMode
-                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 6; Layout.bottomMargin: 6; spacing: 8
+                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: 8; spacing: 8
                         RowLayout {
                             Layout.fillWidth: true
                             Label { text: page.t("工程格式"); color: page.theme.text; font.pixelSize: 13; font.weight: Font.Medium }
@@ -517,19 +572,32 @@ Rectangle {
                         Flow {
                             Layout.fillWidth: true; spacing: 6
                             Repeater {
-                                model: [
-                                    {id: "svp", label: "SVP", tip: "Synthesizer V 工程"}, {id: "ustx", label: "USTX", tip: "OpenUtau 工程"},
-                                    {id: "vpr", label: "VPR", tip: "VOCALOID 5/6 工程"}, {id: "vprx", label: "VPRX", tip: "VOCALOID 7 工程"},
-                                    {id: "vsqx", label: "VSQX", tip: "VOCALOID 3/4 工程"},
-                                    {id: "acep", label: "ACEP", tip: "ACE Studio"}, {id: "ufdata", label: "UFData", tip: "ACE Studio / UtaFormatix 交换格式"}, {id: "mid", label: "MIDI", tip: "标准 MIDI 乐谱（.mid）"},
-                                    {id: "ust", label: "UST", tip: "UTAU 单轨工程"}, {id: "svip", label: "SVIP", tip: "X Studio 工程"},
-                                    {id: "ccs", label: "CCS", tip: "CeVIO 工程"}, {id: "ds", label: "DS", tip: "DiffSinger 工程"},
-                                    {id: "dspx", label: "DSPX", tip: "OpenVPI / DiffScope 工程"}, {id: "tlpx", label: "TLPX", tip: "TuneLab 工程"},
-                                    {id: "musicxml", label: "MusicXML", tip: "通用五线谱格式"}
-                                ]
+                                model: page.coreProjectFormats
                                 delegate: Action {
                                     required property var modelData; checkable: true; selected: checked; enabled: !page.locked
-                                    checked: (page.draft.project_formats || []).includes(modelData.id)
+                                    checked: page.selectedFormats.includes(modelData.id)
+                                    text: modelData.label; helpText: page.t(modelData.tip)
+                                    onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
+                                }
+                            }
+                            Action {
+                                objectName: "preparationMoreFormatsToggle"
+                                quiet: true
+                                disclosure: page.showMoreFormats ? 1 : 0
+                                text: page.extraSelectedCount > 0
+                                    ? page.t("更多格式（已选 {0}）").replace("{0}", page.extraSelectedCount)
+                                    : page.t("更多格式")
+                                onClicked: page.showMoreFormats = !page.showMoreFormats
+                            }
+                        }
+                        Flow {
+                            Layout.fillWidth: true; spacing: 6
+                            visible: page.showMoreFormats
+                            Repeater {
+                                model: page.extraProjectFormats
+                                delegate: Action {
+                                    required property var modelData; checkable: true; selected: checked; enabled: !page.locked
+                                    checked: page.selectedFormats.includes(modelData.id)
                                     text: modelData.label; helpText: page.t(modelData.tip)
                                     onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
                                 }
@@ -538,7 +606,7 @@ Rectangle {
                     }
                     Setting {
                         objectName: "preparationSvpVersionRow"
-                        visible: page.projectMode && (page.draft.project_formats || []).includes("svp")
+                        visible: page.projectMode && page.selectedFormats.includes("svp")
                         title: page.t("SynthV 工程版本")
                         detail: page.t("SV1 通用版在 SV1/SV2 都能开且支持在 VWA 手绘音高；SV2 专用版写入原生绝对音高，在 VWA 里只读。")
                         action: UiSegmentedControl {
@@ -554,77 +622,150 @@ Rectangle {
                             onActivated: index => page.set("svp_version", index === 1 ? "sv2_native" : "sv1_compat")
                         }
                     }
-                    Setting {
-                        objectName: "preparationStyleHint"
-                        visible: page.projectMode
-                        title: page.t("音高与参数写入")
-                        detail: page.t("控制导出的工程是否带原唱音高线，以及是否自动填入响度、气声等参数。")
-                        action: UiSegmentedControl {
-                            objectName: "preparationExpressionTier"
-                            theme: page.theme; implicitWidth: 385
-                            enabled: !page.locked
-                            labels: [page.t("不带音高线"), page.t("带音高线"), page.t("带音高和参数")]
-                            tooltips: [
-                                page.t("只导出干净音符和歌词，适合从零手调。"),
-                                page.t("写入原唱音高线，不写入响度、气声等其他参数。"),
-                                page.t("同时写入原唱音高线，以及下方勾选的响度、气声、张力等参数。")
-                            ]
-                            currentIndex: Math.max(0, page.expressionTiers.indexOf(page.draft.expression_tier || "pitch_only"))
-                            onActivated: index => page.set("expression_tier", page.expressionTiers[index])
-                        }
-                    }
-                    UiSlider {
-                        objectName: "preparationReferenceStrength"
-                        visible: page.projectMode && page.fullReference
-                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
-                        theme: page.theme; compact: true; enabled: !page.locked
-                        fieldLabel: page.t("参数强度")
-                        from: 0; to: 1; stepSize: .01; resetValue: .6
-                        value: page.draft.dynamics_strength ?? .6
-                        valueText: Math.round(value * 100) + "%"
-                        onMoved: page.set("dynamics_strength", value)
-                    }
                     ColumnLayout {
-                        visible: page.projectMode && page.fullReference
-                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
-                        spacing: 6
-                        Flow {
-                            Layout.fillWidth: true; spacing: 12
-                            Repeater {
-                                model: [
-                                    {key: "reference_dynamics", name: "preparationRefDynamics", label: page.t("响度/力度"),
-                                        tip: page.t("同步原唱强弱起伏（SVP / USTX / ACEP / VPR / VPRX / VSQX）")},
-                                    {key: "reference_breathiness", name: "preparationRefBreathiness", label: page.t("气声"),
-                                        tip: page.t("同步原唱气声与换气质感（SVP / USTX / ACEP / VPR / VSQX）")},
-                                    {key: "reference_tension", name: "preparationRefTension", label: page.t("张力"),
-                                        tip: page.t("同步原唱发声紧实度（SVP / USTX / ACEP）")},
-                                    {key: "reference_voicing", name: "preparationRefVoicing", label: page.t("实声比例"),
-                                        tip: page.t("同步原唱实声与清浊音比例（SVP / USTX）")},
-                                    {key: "reference_falsetto", name: "preparationRefFalsetto", label: page.t("真假声 (ACEP)"),
-                                        tip: page.t("同步原唱假声通道（仅 ACE Studio 生效）")}
+                        visible: page.projectMode
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Label {
+                            visible: !page.hasPitchFormat
+                            Layout.fillWidth: true; Layout.margins: 12
+                            wrapMode: Text.Wrap; color: page.theme.muted; font.pixelSize: 12
+                            text: page.t("当前所选格式（MIDI / MusicXML）仅包含音符与歌词，不含连续音高与参数。")
+                        }
+                        Setting {
+                            objectName: "preparationStyleHint"
+                            visible: page.hasPitchFormat
+                            Layout.fillWidth: true
+                            title: page.t("音高与参数写入")
+                            detail: page.t("控制导出的工程是否带原唱音高线，以及是否自动填入响度、气声等参数。")
+                            action: UiSegmentedControl {
+                                objectName: "preparationExpressionTier"
+                                theme: page.theme; implicitWidth: 340
+                                enabled: !page.locked
+                                labels: [page.t("不带音高线"), page.t("带音高线"), page.t("带参数")]
+                                tooltips: [
+                                    page.t("只导出干净音符和歌词，适合从零手调。"),
+                                    page.t("写入原唱音高线，不写入响度、气声等其他参数。"),
+                                    page.t("同时写入原唱音高线，以及下方勾选的响度、气声、张力等参数。")
                                 ]
-                                delegate: Toggle {
-                                    required property var modelData
-                                    objectName: modelData.name
-                                    theme: page.theme
-                                    enabled: !page.locked
-                                    text: modelData.label
-                                    helpText: modelData.tip
-                                    checked: !!page.draft[modelData.key]
-                                    onToggled: page.set(modelData.key, checked)
+                                currentIndex: Math.max(0, page.expressionTiers.indexOf(page.draft.expression_tier || "pitch_only"))
+                                onActivated: index => page.set("expression_tier", page.expressionTiers[index])
+                            }
+                        }
+                        Rectangle {
+                            visible: page.hasPitchFormat && page.fullReference
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 10
+                            implicitHeight: paramCardCol.implicitHeight + 20
+                            radius: page.theme.radiusMd
+                            color: page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised
+                            border.width: 1
+                            border.color: page.theme.glassBorderSubtle !== undefined ? page.theme.glassBorderSubtle : page.theme.line
+                            ColumnLayout {
+                                id: paramCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 10
+                                spacing: 8
+                                Label {
+                                    visible: !page.hasParamFormat
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    color: page.theme.muted; font.pixelSize: 12
+                                    text: page.t("当前所选格式仅支持音高线，不含响度、气声等额外参数。")
+                                }
+                                UiSlider {
+                                    objectName: "preparationReferenceStrength"
+                                    visible: page.hasParamFormat
+                                    Layout.fillWidth: true
+                                    theme: page.theme; compact: true; enabled: !page.locked
+                                    fieldLabel: page.t("参数强度")
+                                    from: 0; to: 1; stepSize: .01; resetValue: .6
+                                    value: page.draft.dynamics_strength ?? .6
+                                    valueText: Math.round(value * 100) + "%"
+                                    onMoved: page.set("dynamics_strength", value)
+                                }
+                                Flow {
+                                    visible: page.hasParamFormat
+                                    Layout.fillWidth: true; spacing: 12
+                                    Repeater {
+                                        model: [
+                                            {key: "reference_dynamics", name: "preparationRefDynamics", label: "响度/力度",
+                                                formats: ["svp", "ustx", "acep", "vpr", "vprx", "vsqx"],
+                                                tip: "同步原唱强弱起伏"},
+                                            {key: "reference_breathiness", name: "preparationRefBreathiness", label: "气声",
+                                                formats: ["svp", "ustx", "acep", "vpr", "vsqx"],
+                                                tip: "同步原唱气声与换气质感"},
+                                            {key: "reference_tension", name: "preparationRefTension", label: "张力",
+                                                formats: ["svp", "ustx", "acep"],
+                                                tip: "同步原唱发声紧实度"},
+                                            {key: "reference_voicing", name: "preparationRefVoicing", label: "实声比例",
+                                                formats: ["svp", "ustx"],
+                                                tip: "同步原唱实声与清浊音比例"},
+                                            {key: "reference_falsetto", name: "preparationRefFalsetto", label: "真假声",
+                                                formats: ["acep"],
+                                                tip: "同步原唱假声通道（ACE Studio）"}
+                                        ]
+                                        delegate: Toggle {
+                                            required property var modelData
+                                            objectName: modelData.name
+                                            visible: page.paramMatches(modelData.formats).length > 0
+                                            theme: page.theme
+                                            enabled: !page.locked
+                                            text: page.t(modelData.label) + page.paramScopeSuffix(modelData.formats)
+                                            helpText: page.t(modelData.tip)
+                                            checked: !!page.draft[modelData.key]
+                                            onToggled: page.set(modelData.key, checked)
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: page.hasParamFormat && (page.selectedFormats.includes("svp") || page.selectedFormats.includes("ustx"))
+                                    Layout.fillWidth: true; implicitHeight: 1
+                                    color: page.theme.line; opacity: 0.35
+                                }
+                                Flow {
+                                    visible: page.hasParamFormat && (page.selectedFormats.includes("svp") || page.selectedFormats.includes("ustx"))
+                                    Layout.fillWidth: true; spacing: 12
+                                    Toggle {
+                                        objectName: "preparationPhonemeTiming"
+                                        visible: page.paramMatches(["svp", "ustx"]).length > 0
+                                        theme: page.theme; enabled: !page.locked
+                                        text: page.t("咬字快慢") + page.paramScopeSuffix(["svp", "ustx"])
+                                        helpText: page.t("实验：按原唱辅音与元音节奏微调音素时长")
+                                        checked: !!page.draft.reference_phoneme_timing
+                                        onToggled: page.set("reference_phoneme_timing", checked)
+                                    }
+                                    Toggle {
+                                        objectName: "preparationMouthOpening"
+                                        visible: page.selectedFormats.includes("svp")
+                                        theme: page.theme
+                                        enabled: !page.locked && page.sv2Selected
+                                        text: page.t("开口度") + (page.sv2Selected ? (page.selectedParamFormats.length > 1 ? " · " + page.t("仅 SV2") : "") : " · " + page.t("需 SV2"))
+                                        helpText: page.sv2Selected
+                                            ? page.t("实验：还原原唱口型开合（SynthV 2）")
+                                            : page.t("需将上方 SynthV 工程版本切为「SV2 专用版」后可用")
+                                        checked: !!page.draft.reference_mouth_opening
+                                        onToggled: page.set("reference_mouth_opening", checked)
+                                    }
+                                    Toggle {
+                                        objectName: "preparationAutoBreath"
+                                        visible: page.selectedFormats.includes("svp")
+                                        theme: page.theme; enabled: !page.locked
+                                        text: page.t("自动换气 br") + page.paramScopeSuffix(["svp"])
+                                        helpText: page.t("实验：自动在句间插入换气音符 br")
+                                        checked: !!page.draft.reference_auto_breath
+                                        onToggled: page.set("reference_auto_breath", checked)
+                                    }
+                                }
+                                Label {
+                                    visible: page.done ? !!page.task.reference_notice : page.nonParamSelectedNames.length > 0
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                                    color: page.theme.muted; font.pixelSize: 11
+                                    text: page.done && page.task.reference_notice
+                                        ? page.t(page.task.reference_notice)
+                                        : page.t("注：{0} 不支持唱腔参数，将按各自能力导出音符或音高线。").replace("{0}", page.nonParamSelectedNames.join(" / "))
                                 }
                             }
                         }
-                        Label {
-                            Layout.fillWidth: true; wrapMode: Text.Wrap
-                            color: page.theme.muted; font.pixelSize: 11
-                            text: page.t("进阶细节（咬字快慢、SV2 开口度、自动换气 br）可在下方「高级选项」中按需勾选。")
-                        }
-                    }
-                    Setting {
-                        visible: page.projectMode && (page.done ? !!page.task.reference_notice
-                            : page.fullReference && (page.draft.project_formats || []).some(format => format !== "svp"))
-                        detail: page.t(page.task.reference_notice || "不同格式支持的参数略有差异：SVP / USTX / ACEP 支持完整唱腔参数，VPR / VSQX 支持响度与气声，VPRX 支持响度，其余格式保留音高线。")
                     }
                     Setting {
                         visible: page.projectMode && page.missingWorld
@@ -910,31 +1051,16 @@ Rectangle {
                         theme: page.theme
                         title: page.t("高级选项")
                         expanded: false
-                        Repeater {
-                            model: [
-                                {key: "stabilize_pitch_intonation", name: "preparationStabilizePitch",
-                                    label: page.t("修正原唱微跑调（保留滑音颤音）")},
-                                {key: "reference_phoneme_timing", name: "preparationPhonemeTiming",
-                                    label: page.t("还原原唱咬字快慢（仅 SVP / USTX · 实验）")},
-                                {key: "reference_mouth_opening", name: "preparationMouthOpening",
-                                    label: page.t("还原原唱开口度（仅 SynthV 2 · 实验）")},
-                                {key: "reference_auto_breath", name: "preparationAutoBreath",
-                                    label: page.t("自动标出句间换气 br（仅 SVP · 实验）")}
-                            ]
-                            delegate: Setting {
-                                id: referenceDetail
-                                required property var modelData
-                                readonly property bool intonation: modelData.key === "stabilize_pitch_intonation"
-                                visible: page.projectMode && (intonation || page.fullReference)
-                                title: modelData.label
-                                action: UiCheckBox {
-                                    objectName: referenceDetail.modelData.name
-                                    theme: page.theme
-                                    Accessible.name: referenceDetail.title
-                                    enabled: !page.locked && (!referenceDetail.intonation || page.draft.expression_tier !== "notes_only")
-                                    checked: page.draft[referenceDetail.modelData.key] ?? referenceDetail.intonation
-                                    onToggled: page.set(referenceDetail.modelData.key, checked)
-                                }
+                        Setting {
+                            visible: page.projectMode
+                            title: page.t("修正原唱微跑调（保留滑音颤音）")
+                            action: UiCheckBox {
+                                objectName: "preparationStabilizePitch"
+                                theme: page.theme
+                                Accessible.name: page.t("修正原唱微跑调（保留滑音颤音）")
+                                enabled: !page.locked && page.draft.expression_tier !== "notes_only"
+                                checked: page.draft.stabilize_pitch_intonation ?? true
+                                onToggled: page.set("stabilize_pitch_intonation", checked)
                             }
                         }
                         Setting {
@@ -1060,8 +1186,8 @@ Rectangle {
                         : page.task.state === "failed" ? (page.task.recovery_message
                             || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
                         : page.needsComponents ? page.t("当前方案缺少 {0}。").replace("{0}", page.componentSummary)
-                        : page.t("当前算力") + " · " + page.controller.shellStatus.accelerator
-                            + (!page.hasInput ? " · " + page.t("请先放入歌曲") : "")
+                        : !page.hasInput ? page.t("请先放入歌曲或粘贴 B 站链接")
+                        : page.t("就绪") + " · " + page.controller.shellStatus.accelerator
                 }
                 Item {
                     visible: page.done
@@ -1102,22 +1228,6 @@ Rectangle {
                         onClicked: page.controller.openPreparedReview()
                     }
                     Action {
-                        objectName: "preparationSendAce"
-                        visible: page.projectMode
-                        enabled: !page.locked
-                        quiet: true
-                        text: page.t("发送到 ACE Studio")
-                        onClicked: page.controller.openPreparedIn("ace")
-                    }
-                    Action {
-                        objectName: "preparationSendTuneLab"
-                        visible: page.projectMode
-                        enabled: !page.locked
-                        quiet: true
-                        text: page.t("发送到 TuneLab")
-                        onClicked: page.controller.openPreparedIn("tunelab")
-                    }
-                    Action {
                         objectName: "preparationSaveStyle"
                         visible: page.projectMode && page.preparedStyle.available === true
                             && page.preparedStyle.jobId === page.task.job
@@ -1128,19 +1238,17 @@ Rectangle {
                     }
                     Action {
                         visible: page.projectMode
-                        quiet: true; leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
-                        text: page.t("去虚拟歌手调音"); enabled: !page.locked
+                        primary: !(page.preparedHasReviewTarget && page.preparedReviewHighCount > 0)
+                        leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
+                        text: page.t("去虚拟歌手调教"); enabled: !page.locked
                         onClicked: page.controller.openPreparedIn("tuning")
                     }
                     Action {
-                        quiet: true; leadingGlyph: "nav_chorus"; trailingGlyph: "arrow_right"
-                        text: page.t("去人声修音"); enabled: !page.locked
+                        visible: !page.projectMode
+                        primary: true
+                        leadingGlyph: "nav_chorus"; trailingGlyph: "arrow_right"
+                        text: page.t("去真人人声修音"); enabled: !page.locked
                         onClicked: page.controller.openPreparedIn("chorus")
-                    }
-                    Action {
-                        quiet: true; leadingGlyph: "nav_mixdown"; trailingGlyph: "arrow_right"
-                        text: page.t("去混音"); enabled: !page.locked
-                        onClicked: page.controller.openPreparedIn("audio_mixdown")
                     }
                     Action {
                         objectName: "preparationOpenFolder"
@@ -1151,10 +1259,48 @@ Rectangle {
                         onClicked: page.controller.openPreparationFolder()
                     }
                     Action {
-                        visible: page.queue.length > 0
-                        quiet: true; leadingGlyph: "play"
-                        text: page.t("继续处理下一首")
-                        onClicked: page.begin()
+                        objectName: "preparationMoreDoneActions"
+                        quiet: true
+                        trailingGlyph: "chevron_down"
+                        enabled: !page.locked
+                        text: page.t("更多操作")
+                        onClicked: doneActionsMenu.open()
+                        UiMenu {
+                            id: doneActionsMenu
+                            theme: page.theme
+                            y: -implicitHeight - 4
+                            UiMenuItem {
+                                objectName: "preparationSendAce"
+                                visible: page.projectMode
+                                height: visible ? implicitHeight : 0
+                                text: page.t("发送到 ACE Studio")
+                                onTriggered: page.controller.openPreparedIn("ace")
+                            }
+                            UiMenuItem {
+                                objectName: "preparationSendTuneLab"
+                                visible: page.projectMode
+                                height: visible ? implicitHeight : 0
+                                text: page.t("发送到 TuneLab")
+                                onTriggered: page.controller.openPreparedIn("tunelab")
+                            }
+                            UiMenuSeparator { visible: page.projectMode; height: visible ? implicitHeight : 0 }
+                            UiMenuItem {
+                                visible: page.projectMode
+                                height: visible ? implicitHeight : 0
+                                text: page.t("去真人人声修音")
+                                onTriggered: page.controller.openPreparedIn("chorus")
+                            }
+                            UiMenuItem {
+                                text: page.t("去混音")
+                                onTriggered: page.controller.openPreparedIn("audio_mixdown")
+                            }
+                            UiMenuItem {
+                                visible: page.queue.length > 0
+                                height: visible ? implicitHeight : 0
+                                text: page.t("继续处理下一首")
+                                onTriggered: page.begin()
+                            }
+                        }
                     }
                 }
                 Action {

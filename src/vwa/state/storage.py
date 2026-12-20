@@ -14,11 +14,19 @@ CACHE_NAMES = (
     'chorus-cas', 'v3', 'pymss-plugins', 'features', 'style-region-drafts',
 )
 _CACHE_LABELS = {
-    'chorus-cas': '修音工作台音高与音频缓存',
-    'v3': '简易混音解码缓存',
-    'pymss-plugins': '分离插件编译缓存',
-    'features': '调音特征提取缓存',
-    'style-region-drafts': '调音分区草稿缓存',
+    'numba': '算法加速临时缓存',
+    'browser-temp': '内置浏览器临时文件',
+    'v2m-temp': '扒谱临时中间文件',
+    'component-probe': '组件检查临时文件',
+    'qwen-runtime': '歌词识别运行缓存',
+    'export-app': '工程导出临时文件',
+    'video-mixdown': '视频合成临时文件',
+    'video-preview': '视频 5 秒试看缓存',
+    'chorus-cas': '真人人声修音音高与音频缓存',
+    'v3': '混音解码临时缓存',
+    'pymss-plugins': '人声分离插件缓存',
+    'features': '虚拟歌手调教特征缓存',
+    'style-region-drafts': '虚拟歌手调教分段草稿缓存',
 }
 
 
@@ -35,7 +43,7 @@ def require_free_space(target_path, required_bytes: int, label: str = '当前操
                     raise OSError(
                         errno.ENOSPC,
                         f'{label}所需可用空间不足（需要约 {format_size(required_bytes)}，当前仅剩 {format_size(free)}）。'
-                        '请前往「设置与支持 → 下载与存储」清理缓存，或更换剩余空间充足的输出目录。',
+                        '请前往「设置 → 下载与存储」清理临时缓存，或更换剩余空间充足的输出目录。',
                     )
                 return free
         except FileNotFoundError:
