@@ -12,7 +12,24 @@ Rectangle {
     readonly property var view: controller.view
     readonly property var catalog: controller.catalog
     readonly property var source: view.source || ({})
+    readonly property var coreFormats: catalog.outputCoreFormats || []
+    readonly property var extraFormats: (catalog.outputExtendedFormats || []).concat(catalog.outputLyricsFormats || [])
+    readonly property var selectedExtraFormat: extraFormats.find(row => row.id === view.targetFormat) || null
+    readonly property var selectedFormatSpec: coreFormats.find(row => row.id === view.targetFormat) || selectedExtraFormat || null
     property bool moreOptions: false
+    property bool showMoreFormats: false
+    readonly property var softwareSuffix: ({
+        svp: "SVP · SynthV", ustx: "USTX · OpenUtau", vpr: "VPR · V5/V6", vprx: "VPRX · V7",
+        vsqx: "VSQX · V3/V4", acep: "ACEP · ACE", ufdata: "UFData", mid: "MIDI",
+        ust: "UST · UTAU", svip: "SVIP · X Studio", ccs: "CCS · CeVIO",
+        ds: "DS · DiffSinger", dspx: "DSPX · OpenVPI", tlpx: "TLPX · TuneLab"
+    })
+    function formatButtonText(spec) {
+        if (!spec) return ""
+        return softwareSuffix[spec.id] || spec.shortLabel || String(spec.id || "").toUpperCase()
+    }
+    onSelectedExtraFormatChanged: if (selectedExtraFormat) showMoreFormats = true
+    Component.onCompleted: if (selectedExtraFormat) showMoreFormats = true
     color: theme.pageBackground ?? theme.bgBase
     function t(text) { return quickTranslation.text(text) }
 
@@ -261,13 +278,42 @@ Rectangle {
                             Layout.alignment: Qt.AlignTop
                             theme: page.theme
                             title: page.t("转成什么格式")
-                            Flow {
-                                Layout.fillWidth: true; Layout.margins: 10; spacing: 6
-                                Repeater {
-                                    model: (page.catalog.outputCoreFormats || []).concat(
-                                        page.catalog.outputExtendedFormats || [],
-                                        page.catalog.outputLyricsFormats || [])
-                                    delegate: FormatButton {}
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.margins: 10
+                                spacing: 8
+                                Flow {
+                                    Layout.fillWidth: true; spacing: 6
+                                    Repeater {
+                                        model: page.coreFormats
+                                        delegate: FormatButton {}
+                                    }
+                                    Action {
+                                        objectName: "convertMoreFormatsToggle"
+                                        quiet: true
+                                        disclosure: page.showMoreFormats ? 1 : 0
+                                        text: page.selectedExtraFormat
+                                            ? page.t("更多格式（{0}）").replace("{0}", page.selectedExtraFormat.shortLabel || "")
+                                            : page.t("更多格式")
+                                        onClicked: page.showMoreFormats = !page.showMoreFormats
+                                    }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true; spacing: 6
+                                    visible: page.showMoreFormats
+                                    Repeater {
+                                        model: page.extraFormats
+                                        delegate: FormatButton {}
+                                    }
+                                }
+                                Label {
+                                    visible: !!(page.selectedFormatSpec && page.selectedFormatSpec.note)
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    color: page.theme.muted
+                                    font.pixelSize: 12
+                                    text: page.selectedFormatSpec && page.selectedFormatSpec.note
+                                        ? page.t(page.selectedFormatSpec.note) : ""
                                 }
                             }
                             Toggle {
@@ -534,7 +580,7 @@ Rectangle {
         theme: page.theme
         selected: page.view.targetFormat === modelData.id
         enabled: !page.view.busy
-        text: modelData.shortLabel
+        text: page.formatButtonText(modelData)
         helpText: modelData.label || modelData.shortLabel
         onClicked: page.controller.setTargetFormat(modelData.id)
     }

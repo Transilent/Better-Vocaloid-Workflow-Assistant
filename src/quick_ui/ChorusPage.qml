@@ -873,7 +873,7 @@ Rectangle {
                         }
                         Section {
                             visible: page.currentLayer === 1
-                            title: page.t("手动对齐与选区拼轨")
+                            title: page.t("节奏对齐微调")
                             UiComboBox {
                                 objectName: "chorusTimingRefMode"
                                 theme: page.theme; Layout.fillWidth: true
@@ -904,6 +904,37 @@ Rectangle {
                                 enabled: page.selectedRange && page.view.canApplyTiming
                                 onClicked: page.controller.acceptPhraseTiming()
                             }
+                        }
+                        Section {
+                            objectName: "chorusAudioCleanupSection"
+                            title: page.t("干声去爆音与喷麦")
+                            expanded: false
+                            Small {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                visible: !page.selectedRange
+                                text: page.t("在波形上拖选出现爆音或喷麦的片段后即可局部修复。")
+                            }
+                            UiComboBox {
+                                objectName: "chorusSourceRepair"
+                                theme: page.theme; Layout.fillWidth: true
+                                fieldLabel: page.t("去爆音与喷麦")
+                                model: [{label: page.t("选择处理方式"), value: ""},
+                                        {label: page.t("修复爆音破音（去削波）"), value: "declip"},
+                                        {label: page.t("消除喷麦噗声"), value: "depop"},
+                                        {label: page.t("撤销此处修复"), value: "clear"}]
+                                currentIndex: 0
+                                enabled: page.selectedRange
+                                onActivated: {
+                                    var picked = currentValue;
+                                    currentIndex = 0;
+                                    if (picked) page.controller.repairSelection(picked);
+                                }
+                            }
+                        }
+                        Section {
+                            objectName: "chorusTakeCompSection"
+                            title: page.t("选区拼轨（备选录音）")
+                            expanded: page.takes.length > 0 || !!page.view.comp
                             UiComboBox {
                                 theme: page.theme; Layout.fillWidth: true
                                 fieldLabel: page.t("替换选区录音")
@@ -948,25 +979,6 @@ Rectangle {
                                     var picked = currentValue;
                                     currentIndex = 0;
                                     if (picked >= 0) page.controller.applyTakePlan(picked);
-                                }
-                            }
-                            Small {
-                                text: page.t("去爆音与喷麦")
-                            }
-                            UiComboBox {
-                                objectName: "chorusSourceRepair"
-                                theme: page.theme; Layout.fillWidth: true
-                                fieldLabel: page.t("去爆音与喷麦")
-                                model: [{label: page.t("选择处理方式"), value: ""},
-                                        {label: page.t("修复爆音破音（去削波）"), value: "declip"},
-                                        {label: page.t("消除喷麦噗声"), value: "depop"},
-                                        {label: page.t("撤销此处修复"), value: "clear"}]
-                                currentIndex: 0
-                                enabled: page.selectedRange
-                                onActivated: {
-                                    var picked = currentValue;
-                                    currentIndex = 0;
-                                    if (picked) page.controller.repairSelection(picked);
                                 }
                             }
                         }

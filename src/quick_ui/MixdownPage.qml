@@ -157,8 +157,17 @@ Rectangle {
                     onClicked: preparedImport.showPlan(page.controller.previewPreparedSong())
                 }
                 Button {
+                    objectName: "mixdownPresetButton"
                     leadingGlyph: "layers"
-                    text: page.t("混音预设"); trailingGlyph: "chevron_down"
+                    readonly property string activePreset: String(page.view.presetName || "")
+                    readonly property bool hasNamedPreset: !!activePreset && activePreset !== "自定义"
+                    text: hasNamedPreset
+                        ? page.t("预设：{0}").replace("{0}", page.t(activePreset))
+                        : page.t("混音预设")
+                    helpText: hasNamedPreset
+                        ? page.t("当前预设：{0}（点击切换或保存）").replace("{0}", page.t(activePreset))
+                        : page.t("一键套用、保存或导入整套混音预设。")
+                    trailingGlyph: "chevron_down"
                     enabled: !page.view.busy
                     onClicked: presets.visible ? presets.close() : presets.open()
                     UiMenu {
@@ -521,8 +530,15 @@ Rectangle {
                                     }
                                     FxSlider { key: "threshold"; fieldLabel: page.t("阈值"); from: -60; to: 0; stepSize: 1; resetValue: -18; suffix: " dB" }
                                     FxSlider { key: "ratio"; fieldLabel: page.t("压缩比"); from: 1; to: 12; stepSize: .1; resetValue: 2; suffix: " : 1" }
-                                    FxSlider { key: "attack"; fieldLabel: page.t("启动"); from: 1; to: 100; stepSize: 1; resetValue: 20; suffix: " ms" }
-                                    FxSlider { key: "release"; fieldLabel: page.t("释放"); from: 30; to: 600; stepSize: 1; resetValue: 160; suffix: " ms" }
+                                    UiInspectorSection {
+                                        objectName: "mixCompressionAdvanced"
+                                        Layout.fillWidth: true
+                                        theme: page.theme
+                                        title: page.t("进阶时间参数（启动 / 释放）")
+                                        expanded: false
+                                        FxSlider { key: "attack"; fieldLabel: page.t("启动"); from: 1; to: 100; stepSize: 1; resetValue: 20; suffix: " ms" }
+                                        FxSlider { key: "release"; fieldLabel: page.t("释放"); from: 30; to: 600; stepSize: 1; resetValue: 160; suffix: " ms" }
+                                    }
                                     Small {
                                         Layout.margins: 8
                                         font.features: ({"tnum": 1})
@@ -666,9 +682,16 @@ Rectangle {
                                     }
                                     FxSlider { key: "wet"; fieldLabel: page.t("干湿比"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 0; suffix: "%" }
                                     FxSlider { key: "decay"; fieldLabel: page.t("衰减"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 58; suffix: "%" }
-                                    FxSlider { key: "predelay"; fieldLabel: page.t("预延迟"); from: 0; to: 120; stepSize: 1; resetValue: 0; suffix: " ms" }
-                                    FxSlider { key: "lowCut"; fieldLabel: page.t("低切"); from: 20; to: 500; stepSize: 5; resetValue: 20; suffix: " Hz" }
-                                    FxSlider { key: "highCut"; fieldLabel: page.t("高切"); from: 1500; to: 20000; stepSize: 100; resetValue: 20000; suffix: " Hz" }
+                                    UiInspectorSection {
+                                        objectName: "mixReverbAdvanced"
+                                        Layout.fillWidth: true
+                                        theme: page.theme
+                                        title: page.t("进阶空间微调（预延迟 / 低切 / 高切）")
+                                        expanded: false
+                                        FxSlider { key: "predelay"; fieldLabel: page.t("预延迟"); from: 0; to: 120; stepSize: 1; resetValue: 0; suffix: " ms" }
+                                        FxSlider { key: "lowCut"; fieldLabel: page.t("低切"); from: 20; to: 500; stepSize: 5; resetValue: 20; suffix: " Hz" }
+                                        FxSlider { key: "highCut"; fieldLabel: page.t("高切"); from: 1500; to: 20000; stepSize: 100; resetValue: 20000; suffix: " Hz" }
+                                    }
                                 }
                             }
                         }
@@ -686,18 +709,9 @@ Rectangle {
                                 }
                                 Small {
                                     Layout.fillWidth: true
-                                    text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照。")
-                                        : page.t("正值向后移，负值向前移。")
+                                    text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照，请先在左侧选择一条人声轨。")
+                                        : page.t("可直接拖动歌声波形，或在下方毫秒框输入精确偏移（正值向后，负值向前）。")
                                 }
-                            }
-                            UiSlider {
-                                theme: page.theme; Layout.fillWidth: true
-                                fieldLabel: page.t("位置微调")
-                                enabled: page.selectedId !== "instrumental"
-                                from: -5000; to: 5000; stepSize: 1; resetValue: 0
-                                value: Math.max(-5000, Math.min(5000, 1000 * (page.selected.offset || 0)))
-                                valueText: Math.round(1000 * (page.selected.offset || 0)) + " ms"
-                                onMoved: page.controller.setTrack(page.selectedId,"offset",value/1000)
                             }
                             MixdownAlignment {
                                 Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 260

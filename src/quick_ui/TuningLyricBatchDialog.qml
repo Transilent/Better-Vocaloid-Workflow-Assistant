@@ -24,11 +24,12 @@ Pane {
     property bool previewRepeat: false
     property bool previewSplitByChar: true
     property bool awaitingRows: false
+    readonly property bool effectiveSplitByChar: splitMode.currentValue !== "space"
     readonly property bool current: reviewed && !awaitingRows && !!review.scopeCurrent
                                     && previewText === words.text
                                     && previewMode === splitMode.currentValue
                                     && previewRepeat === repeatBox.checked
-                                    && previewSplitByChar === splitByCharBox.checked
+                                    && previewSplitByChar === effectiveSplitByChar
 
     function label(text) { return controller.text(text) }
     function needsAsyncJapanese(text, mode, splitByChar) {
@@ -58,7 +59,6 @@ Pane {
             previewRepeat = false
             previewSplitByChar = true
             repeatBox.checked = false
-            splitByCharBox.checked = true
             splitMode.currentIndex = 0
             opened = true
             controller.previewLyricBatch("", "auto", false, true)
@@ -85,7 +85,7 @@ Pane {
         previewText = words.text
         previewMode = splitMode.currentValue
         previewRepeat = repeatBox.checked
-        previewSplitByChar = splitByCharBox.checked
+        previewSplitByChar = effectiveSplitByChar
         if (previewText.trim().length === 0) {
             reviewed = false
             awaitingRows = false
@@ -107,7 +107,7 @@ Pane {
     }
     function refresh() { syncPreview(false) }
     function applyNow() {
-        if (!panel.current && words.text.trim().length > 0 && !needsAsyncJapanese(words.text, splitMode.currentValue, splitByCharBox.checked)) {
+        if (!panel.current && words.text.trim().length > 0 && !needsAsyncJapanese(words.text, splitMode.currentValue, effectiveSplitByChar)) {
             syncPreview(false)
         }
         if (panel.current && panel.review.canApply && panel.controller.applyLyricBatch()) {
@@ -195,7 +195,7 @@ Pane {
                 id: words
                 theme: panel.theme
                 objectName: "tuningLyricBatchText"
-                placeholderText: panel.label("歌词（按空格隔开，支持直接整段粘贴一键灌词）")
+                placeholderText: panel.label("直接粘贴整段歌词（默认自动切分；也可在下方改为按空格、转拼音或日语假名）")
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 selectByMouse: true
@@ -214,51 +214,39 @@ Pane {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: Math.round(12 * panel.uiScale)
-            UiCheckBox {
-                id: repeatBox
-                objectName: "tuningLyricBatchRepeat"
-                theme: panel.theme
-                text: panel.label("重复填充")
-                checked: false
-                enabled: !panel.awaitingRows
-                onToggled: if (panel.opened) autoPreviewTimer.restart()
-            }
-            UiCheckBox {
-                id: splitByCharBox
-                objectName: "tuningLyricBatchSplitByChar"
-                theme: panel.theme
-                text: panel.label("按字符隔开")
-                checked: true
-                enabled: !panel.awaitingRows
-                onToggled: if (panel.opened) autoPreviewTimer.restart()
-            }
-            Item { Layout.fillWidth: true }
-        }
-        RowLayout {
-            Layout.fillWidth: true
+            spacing: Math.round(8 * panel.uiScale)
             UiComboBox {
                 id: splitMode
                 objectName: "tuningLyricBatchMode"
                 theme: panel.theme
                 fieldLabel: panel.label("歌词切分方式")
                 Layout.fillWidth: true
-                Layout.minimumWidth: 90
+                Layout.minimumWidth: 110
                 enabled: !panel.awaitingRows
                 onActivated: if (panel.opened) autoPreviewTimer.restart()
                 model: [
-                    { label: panel.label("自动"), value: "auto" },
-                    { label: panel.label("按空格切分"), value: "space" },
+                    { label: panel.label("自动切分（推荐）"), value: "auto" },
+                    { label: panel.label("按空格隔开"), value: "space" },
                     { label: panel.label("中文逐字"), value: "zh" },
-                    { label: panel.label("中文拼音（无声调）"), value: "zh-pinyin" },
-                    { label: panel.label("英文字词"), value: "en-words" },
+                    { label: panel.label("中文转拼音（V家适用）"), value: "zh-pinyin" },
+                    { label: panel.label("英文单词"), value: "en-words" },
                     { label: panel.label("日语假名（按音拍）"), value: "ja-kana" },
                     { label: panel.label("日语罗马音（按音拍）"), value: "ja-romaji" }
                 ]
             }
+            UiCheckBox {
+                id: repeatBox
+                objectName: "tuningLyricBatchRepeat"
+                theme: panel.theme
+                text: panel.label("循环填充")
+                checked: false
+                enabled: !panel.awaitingRows
+                onToggled: if (panel.opened) autoPreviewTimer.restart()
+            }
             UiButton {
                 objectName: "tuningLyricBatchPreview"
                 theme: panel.theme
+                quiet: true
                 text: panel.label("核对配对")
                 enabled: !panel.awaitingRows && words.text.trim().length > 0
                 onClicked: panel.refresh()

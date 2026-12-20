@@ -889,18 +889,18 @@ CoreTimelineCanvas {
                     const n = hoverPill.n
                     if (!n) return ""
                     const info = hoverPill.observations
-                    let msg = lane.t("实唱中心 {0} · 有声帧 {1}%")
-                        .replace("{0}", lane.noteName(n.centerMidi))
-                        .replace("{1}", n.pitchSupport)
-                    if (info.driftCents !== undefined && info.driftCents !== null)
-                        msg += " · " + lane.t("慢漂移 {0}¢").replace("{0}", info.driftCents)
+                    const parts = [lane.t("原唱实唱 {0}").replace("{0}", lane.noteName(n.centerMidi))]
+                    if (n.pitchSupport !== undefined && n.pitchSupport < 65)
+                        parts.push(lane.t("信号偏弱"))
+                    if (info.driftCents !== undefined && info.driftCents !== null && Math.abs(info.driftCents) >= 15)
+                        parts.push(lane.t("尾音漂移 {0}¢").replace("{0}", info.driftCents))
                     if (info.vibrato && info.vibrato.rate)
-                        msg += "\n" + lane.t("颤音候选 {0} Hz，深度 {1}¢，起振 {2} ms")
-                            .replace("{0}", info.vibrato.rate).replace("{1}", info.vibrato.depth).replace("{2}", info.vibrato.onsetMs)
+                        parts.push(lane.t("含颤音"))
                     if (n.reattack)
-                        msg += " · " + lane.t("重新起唱")
-                    if (n.scoreCandidates && n.scoreCandidates.length)
-                        msg += "\n" + lane.t("目标音候选 {0}").replace("{0}", n.scoreCandidates.map(value => lane.noteName(value)).join(" / "))
+                        parts.push(lane.t("重新起唱"))
+                    let msg = parts.join(" · ")
+                    if (n.scoreCandidates && n.scoreCandidates.length > 1)
+                        msg += "\n" + lane.t("参考候选 {0}").replace("{0}", n.scoreCandidates.map(value => lane.noteName(value)).join(" / "))
                     return msg
                 }
             }
