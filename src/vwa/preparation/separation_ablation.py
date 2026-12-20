@@ -175,8 +175,17 @@ def _synthetic(output):
                  ref_backing='synthetic-backing.wav', tags=['synthetic'])], simulate
 
 
-def run_ablation(manifest, output_dir, *, models=MODELS, policies=PARTITION_POLICIES,
-                 runner=None, synthetic_smoke=False):
+def run_ablation(manifest, output_dir, *, models=None, policies=PARTITION_POLICIES,
+                 runner=None, synthetic_smoke=False, candidate_config=None):
+    from vwa.preparation.separation_registry import load_candidate_specs
+
+    registry = load_candidate_specs(candidate_config) if candidate_config else None
+    if models is None:
+        models = list(MODELS)
+        if registry:
+            models.extend(p.name for p in registry.presets.values() if p.candidate and all(
+                registry.models[key].status != 'candidate' or registry.models[key].model_path
+                for key in (p.pass1, p.pass2)))
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     if synthetic_smoke:
@@ -191,7 +200,8 @@ def run_ablation(manifest, output_dir, *, models=MODELS, policies=PARTITION_POLI
             for policy in policies:
                 result = run_separation_audition(base / clip['audio_path'], clip.get('start_sec', 0.),
                                                  clip.get('duration_sec', 15.), cache_dir=output / 'cache',
-                                                 separator_model=model, partition_policy=policy, runner=runner)
+                                                 separator_model=model, partition_policy=policy, runner=runner,
+                                                 registry=registry)
                 cells.append(_measure(result, clip, base))
     report = dict(cells=cells, reference_recall='Fraction of YIN-voiced reference frames voiced in estimate',
                   leakage='Interference energy fraction after orthogonalizing the other reference',

@@ -128,6 +128,23 @@ def _roformer_legacy_weight_identity() -> dict[str, Any]:
         return {'model_id': 'bs-roformer-karaoke', 'revision': '', 'files': []}
 
 
+def spec_stage_signature(input_sha, spec, *, stage='pass1'):
+    """Bind local graphs, external weights and all declared DSP settings."""
+    from dataclasses import asdict
+    from vwa.app.vwa_io import cached_file_hash
+
+    settings = asdict(spec)
+    model = Path(settings.pop('model_path'))
+    config = settings.pop('config_path')
+    external = Path(str(model) + '.data')
+    digest = cached_file_hash(model)
+    if spec.sha256 and digest != spec.sha256.lower():
+        raise ValueError('Model SHA-256 mismatch')
+    return fingerprint(dict(schema=SEPARATION_SIGNATURE_SCHEMA, stage=stage, input_sha=input_sha,
+                            settings=settings, model=digest, config=cached_file_hash(config) if config else '',
+                            external=cached_file_hash(external) if external.is_file() else ''))
+
+
 def pass1_signature(source_sha: str, mode: str, request: dict[str, Any], config: dict[str, Any]) -> str:
     """Compute schema-2 cache signature for Pass 1 separation (excludes midi_device)."""
     separator_kind = request.get('single_separator') or mode

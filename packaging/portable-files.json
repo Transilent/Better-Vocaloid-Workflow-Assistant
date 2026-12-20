@@ -1242,6 +1242,22 @@
       "source": "src/vwa/preparation/separation_audition.py"
     },
     {
+      "file": "src/vwa/preparation/separation_onnx.py",
+      "source": "src/vwa/preparation/separation_onnx.py"
+    },
+    {
+      "file": "src/vwa/preparation/separation_plan.py",
+      "source": "src/vwa/preparation/separation_plan.py"
+    },
+    {
+      "file": "src/vwa/preparation/separation_registry.py",
+      "source": "src/vwa/preparation/separation_registry.py"
+    },
+    {
+      "file": "src/vwa/preparation/separation_spectrogram.py",
+      "source": "src/vwa/preparation/separation_spectrogram.py"
+    },
+    {
       "file": "src/vwa/preparation/source_contract.py",
       "source": "src/vwa/preparation/source_contract.py"
     },

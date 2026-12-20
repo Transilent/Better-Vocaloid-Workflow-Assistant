@@ -150,12 +150,13 @@ def _matched_stems(paths, offset, frames, output):
 
 def run_separation_audition(audio_path, start_sec=0., duration_sec=15., *, pad_sec=3., chunk_sec=None,
                             separator_model='dual', partition_policy='repair', cache_dir=None,
-                            runner=None, options=None):
+                            runner=None, options=None, registry=None):
     """Injected runner(source_wav, output_dir, model) writes vocals/lead/backing and returns telemetry."""
     started = perf_counter()
     from vwa.preparation.pipeline import separate
 
-    if separator_model not in (*MODELS, 'roformer'):
+    if (separator_model not in (*MODELS, 'roformer') and
+            (registry is None or separator_model not in registry.presets or not registry.presets[separator_model].candidate)):
         raise ValueError('Invalid separator model')
     policy = stages.normalize_partition_policy(partition_policy)
     options = options or {}
@@ -168,7 +169,9 @@ def run_separation_audition(audio_path, start_sec=0., duration_sec=15., *, pad_s
         identity = ['injected', getattr(runner, 'cache_id', repr(runner))]
     processing = {key: options[key] for key in ('separation_device', 'dml_adapter', 'cpu_threads',
                                               'roformer_device', 'separation_flow') if key in options}
-    signature = fingerprint([hashlib.sha256(audio.tobytes()).hexdigest(), window, separator_model,
+    # Local plans can share immutable first stages. Keep audition WAVs per preset.
+    group = 'local-plans' if registry and not runner and registry.presets[separator_model].candidate else separator_model
+    signature = fingerprint([hashlib.sha256(audio.tobytes()).hexdigest(), window, group,
                              identity, processing])
     job = Path(cache_dir or DATA_ROOT / 'cache/separation_audition') / signature
     source = job / 'audio/source.wav'
@@ -202,11 +205,16 @@ def run_separation_audition(audio_path, start_sec=0., duration_sec=15., *, pad_s
             valid = False
         if not valid:
             sf.write(source, audio, RATE, subtype='FLOAT')
-        paths, report, computed, elapsed = separate(job, request, audition=True,
+        from vwa.preparation.separation_plan import build_separation_plan
+        plan = build_separation_plan(separator_model, request, registry=registry)
+        paths, report, computed, elapsed = separate(job, request, audition=True, plan=plan,
                                                     raw_stage=raw_stage if runner else None)
         offset = round((start_sec - left) * RATE)
         frames = min(len(audio) - offset, round(window['duration_sec'] * RATE))
-        stems = _matched_stems(dict(source=source, **paths), offset, frames, job / 'clips' / policy)
+        clips = job / 'clips'
+        if plan.candidate:
+            clips /= fingerprint(separator_model)
+        stems = _matched_stems(dict(source=source, **paths), offset, frames, clips / policy)
     chorus = report.get('chorus', {})
     cold = sum(row.get('cold_load_sec', 0.) for stage, row in [('pass1', report), ('pass2', chorus)]
                if stage in computed)
@@ -218,5 +226,8 @@ def run_separation_audition(audio_path, start_sec=0., duration_sec=15., *, pad_s
     device.update(report.get('device_telemetry', {}))
     timings = dict(cold_load_sec=cold, inference_sec=inference, postprocess_sec=max(0., total - cold - inference),
                    total_sec=total, reused_separation=not computed)
+    peaks = [row['ola_peak_buffer_frames'] for row in (report, chorus) if 'ola_peak_buffer_frames' in row]
+    if peaks:
+        timings['ola_peak_buffer_frames'] = max(peaks)
     return dict(window=window, stems=stems, partition_policy=policy, separator_model=separator_model,
                 device_telemetry=device, timings=timings)

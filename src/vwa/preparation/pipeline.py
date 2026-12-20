@@ -981,8 +981,13 @@ def _run_model(job, function, *args, **kwargs):
         return function(*args, **kwargs)
 
 
-def separate(job, request, *, audition=False, raw_stage=None):
+def separate(job, request, *, audition=False, raw_stage=None, plan=None):
     mode = request.get("voice_mode", "single")
+    if plan is not None:
+        mode = plan.mode
+        request = dict(request, voice_mode=mode, partition_policy=plan.partition_policy,
+                       single_separator=plan.single_separator, separation_flow=plan.separation_flow,
+                       suppress_shared_notes=plan.suppress_shared_notes)
     if request.get("imported_stems"):
         import numpy as np
         import soundfile as sf
@@ -1064,7 +1069,11 @@ def separate(job, request, *, audition=False, raw_stage=None):
     stage_signatures: dict[str, str] = {}
     stage_root = Path(job) / "separation"
     stage_root.mkdir(parents=True, exist_ok=True)
-    is_dual_output = mode in ("dual", "roformer", "roformer_onnx", "duality", "duality_karaoke")
+    from vwa.preparation.separation_plan import build_separation_plan
+    plan = plan or build_separation_plan(mode, request)
+    if plan.candidate and not audition:
+        raise ValueError('Candidate models require audition mode')
+    is_dual_output = mode != 'single'
 
     computed = set()
     model_seconds = 0.
@@ -1100,6 +1109,51 @@ def separate(job, request, *, audition=False, raw_stage=None):
         raw_vocals_path = directory / 'vocals.wav'
         raw_lead_path = directory / 'lead.wav'
         raw_backing_path = directory / 'backing.wav'
+    elif plan.candidate:
+        from vwa.preparation.roformer_onnx import separate_duality_3stem, separate_vocals
+        from vwa.preparation.separation_artifacts import spec_stage_signature
+        from vwa.preparation.separation_onnx import run_isolated_onnx_step
+
+        source = job / 'audio/source.wav'
+        device = request.get('roformer_device', 'auto')
+        report = {}
+        for step in plan.steps:
+            cancelled(job)
+            spec = step.spec
+            files = tuple(name + '.wav' for name in step.output_stems)
+            args = (spec, device)
+            options = dict(input_kind=step.input_stem)
+            function = run_isolated_onnx_step
+            if spec.model_id == 'duality_kara2':
+                function, args = separate_duality_3stem, (device,)
+                options = {}
+                signature = pass1_signature(source_sha, 'duality', request, config)
+            elif spec.model_id == 'bs_roformer_karaoke_onnx':
+                function, args = separate_vocals, (device,)
+                signature = pass2_signature(file_hash(source), 'roformer_onnx', request, config)
+            else:
+                if not spec.model_path:
+                    raise ValueError(f'Missing local model for {spec.model_id}')
+                signature = spec_stage_signature(file_hash(source), spec, stage=step.stage)
+            stage_signatures[step.stage] = signature
+            cached = load_stage_cache(job, step.stage, signature, files, original.frames)
+            if cached:
+                directory, payload = cached
+            else:
+                with resilient_tempdir(stage_root, prefix=f'.work-{step.stage}-') as scratch:
+                    payload = run_stage(job, function, source, Path(scratch), job, *args, **options)
+                    directory, _ = commit_stage_cache(job, step.stage, signature, scratch, files, payload,
+                                                       original.frames, check=lambda: cancelled(job))
+                _record_transient_checkpoint(step.stage, signature, directory, files, payload)
+            if step.stage == 'pass1':
+                raw_vocals_path = source = directory / 'vocals.wav'
+                report.update(payload)
+            else:
+                raw_lead_path = directory / 'lead.wav'
+                raw_backing_path = directory / 'backing.wav'
+                report['chorus'] = payload
+        report.update(method=mode, maximum_model_depth=plan.maximum_model_depth,
+                      model_invocations=plan.model_invocations)
     elif separator_kind in ('duality', 'duality_karaoke'):
         from vwa.preparation.roformer_onnx import separate_duality_3stem, run_pipeline_separation
         merge_single = (mode == 'single')
