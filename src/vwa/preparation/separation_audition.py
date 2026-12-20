@@ -170,7 +170,9 @@ def run_separation_audition(audio_path, start_sec=0., duration_sec=15., *, pad_s
     processing = {key: options[key] for key in ('separation_device', 'dml_adapter', 'cpu_threads',
                                               'roformer_device', 'separation_flow') if key in options}
     # Local plans can share immutable first stages. Keep audition WAVs per preset.
-    group = 'local-plans' if registry and not runner and registry.presets[separator_model].candidate else separator_model
+    shared = registry and not runner and (registry.presets[separator_model].candidate
+                                         or separator_model in ('duality', 'duality_karaoke'))
+    group = 'local-plans' if shared else separator_model
     signature = fingerprint([hashlib.sha256(audio.tobytes()).hexdigest(), window, group,
                              identity, processing])
     job = Path(cache_dir or DATA_ROOT / 'cache/separation_audition') / signature
@@ -212,7 +214,7 @@ def run_separation_audition(audio_path, start_sec=0., duration_sec=15., *, pad_s
         offset = round((start_sec - left) * RATE)
         frames = min(len(audio) - offset, round(window['duration_sec'] * RATE))
         clips = job / 'clips'
-        if plan.candidate:
+        if shared:
             clips /= fingerprint(separator_model)
         stems = _matched_stems(dict(source=source, **paths), offset, frames, clips / policy)
     chorus = report.get('chorus', {})
@@ -224,6 +226,10 @@ def run_separation_audition(audio_path, start_sec=0., duration_sec=15., *, pad_s
                   final_provider=(chorus or report).get('final_provider', (chorus or report).get('provider')),
                   fallback_reason=report.get('fallback_reason') or chorus.get('fallback_reason', ''))
     device.update(report.get('device_telemetry', {}))
+    fields = ('initial_provider', 'final_provider', 'fallback_chunk', 'fallback_reason',
+              'completed_cpu_chunks', 'completed_gpu_chunks', 'cold_load_sec', 'inference_sec')
+    device['stages'] = {name: {key: row[key] for key in fields if key in row}
+                        for name, row in (('pass1', report), ('pass2', chorus)) if row}
     timings = dict(cold_load_sec=cold, inference_sec=inference, postprocess_sec=max(0., total - cold - inference),
                    total_sec=total, reused_separation=not computed)
     peaks = [row['ola_peak_buffer_frames'] for row in (report, chorus) if 'ola_peak_buffer_frames' in row]

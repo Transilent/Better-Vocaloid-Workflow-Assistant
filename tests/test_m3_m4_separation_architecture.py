@@ -184,6 +184,27 @@ class SeparationTests(unittest.TestCase):
         self.assertEqual(report['final_provider'], 'CPUExecutionProvider')
         np.testing.assert_allclose(sf.read(self.root / 'vocals.wav')[0], self.audio[:147], atol=1e-6)
 
+    @patch.dict(sys.modules, onnxruntime=MagicMock())
+    def test_nonfinite_gpu_output(self):
+        gpu, cpu = Session(True), Session()
+        gpu.run = MagicMock(return_value=[np.full(gpu.meta.shape, np.nan)])
+        args = (self.source, self.root, self.root, asdict(self.spec), 'test.onnx', None)
+        with patch('vwa.app.runtime_devices.create_session', side_effect=[('', gpu), ('', gpu), ('', cpu)]):
+            with self.assertRaisesRegex(ValueError, 'Non-finite ONNX output'):
+                worker._worker_run_onnx(*args, 'webgpu', input_kind='mix')
+            result = worker._worker_run_onnx(*args, 'auto', input_kind='mix')
+        self.assertEqual(result['fallback_chunk'], 0)
+        self.assertEqual(result['completed_gpu_chunks'], 0)
+        self.assertIn('Non-finite ONNX output', result['fallback_reason'])
+
+    def test_candidate_frames(self):
+        for name, frames in [('viperx_ep317_vocals_onnx', 801), ('aufr33_viperx_karaoke_onnx', 801),
+                             ('bs_polarformer_vocals_onnx', 1151)]:
+            spec = MODELS[name]
+            adapter = SPECTROGRAM_ADAPTERS[spec.adapter](spec)
+            self.assertEqual(adapter.input_shape, (1, frames, 4100))
+            self.assertEqual(adapter.output_shape, (1, 1, 2050, frames, 2))
+
     def test_local_ablation(self):
         model = self.root / 'test.onnx'
         model.write_bytes(b'fixture')
@@ -201,13 +222,14 @@ class SeparationTests(unittest.TestCase):
         sf.write(self.source, np.tile(self.audio, (34, 1)), 44100, subtype='FLOAT')
 
         def local(source, directory, job, spec, device, *, input_kind):
+            self.assertEqual(device, 'webgpu')
             audio, rate = sf.read(source)
             for name in (('vocals', 'instrumental') if input_kind == 'mix' else ('lead', 'backing')):
                 sf.write(directory / (name + '.wav'), audio / 2, rate, subtype='FLOAT')
             return dict(ola_peak_buffer_frames=128)
 
         argv = ['benchmark', '--manifest', str(manifest), '--candidate-config', str(config),
-                '--models', 'pair', '--output-dir', str(self.root)]
+                '--models', 'pair', '--device', 'webgpu', '--output-dir', str(self.root)]
         with (patch.object(sys, 'argv', argv),
               patch.object(worker, 'run_isolated_onnx_step', side_effect=local) as run,
               patch('vwa.preparation.separation_audition.load_config', return_value={})):

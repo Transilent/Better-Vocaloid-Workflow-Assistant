@@ -138,8 +138,20 @@ def _worker_run_onnx(source, directory, job, spec_dict, model_path, packages_dir
     directory.mkdir(parents=True, exist_ok=True)
     pending = [directory / f'{name}.pending.wav' for name in names]
     started = time.monotonic()
+    inference_sec = 0.
     max_error = 0.
     preserve_pending = False
+
+    def run_chunk(targets, feed, idx):
+        nonlocal inference_sec
+        run_started = time.monotonic()
+        try:
+            output = session.run(targets, feed)[0]
+        finally:
+            inference_sec += time.monotonic() - run_started
+        if not np.isfinite(output).all():
+            raise ValueError(f'Non-finite ONNX output from {active_provider} at chunk {idx}')
+        return output
 
     def infer(segment):
         nonlocal session, active_provider, fallback_chunk, fallback_reason, completed_cpu_chunks, completed_gpu_chunks
@@ -150,7 +162,7 @@ def _worker_run_onnx(source, directory, job, spec_dict, model_path, packages_dir
         feed = {meta.name: tensor.astype(np.float16 if meta.type == 'tensor(float16)' else np.float32, copy=False)}
         targets = [session.get_outputs()[0].name]
         try:
-            output = session.run(targets, feed)[0]
+            output = run_chunk(targets, feed, idx)
         except Exception as error:
             if device != 'auto' or active_provider == 'CPUExecutionProvider':
                 raise
@@ -161,7 +173,7 @@ def _worker_run_onnx(source, directory, job, spec_dict, model_path, packages_dir
             _, session = create_session(model_path, _make_options(), tools, 'cpu', label=spec.model_id)
             validate_onnx_contract(session, spec)
             active_provider = session.get_providers()[0]
-            output = session.run(targets, feed)[0]
+            output = run_chunk(targets, feed, idx)
         if output.shape != adapter.output_shape:
             raise ValueError(f'Unexpected output shape {output.shape}')
         result = adapter.unpack(output.astype(np.float32, copy=False), context)
@@ -218,7 +230,8 @@ def _worker_run_onnx(source, directory, job, spec_dict, model_path, packages_dir
         method = 'mix_to_vocals'
     return dict(model=model_path.name, engine='onnx-webgpu', method=method, provider=active_provider,
                 sha256=spec.sha256, precision=spec.precision, experimental=spec.status != 'production',
-                cold_load_sec=cold_load, initial_provider=initial_provider, final_provider=active_provider,
+                cold_load_sec=cold_load, inference_sec=inference_sec,
+                initial_provider=initial_provider, final_provider=active_provider,
                 fallback_chunk=fallback_chunk, fallback_reason=fallback_reason, completed_gpu_chunks=completed_gpu_chunks,
                 completed_cpu_chunks=completed_cpu_chunks, input_kind=input_kind, sample_rate=44100, samples=frames,
                 timeline_offset_seconds=0, batch_size=1, tta=False, output_normalization=False,

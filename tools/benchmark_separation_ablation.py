@@ -17,6 +17,8 @@ def main():
     source.add_argument('--inspect-onnx', type=Path)
     parser.add_argument('--candidate-config', type=Path)
     parser.add_argument('--models', nargs='+')
+    parser.add_argument('--device', choices=('auto', 'webgpu', 'cpu'), default='auto',
+                        help='Force ONNX worker device. MDX uses its native backend for webgpu.')
     parser.add_argument('--policies', nargs='+', choices=PARTITION_POLICIES, default=PARTITION_POLICIES)
     parser.add_argument('--output-dir', type=Path, default=Path('build/separation-ablation'))
     args = parser.parse_args()

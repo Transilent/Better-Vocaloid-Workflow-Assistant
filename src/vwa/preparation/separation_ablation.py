@@ -176,9 +176,12 @@ def _synthetic(output):
 
 
 def run_ablation(manifest, output_dir, *, models=None, policies=PARTITION_POLICIES,
-                 runner=None, synthetic_smoke=False, candidate_config=None):
+                 runner=None, synthetic_smoke=False, candidate_config=None, device='auto'):
     from vwa.preparation.separation_registry import load_candidate_specs
 
+    if device not in ('auto', 'webgpu', 'cpu'):
+        raise ValueError('Invalid ablation device')
+    options = dict(roformer_device=device, separation_device='cpu' if device == 'cpu' else 'auto')
     registry = load_candidate_specs(candidate_config) if candidate_config else None
     if models is None:
         models = list(MODELS)
@@ -201,9 +204,10 @@ def run_ablation(manifest, output_dir, *, models=None, policies=PARTITION_POLICI
                 result = run_separation_audition(base / clip['audio_path'], clip.get('start_sec', 0.),
                                                  clip.get('duration_sec', 15.), cache_dir=output / 'cache',
                                                  separator_model=model, partition_policy=policy, runner=runner,
-                                                 registry=registry)
+                                                 registry=registry, options=options)
                 cells.append(_measure(result, clip, base))
-    report = dict(cells=cells, reference_recall='Fraction of YIN-voiced reference frames voiced in estimate',
+    report = dict(cells=cells, requested_device=device,
+                  reference_recall='Fraction of YIN-voiced reference frames voiced in estimate',
                   leakage='Interference energy fraction after orthogonalizing the other reference',
                   complementarity_note='Mathematical consistency only, not perceptual quality.',
                   memory_scope='Parent process lifetime peak RSS, excluding child processes')

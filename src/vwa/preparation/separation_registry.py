@@ -98,7 +98,7 @@ MODELS = {s.model_id: validate_model_spec(s) for s in (
     SeparationModelSpec(_BS, status='experimental', output_stems=('lead',)),
     SeparationModelSpec(_PT, 'pytorch_legacy', status='legacy', output_stems=('lead',)),
     SeparationModelSpec(_EP, **_MASK, stft_hop_length=441, chunk_size=352800),
-    SeparationModelSpec(_POLAR, **_MASK, zero_dc=True),
+    SeparationModelSpec(_POLAR, **_MASK, zero_dc=True, chunk_size=588800),
     SeparationModelSpec(_KARA, **_MASK, stft_hop_length=441, chunk_size=352800, output_stems=('lead',)),
 )}
 PRESETS = {p.name: p for p in (
