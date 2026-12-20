@@ -580,6 +580,7 @@ def _apply_mutation(project: ChorusProject, action: str, args: dict, curve_cache
 
     if action == 'snap_notes':
         from vwa.chorus.chorus_notes import VocalNote, effective_note_offset
+        from vwa.chorus.chorus_score_match import shift_score_notes
         tr = _resolve_track(project, args['track'])
         mode = str(args.get('mode', 'score'))
         if mode not in ('score', 'semitone'):

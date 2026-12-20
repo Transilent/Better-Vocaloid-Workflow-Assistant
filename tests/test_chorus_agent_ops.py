@@ -311,6 +311,17 @@ class ChorusAgentOpsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dispatch_op(idem, 'snap_notes', {'track': 'v', 'spans': [[0.2, 0.8]], 'mode': 'invalid_mode'})
 
+        # 4b. snap_notes in score mode with lane binding imports & uses shift_score_notes cleanly
+        from vwa.chorus.chorus_agent_ops import _apply_mutation
+        p_sc = ChorusProject(**{**ChorusProject.fresh('sc').add((rec,)).__dict__, 'score': score})
+        p_sc = p_sc.update_track('v1', score_lane='0', score_octave=0).set_lane_binding('v1', 1.0, 2.2, '1', 0)
+        fake_sc_curve = (np.full(300, 64.35, dtype=np.float32), 0.01)
+        with patch('vwa.chorus.chorus_agent_ops._extract_curve', return_value=fake_sc_curve):
+            p_sc_after, _ = _apply_mutation(p_sc, 'snap_notes', {'track': 'v1', 'spans': [[1.1, 1.9]], 'mode': 'score'}, {})
+            off_sc, _, _, _ = effective_note_offset(
+                VocalNote(1.1, 1.9, 64.35, 64.35, 64.35), p_sc_after.edits_for('v1', 'pitch'))
+            self.assertAlmostEqual(off_sc, -35.0, delta=2.0)
+
         # 5. Explicit lane_binding must override default-lane harmony detection in proposals()
         p_lb = ChorusProject(**{**ChorusProject.fresh('lb').add((rec,)).__dict__, 'score': score})
         p_lb = p_lb.update_track('v1', score_lane='0', score_octave=0)
