@@ -201,7 +201,10 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         bridge.focus_song_task(str(job))
                         self.wait(lambda: bridge.taskStyleProfile['available'])
                         bridge.inspectTaskProgress(str(job))
-                        self.wait(lambda: bridge.route == 'processing' and not bridge.workBusy)
+                        # PageLoader is asynchronous; wait for the processing page and
+                        # its style hint to mount before asserting/clicking it.
+                        self.wait(lambda: bridge.route == 'processing' and not bridge.workBusy
+                                  and item('preparationStyleHint', visible=True) is not None)
                         self.assertTrue(item('preparationStyleHint', visible=True))
                         self.assertEqual(bridge.preparationTask['styleProfile']['recipeId'], profile['recipe']['id'])
                         click('preparationSaveStyle')
@@ -248,10 +251,14 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         self.assertEqual(source['prepared']['audio'], str(job / profile['audio_path']))
                         self.assertEqual(source['prepared']['cache'], str(job / 'temp/reference-features'))
                         self.assertFalse(item('styleAdvancedDetails').property('expanded'))
+                        # The source rows bind to the style board projection; with an
+                        # asynchronous page/tab mount they can arrive one tick later.
+                        self.wait(lambda: item('styleSourceWeight_0') is not None)
                         self.assertFalse(item('styleSourceWeight_0').property('visible'))
-                        self.assertTrue(item('styleBlendAnotherReference', visible=True))
+                        self.assertTrue(self.wait(lambda: item('styleBlendAnotherReference', visible=True)))
                         for feature in ('onset', 'connection', 'vibrato', 'release', *CHANNELS[1:]):
-                            self.assertTrue(item('styleFeature_' + feature, visible=True), feature)
+                            self.assertTrue(self.wait(lambda feature=feature:
+                                                      item('styleFeature_' + feature, visible=True)), feature)
                         for channel in CHANNELS[2:]:
                             self.assertTrue(board.board['timbrePreview'][channel])
                         click('styleRefinePreparedSpan')

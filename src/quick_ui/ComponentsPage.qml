@@ -17,6 +17,7 @@ Rectangle {
     readonly property var activeBundle: controller.activeBundleOperation || ({})
     property var railView: ({})
     property var inUse: []
+    property int seenInspectionRevision: 0
     Binding {
         when: page.visible
         restoreMode: Binding.RestoreNone
@@ -26,6 +27,16 @@ Rectangle {
     Connections {
         target: page.controller
         function onComponentInspectionRequested() {
+            page.seenInspectionRevision = page.controller.componentInspectionRevision
+            if (!page.activeBundle.active)
+                page.viewMode = "atomic"
+        }
+    }
+    Component.onCompleted: {
+        // Async PageLoader may mount this page after a component was selected.
+        // Replay the pending inspection intent instead of losing the signal.
+        if (page.controller.componentInspectionRevision > page.seenInspectionRevision) {
+            page.seenInspectionRevision = page.controller.componentInspectionRevision
             if (!page.activeBundle.active)
                 page.viewMode = "atomic"
         }

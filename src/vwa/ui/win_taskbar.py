@@ -2,16 +2,56 @@
 
 Zero external dependencies, zero Qt imports, and guaranteed safe no-op on
 non-Windows platforms, headless/offscreen runs, or when COM is unavailable.
+
+Attention policy (Issue C)
+--------------------------
+Taskbar progress only follows user-facing operations.  ``bind(controller)``
+prefers ``controller.taskbarOperations`` (already filtered by the backend to
+exclude quiet lanes such as task scans, detail reads and component catalogs)
+and falls back to ``controller.activeOperations`` for older controllers, where
+known quiet operation kinds are filtered out locally as well.
+
+Attention flashes are deliberately conservative:
+
+* ``flash_attention()`` asks for a finite ``FLASHW_TRAY`` flash only.  It never
+  sets ``FLASHW_TIMERNOFG`` or ``FLASHW_TIMER``, which would keep flashing until
+  the window returns to the foreground.
+* ``sync_operations()`` may flash at most once per busy -> idle/error
+  transition, and only when the window is not foreground and the cooldown has
+  elapsed.  A transition flashes when:
+  - a user-facing operation failed (``has_recent_error`` while previously busy),
+    regardless of how short the operation was; or
+  - a user-facing task stayed busy for at least ``ATTENTION_MIN_BUSY_SECONDS``
+    (default 3.0s, from monotonic busy time and/or the activity row's
+    ``elapsed`` seconds).
+  Short successful tasks and quiet/background work never flash.  An error
+  state caused by a stale issue that was already present without a preceding
+  busy period does not flash either.
+* ``ATTENTION_COOLDOWN_SECONDS`` (default 4.0s) suppresses repeated flashes.
+* ``VWA_TASKBAR_FLASH=0|false|off|no`` (case-insensitive) disables attention
+  entirely while taskbar progress keeps working.  Attention is on by default.
+
+Tests avoid real taskbar flashes by patching ``flash_attention`` or
+``ctypes.windll.user32.FlashWindowEx``.  Policy helpers are intentionally
+patchable: ``_is_foreground``, ``_is_attention_enabled``, ``_now``,
+``_flash_not_allowed`` and ``_build_flash_info``.
 """
 from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
 import logging
+import math
 import os
+import time
 from typing import Any, Mapping, Sequence
 
 _LOG = logging.getLogger(__name__)
+
+# Module-level alias so tests can patch either ``win_taskbar.monotonic`` or
+# ``time.monotonic``; ``_now`` honours both.
+monotonic = time.monotonic
+_REAL_MONOTONIC = monotonic
 
 TBPF_NOPROGRESS = 0x0
 TBPF_INDETERMINATE = 0x1
@@ -20,8 +60,69 @@ TBPF_ERROR = 0x4
 TBPF_PAUSED = 0x8
 
 FLASHW_TRAY = 0x00000002
+# Retained for compatibility with older callers/static checks.  It is never
+# passed to FlashWindowEx any more: combined with FLASHW_TRAY it keeps flashing
+# until the window becomes foreground, ignoring uCount as a finite limit.
 FLASHW_TIMERNOFG = 0x0000000C
 CLSCTX_INPROC_SERVER = 0x1
+
+# --- Attention policy defaults -------------------------------------------------
+ATTENTION_MIN_BUSY_SECONDS = 3.0
+ATTENTION_COOLDOWN_SECONDS = 4.0
+ATTENTION_FLASH_COUNT = 2
+
+_ATTENTION_DISABLED_ENV_VALUES = frozenset({'0', 'false', 'off', 'no', 'disable', 'disabled'})
+
+# Operation kinds that belong to quiet background lanes.  Used as a defensive
+# filter in sync_operations() and by the activeOperations compatibility fallback
+# in bind(); real controllers expose taskbarOperations and the backend owns the
+# authoritative lane filtering.
+_QUIET_OPERATION_KINDS = frozenset({
+    'scan', 'detail', 'details', 'catalog', 'component-scan', 'read',
+    'log-read', 'preparation-log', 'preset-inspect', 'inspect', 'discovery',
+    'update-check', 'connection-test', 'mixdown-audio-release', 'measure',
+    'song-files', 'recent-songs', 'startup-check', 'startup-cleanup',
+})
+
+
+def _is_quiet_operation(operation: Any) -> bool:
+    """Return True when an operation row clearly belongs to a quiet lane."""
+    if not isinstance(operation, Mapping):
+        return False
+    if operation.get('userFacing') is False or operation.get('quietLane') is True:
+        return True
+    if operation.get('background') is True or operation.get('quiet_lane') is True:
+        return True
+    kind = str(operation.get('kind') or '').strip().lower()
+    return bool(kind) and kind in _QUIET_OPERATION_KINDS
+
+
+def _filter_user_operations(operations: Any) -> list:
+    """Drop quiet-lane rows from an operation snapshot."""
+    if not operations:
+        return []
+    try:
+        return [row for row in operations if not _is_quiet_operation(row)]
+    except TypeError:
+        return []
+
+
+def _max_activity_elapsed(operations: Sequence[Mapping[str, Any]]) -> float:
+    """Largest ``elapsed`` (seconds) reported by the active user operations."""
+    best = 0.0
+    for operation in operations or ():
+        if not isinstance(operation, Mapping):
+            continue
+        value = operation.get('elapsed')
+        if value is None:
+            continue
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(seconds) and seconds > best:
+            best = seconds
+    return best
 
 
 class _GUID(ctypes.Structure):
@@ -107,7 +208,16 @@ def compute_taskbar_state(
 class TaskbarProgress:
     """Thin ctypes wrapper around ITaskbarList3 for a single Win32 HWND."""
 
-    def __init__(self, hwnd: int = 0, *, enabled: bool | None = None):
+    def __init__(
+        self,
+        hwnd: int = 0,
+        *,
+        enabled: bool | None = None,
+        attention_enabled: bool | None = None,
+        min_busy_seconds: float = ATTENTION_MIN_BUSY_SECONDS,
+        cooldown_seconds: float = ATTENTION_COOLDOWN_SECONDS,
+        flash_count: int = ATTENTION_FLASH_COUNT,
+    ):
         self._hwnd = int(hwnd or 0)
         if enabled is None:
             enabled = (
@@ -121,6 +231,19 @@ class TaskbarProgress:
         self._vtable = None
         self._last_state: tuple[str, int, int] = ('none', 0, 0)
         self._was_busy = False
+        # Attention bookkeeping: busy duration is monotonic time plus the
+        # largest activity ``elapsed`` hint seen during the busy period.
+        self._busy_started: float | None = None
+        self._busy_elapsed_hint = 0.0
+        self._last_flash_at: float | None = None
+        # None follows VWA_TASKBAR_FLASH; True/False force the policy (tests or
+        # a future user preference).
+        self.attention_enabled: bool | None = (
+            None if attention_enabled is None else bool(attention_enabled)
+        )
+        self.attention_min_busy_seconds = max(0.0, float(min_busy_seconds))
+        self.attention_cooldown_seconds = max(0.0, float(cooldown_seconds))
+        self.attention_flash_count = max(1, int(flash_count))
         self._connection = None
         self._closed = False
         if self._enabled:
@@ -236,57 +359,226 @@ class TaskbarProgress:
         self._last_state = ('none', 0, 0)
         self._set_state(TBPF_NOPROGRESS)
 
-    def flash_attention(self, count: int = 2) -> None:
-        if not self._enabled or not self._hwnd:
-            return
-        try:
-            info = _FLASHWINFO(
-                cbSize=ctypes.sizeof(_FLASHWINFO),
-                hwnd=self._hwnd,
-                dwFlags=FLASHW_TRAY | FLASHW_TIMERNOFG,
-                uCount=max(1, int(count)),
-                dwTimeout=0,
-            )
-            ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
-        except (OSError, AttributeError) as exc:
-            _LOG.debug('FlashWindowEx ignored: %s', exc)
+    # --- Attention policy helpers ---------------------------------------------
 
-    def sync_operations(self, active_operations: Sequence[Mapping[str, Any]], *, has_recent_error: bool = False) -> None:
-        mode, done, total = compute_taskbar_state(active_operations, has_recent_error=has_recent_error)
+    def _now(self) -> float:
+        """Monotonic clock for busy duration and cooldown (patchable)."""
+        # Honour both ``win_taskbar.monotonic`` and ``time.monotonic`` patches.
+        if monotonic is not _REAL_MONOTONIC:
+            return float(monotonic())
+        return float(time.monotonic())
+
+    def _is_attention_enabled(self) -> bool:
+        """Whether attention is on: explicit override or VWA_TASKBAR_FLASH."""
+        if self.attention_enabled is not None:
+            return bool(self.attention_enabled)
+        raw = os.environ.get('VWA_TASKBAR_FLASH')
+        if raw is None:
+            return True
+        return raw.strip().lower() not in _ATTENTION_DISABLED_ENV_VALUES
+
+    def _is_foreground(self) -> bool:
+        """True when this taskbar window is currently foreground (patchable)."""
+        hwnd = int(self._hwnd or 0)
+        if not hwnd or os.name != 'nt':
+            return False
+        try:
+            user32 = ctypes.windll.user32
+            try:
+                user32.GetForegroundWindow.restype = wintypes.HWND
+            except (AttributeError, TypeError):
+                pass
+            return int(user32.GetForegroundWindow() or 0) == hwnd
+        except (OSError, AttributeError, ValueError, TypeError) as exc:
+            _LOG.debug('GetForegroundWindow ignored: %s', exc)
+            return False
+
+    def _build_flash_info(self, count: int = ATTENTION_FLASH_COUNT) -> _FLASHWINFO:
+        """Build the finite tray-only flash payload."""
+        return _FLASHWINFO(
+            cbSize=ctypes.sizeof(_FLASHWINFO),
+            hwnd=self._hwnd,
+            dwFlags=FLASHW_TRAY,
+            uCount=max(1, int(count)),
+            dwTimeout=0,
+        )
+
+    def _flash_not_allowed(self, now: float | None = None) -> bool:
+        """True when policy must suppress a flash right now."""
+        if self._closed or not self._is_attention_enabled():
+            return True
+        if self._is_foreground():
+            return True
+        if self._last_flash_at is not None:
+            current = self._now() if now is None else now
+            if (current - self._last_flash_at) < self.attention_cooldown_seconds:
+                return True
+        return False
+
+    def _busy_seconds(self, now: float) -> float:
+        """Elapsed busy time: monotonic time and/or activity elapsed hint."""
+        elapsed = 0.0
+        if self._busy_started is not None:
+            elapsed = max(0.0, now - self._busy_started)
+        return max(elapsed, self._busy_elapsed_hint)
+
+    def _consider_attention(self, mode: str, was_busy: bool, duration: float, now: float) -> None:
+        """Decide whether a busy -> idle/error transition deserves attention."""
+        if not was_busy:
+            # Error mode from a stale issue without a preceding busy period is
+            # not a completion transition, so it must not flash.
+            return
+        if mode == 'error':
+            reason = 'error'
+        elif duration >= self.attention_min_busy_seconds:
+            reason = 'long-task'
+        else:
+            return
+        self._request_attention(reason, now)
+
+    def _request_attention(self, reason: str = 'long-task', now: float | None = None) -> bool:
+        """Apply foreground/cooldown/disable policy and flash once if allowed."""
+        current = self._now() if now is None else float(now)
+        if self._flash_not_allowed(current):
+            _LOG.debug('taskbar attention skipped (%s)', reason)
+            return False
+        count = max(1, int(self.attention_flash_count))
+        _LOG.debug('taskbar attention flash (%s, count=%d)', reason, count)
+        self.flash_attention(count)
+        self._last_flash_at = current
+        return True
+
+    def flash_attention(self, count: int = 2) -> bool:
+        """Request a finite tray-only flash.
+
+        This is the low-level primitive: policy (foreground, cooldown, user
+        setting) is applied by ``_request_attention``/``sync_operations``.  It
+        uses ``FLASHW_TRAY`` alone with a finite ``uCount`` and ``dwTimeout=0``;
+        persistent timer flags are never set.  Returns True when FlashWindowEx
+        was invoked.
+        """
+        if not self._enabled or not self._hwnd:
+            return False
+        try:
+            info = self._build_flash_info(count)
+            ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+            return True
+        except (OSError, AttributeError, TypeError, ValueError) as exc:
+            _LOG.debug('FlashWindowEx ignored: %s', exc)
+            return False
+
+    def sync_operations(
+        self,
+        active_operations: Sequence[Mapping[str, Any]],
+        *,
+        has_recent_error: bool = False,
+    ) -> None:
+        """Apply a user-facing operation snapshot to progress and attention.
+
+        Quiet-lane rows (task scans, detail reads, component catalogs, ...) are
+        ignored defensively even if a caller passes them; ``bind`` already
+        prefers the backend-filtered ``taskbarOperations``.  Progress state is
+        deduplicated: identical snapshots do not touch COM.  Attention is
+        evaluated only on actual busy -> idle/error transitions.
+        """
+        operations = _filter_user_operations(active_operations)
+        mode, done, total = compute_taskbar_state(operations, has_recent_error=has_recent_error)
+        busy = mode in ('progress', 'indeterminate')
+        now = self._now()
+        if busy:
+            if not self._was_busy:
+                self._busy_started = now
+                self._busy_elapsed_hint = 0.0
+            # Keep collecting the elapsed hint even while the visible state is
+            # unchanged (e.g. indeterminate work reporting the same row).
+            elapsed = _max_activity_elapsed(operations)
+            if elapsed > self._busy_elapsed_hint:
+                self._busy_elapsed_hint = elapsed
         if (mode, done, total) == self._last_state:
             return
-        busy = mode in ('progress', 'indeterminate')
+        was_busy = self._was_busy
+        duration = self._busy_seconds(now) if was_busy else 0.0
         if mode == 'progress':
             self.set_progress(done, total)
         elif mode == 'indeterminate':
             self.set_indeterminate()
         elif mode == 'error':
             self.set_error()
-            if self._was_busy:
-                self.flash_attention(2)
+            self._consider_attention(mode, was_busy, duration, now)
         else:
             self.clear()
-            if self._was_busy:
-                self.flash_attention(2)
+            self._consider_attention(mode, was_busy, duration, now)
         self._was_busy = busy
+        if not busy:
+            self._busy_started = None
+            self._busy_elapsed_hint = 0.0
+
+    def _controller_operations(self, controller) -> list:
+        """User-facing operations from controller; taskbarOperations preferred."""
+        try:
+            operations = getattr(controller, 'taskbarOperations', None)
+        except Exception:
+            operations = None
+        if callable(operations) and not isinstance(operations, (list, tuple)):
+            try:
+                operations = operations()
+            except TypeError:
+                operations = None
+        if operations is not None:
+            try:
+                return list(operations)
+            except TypeError:
+                operations = None  # malformed property: fall back to activeOperations
+        try:
+            legacy = getattr(controller, 'activeOperations', ())
+        except Exception:
+            return []
+        if callable(legacy) and not isinstance(legacy, (list, tuple)):
+            try:
+                legacy = legacy()
+            except TypeError:
+                return []
+        return _filter_user_operations(legacy)
+
+    def _disconnect(self) -> None:
+        connection = self._connection
+        self._connection = None
+        if connection is None:
+            return
+        signal, sync = connection
+        try:
+            signal.disconnect(sync)
+        except (RuntimeError, TypeError, AttributeError, ValueError):
+            pass
 
     def bind(self, controller) -> None:
-        def sync():
-            self.sync_operations(controller.activeOperations, has_recent_error=bool(controller.latestOperationIssue))
+        """Follow controller activity; only user-facing operations drive attention."""
+        self._disconnect()
 
-        signal = controller.operationActivityChanged
-        signal.connect(sync)
+        def sync():
+            try:
+                issue = getattr(controller, 'latestOperationIssue', None)
+            except Exception:
+                issue = None
+            self.sync_operations(
+                self._controller_operations(controller),
+                has_recent_error=bool(issue),
+            )
+
+        signal = getattr(controller, 'operationActivityChanged', None)
+        if signal is None:
+            _LOG.debug('TaskbarProgress.bind: controller has no operationActivityChanged signal')
+            return
+        try:
+            signal.connect(sync)
+        except (AttributeError, TypeError, RuntimeError, ValueError) as exc:
+            _LOG.debug('TaskbarProgress.bind: cannot connect activity signal: %s', exc)
+            return
         self._connection = signal, sync
 
     def close(self) -> None:
         self._closed = True
-        if self._connection is not None:
-            signal, sync = self._connection
-            self._connection = None
-            try:
-                signal.disconnect(sync)
-            except (RuntimeError, TypeError):
-                pass
+        self._disconnect()
         if self._ptr.value and self._vtable is not None:
             self.clear()
         self._release_com()

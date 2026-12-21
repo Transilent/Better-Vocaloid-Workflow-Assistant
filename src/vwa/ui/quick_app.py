@@ -503,6 +503,12 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
                 route = loader.property('route')
                 controller.state.navigate(route)
                 controller.navigationChanged.emit()
+                # PageLoader is asynchronous: wait for the target component to be
+                # incubated instead of assuming the old synchronous setSource result.
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline and loader.property('item') is None:
+                    app.processEvents()
+                    time.sleep(0.01)
                 app.processEvents()
                 if loader.property('item') is None:
                     raise RuntimeError(f'Quick workspace could not load route: {route}')

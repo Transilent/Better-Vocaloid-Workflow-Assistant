@@ -189,8 +189,17 @@ Item {
         }
     }
 
+    // Layer order (bottom -> top):
+    //   z: 0   trackLayer        - track background + fallbackThumb only; sole ShaderEffectSource input
+    //   z: 10  liquidGlassLoader - liquid glass lens overlay sampling the text-free track
+    //   z: 15  choices           - labels/buttons OUTSIDE the capture layer, above the glass, below input
+    //   z: 20  pointerArea       - unified hover/click/drag input
+    // Keeping the buttons out of trackLayer guarantees the ShaderEffectSource snapshot can never
+    // capture (and the glass pill can never cover) label glyphs, even when that snapshot is stale.
     Item {
         id: trackLayer
+        objectName: "segmentTrackLayer"
+        z: 0
         anchors.fill: parent
 
         Rectangle {
@@ -261,38 +270,6 @@ Item {
                     anchors.topMargin: 1
                     height: 1
                     color: segments.theme.glassSpecular
-                }
-            }
-        }
-
-        RowLayout {
-            id: choices
-            anchors.fill: parent
-            anchors.margins: 3
-            spacing: 0
-            Repeater {
-                model: segments.labels
-                delegate: UiButton {
-                    required property string modelData
-                    required property int index
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.preferredWidth: segments.segmentWidth
-                    topPadding: 0
-                    bottomPadding: 0
-                    leftPadding: 11
-                    rightPadding: 11
-                    font.pixelSize: 13
-                    theme: segments.theme
-                    quiet: true
-                    text: modelData
-                    helpText: segments.tooltips[index] || ""
-                    explainTruncation: segments.tooltips.length > 0
-                    font.weight: index === segments.currentIndex ? Font.DemiBold : Font.Normal
-                    opacity: index === segments.currentIndex ? 1.0
-                        : (index === segments.hoveredIndex ? 0.94 : 0.74)
-                    Accessible.selected: index === segments.currentIndex
-                    onClicked: segments.activated(index)
                 }
             }
         }
@@ -393,6 +370,42 @@ Item {
                 readonly property color uBackdrop: segments.theme.dark
                     ? (segments.theme.bgSurface !== undefined ? segments.theme.bgSurface : "#171a23")
                     : (segments.theme.bgBase !== undefined ? segments.theme.bgBase : "#f5f6fa")
+            }
+        }
+    }
+
+    // Text/choice layer sits above the glass Loader (z:10) and below pointerArea (z:20).
+    // It is intentionally a sibling of trackLayer, not a child, so the captured texture stays text-free.
+    RowLayout {
+        id: choices
+        objectName: "segmentChoices"
+        z: 15
+        anchors.fill: parent
+        anchors.margins: 3
+        spacing: 0
+        Repeater {
+            model: segments.labels
+            delegate: UiButton {
+                required property string modelData
+                required property int index
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: segments.segmentWidth
+                topPadding: 0
+                bottomPadding: 0
+                leftPadding: 11
+                rightPadding: 11
+                font.pixelSize: 13
+                theme: segments.theme
+                quiet: true
+                text: modelData
+                helpText: segments.tooltips[index] || ""
+                explainTruncation: segments.tooltips.length > 0
+                font.weight: index === segments.currentIndex ? Font.DemiBold : Font.Normal
+                opacity: index === segments.currentIndex ? 1.0
+                    : (index === segments.hoveredIndex ? 0.94 : 0.74)
+                Accessible.selected: index === segments.currentIndex
+                onClicked: segments.activated(index)
             }
         }
     }

@@ -2,6 +2,7 @@
 from os.path import normcase, normpath
 from pathlib import Path
 import stat
+from threading import Event
 from time import monotonic
 from uuid import uuid4
 
@@ -119,6 +120,7 @@ class QuickDelivery(QObject):
         self.lyric_sources = []
         self._jizura_server = None
         self._jizura_ready_cache = None
+        self._async_flush = None
         self._save = QTimer(self, singleShot=True, interval=240)
         self._save.timeout.connect(self.flush)
         bridge.songs.changed.connect(self._reload)
@@ -214,12 +216,90 @@ class QuickDelivery(QObject):
     @Slot()
     def flush(self):
         self._save.stop()
+        record = self._async_flush
+        if record is not None and not record['done'].is_set():
+            if (record['lane'] is not None and record['lane'].is_closed
+                    and not record['started'].is_set()):
+                # The flush lane was force-closed before the worker ran: reclaim it.
+                self.pending = {**record['pending'], **self.pending}
+                self._async_flush = None
+            elif not record['done'].wait(2.0):
+                # The worker is still writing; do not race it from the UI thread.
+                if self.pending and self.job:
+                    self._save.start()
+                return
+        if record is not None:
+            if record['job'] == self.job:
+                # Include the async snapshot so a worker failure cannot leave those
+                # keys unwritten; newer pending edits win on overlapping keys.
+                self.pending = {**record['pending'], **self.pending}
+                record['synced'] = True
+            if self._async_flush is record:
+                self._async_flush = None
         if self.job and self.pending:
             try:
                 update_project(self.job, {'delivery': self.pending})
             except (OSError, ValueError):
                 self.bridge.pushToast('交付资料未能保存，请检查工程目录是否可写。', 'warning')
         self.pending = {}
+
+    def flush_async(self, lane):
+        """Persist the pending delivery patch on *lane*, off the navigation click frame.
+
+        The patch is snapshotted and cleared before the worker writes, so the debounce
+        timer and :meth:`flush` never race a second write of the same keys. The commit
+        runs on the UI thread and only drops keys still equal to the snapshot; newer
+        edits or a different song keep their own pending state.
+        """
+        if lane.kind or not self.job or not self.pending:
+            return False
+        self._save.stop()
+        job, pending = self.job, dict(self.pending)
+        self.pending = {}
+        started = Event()
+        done = Event()
+        record = {'job': job, 'pending': pending, 'started': started, 'done': done, 'lane': lane}
+        self._async_flush = record
+
+        def work(_stop, _send):
+            started.set()
+            try:
+                update_project(job, {'delivery': pending})
+            finally:
+                done.set()
+
+        def restore():
+            if self.job == job:
+                self.pending = {**pending, **self.pending}
+                if self.pending:
+                    self._save.start()
+            else:
+                try:
+                    update_project(job, {'delivery': pending})
+                except (OSError, ValueError):
+                    pass
+
+        def finish(_value, error):
+            if self._async_flush is record:
+                self._async_flush = None
+            if error is not None:
+                if not isinstance(error, InterruptedError):
+                    self.bridge.pushToast('交付资料未能保存，请检查工程目录是否可写。', 'warning')
+                if not record.get('synced'):
+                    restore()
+                return
+            for key, value in pending.items():
+                if self.pending.get(key) == value:
+                    self.pending.pop(key, None)
+            if self.pending and self.job:
+                self._save.start()
+
+        if lane.start('delivery-flush', work, finish):
+            return True
+        done.set()
+        self._async_flush = None
+        restore()
+        return False
 
     def _change(self, **values):
         values = {key: value for key, value in values.items() if self.draft.get(key) != value}

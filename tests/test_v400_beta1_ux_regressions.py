@@ -221,6 +221,21 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
         del window, engine, owner, modes
         gc.collect()
 
+    def _wait_page(self, window, route, timeout=8):
+        """Wait for the asynchronous PageLoader target to be mounted and settled."""
+        from PySide6.QtCore import QObject
+        loader = window.findChild(QObject, 'shellLoader_' + route)
+        pages = window.findChild(QObject, 'shellPages')
+        deadline = monotonic() + timeout
+        while monotonic() < deadline:
+            self._app.processEvents()
+            if (loader is not None and loader.property('item') is not None
+                    and loader.property('visible')
+                    and (pages is None or pages.property('currentRoute') == route)):
+                return loader
+            sleep(.01)
+        self.fail(f'Page {route} did not become ready')
+
     def setUp(self):
         self._tmp = Path(tempfile.mkdtemp(prefix='vwa-beta1-ui-')).resolve()
 
@@ -376,6 +391,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
         engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
         try:
             owner.navigate('tuning')
+            self._wait_page(window, 'tuning')
             owner.setTuningTab(0)
 
             def tick_until(predicate):
@@ -564,6 +580,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 self.assertIn('expression', owner.componentTaskPlan['missingIds'])
                 owner.navigate('components')
                 owner.selectComponent('expression')
+                self._wait_page(window, 'components')
                 self.assertTrue(item('componentInstall').isEnabled())
                 uninstall = self._find(window, 'componentUninstall')
                 self.assertTrue(uninstall is None or not uninstall.isVisible())
@@ -676,6 +693,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
         try:
             # 1. Mixdown: real continuous drag on track volume & pan sliders + binding preserved on track reset
             owner.navigate('audio_mixdown')
+            self._wait_page(window, 'audio_mixdown')
             for _ in range(8):
                 self._app.processEvents()
                 sleep(0.02)
@@ -714,6 +732,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
 
             # 3. Delivery page: useless tags / AI declaration removed; quick folder shortcut present
             owner.navigate('video_mixdown')
+            self._wait_page(window, 'video_mixdown')
             for _ in range(6):
                 self._app.processEvents()
                 sleep(0.02)
@@ -722,6 +741,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
 
             # 4 & 5. Style Workshop: batch import multiple full-song projects + baseline/features + continuous weight drag
             owner.navigate('tuning')
+            self._wait_page(window, 'tuning')
             owner.setTuningTab(1)
             for _ in range(6):
                 self._app.processEvents()
@@ -1014,7 +1034,9 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
 
             # 10. Next-launch pending update banner renders cleanly when a verified pending plan is recovered
             owner.support.state.update_plan = self._tmp / 'fake-plan.json'
-            owner.support.state.pending_version = '4.0.1'
+            # Must be strictly newer than the installed 4.1.0 release; the updater now
+            # rejects stale same/older pending targets as superseded.
+            owner.support.state.pending_version = '99.0.0'
             owner.support.state.restart_pending = True
             owner.support.state.recovered_pending = True
             owner.support.state.pending_banner_dismissed = False
