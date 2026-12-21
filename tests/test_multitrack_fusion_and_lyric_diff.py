@@ -95,7 +95,7 @@ class TestModuleATranscriptionTuning(unittest.TestCase):
         self.assertEqual(inspect.signature(create_job).parameters['midi_steps'].default, 8)
         try:
             spec = build_create_job_spec(source='BV1xx411c7mD')
-        except RuntimeError:
+        except (ImportError, RuntimeError):
             # Pure-Python CI sandbox does not bundle optional pydantic
             return
         self.assertEqual(spec.midi_steps, 8)
