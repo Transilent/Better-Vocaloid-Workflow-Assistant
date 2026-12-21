@@ -160,7 +160,9 @@ def _has_incomplete(report):
             "zero_strength",
         ):
             return True
-        return any(_has_incomplete(value) for value in report.values() if isinstance(value, (dict, list)))
+        # Negotiation records optional no-op events separately from legacy stage failures.
+        return any(_has_incomplete(value) for key, value in report.items()
+                   if key != "capability_negotiation" and isinstance(value, (dict, list)))
     if isinstance(report, list):
         return any(_has_incomplete(value) for value in report)
     return False

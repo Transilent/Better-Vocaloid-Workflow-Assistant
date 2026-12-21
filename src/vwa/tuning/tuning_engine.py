@@ -145,7 +145,7 @@ def finalize_project(output,indices,mode,cancel,*,before=None):
 
 
 def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,cache=None,finalize=True,
-                    pitch_bindings=None):
+                    pitch_bindings=None, sv2_native=None, requested_features=None):
     """Pure project transaction. No intermediate SVP serialize/read/overwrite."""
     if not isinstance(data,dict) or not isinstance(data.get('tracks'),list) or not isinstance(data.get('time'),dict):
         raise ValueError('请选择有效的SVP工程。')
@@ -166,13 +166,16 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
         sources=sources_for(options,indices)
         if strength>0:
             progress('处理参数来源：'+mode)
-            view={'time':copy.deepcopy(output['time']),'tracks':[copy.deepcopy(output['tracks'][i]) for i in indices]}
+            view={'time':output['time'],'tracks':[output['tracks'][i] for i in indices],
+                  'version':output.get('version'), 'library':output.get('library', [])}
+            sources = [dict(source, track_index=i) for source, i in zip(sources, indices)]
             from vwa.tuning.vocal_expression import apply_project
             _review_reference_offsets(output,indices,options)
             timbre = tuple(name for name in ('tension','breathiness','voicing') if options['reference_'+name])
             if options['reference_mouth_opening']:
                 timbre += ('mouthOpening',)
             transformed,primary=apply_project(view,sources,strength,cancel,
+                sv2_native=sv2_native, requested_features=requested_features,
                 dynamics=options['reference_dynamics'],
                 timbre=timbre, feature_cache=cache,density_mode='original',finalize=False,
                 phoneme_timing=options['reference_phoneme_timing'], auto_breath=options['reference_auto_breath'],
@@ -380,7 +383,10 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     if mode=='reference':
         options['reference_sources']=[prepared_reference_source(job, i, row) for i,row in generated if i in indices]
     if options['track_indices']:
-        output,report=process_project(data,options,cancel=cancel,cache=Path(job)/'temp/reference-features',finalize=False)
+        output,report=process_project(data,options,cancel=cancel,cache=Path(job)/'temp/reference-features',finalize=False,
+            sv2_native=request.get('svp_version') == 'sv2_native',
+            requested_features={'falsetto': request.get('reference_falsetto', False),
+                                'vocal_modes': request.get('reference_vocal_modes', False)})
     else:
         cancel()
         output=copy.deepcopy(data)

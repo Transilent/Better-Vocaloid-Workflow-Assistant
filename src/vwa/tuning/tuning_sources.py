@@ -3,24 +3,23 @@
 from copy import deepcopy
 from pathlib import Path
 
+from vwa.formats.host_capabilities import (
+    NATIVE_DYNAMICS, NATIVE_TIMBRE, USTX_REFERENCE_CHANNELS,
+    inspect_project_capabilities, negotiate_expression, requested_expression,
+)
 from vwa.formats.svp_adapter import GROUP_STYLE_ONLY
+from vwa.tuning.expression_proposal import ExpressionProposal, build_track_expression_proposal
 from vwa.tuning.tuning_expression_helpers import singing_lyric
 from vwa.tuning.tuning_native import at_path, native_group_path
 
 
 SVP_REFERENCE_CONTROLS = ('dynamics', 'tension', 'breathiness', 'voicing')
 REFERENCE_CONTROLS = (*SVP_REFERENCE_CONTROLS, 'falsetto')
-NATIVE_REFERENCE_FORMATS = frozenset(('vpr', 'vprx', 'vsqx', 'ustx', 'acep'))
+NATIVE_REFERENCE_FORMATS = frozenset(NATIVE_DYNAMICS)
 RETAINED_FORMATS = NATIVE_REFERENCE_FORMATS | {'ufdata', 'svp'}
 NO_CALIBRATION = '旧试音设置已停用。请选择保留原表现，或重新选择参考音频。'
 NO_REFERENCE = 'UFData 仅保存音高曲线，无法写入参考力度或音色。'
 NO_REFERENCE_CONTROLS = '所选工程格式无法写入此参考参数。请选择可用的参考通道。'
-NATIVE_DYNAMICS = {'vpr': 'dynamics', 'vprx': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy'}
-NATIVE_TIMBRE = {'vpr': ('breathiness',), 'vsqx': ('breathiness',),
-                 'ustx': ('tension', 'breathiness', 'voicing'),
-                 'acep': ('tension', 'breathiness', 'falsetto')}
-USTX_REFERENCE_CHANNELS = {'dynamics': 'dyn', 'tension': 'tenc', 'breathiness': 'brec',
-                           'voicing': 'voic', 'energy': 'ene', 'phoneme_timing': 'velc'}
 RETAINED_CHANNELS = {
     'vpr': ('dynamics',), 'vprx': ('dynamics',), 'vsqx': ('dynamics', 'breathiness'),
     'ustx': tuple(USTX_REFERENCE_CHANNELS.values()),
@@ -281,6 +280,12 @@ def _reference(source, output, format, layout, indices, options, *, cancel, prog
     from vwa.tuning.vocal_expression import estimate_phoneme_timing, load_job_phonemes
 
     changes, skipped, reports, incomplete = [], [], [], False
+    expression = ExpressionProposal(strength=options['dynamics_strength'])
+    wanted = options.get('requested_features', requested_expression(options))
+    tracks = source.get('project', source).get('tracks', [])
+    selected = {'tracks': [tracks[i] for i in indices]} if format == 'vpr' else source
+    capabilities = inspect_project_capabilities(selected, format)
+    written = set()
     clock = layout.clock
     for index, reference in zip(indices, sources_for(options, indices)):
         cancel()
@@ -291,22 +296,33 @@ def _reference(source, output, format, layout, indices, options, *, cancel, prog
                                           options, format, phonemes, cancel=cancel, cache=cache,
                                           pitch_binding=pitch_bindings.get(index) if pitch_bindings else None)
         timing = {}
+        events = {}
         if format == 'ustx' and options['reference_phoneme_timing']:
             for part, notes in parts:
                 proposal = estimate_phoneme_timing(notes, phonemes, strength=options['dynamics_strength'])
                 timing[part.key] = proposal['velc']
+                events.setdefault('phoneme_timing', []).extend(proposal['notes'])
             measurements['phoneme_timing'] = {'status': 'applied' if any(timing.values()) else 'not_selected',
                                              'points': []}
+        raw = tracks[index] if index < len(tracks) else {}
+        track = build_track_expression_proposal(
+            index, raw.get('track_name') or raw.get('name') or reference['voice'], reference['path'],
+            expression.strength, measurements, events=events, metadata={'voice': reference['voice']})
+        expression.tracks.append(track)
+        if len(indices) == 1:
+            expression.source_audio = track.source_audio
         reports.append({'track_index': index, 'voice': reference['voice'], 'parameters': measurements})
         for control, measurement in measurements.items():
             report = measurements[control] = measurement.copy()
-            points = report.pop('points')
+            report.pop('points')
+            channel = 'loudness' if control in ('dynamics', 'energy') else control
             name = (USTX_REFERENCE_CHANNELS[control] if format == 'ustx'
                     else NATIVE_DYNAMICS[format] if control == 'dynamics' else control)
             report.update(parameter=name, written_parts=0)
             if report['status'] != 'applied':
                 incomplete |= report['status'] == 'skipped' and options['dynamics_strength'] > 0
                 continue
+            points = track.curves[channel].points() if channel in track.curves else []
             for part, notes in parts:
                 cancel()
                 part_points = timing[part.key] if name == 'velc' else points
@@ -326,6 +342,8 @@ def _reference(source, output, format, layout, indices, options, *, cancel, prog
                         _put(output, format, part, name, idx, value)
                         changes.append(evidence)
                         report['written_parts'] += 1
+                        if control != 'energy':
+                            written.add(channel)
                 if reason:
                     skipped.append({**evidence, 'status': 'skipped', 'reason': reason})
             if not report['written_parts']:
@@ -333,6 +351,9 @@ def _reference(source, output, format, layout, indices, options, *, cancel, prog
                 incomplete = True
     return changes, skipped, {'status': 'partial' if skipped or incomplete else 'applied' if changes else 'unchanged',
                               'mode': 'reference', 'operation': 'bounded_native_expression',
+                              'expression_proposal': expression.summary(),
+                              'capability_negotiation': negotiate_expression(
+                                  expression, capabilities, requested=wanted, written=written),
                               'tracks': reports, 'strength': options['dynamics_strength']}
 
 

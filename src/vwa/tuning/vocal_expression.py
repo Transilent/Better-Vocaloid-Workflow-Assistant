@@ -6,6 +6,10 @@ import math
 import numbers
 from pathlib import Path
 from vwa.app.vwa_io import atomic_write_bytes
+from vwa.formats.host_capabilities import inspect_project_capabilities, negotiate_expression
+from vwa.tuning.expression_proposal import (
+    ExpressionProposal, build_track_expression_proposal, resolve_loudness_compensation,
+)
 from vwa.tuning.tuning_expression_helpers import (
     STYLE_CONTROL_NAMES, SVP_PHONEME_ATTRIBUTES, control_labels, control_limits, singing_lyric,
 )
@@ -16,7 +20,7 @@ from vwa.analysis.transcription_quality import phoneme_purification, phoneme_spa
 from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
 from vwa.tuning.tuning_pitch_math import CURVE_TOLERANCE_DB, simplify
 
-ALGORITHM_VERSION = 5
+ALGORITHM_VERSION = 6
 CONTROL_NAMES = {**control_labels(), 'mouthOpening': 'mouthOpening'}
 _CONTROL_LIMITS = control_limits((*STYLE_CONTROL_NAMES, 'mouthOpening'))
 SKIP_REASONS = {'no_notes_or_zero_strength': '没有有效音符或强度为零',
@@ -475,8 +479,9 @@ def _resolve_breath_pitch(source, binding):
 
 def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None,
                   density_mode='dense', finalize=True, phoneme_timing=False, auto_breath=False,
-                  pitch_bindings=None):
-    """Apply reference expression to a deep copy of an in-memory SVP project."""
+                  pitch_bindings=None, loudness_compensation='auto', calibration_applied=False,
+                  sv2_native=None, requested_features=None):
+    """Apply to a copy. Set calibration_applied if a voicebank response was already applied."""
     if not isinstance(data, dict):
         raise ValueError('SVP 工程数据格式无效。')
     if type(finalize) is not bool:
@@ -492,6 +497,9 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
         raise ValueError('参考演唱参数名称无效。')
     print('本次启用 SVP 参数：' + ('、'.join(CONTROL_NAMES[name] for name in requested) or '无'), flush=True)
     reports = []
+    expression = ExpressionProposal(str(sources[0]['path']) if len(sources) == 1 else '', strength)
+    capabilities = inspect_project_capabilities(data, 'svp', sv2_native=sv2_native)
+    vocal_indices = [i for i, track in enumerate(output['tracks']) if not track.get('mainRef', {}).get('isInstrumental')]
     for index, (track, source) in enumerate(zip(vocals, sources)):
         cancel()
         title = {'lead': '主唱', 'backing': '和声', 'vocals': '人声'}.get(source['voice'], source['voice'])
@@ -532,9 +540,23 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                 **({'pitch_binding': binding} if binding else {}))
             if result['timbre'].get('cache_hit'):
                 print(f'{title}音色分析已复用，正在应用参数设置。', flush=True)
+        decision = resolve_loudness_compensation(
+            loudness_compensation, calibration_applied=calibration_applied,
+            has_tension='tension' in timbre, has_breathiness='breathiness' in timbre)
+        if result['status'] != 'applied' and decision['apply']:
+            decision.update(apply=False, reason='no_loudness')
+        acoustic = result.get('timbre', {})
+        measurements = {'loudness': result, **acoustic.get('parameters', {})}
+        if 'falsetto' in acoustic:
+            measurements['falsetto'] = acoustic['falsetto']
+        proposed = build_track_expression_proposal(
+            source.get('track_index', vocal_indices[index]), track['name'], source['path'], strength, measurements,
+            metadata={'loudness_compensation': decision, 'voice': source['voice']})
+        expression.tracks.append(proposed)
+        if timbre:
             for name, measured in result['timbre']['parameters'].items():
                 if measured['status'] == 'applied':
-                    curve = automation(measured['points'], clock, offset,
+                    curve = automation(proposed.curves[name].points(), clock, offset,
                                        mode='cubic' if name == 'mouthOpening' else 'linear')
                     group.setdefault('parameters', {})[name] = curve
                     measured['written_points'] = len(curve['points']) // 2
@@ -543,7 +565,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                     reason = SKIP_REASONS.get(measured.get('reason'), '缺少可靠的分析结果')
                     print(f'{title}{CONTROL_NAMES[name]}：{reason}，未生成新曲线，保留已有设置。', flush=True)
         if result['status'] == 'applied':
-            if 'tension' in timbre or 'breathiness' in timbre:
+            if decision['apply']:
                 _compensate_loudness(result, strength)
             curve = automation(result['points'], clock, offset)
             group.setdefault('parameters', {})['loudness'] = curve
@@ -553,9 +575,11 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             print(f'{title}参考力度：有效信号或力度变化不足，未添加曲线。', flush=True)
         if phoneme_timing:
             changed = []
-            for proposal in estimate_phoneme_timing(intervals, phonemes, strength=strength)['notes']:
-                index = proposal.pop('note_index')
-                note = group['notes'][index]
+            proposed.events['phoneme_timing'] = estimate_phoneme_timing(intervals, phonemes, strength=strength)['notes']
+            for event in proposed.events['phoneme_timing']:
+                proposal = event.copy()
+                note_index = proposal.pop('note_index')
+                note = group['notes'][note_index]
                 if not singing_lyric(note['lyrics']):
                     continue
                 attributes = note.get('attributes', {})
@@ -563,7 +587,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                 if attributes.keys() & (proposal.keys() | native.keys() | {'phonemes'}):
                     continue
                 note['attributes'] = {**attributes, **proposal, **native}
-                changed.append(index)
+                changed.append(note_index)
             result['phoneme_timing_notes'] = changed
         if auto_breath:
             cancel()
@@ -573,6 +597,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
                 row for row in detect_breaths(source['path'], intervals, rmvpe_pitch=breath_pitch)
                 if row['start'] >= first_end
             ]
+            proposed.events['auto_breath'] = breaths
             combined = insert_svp_breath_notes(group['notes'], breaths, clock, offset=offset)
             original_onsets = {note['onset'] for note in group['notes']}
             inserted = [note for note in combined if note['onset'] not in original_onsets]
@@ -592,20 +617,34 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
         deferred = ['expression_density']
     cancel()
     _parameter_statuses(output, reports, requested)
+    wanted = {**dict.fromkeys(requested, True), 'auto_breath': auto_breath, 'phoneme_timing': phoneme_timing,
+              'falsetto': bool({'tension', 'breathiness'} & set(timbre)), **(requested_features or {})}
+    written = {key for row in reports for key, state in row['parameter_status'].items() if state['status'] == 'applied'}
+    for row in reports:
+        if row.get('phoneme_timing_notes'):
+            written.add('phoneme_timing')
+        if row.get('inserted_breath_notes'):
+            written.add('auto_breath')
+        if row.get('timbre', {}).get('falsetto_synergy_applied'):
+            written.add('falsetto')
     result = {'enabled': True, 'strength': strength, 'algorithm_version': ALGORITHM_VERSION,
+              'expression_proposal': expression.summary(),
+              'capability_negotiation': negotiate_expression(expression, capabilities, requested=wanted, written=written),
               'expression_density': density, 'deferred': deferred,
               'scope': 'svp_expression' if timbre else 'svp_loudness', 'parameters':
               requested, 'tracks': reports}
     return output, result
 
 
-def apply_svp(path, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None, density_mode='dense', finalize=True):
+def apply_svp(path, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None,
+              density_mode='dense', finalize=True, loudness_compensation='auto', calibration_applied=False):
     """Enrich only generated main vocal groups, keeping notes/pitch/accompaniment intact."""
     path = Path(path)
     raw = path.read_bytes()
     data = json.loads(raw.removesuffix(b'\x00').decode('utf-8-sig'))
     output, report = apply_project(data, sources, strength, cancel, dynamics=dynamics, timbre=timbre,
-        feature_cache=feature_cache, density_mode=density_mode, finalize=finalize)
+        feature_cache=feature_cache, density_mode=density_mode, finalize=finalize,
+        loudness_compensation=loudness_compensation, calibration_applied=calibration_applied)
     serialized = json.dumps(output, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     saved = json.loads(serialized)
     _parameter_statuses(saved, report['tracks'], report['parameters'])

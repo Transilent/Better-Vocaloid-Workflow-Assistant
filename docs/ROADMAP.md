@@ -43,10 +43,10 @@
 
 > 目标：先修通已有白盒表现力的数据流断层，通过 Qt-free 共享命令层安全升级 MCP 与实时桌面联动，再以务实半自动闭环打通外部专业编辑器。
 
-- **M6：白盒模仿原声数据流修复与能力协商**
-  - 修通自动气口检测（`detect_breaths`）接入 RMVPE 有声排除与声道功率聚合，消融响度补偿、音素时长与假声候选；
-  - 建立小型多语种标注金标，用实测数据评估现有 `TiFA 1.0 + GAME 1.0.3` 与 `SOFA` 对照（`ROSVOT` 暂缓）；
-  - 建立引擎无关的中间表达建议层，按目标宿主实际能力（如 SynthV 2.1.1+ `vocalModeParams`、OpenUtau voice color 等）协商写入或显式降级，不硬编码假定全声库通用固定模式名。
+- **M6：白盒模仿原声数据流修复与能力协商（M6A 已落地，M6B/M6C 待推进）**
+  - **M6A（已完成）**：建立引擎无关的表达提案层（`src/vwa/tuning/expression_proposal.py`）与宿主/声库能力协商层（`src/vwa/formats/host_capabilities.py`），动态探查 SVP `vocalModeParams` / USTX `expressions` & voice color / VPR 标准与 AI 轨（严禁硬编码全局 SynthV 声库模式名）；在 SVP 与非 SVP 参考表达及 `exports/report.json` 输出统一三态（`direct` / `approximated` / `unsupported`）协商回执，并为响度补偿补齐声库标定互斥开关；
+  - **M6B（待推进）**：在真实多语种干声素材上系统消融响度补偿、自动气口（`detect_breaths`）、音素时长与假声候选；
+  - **M6C（待推进）**：建立小型多语种标注金标，用实测数据评估现有 `TiFA 1.0 + GAME 1.0.3` 与 `SOFA` 对照（`ROSVOT` 暂缓）。
 - **M7：Song-Level MCP 2.0 与单写入者 GUI Command Bridge**
   - 新增 **Qt-free 共享歌曲命令层**（`song_commands` + `song_revision` + `command_journal`），先完成离线 MCP 2.0（收敛为 8–10 个稳定入口、按时间窗/轨道分页读取、复用曲线简化预算、混音真实渲染指标 Diff、JIZURA Contact Sheet 校验；紧凑音乐 DSL 后置）；
   - 再接入默认关闭的本地文件邮箱 **GUI Command Bridge**（打开中工程由 GUI 独占写入权、复用 `job_state_lock()` 仅包短提交窗口、幂等 `command_id` 与 `indeterminate` 状态恢复、单工作台单次 Undo、草稿冲突双份保留）。

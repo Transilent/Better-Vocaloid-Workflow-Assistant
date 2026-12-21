@@ -91,11 +91,8 @@ def project_signatures(job, request):
         from vwa.tuning.vocal_timbre import ALGORITHM_VERSION as timbre_algorithm_version
 
         details = reference_detail_options(request)
-        if fmt != 'svp':
-            details.pop('reference_mouth_opening')
-            details.pop('reference_auto_breath')
-        if fmt not in ('svp', 'ustx'):
-            details.pop('reference_phoneme_timing')
+        # Unsupported requests also change the negotiation receipt.
+        details['reference_vocal_modes'] = bool(request.get('reference_vocal_modes'))
         signatures[fmt] = fingerprint([
             signatures[fmt], strength, details,
             EXPORT_RECEIPT_SCHEMA_VERSION,

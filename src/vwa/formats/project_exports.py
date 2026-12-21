@@ -22,6 +22,8 @@ from vwa.app.common import atomic_json, cancelled, file_hash, resolve_tools, pre
 from vwa.app.vwa_io import atomic_write_bytes, cached_file_hash, publish_without_overwrite
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.preparation_languages import lyric_continuation
+from vwa.formats.host_capabilities import inspect_project_capabilities, negotiate_expression, requested_expression
+from vwa.tuning.expression_proposal import ExpressionProposal
 
 REFERENCE_FORMAT_NOTICE = 'SVP、USTX 与 ACEP 写入各自支持的唱腔曲线；VPR、VSQX 支持力度与气声，其他格式按能力保留音高。'
 
@@ -36,7 +38,7 @@ JAPANESE_VSQX_VOICE = {'default_lang_id': 0, 'default_comp_id': 'BCX538C32N67536
 
 from vwa.formats.export_receipts import (
     PREPARATION_NATIVE_REFERENCE_FORMATS, cached_output, clean_base_request, commit_receipt, project_expression_request, project_input,
-    project_signatures, read_receipts,
+    project_signatures, read_receipts, _compact_receipt_value,
 )
 from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options
 from vwa.state.task_contract import STYLE_PROFILE_FILE, read_style_profile, style_profile_path
@@ -773,6 +775,14 @@ def _base_path(destination, fmt, signature):
     return path
 
 
+def _empty_expression_receipt(data, fmt, request):
+    proposal = ExpressionProposal(strength=request.get('dynamics_strength', .6))
+    capabilities = inspect_project_capabilities(data, fmt, sv2_native=request.get('svp_version') == 'sv2_native')
+    return {'expression_proposal': proposal.summary(),
+            'capability_negotiation': negotiate_expression(
+                proposal, capabilities, requested=requested_expression(request), written=set())}
+
+
 def _write_native_reference(path, job, request, tracks, fmt):
     from vwa.formats.project_io import native_adapter, read_source, score_layout
     from vwa.tuning.tuning_plan_core import settings
@@ -787,11 +797,13 @@ def _write_native_reference(path, job, request, tracks, fmt):
     indices = [track.index for track, _ in mapped if track.writable]
     details = {'reference_track_indices': [track.index for track in vocals], 'reference_channels': []}
     if not indices or not request['dynamics_strength']:
+        details.update(_empty_expression_receipt(data, fmt, request))
         return details
     controls = reference_controls(fmt, vpr_standard=fmt == 'vpr' and all_standard_vpr(data['tracks'], indices))
     selected = {'reference_' + name: bool(request.get('reference_' + name, True)) for name in controls}
     phoneme_timing = fmt == 'ustx' and bool(request.get('reference_phoneme_timing', False))
     if not any(selected.values()) and not phoneme_timing:
+        details.update(_empty_expression_receipt(data, fmt, request))
         return details
     options = settings({
         'expression_mode': 'reference', 'track_indices': indices,
@@ -801,6 +813,7 @@ def _write_native_reference(path, job, request, tracks, fmt):
                               if track.index in indices],
         **selected,
     })
+    options['requested_features'] = requested_expression({**selected, **request})
     cancel = lambda: cancelled(job)
     output, changes, skips, report = apply_native_source(
         data, fmt, layout, indices, options, cancel=cancel, progress=lambda message: print(message, flush=True),
@@ -808,7 +821,7 @@ def _write_native_reference(path, job, request, tracks, fmt):
     )
     if output != data:
         adapter = native_adapter(fmt)
-        if fmt == 'vpr':
+        if fmt in ('vpr', 'vprx'):
             candidate = path.with_name(f'{path.stem}.reference.{fmt}')
             try:
                 with candidate.open('w+b') as stream:
@@ -823,6 +836,8 @@ def _write_native_reference(path, job, request, tracks, fmt):
             if read_source(path).data != output:
                 raise ValueError('参考唱腔工程回读不一致。')
     details.update(reference_channels=sorted({row['parameter'] for row in changes}),
+                   expression_proposal=report['expression_proposal'],
+                   capability_negotiation=report['capability_negotiation'],
                    native_reference=report, native_reference_changes=changes, native_reference_skips=skips)
     return details
 
@@ -838,8 +853,19 @@ def _project_report(job, request, outputs, tracks, companion):
                 for index, row in zip(indices, tracks, strict=True)]
 
     formats = {}
+    receipts = {'capability_negotiation': {}, 'expression_proposal': {}}
+    outputs = [dict(item) for item in outputs]
     for item in outputs:
         fmt = Path(item['file']).suffix[1:]
+        primary = item.get('reference_dynamics' if fmt == 'svp' else 'native_reference', {})
+        if tier['expression_tier'] == 'full_reference' and not (item.get('capability_negotiation')
+                                                              or primary.get('capability_negotiation')):
+            item.update(_empty_expression_receipt(None, fmt, {**request, **tier}))
+        for key, by_format in receipts.items():
+            if key in primary:
+                item[key] = primary[key]
+            if key in item:
+                by_format[fmt] = item[key]
         if 'reference_track_indices' not in item:
             continue
         applied = {}
@@ -862,6 +888,7 @@ def _project_report(job, request, outputs, tracks, companion):
         not item['file'].endswith('.svp') for item in outputs)
     from vwa.tuning.tuning_expression_helpers import reference_detail_options
     return {'outputs': outputs, 'tracks': tracks, 'engine': 'LibreSVIP',
+            **receipts,
             'pitch_requested': request.get('export_pitch', False), 'vsqx_audio': companion,
             'base_outputs': base_outputs,
             'reference_status': 'as_requested',
@@ -1138,6 +1165,9 @@ def export_projects(job, request):
             if preserved:
                 receipts[path.relative_to(job).as_posix()]['preserved_copy'] = preserved
                 atomic_json(job/'exports/receipts.json',receipts)
+            if 'reference_dynamics' in details:
+                # Keep fresh caller measurements separate from the compact cache.
+                return {**item, 'reference_dynamics': details['reference_dynamics']}
             return item
         finally:
             pending.unlink(missing_ok=True)
@@ -1257,7 +1287,7 @@ def export_job(job, request):
             'style_profile': export_style_profile(job, request, project),
             'audio_encoding':{'gain':gain,'gain_db':20*math.log10(gain),
                               'policy':'shared_peak_headroom','original_wav_preserved':True}}
-    atomic_json(job/'exports/report.json',report)
+    atomic_json(job/'exports/report.json', _compact_receipt_value(report))
     print('工程与分轨音频导出完成。',flush=True)
     return report
 

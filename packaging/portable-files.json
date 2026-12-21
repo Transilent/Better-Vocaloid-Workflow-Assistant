@@ -966,6 +966,10 @@
       "source": "src/vwa/formats/export_receipts.py"
     },
     {
+      "file": "src/vwa/formats/host_capabilities.py",
+      "source": "src/vwa/formats/host_capabilities.py"
+    },
+    {
       "file": "src/vwa/formats/libresvip_compat.py",
       "source": "src/vwa/formats/libresvip_compat.py"
     },
@@ -1364,6 +1368,10 @@
     {
       "file": "src/vwa/tuning/curve_follow.py",
       "source": "src/vwa/tuning/curve_follow.py"
+    },
+    {
+      "file": "src/vwa/tuning/expression_proposal.py",
+      "source": "src/vwa/tuning/expression_proposal.py"
     },
     {
       "file": "src/vwa/tuning/preset_documents.py",
