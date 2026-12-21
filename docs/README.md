@@ -34,6 +34,6 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 - **Research & Evaluation**: [Note Evaluation (EN)](research/NoteEvaluation.en.md) · [(ZH)](research/NoteEvaluation.zh-CN.md) · [Reference Learning (EN)](research/ReferenceLearning.en.md) · [(ZH)](research/ReferenceLearning.zh-CN.md) · [SV Expression Research (EN)](research/SVExpression.en.md) · [(ZH)](research/SVExpression.zh-CN.md)
 
 ## 5. Benchmarks, GPU Adaptation, Updates & Supply Chain
-- **v4.1 Real-Hardware Evidence**: [M4 Separation Qualification & Ablation Report (ZH)](SeparationM4QualificationReport.zh-CN.md) · [M4A Candidate Scouting (ZH)](SeparationCandidateScouting.zh-CN.md) · [M5 TuneLab CLI Capability Matrix (ZH)](TuneLabCapabilityMatrix.zh-CN.md)
+- **v4.1–v4.2 Real-Material Evidence**: [M4 Separation Qualification & Ablation Report (ZH)](SeparationM4QualificationReport.zh-CN.md) · [M4A Candidate Scouting (ZH)](SeparationCandidateScouting.zh-CN.md) · [M5 TuneLab CLI Capability Matrix (ZH)](TuneLabCapabilityMatrix.zh-CN.md) · [M6B Vocal Mimicry Ablation Report (ZH)](VocalMimicryM6BReport.zh-CN.md)
 - **Cross-Vendor GPU**: [AMD / Intel GPU Adaptation Guide (ZH)](AmdGpuAdaptation.zh-CN.md)
 - **Updates, Signing & Notices**: [Update Protocol (EN)](UpdateProtocol.en.md) · [(ZH)](UpdateProtocol.zh-CN.md) · [Release Signing](RELEASE_SIGNING.md) · [Third-Party Runtime](ThirdPartyRuntime.md) · [Art Assets (EN)](ArtAssets.en.md) · [(ZH)](ArtAssets.zh-CN.md)

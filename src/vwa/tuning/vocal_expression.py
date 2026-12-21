@@ -20,7 +20,7 @@ from vwa.analysis.transcription_quality import phoneme_purification, phoneme_spa
 from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
 from vwa.tuning.tuning_pitch_math import CURVE_TOLERANCE_DB, simplify
 
-ALGORITHM_VERSION = 6
+ALGORITHM_VERSION = 7
 CONTROL_NAMES = {**control_labels(), 'mouthOpening': 'mouthOpening'}
 _CONTROL_LIMITS = control_limits((*STYLE_CONTROL_NAMES, 'mouthOpening'))
 SKIP_REASONS = {'no_notes_or_zero_strength': '没有有效音符或强度为零',
@@ -168,7 +168,7 @@ def estimate_phoneme_timing(notes, aligned_phonemes, *, strength=.6):
     for _, _, index in candidates:
         counts[index] = counts.get(index, 0) + 1
     unvoiced_references = dict.fromkeys(('s', 'sh', 'x', 'f', 'h', 'th', 'hh'), .085)
-    velc = {}
+    valid = []
     for note_index, start, index in candidates:
         if not index or counts[index] != 1:
             continue
@@ -183,8 +183,27 @@ def estimate_phoneme_timing(notes, aligned_phonemes, *, strength=.6):
             prior = phones[index - 2]
             if prior['kind'] != 'vowel' and prior['end'] >= onset - .015:
                 continue
-        reference = (.055 if consonant['kind'] == 'voiced_consonant'
-                     else unvoiced_references.get(consonant['phone'], .065))
+        base_ref = (.055 if consonant['kind'] == 'voiced_consonant'
+                    else unvoiced_references.get(consonant['phone'], .065))
+        group = ('fricative' if consonant['kind'] != 'voiced_consonant'
+                 and consonant['phone'] in unvoiced_references else consonant['kind'])
+        valid.append((note_index, vowel, onset, release, duration, base_ref, group))
+    # Anchor consonant references to a bounded song median when enough CV onsets exist,
+    # preserving relative articulation contrast on slower ballads instead of saturating clamps.
+    anchored = {}
+    if len(valid) >= 6:
+        by_group = {}
+        for _, _, _, _, duration, _, group in valid:
+            by_group.setdefault(group, []).append(duration)
+        all_sorted = sorted(row[4] for row in valid)
+        overall_median = all_sorted[len(all_sorted) // 2]
+        for group, values in by_group.items():
+            ordered = sorted(values)
+            anchored[group] = ordered[len(ordered) // 2] if len(ordered) >= 3 else overall_median
+    velc = {}
+    for note_index, vowel, onset, release, duration, base_ref, group in valid:
+        reference = (min(base_ref * 2.4, max(base_ref * .75, anchored[group]))
+                     if group in anchored else base_ref)
         deviation = strength * (duration / reference - 1.)
         length = min(1.45, max(.65, 1. + deviation))
         emphasis = min(1.30, max(.70, 1. + .55 * deviation))
@@ -227,16 +246,17 @@ def detect_breaths(audio_path, intervals, *, rmvpe_pitch=None, side_mid_db=None)
         voiced_times = np.flatnonzero(voiced) * step
     else:
         voiced_times = np.empty(0)
+        step = .01
     width, hop_samples = round(.025 * rate), round(.01 * rate)
     hop = hop_samples / rate
     frequency = np.fft.rfftfreq(width, 1. / rate)
-    band = (frequency >= 1500.) & (frequency <= 6000.)
+    band = (frequency >= 1200.) & (frequency <= 7500.)
     audible = frequency >= 100.
     window = np.hanning(width)
     events = []
     previous_end = 0.
     for start, end in notes:
-        left = math.ceil(max(previous_end, start - .45) * rate)
+        left = math.ceil(max(previous_end, start - .65) * rate)
         right = min(len(audio), math.floor((start - .02) * rate))
         previous_end = max(previous_end, end)
         if right - left < round(.18 * rate):
@@ -252,22 +272,42 @@ def detect_breaths(audio_path, intervals, *, rmvpe_pitch=None, side_mid_db=None)
         level = gaussian_filter1d(amplitude, .012 / hop, mode='nearest')
         peak = int(np.argmax(level))
         peak_db = float(level[peak])
-        if peak_db < -58. or min(peak_db - level[0], peak_db - level[-1]) < 10.:
+        left_floor = float(np.min(level[:peak + 1])) if peak > 0 else float(level[0])
+        right_floor = float(np.min(level[peak:])) if peak + 1 < len(level) else float(level[-1])
+        prom_min = min(peak_db - left_floor, peak_db - right_floor)
+        prom_max = max(peak_db - left_floor, peak_db - right_floor)
+        if peak_db < -58. or prom_min < 2.5 or prom_max < 8. or (peak_db - float(np.percentile(level, 10))) < 5.:
             continue
         activity = level >= max(-75., peak_db - 19.)
         inactive = np.flatnonzero(~activity)
-        first = max(inactive[inactive < peak], default=-1) + 1
-        last = min(inactive[inactive > peak], default=len(level))
+        first = int(max(inactive[inactive < peak], default=-1)) + 1
+        last = int(min(inactive[inactive > peak], default=len(level)))
+        if peak - first < 2 or last - peak < 3:
+            continue
         a = (left + first * hop_samples) / rate
         b = (left + (last - 1) * hop_samples + width) / rate
-        if (not .15 <= b - a <= .45 or peak - first < 3 or last - peak < 4
-                or np.any((voiced_times >= a) & (voiced_times < b))):
+        # Keep emitted breath spans within br-note limits by centering on the inhalation peak.
+        if b - a > .45:
+            peak_time = (left + peak * hop_samples + width / 2.) / rate
+            a = max(a, min(peak_time - .22, b - .44))
+            b = min(b, a + .44)
+            first = max(0, int(round((a * rate - left) / hop_samples)))
+            last = min(len(level), max(first + 1, int(round((b * rate - left - width) / hop_samples)) + 1))
+        if not .15 <= b - a <= .45:
             continue
+        if len(voiced_times):
+            # Tolerate minor adjacent-note edge bleed while rejecting genuinely voiced singing.
+            total_frames = max(1, round((b - a) / step))
+            total_voiced = int(np.count_nonzero((voiced_times >= a) & (voiced_times < b)))
+            inner_a, inner_b = a + .025, b - .025
+            inner_frames = max(1, round(max(.02, inner_b - inner_a) / step))
+            inner_voiced = int(np.count_nonzero((voiced_times >= inner_a) & (voiced_times < inner_b)))
+            if total_voiced / total_frames > .20 or inner_voiced / inner_frames > .15:
+                continue
         dominant = float(np.median(ratio[first:last]))
-        if dominant < .59 or np.percentile(tonal[first:last], 80) > .16:
+        if dominant < .50 or float(np.percentile(tonal[first:last], 80)) > .26:
             continue
-        confidence = min(1., .55 + .7 * (dominant - .59) + .01 *
-                         min(20., peak_db - max(level[0], level[-1]) - 10.))
+        confidence = min(1., .55 + .7 * (dominant - .50) + .01 * min(20., prom_max - 8.))
         events.append({'start': round(a, 6), 'end': round(b, 6),
                        'confidence': round(confidence, 3), 'peak_db': round(peak_db, 2)})
     return events

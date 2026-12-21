@@ -4,7 +4,7 @@ from vwa.analysis.transcription_quality import load_job_phonemes as load_job_pho
 from vwa.analysis.transcription_quality import phoneme_purification
 from vwa.tuning.tuning_expression_helpers import TIMBRE_CONTROL_NAMES, control_limits, neutral_values
 
-ALGORITHM_VERSION = 9
+ALGORITHM_VERSION = 10
 FEATURE_EXTRACTION_VERSION = 1  # Bump when acoustic feature extraction behavior changes.
 _FRAME_PERIOD_MS = 10.
 _SPECTRAL_CUE_SCHEMA = 2
@@ -735,7 +735,7 @@ def detect_falsetto(frames, spectral_cues, *, phonemes=None):
     runs = np.flatnonzero(np.diff(np.r_[False, eligible & (smooth >= .28), False])).reshape(-1, 2)
     for left, right in runs:
         duration = float(times[right - 1] - times[left] + hop)
-        if duration < .08 - 1e-7:
+        if duration < .12 - 1e-7:
             continue
         block = smooth[left:right]
         # Symmetric shoulders stay within the event and keep the support gate.
