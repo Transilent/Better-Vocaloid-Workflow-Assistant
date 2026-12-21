@@ -108,8 +108,8 @@ with tempfile.TemporaryDirectory(prefix='style-presets-',dir=APP/'work') as fold
     root=Path(folder);source=root/'A 原表现.svp';destination=root/'B 柔和.svp'
     source.write_bytes(json.dumps(original,ensure_ascii=False).encode('utf-8')+b'\x00')
     raw=source.read_bytes()
-    first=styles.apply_style_svp(source,destination,preset='soft_ballad',track_indices=[0])
-    contents=destination.read_bytes();second=styles.apply_style_svp(source,destination,preset='soft_ballad',track_indices=[0])
+    first=styles.apply_style_svp(source,destination,preset='soft_ballad',track_indices=[0],density_mode='dense')
+    contents=destination.read_bytes();second=styles.apply_style_svp(source,destination,preset='soft_ballad',track_indices=[0],density_mode='dense')
     assert first==second and contents==destination.read_bytes() and raw==source.read_bytes()
     command=subprocess.run([sys.executable,'-B',str(APP/'src/vwa/tuning/style_presets.py'),str(source),str(root/'CLI 候选.svp'),
         '--preset','power_pop','--tracks','0'],cwd=APP,capture_output=True,

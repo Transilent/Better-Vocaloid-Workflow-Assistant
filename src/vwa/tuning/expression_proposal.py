@@ -11,6 +11,9 @@ class ProposalCurve:
     unit: str = 'relative'
     source: str = 'reference'
     stats: dict = field(default_factory=dict)
+    semantics: str = ''
+    target_mode: str = ''
+    protected_times: list[float] = field(default_factory=list)
 
     def __post_init__(self):
         if len(self.times) != len(self.values):
@@ -52,7 +55,13 @@ class ExpressionProposal:
     schema_version: int = field(default=1, init=False)
 
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        for track in data['tracks']:
+            for curve in track['curves'].values():
+                for key in ('semantics', 'target_mode', 'protected_times'):
+                    if not curve[key]:
+                        del curve[key]
+        return data
 
     def summary(self):
         return {'schema_version': self.schema_version, 'source_audio': self.source_audio,

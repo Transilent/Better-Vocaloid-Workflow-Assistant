@@ -339,7 +339,7 @@ def structure_definition(timing, controls):
     }
 
 
-def apply_style(project, preset, *, strength=.6, track_indices=None, density_mode='dense', pitch_enabled=None, detail=None, time_range=None, cancel=lambda:None, finalize=True, controls_allowed=None, recipe=None):
+def apply_style(project, preset, *, strength=.6, track_indices=None, density_mode='editable', pitch_enabled=None, detail=None, time_range=None, cancel=lambda:None, finalize=True, controls_allowed=None, recipe=None):
     """Return an independent candidate and a receipt; no synthesis or I/O.
 
     Baseline linear knots are never removed. Changes are additive smooth
@@ -548,7 +548,7 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
 STYLE_RECEIPT_SCHEMA_VERSION = 1  # Bump when style candidate receipt semantics change.
 
 
-def apply_style_svp(source, destination, *, preset, strength=.6, track_indices=None, density_mode='dense', pitch_enabled=None, detail=None, time_range=None, cancel=lambda:None):
+def apply_style_svp(source, destination, *, preset, strength=.6, track_indices=None, density_mode='editable', pitch_enabled=None, detail=None, time_range=None, cancel=lambda:None):
     """Write a recoverable candidate and bound receipt, refusing input overwrite."""
     from vwa.app.common import atomic_json
     from vwa.tuning.style_pitch import VERSION as pitch_version
@@ -601,7 +601,7 @@ if __name__=='__main__':
     parser.add_argument('--preset',choices=tuple(PRESETS),required=True)
     parser.add_argument('--strength',type=float,default=.6)
     parser.add_argument('--tracks',help='Comma-separated zero-based track indices; default first vocal')
-    parser.add_argument('--density',choices=('original','dense'),default='dense')
+    parser.add_argument('--density',choices=('editable','original','dense'),default='editable')
     parser.add_argument('--style-detail',type=json.loads,help='JSON object of onset/sustain/connection/release multipliers')
     parser.add_argument('--time-range',nargs=2,type=float,metavar=('START','END'),help='Project seconds; expression outside this range is retained')
     pitch_options=parser.add_mutually_exclusive_group()

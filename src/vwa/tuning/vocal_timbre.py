@@ -750,7 +750,7 @@ def detect_falsetto(frames, spectral_cues, *, phonemes=None):
     return probability, report
 
 
-def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=None, preserve_samples=False,
+def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=None, preserve_samples=False, editable_mouth=False,
                  phonemes=None, falsetto=None, f1_ratio=None):
     """Neutral gaps and small, bounded changes; unreliable regions stay neutral."""
     import numpy as np
@@ -929,7 +929,7 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         raw.extend((time, neutral) for time in boundaries if not np.interp(time, times, inside))
         raw.append((max(float(times[-1]) + hop, max(b for a, b in intervals)), neutral))
         samples = sorted({round(time, 6): value for time, value in raw}.items())
-        if name == 'mouthOpening':
+        if name == 'mouthOpening' and not editable_mouth:
             # SV2 mouthOpening uses smooth cubic splines; sparse knots prevent
             # intra-note chewing artifacts and match native hand-drawn curves.
             points = simplify(samples, tolerance=max(.006, min(.016, peak * .10)))
@@ -938,7 +938,7 @@ def map_features(frames, intervals, strength, chosen, *, nuclei=None, pitches=No
         report.update(status='applied', reason=None, points=[[round(t, 6), round(v, 4)] for t, v in points],
                       value_min=round(float(values.min()), 4), value_max=round(float(values.max()), 4),
                       neutral=neutral, point_count=len(points),
-                      samples_preserved=False if name == 'mouthOpening' else preserve_samples,
+                      samples_preserved=False if name == 'mouthOpening' and not editable_mouth else preserve_samples,
                       falsetto_synergy_applied=synergy_applied)
         reports[name] = report
     return reports
@@ -984,7 +984,7 @@ def _rebound_features(path, notes, prior_notes, measure, cache, cancel, *, chann
     return cached_features(path, measured_notes, shared_cache, cancel, pitch_override=measure, **options)
 
 
-def analyze(path, notes, strength, chosen, cancel=lambda: None, *, cache=None, nuclei=None, preserve_samples=False,
+def analyze(path, notes, strength, chosen, cancel=lambda: None, *, cache=None, nuclei=None, preserve_samples=False, editable_mouth=False,
             channel_mode='standard', phonemes=None, falsetto_synergy=True, falsetto_only=False, pitch_binding=None):
     notes, chosen = list(notes), tuple(chosen)
     if any(name not in _AVAILABLE_CONTROLS for name in chosen) or not math.isfinite(strength) or not 0 <= strength <= 1:
@@ -1011,7 +1011,7 @@ def analyze(path, notes, strength, chosen, cancel=lambda: None, *, cache=None, n
     falsetto, report['falsetto'] = detect_falsetto(frames, cues, phonemes=phonemes)
     report['parameters'] = map_features(frames, [(a, b) for a, b, _ in notes], strength, chosen,
                                         nuclei=nuclei, pitches=[pitch for _, _, pitch in notes],
-                                        preserve_samples=preserve_samples, phonemes=phonemes,
+                                        preserve_samples=preserve_samples, editable_mouth=editable_mouth, phonemes=phonemes,
                                         falsetto=falsetto if falsetto_synergy else None, f1_ratio=cues.get('f1_ratio'))
     if chosen:
         report['phoneme_purification'] = report['parameters'][chosen[0]]['phoneme_purification']

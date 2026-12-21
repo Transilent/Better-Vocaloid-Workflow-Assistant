@@ -72,7 +72,7 @@ with patch('vwa.tuning.vocal_expression.perceptual_loudness_frames',
     bridged = analyze('unused.wav', [(0., 1.6)], phonemes=short_burst)
 assert abs(value_at(bridged, .53) - value_at(bridged, .45)) < .001
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-', ignore_cleanup_errors=True) as folder:
+with tempfile.TemporaryDirectory(dir=APP, prefix='reference-dynamics-', ignore_cleanup_errors=True) as folder:
     job = Path(folder)
     rate = 44100
     times = np.arange(rate * 12) / rate
@@ -201,7 +201,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='reference-dynamics-',
                     'mainGroup': {'notes': [{'onset': SV_QUARTER, 'duration': 4 * SV_QUARTER}], 'parameters': {}}}]}
     svp = job / 'offset.svp'
     svp.write_bytes(json.dumps(test_svp).encode() + b'\x00')
-    mapped = apply_svp(svp, [{'voice': 'lead', 'path': source}])
+    mapped = apply_svp(svp, [{'voice': 'lead', 'path': source}], density_mode='dense')
     assert mapped['tracks'][0]['samples_preserved']
     data = json.loads(svp.read_bytes().removesuffix(b'\x00'))
     points = np.asarray(data['tracks'][0]['mainGroup']['parameters']['loudness']['points']).reshape(-1, 2)

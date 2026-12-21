@@ -64,9 +64,12 @@ class SongTests(unittest.TestCase):
         first = commands.commit_song_mutation(self.job, action='rename', actor='human', command_id='one',
                                               if_revision=0, mutate_fn=change)
         self.assertTrue((self.job / first['snapshot_file']).is_file())
-        repeat = commands.commit_song_mutation(self.job, action='rename', command_id='one',
+        repeat = commands.commit_song_mutation(self.job, action='rename', actor='human', command_id='one',
                                                if_revision=0, mutate_fn=self.fail)
         self.assertTrue(repeat['idempotent_replay'])
+        with self.assertRaises(commands.CommandIdReuseError):
+            commands.commit_song_mutation(self.job, action='rename', actor='agent',
+                                          command_id='one', mutate_fn=self.fail)
         conflict = self.call('undo_last', if_revision=0)
         self.assertEqual((conflict['code'], conflict['expected_revision'], conflict['actual_revision']),
                          ('revision_conflict', 0, 1))
@@ -142,7 +145,7 @@ class SongTests(unittest.TestCase):
         self.assertIn('loudness', first['capability_negotiation']['summary']['direct'])
         self.assertEqual(first['capability_negotiation']['format'], 'svp')
         self.assertTrue(Path(first['file']).is_file())
-        self.assertTrue(songs.apply_tuning(self.job, command_id='a')['idempotent_replay'])
+        self.assertTrue(songs.apply_tuning(self.job, tension=False, voicing=False, breathiness=False, command_id='a')['idempotent_replay'])
         style = self.job / 'test.vwastyle'
         style.write_bytes(encode_document(make_recipe('Shape', [[0., 0.], [1., 1.]])))
         second = songs.apply_tuning(self.job, mode='style', style_path=style)
@@ -194,7 +197,9 @@ class SongTests(unittest.TestCase):
             self.assertEqual(conflict['code'], 'revision_conflict')
             self.assertFalse(output.exists())
             self.assertFalse(list(self.job.glob('.vwa-*.wav')))
-            self.assertTrue(self.call('update_mixdown_and_render', command_id='other')['idempotent_replay'])
+            self.assertTrue(self.call('update_mixdown_and_render', render=False, command_id='other')['idempotent_replay'])
+            reused = self.call('update_mixdown_and_render', command_id='other', render=True)
+            self.assertEqual(reused['error_code'], 'COMMAND_ID_REUSED')
             self.assertEqual(renderer.call_count, 1)
 
     def ffmpeg(self):

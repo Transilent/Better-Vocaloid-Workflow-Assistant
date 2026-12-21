@@ -555,7 +555,8 @@ def _reference_native_pitch(data, format, part, raw, segments):
         if _curve(parameters.get('pitchDelta'))[0] or raw.get('pitchControls'):
             raise ValueError(PROTECTED)
         if points:
-            parameters['pitchDelta'] = {'mode': 'linear', 'points': [value for point in points for value in point]}
+            from vwa.formats.svp_curve_codec import encode_pitch_patch
+            encode_pitch_patch(raw, points, mode='linear')
         return 'pitchDelta'
     if format == 'ustx':
         from vwa.formats.ustx_adapter import MAX_SAMPLES, _native_curve
@@ -716,13 +717,34 @@ def _apply_native_layer(base, output, format, spans, *, cancel):
             values = np.interp(grid, xs, ys) if xs else np.zeros(len(grid))
             baseline = np.interp(grid, old_x, old_y) if old_x else np.zeros(len(grid))
             target = mix_pitch_samples(grid, baseline, values, batch, -1200, 1200, cancel=cancel)
-            if np.array_equal(values, target):
-                continue
-            old_values = dict(zip(xs, ys))
-            points = []
-            for x, y, style in zip(grid.tolist(), target.tolist(), values.tolist()):
-                points.extend((int(x) if x.is_integer() else x, old_values.get(x, y) if y == style else y))
-            dest.setdefault('parameters', {})[parameter] = {**(styled or {}), 'mode': 'linear', 'points': points}
+            from dataclasses import asdict
+            from vwa.tuning.curve_edit_engine import CurveEditEngine
+
+            curve = deepcopy(styled or {'mode': 'linear', 'points': []})
+            windows = []
+            for left, right in sorted((s.left, s.right) for s in batch):
+                if windows and left <= windows[-1][1]:
+                    windows[-1] = (windows[-1][0], max(windows[-1][1], right))
+                else:
+                    windows.append((left, right))
+            for left, right in windows:
+                mask = (grid >= left) & (grid <= right)
+                samples = [(int(x) if x.is_integer() else x, y)
+                           for x, y in zip(grid[mask].tolist(), target[mask].tolist())]
+                # Preserve all pre-existing knots and user stroke endpoints.
+                protected = set(xs) | set(old_x) | {left, right}
+                pins = [pair for pair in samples if pair[0] in protected]
+                if np.array_equal(values[mask], target[mask]):
+                    samples, pins = [], []
+                receipt = CurveEditEngine.patch_region(curve, left, right+1, channel=parameter,
+                                                       samples=samples, anchors=pins, pinned=True)
+                if not samples:
+                    receipt.reason = 'unchanged'
+                if receipt.status == 'applied':
+                    dest.setdefault('parameters', {})[parameter] = curve
+                changes.append({'track_index': batch[0].track, 'group_placement': batch[0].group,
+                                'parameter': parameter, 'patch': asdict(receipt)})
+            continue
         else:
             raise ValueError(UNSUPPORTED)
         changes.append({'track_index': batch[0].track, 'group_placement': batch[0].group, 'parameter': parameter})

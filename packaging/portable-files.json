@@ -1058,6 +1058,10 @@
       "source": "src/vwa/formats/svp_adapter.py"
     },
     {
+      "file": "src/vwa/formats/svp_curve_codec.py",
+      "source": "src/vwa/formats/svp_curve_codec.py"
+    },
+    {
       "file": "src/vwa/formats/tunelab_bridge.py",
       "source": "src/vwa/formats/tunelab_bridge.py"
     },
@@ -1402,8 +1406,16 @@
       "source": "src/vwa/tuning/__init__.py"
     },
     {
+      "file": "src/vwa/tuning/curve_edit_engine.py",
+      "source": "src/vwa/tuning/curve_edit_engine.py"
+    },
+    {
       "file": "src/vwa/tuning/curve_evaluator.py",
       "source": "src/vwa/tuning/curve_evaluator.py"
+    },
+    {
+      "file": "src/vwa/tuning/curve_fit.py",
+      "source": "src/vwa/tuning/curve_fit.py"
     },
     {
       "file": "src/vwa/tuning/curve_follow.py",

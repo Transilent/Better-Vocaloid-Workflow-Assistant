@@ -813,11 +813,13 @@ def apply_snapshot(snapshot,options,*,cancel,progress,cache=None,observe_style=N
     manual=[]
     if strokes:
         progress('正在合成风格和手绘音高…')
-        manual=apply_layer(edited,output,format,spans,cancel=cancel)
+        attempts = apply_layer(edited,output,format,spans,cancel=cancel)
+        manual = [row for row in attempts if row.get('patch', {}).get('status', 'applied') == 'applied']
         indices.update(span.track for span in spans)
         report['curve_changes'] += [row for row in manual if row not in report['curve_changes']]
         report['pitch_changed'] |= bool(manual)
         report['hand_pitch']={'spans':len(spans),'curve_changes':manual,
+                              'patch_receipts':[row['patch'] for row in attempts if 'patch' in row],
                               'policy':'native_plus_manual_instead_of_style'}
         report.setdefault('stages', []).append('hand_pitch')
         report['output_content_sha256']=digest(output)
@@ -1223,7 +1225,39 @@ def _curve_sample(knots, x, default, *, flat):
     return left[1] + (right[1] - left[1]) * (x - left[0]) / (right[0] - left[0])
 
 
-def _paint_native_curve(curve, gestures, channel, format, clock, offset, start, end):
+def _paint_native_curve(curve, gestures, channel, format, clock, offset, start, end, *, receipts=None):
+    if format == 'svp':
+        from dataclasses import asdict
+        from vwa.tuning.curve_edit_engine import CurveEditEngine
+        from vwa.formats.edit_ir import SplineAnchor
+        from vwa.tuning.curve_evaluator import evaluate_anchors
+
+        lane = copy.deepcopy(curve)
+        raw = curve.get('points', [])
+        original = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(zip(raw[::2], raw[1::2]))]
+        scale = 12 if channel == 'loudness' else 1
+        for row in gestures:
+            samples = sorted({round((clock.to_position(time)-offset)/clock.step): y*scale
+                              for time, y in row['points']}.items())
+            left = max(start, samples[0][0]) if samples else start
+            right = min(end, samples[-1][0]) if samples else start-1
+            if row['tool'] == 'erase':
+                grid = sorted({left, right, *(a.time for a in original if left <= a.time <= right)})
+                values = evaluate_anchors(original, grid, mode=curve.get('mode', 'linear'),
+                                          default=curve.get('default', float(channel == 'voicing')))
+                samples = list(zip(grid, values.tolist())) if lane != curve and left <= right else []
+            elif left <= right:
+                clip = {x: y for x, y in samples if left <= x <= right}
+                for x in (left, right):
+                    clip.setdefault(x, _curve_sample(samples, x, 0, flat=True))
+                samples = sorted(clip.items())
+            receipt = CurveEditEngine.patch_region(lane, left, right+1, channel=channel, samples=samples)
+            if receipts is not None:
+                receipts.append(asdict(receipt))
+            elif receipt.status != 'applied':
+                import logging
+                logging.getLogger(__name__).warning('SVP gesture: %s', receipt)
+        return lane if lane != curve else curve
     points = sorted(_expression_points(curve, format, channel))
     original = points
     flat = format == 'svp'
@@ -1253,7 +1287,7 @@ def _paint_native_curve(curve, gestures, channel, format, clock, offset, start, 
     return {**curve, 'points': [v for x, y in points for v in (x, y * scale)]}
 
 
-def paint_studio_expression(data, format, gestures):
+def paint_studio_expression(data, format, gestures, *, receipts=None):
     """Overlay manual gestures on the finished curve, keeping original data outside the stroke."""
     if not gestures:
         return data
@@ -1265,16 +1299,25 @@ def paint_studio_expression(data, format, gestures):
     for row in gestures:
         by_track.setdefault(row['track'], {}).setdefault(row['channel'], []).append(row)
     if format == 'svp':
-        for track in layout.tracks:
-            for part in track.placements:
-                if (part.protection or not part.notes or part.ref.get('blickAbsoluteBegin', 0) != 0
-                        or part.ref.get('blickAbsoluteEnd', -1) != -1):
-                    continue
-                for channel, rows in by_track.get(track.index, {}).items():
+        import logging
+        for index, channels in by_track.items():
+            placements = layout.tracks[index].placements if 0 <= index < len(layout.tracks) else []
+            for part in placements or [None]:
+                for channel, rows in channels.items():
+                    if (not part or part.protection or not part.notes or part.ref.get('blickAbsoluteBegin', 0) != 0
+                            or part.ref.get('blickAbsoluteEnd', -1) != -1):
+                        record = dict(status='skipped', reason='protected_or_missing_placement',
+                                      track=index, channel=channel, gestures=len(rows))
+                        if receipts is None:
+                            logging.getLogger(__name__).warning('SVP gesture: %s', record)
+                        else:
+                            receipts.append(record)
+                        continue
                     curves = part.group.get('parameters') or {}
                     curve = curves.get(channel, {'mode': 'linear', 'points': []})
                     painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part.offset, 0,
-                                                  max(note.end - part.offset for note in part.notes))
+                                                  max(note.end - part.offset for note in part.notes),
+                                                  receipts=receipts)
                     if painted is not curve:
                         part.group['parameters'] = {**curves, channel: painted}
     elif format == 'ustx':
@@ -1327,7 +1370,7 @@ def paint_studio_expression(data, format, gestures):
     return result
 
 
-def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None,
+def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None, receipts=None,
                            cancel=lambda: None, progress=lambda _text: None):
     """Write current edits directly to a verified native project copy."""
     source, destination = Path(source).resolve(), Path(destination).absolute()
@@ -1347,7 +1390,7 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
                                identity_snapshot=snapshot,
                                observe_score=lambda data: score_base.__setitem__(0, data)) if options else (baseline.data, {})
     output = blend_studio_expression(score_base[0], output, format, studio_blend_amounts(options, amounts))
-    output = paint_studio_expression(output, format, expression_gestures)
+    output = paint_studio_expression(output, format, expression_gestures, receipts=receipts)
     return export_processed_project(snapshot, output, destination, cancel=cancel)
 
 

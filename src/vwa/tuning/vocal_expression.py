@@ -518,7 +518,7 @@ def _resolve_breath_pitch(source, binding):
 
 
 def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None,
-                  density_mode='dense', finalize=True, phoneme_timing=False, auto_breath=False,
+                  density_mode='editable', finalize=True, phoneme_timing=False, auto_breath=False,
                   pitch_bindings=None, loudness_compensation='auto', calibration_applied=False,
                   sv2_native=None, requested_features=None):
     """Apply to a copy. Set calibration_applied if a voicebank response was already applied."""
@@ -577,6 +577,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             cache = Path(feature_cache)/(cache_key+'.timbre.npz') if feature_cache is not None else None
             result['timbre'] = analyze_timbre(source['path'], notes, strength, timbre, cancel,
                 cache=cache, nuclei=nuclei, preserve_samples=True, phonemes=phonemes,
+                **({'editable_mouth': True} if density_mode == 'editable' and 'mouthOpening' in timbre else {}),
                 falsetto_synergy=(requested_features or {}).get('falsetto', True),
                 **({'pitch_binding': binding} if binding else {}))
             if result['timbre'].get('cache_hit'):
@@ -598,7 +599,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             for name, measured in result['timbre']['parameters'].items():
                 if measured['status'] == 'applied':
                     curve = automation(proposed.curves[name].points(), clock, offset,
-                                       mode='cubic' if name == 'mouthOpening' else 'linear')
+                                       mode='cubic' if name == 'mouthOpening' and density_mode != 'editable' else 'linear')
                     group.setdefault('parameters', {})[name] = curve
                     measured['written_points'] = len(curve['points']) // 2
                     print(f"{title}{CONTROL_NAMES[name]}：已生成 {measured['written_points']} 个关键点。", flush=True)
@@ -651,7 +652,8 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             }
     if finalize:
         from vwa.tuning.tuning_expression_helpers import finalize_expression
-        density = finalize_expression(output, mode=density_mode, cancel=cancel)
+        density = finalize_expression(output, mode=density_mode, cancel=cancel,
+                                      generated_channels=requested)
         deferred = []
     else:
         density = {'status': 'deferred', 'deferred': True, 'mode': density_mode}
@@ -678,7 +680,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
 
 
 def apply_svp(path, sources, strength=.6, cancel=lambda: None, *, dynamics=True, timbre=(), feature_cache=None,
-              density_mode='dense', finalize=True, loudness_compensation='auto', calibration_applied=False):
+              density_mode='editable', finalize=True, loudness_compensation='auto', calibration_applied=False):
     """Enrich only generated main vocal groups, keeping notes/pitch/accompaniment intact."""
     path = Path(path)
     raw = path.read_bytes()

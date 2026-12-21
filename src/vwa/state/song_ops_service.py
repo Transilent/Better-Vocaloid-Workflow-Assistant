@@ -240,6 +240,8 @@ def _reference(snap, stems, audio, params, asset):
 def _destination(job, folder, stem, suffix, explicit):
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     path = Path(explicit).absolute() if explicit else Path(job) / folder / f'{stem}-{stamp}{suffix}'
+    if not path.resolve().is_relative_to(Path(job).resolve()):
+        raise ValueError('Output must be inside the song directory.')
     if path.suffix.lower() != suffix.lower():
         raise ValueError('请使用对应的输出格式。')
     if path.exists() or path.is_symlink():
@@ -248,16 +250,33 @@ def _destination(job, folder, stem, suffix, explicit):
     return path, path.with_name(f'.vwa-{uuid4().hex}{suffix}')
 
 
+def _request(args):
+    return {k: value for k, value in args.items()
+            if k not in ('job', 'actor', 'command_id', 'if_revision', '_asset')}
+
+
+def create_checkpoint(job, *, asset_paths=(), **kwargs):
+    from vwa.state import song_commands
+    with job_state_lock(job):
+        doc = resolve_paths(job, read_project(job))
+        paths = [doc['tuning']['active_project_path'], doc['mixdown']['last_export_path'],
+                 *_assets(job, doc)[1]]
+        owned = [p for p in paths if p and Path(p).resolve().is_relative_to(Path(job).resolve())]
+        return song_commands.create_checkpoint(job, asset_paths=[*asset_paths, *owned], **kwargs)
+
+
 def apply_tuning(job, *, source=None, output=None, mode='reference', strength=.6, style_path=None,
                  source_audio=None, dynamics=True, tension=True, breathiness=True, voicing=True,
                  falsetto=False, mouth_opening=False, phoneme_timing=False, auto_breath=False,
                  loudness_compensation='auto', calibration_applied=False, actor='agent',
                  if_revision=None, command_id=None, note='', _asset=Path):
+    payload = _request(locals())
     from vwa.tuning import tuning_workflow
     from vwa.tuning.preset_documents import freeze_recipe
     from vwa.tuning.style_patch import recipe_has_pitch
 
-    doc, replay = prepare_mutation(job, actor, command_id, if_revision)
+    doc, replay = prepare_mutation(job, actor, command_id, if_revision,
+                                   action='apply_tuning', request_payload=payload)
     if replay:
         return replay
     doc = resolve_paths(job, doc)
@@ -291,6 +310,7 @@ def apply_tuning(job, *, source=None, output=None, mode='reference', strength=.6
             publish_without_overwrite(staged, path)
 
         return commit_song_mutation(job, action='apply_tuning', actor=actor, command_id=command_id,
+                                    request_payload=payload, asset_paths=[path] if staged else [],
                                     if_revision=doc.get('song_revision', 0), mutate_fn=apply, note=note,
                                     summary_zh='已导出调音工程', result=dict(file=str(path), **receipts))
     finally:
@@ -364,11 +384,13 @@ def _mix_request(doc, stems, request, updates, master):
 def update_mixdown_and_render(job, *, request=None, track_updates=None, master_updates=None,
                               render=True, output_path=None, keep_audition=False, actor='agent',
                               if_revision=None, command_id=None, note='', _asset=Path):
+    payload = _request(locals())
     from vwa.mixdown.mixdown_export import render_wav
     from vwa.mixdown.mixdown_metrics_diff import analyze_audio_metrics, diff_audio_metrics
     from vwa.mixdown.mixdown_request import export_guard_warnings
 
-    doc, replay = prepare_mutation(job, actor, command_id, if_revision)
+    doc, replay = prepare_mutation(job, actor, command_id, if_revision,
+                                   action='update_mixdown_and_render', request_payload=payload)
     if replay:
         return replay
     doc = resolve_paths(job, doc)
@@ -404,6 +426,7 @@ def update_mixdown_and_render(job, *, request=None, track_updates=None, master_u
                 publish_without_overwrite(staged, path)
 
         return commit_song_mutation(job, action='update_mixdown_and_render', actor=actor,
+                                    request_payload=payload, asset_paths=[path] if staged else [],
                                     if_revision=doc.get('song_revision', 0), command_id=command_id,
                                     summary_zh='已导出混音' if render else '已更新混音设置',
                                     metrics_diff=diff, note=note, result=result, mutate_fn=apply)

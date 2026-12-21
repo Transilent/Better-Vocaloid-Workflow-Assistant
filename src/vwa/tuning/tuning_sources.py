@@ -534,7 +534,8 @@ def restore_prepared_pitch(data, clean, format, indices):
                 if format == 'svp':
                     raw.pop('pitchControls', None)
                     if 'pitchControls' in old:
-                        raw['pitchControls'] = deepcopy(old['pitchControls'])
+                        from vwa.formats.svp_curve_codec import encode_pitch_patch
+                        encode_pitch_patch(raw, controls=old['pitchControls'])
             else:
                 if format == 'ustx':
                     field, identifier, names = 'curves', 'abbr', {'pitd'}

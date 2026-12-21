@@ -106,28 +106,16 @@ def follow_native_group(group, format, mappings):
         return
     if format == 'svp':
         for channel, curve in (group.get('parameters') or {}).items():
-            if not isinstance(curve, dict) or not curve.get('points'):
+            if channel == 'systemPitchDelta' or not isinstance(curve, dict) or not curve.get('points'):
                 continue
             values = curve['points']
-            default = curve.get('default', 1 if channel == 'vibratoEnv' else 0)
+            default = curve.get('default', 1 if channel in ('vibratoEnv', 'voicing') else 0)
             pairs = follow_points(zip(values[::2], values[1::2]), mappings, default=default)
             curve['points'] = [v for pair in pairs for v in pair]
         controls = group.get('pitchControls')
         if isinstance(controls, list):
-            points, others = [], []
-            for control in controls:
-                if control.get('type') == 'point':
-                    points.append((control['pos'], control['pitch']))
-                elif control.get('type') == 'curve':
-                    values = control.get('points', [])
-                    points.extend((control['pos'] + x, control['pitch'] + y)
-                                  for x, y in zip(values[::2], values[1::2]))
-                else:
-                    others.append(control)
-            # PitchControls are absolute MIDI keys, rather than cents.
-            mapped = follow_points(points, mappings, default=None, absolute_scale=1)
-            group['pitchControls'] = others + [
-                {'type': 'point', 'pos': x, 'pitch': y} for x, y in mapped if y is not None]
+            from vwa.formats.svp_curve_codec import transform_pitch_controls
+            group['pitchControls'] = transform_pitch_controls(controls, mappings)
     elif format == 'ustx':
         for curve in group.get('curves', ()):
             default = curve.get('default', 100 if curve.get('abbr') in ('voic', 'velc') else 0)

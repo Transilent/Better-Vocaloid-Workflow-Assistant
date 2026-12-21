@@ -284,7 +284,7 @@ def song_ops(scope, *, project, action, args=None):
                     compare_lyrics=songs.compare_lyrics, apply_tuning=songs.apply_tuning,
                     inspect_mixdown=songs.inspect_mixdown,
                     update_mixdown_and_render=songs.update_mixdown_and_render,
-                    get_journal=song_commands.read_journal, checkpoint=song_commands.create_checkpoint,
+                    get_journal=song_commands.read_journal, checkpoint=songs.create_checkpoint,
                     restore_checkpoint=song_commands.restore_checkpoint, undo_last=song_commands.undo_last_command)
     return handlers[action](job, **payload)
 
@@ -366,6 +366,8 @@ def invoke(scope, params):
         validate(args, fields, required)
         result = action(scope, **args)
         return tool_result(result)
+    except song_commands.CommandIdReuseError as error:
+        return tool_result(dict(code=error.code, error_code=error.code, message=str(error), **vars(error)), failed=True)
     except song_commands.RevisionConflictError as error:
         return tool_result(dict(code='revision_conflict', message=str(error), **vars(error)), failed=True)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:

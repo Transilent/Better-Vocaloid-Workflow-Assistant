@@ -169,7 +169,7 @@ _TUNING = _object({
     'style': _object({'ref': _STYLE_REF, 'strength': _number(0, 1),
                       'pitch_enabled': _BOOL, 'detail': _DETAIL}),
     'technique': _object({'ref': _TECHNIQUE_REF, 'strength': _number(0, 1), 'pitch_enabled': _BOOL}),
-    'expression_density': _enum('original', 'dense'),
+    'expression_density': _enum('original', 'dense', 'editable'),
     'reference_controls': _array(_enum('dynamics', 'tension', 'breathiness', 'voicing', 'falsetto'), 0, 5, unique=True),
     'reference_strength': _number(0, 1),
     **dict.fromkeys(REFERENCE_DETAIL_DEFAULTS, _BOOL),

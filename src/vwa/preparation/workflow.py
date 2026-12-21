@@ -58,7 +58,7 @@ DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 
                    'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['ustx','vsqx','svp'],
                    'svp_version': DEFAULT_SVP_VERSION,
                    'audio_formats':['wav'],'project_export_enabled':True,'audio_export_enabled':True,
-                   'expression_tier':'pitch_only','export_pitch':True,'include_instrumental':True,'expression_density':'dense',
+                   'expression_tier':'pitch_only','export_pitch':True,'include_instrumental':True,'expression_density':'editable',
                    'performance_style':style_catalog.DEFAULT_STYLE_ID,'style_strength':.6,'style_scope':'lead','style_pitch':False,'style_detail':None,
                    'style_technique':style_catalog.DEFAULT_TECHNIQUE_ID,'technique_strength':.6,'technique_pitch':True,
                    'reference_dynamics':False,'dynamics_strength':.6,
@@ -117,7 +117,7 @@ def validate_options(options):
     from vwa.tuning.vocal_expression import expression_settings
     expression_settings(result)
     from vwa.tuning.tuning_expression_helpers import density_settings
-    density_settings(result)
+    result['expression_density'] = density_settings(options)
     from vwa.app.runtime_devices import validate
     validate(result['dml_adapter'], result['cpu_threads'])
     return result
@@ -150,6 +150,8 @@ def export_preferences(preferences):
 def request_options(request):
     """Restore a task's saved choices; old tasks retain their effective settings."""
     values = {key: request[key] for key in DEFAULT_OPTIONS if key in request}
+    from vwa.tuning.tuning_expression_helpers import density_settings
+    values['expression_density'] = density_settings(request)
     values['suppress_shared_notes'] = resolve_suppress_shared_notes(request)
     tools = request.get('tools', {})
     if not isinstance(tools, dict):

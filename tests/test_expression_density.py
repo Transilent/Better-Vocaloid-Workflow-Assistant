@@ -26,7 +26,7 @@ class DensityTests(unittest.TestCase):
 
     def test_linear_function_and_flat_sustain(self):
         obj=self.project();prior=copy.deepcopy(obj)
-        report=finalize_expression(obj)
+        report=finalize_expression(obj,mode='dense')
         self.assertEqual(report['status'],'densified')
         params=obj['tracks'][0]['mainGroup']['parameters'];old=prior['tracks'][0]['mainGroup']['parameters']
         for name in ('tension','voicing'):
@@ -49,28 +49,50 @@ class DensityTests(unittest.TestCase):
             path=Path(temp)/'test.svp';raw=json.dumps(obj).encode()+b'\0';path.write_bytes(raw)
             self.assertFalse(finalize_svp(path,mode='original')['changed'])
             self.assertEqual(path.read_bytes(),raw)
-            self.assertTrue(finalize_svp(path)['changed'])
+            self.assertTrue(finalize_svp(path,mode='dense')['changed'])
             once=path.read_bytes()
-            self.assertFalse(finalize_svp(path)['changed'])
+            self.assertFalse(finalize_svp(path,mode='dense')['changed'])
             self.assertEqual(path.read_bytes(),once)
 
     def test_no_silent_nonlinear_or_empty_success(self):
         obj=self.project();obj['tracks'][0]['mainGroup']['parameters']={'tension':{'mode':'cubic','points':[0,0,SV_QUARTER,.1]}}
-        before=copy.deepcopy(obj);report=finalize_expression(obj)
+        before=copy.deepcopy(obj);report=finalize_expression(obj,mode='dense')
         self.assertEqual(report['status'],'partial_unsupported')
         self.assertEqual(report['unsupported_nonlinear_controls'],1)
         self.assertEqual(obj,before)
         obj['tracks'][0]['mainGroup']['parameters']={'tension':{'mode':'linear','points':[]}}
-        self.assertEqual(finalize_expression(obj)['status'],'no_curves')
+        self.assertEqual(finalize_expression(obj,mode='dense')['status'],'no_curves')
 
     def test_preference_validation_and_restore(self):
-        self.assertEqual(density_settings({}),'dense')
+        self.assertEqual(density_settings({}),'editable')
+        for mode in ('editable', 'dense', 'original'):
+            prefs = export_preferences(validate_options({'expression_density': mode}))
+            self.assertEqual(request_options({'export_preferences': prefs})['expression_density'], mode)
         values=validate_options({'expression_density':'original'})
         prefs=export_preferences(values)
         self.assertEqual(prefs['expression_density'],'original')
         self.assertEqual(request_options({'export_preferences':prefs})['expression_density'],'original')
         for bad in ('enabled',None,False,[],{}):
             with self.assertRaises(ValueError):validate_options({'expression_density':bad})
+
+    def test_editable_native_readback(self):
+        from vwa.formats.edit_ir import SplineAnchor
+        from vwa.tuning.curve_evaluator import evaluate_anchors
+
+        obj = self.project()
+        lane = obj['tracks'][0]['mainGroup']['parameters']['tension']
+        original = lane['points']
+        report = finalize_expression(obj)
+        state = report['tracks'][0]['controls']['tension']
+        self.assertEqual(lane['mode'], 'cubic')
+        self.assertLessEqual(state['max_error'], .012)
+        self.assertLessEqual(state['rms_error'], .005)
+        points = lane['points']
+        anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(zip(points[::2], points[1::2]))]
+        grid = np.r_[np.linspace(0, 2*SV_QUARTER, 401), np.linspace(2*SV_QUARTER, original[-2], 100)]
+        error = evaluate_anchors(anchors, grid, mode=lane['mode']) - np.interp(grid, original[::2], original[1::2])
+        self.assertLessEqual(np.max(abs(error)), .012)
+        self.assertLessEqual(np.sqrt(np.mean(error**2)), .005)
 
     def test_only_svp_signature_depends_on_setting(self):
         from vwa.formats.project_exports import project_signatures
@@ -88,18 +110,18 @@ class DensityTests(unittest.TestCase):
     def test_single_knot_is_sampled_on_notes_without_motion(self):
         obj=self.project()
         obj['tracks'][0]['mainGroup']['parameters']={'tension':{'mode':'linear','points':[0,.25]}}
-        report=finalize_expression(obj)
+        report=finalize_expression(obj,mode='dense')
         self.assertEqual(report['status'],'densified')
         points=obj['tracks'][0]['mainGroup']['parameters']['tension']['points']
         self.assertGreater(len(points),100)
         self.assertTrue(all(v==.25 for v in points[1::2]))
         self.assertEqual(dict(zip(points[::2],points[1::2]))[0],.25)
         once=copy.deepcopy(obj)
-        self.assertEqual(finalize_expression(obj)['added_points'],0)
+        self.assertEqual(finalize_expression(obj,mode='dense')['added_points'],0)
         self.assertEqual(obj,once)
         obj=self.project();obj['tracks'][0]['mainGroup']['notes']=[]
         obj['tracks'][0]['mainGroup']['parameters']={'tension':{'mode':'linear','points':[0,.25]}}
-        self.assertEqual(finalize_expression(obj)['status'],'no_sampling_span')
+        self.assertEqual(finalize_expression(obj,mode='dense')['status'],'no_sampling_span')
 
     def test_finite_source_values_are_not_solver_range_validated(self):
         for curve_mode in ('linear','cubic'):
@@ -108,7 +130,7 @@ class DensityTests(unittest.TestCase):
             before=copy.deepcopy(obj)
             self.assertEqual(finalize_expression(obj,mode='original')['status'],'preserved_original')
             self.assertEqual(obj,before)
-            report=finalize_expression(obj)
+            report=finalize_expression(obj,mode='dense')
             state=report['tracks'][0]['controls']['tension']
             self.assertTrue(state['outside_nominal_solver_range'])
             if curve_mode=='cubic':
@@ -141,7 +163,7 @@ class DensityTests(unittest.TestCase):
         with (patch('vwa.tuning.vocal_expression.analyze', return_value=dynamics),
               patch('vwa.tuning.vocal_timbre.analyze', return_value=timbre)):
             output, report = apply_project(obj, [{'voice': 'lead', 'path': 'synthetic'}], strength=.6,
-                                           timbre=('tension', 'breathiness'))
+                                           timbre=('tension', 'breathiness'), density_mode='dense')
         result = report['tracks'][0]
         self.assertEqual(result['coupling_compensation'],
                          {'applied': True, 'sample_count': 2, 'min_db': -.9, 'max_db': .6})

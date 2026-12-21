@@ -342,7 +342,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vocal-timbre-', ignor
     path = folder / 'test.svp'; original = json.dumps(score).encode() + b'\0'; path.write_bytes(original)
     metadata = {'analyzer': 'test', 'voicebank_calibrated': False}
     with patch('vwa.tuning.vocal_timbre.feature_frames', return_value=(frames, metadata)), patch('vwa.tuning.vocal_expression.analyze', side_effect=AssertionError('Loudness was disabled')):
-        report = apply_svp(path, [{'voice': 'lead', 'path': folder / 'not-read.wav'}], .6, dynamics=False, timbre=PARAMETERS)
+        report = apply_svp(path, [{'voice': 'lead', 'path': folder / 'not-read.wav'}], .6, dynamics=False, timbre=PARAMETERS, density_mode='dense')
     data = json.loads(path.read_bytes().removesuffix(b'\0'))
     assert report['parameters'] == list(PARAMETERS)
     for name in PARAMETERS:

@@ -72,9 +72,11 @@ def control_labels(names=STYLE_CONTROL_NAMES):
 
 
 def density_settings(options):
-    mode = options.get('expression_density', 'dense')
-    if mode not in ('original', 'dense'):
-        raise ValueError('参数采样请选择保留原始采样或加密采样。')
+    schema = options.get('schema_version', options.get('schema', 2))
+    legacy = (isinstance(schema, int) and schema < 2) or schema in ('1', 'vwa.track-tuning-plan/v1')
+    mode = options.get('expression_density', 'dense' if legacy else 'editable')
+    if mode not in ('editable', 'original', 'dense'):
+        raise ValueError('Expected editable, original or dense expression density.')
     return mode
 
 
@@ -112,8 +114,8 @@ def _serialized_position(value):
     return int(nearest) if math.isclose(value,nearest,rel_tol=1e-12,abs_tol=1e-9) else value
 
 
-def finalize_expression(data, *, step=.005, mode='dense', cancel=lambda:None):
-    """Densify serialized linear SVP expression without touching score or pitch.
+def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None, generated_channels=None):
+    """Fit editable curves or densify serialized linear SVP expression without touching score or pitch.
 
     Keep every input knot, including neutral and manually edited knots. Sample
     changing spans and existing controls during sustained notes on an audio-time
@@ -124,6 +126,9 @@ def finalize_expression(data, *, step=.005, mode='dense', cancel=lambda:None):
     """
     import numpy as np
     from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
+    from vwa.tuning.curve_fit import fit_editable_curve
+    from vwa.formats.svp_curve_codec import encode_automation_patch
+    editable = []
     limits = control_limits()
     if type(step) not in (int,float) or not math.isfinite(step) or not .001<=step<=.02:
         raise ValueError('参数曲线的采样间隔无效。')
@@ -138,7 +143,7 @@ def finalize_expression(data, *, step=.005, mode='dense', cancel=lambda:None):
         if type(offset) is not int:raise ValueError('演唱轨的时间偏移无效。')
         notes=track.get('mainGroup',{}).get('notes',[])
         note_spans=[]
-        for note in notes if mode=='dense' else ():
+        for note in notes if mode!='original' else ():
             onset,duration=note.get('onset'),note.get('duration')
             if type(onset) is not int or type(duration) is not int or duration<=0:
                 raise ValueError('演唱轨的音符时间无效。')
@@ -160,11 +165,16 @@ def finalize_expression(data, *, step=.005, mode='dense', cancel=lambda:None):
             controls[name]=state
             if mode=='original':
                 state['status']='preserved_original';continue
+            if mode == 'editable' and generated_channels is not None and name not in generated_channels:
+                state['status'] = 'preserved_original'
+                continue
             if not count:
                 state['status']='empty';continue
             # Do not replace a user's cubic interpolation with another spline.
             if curve.get('mode','cubic')!='linear':
-                state['status']='preserved_nonlinear';continue
+                state['status']='preserved_editable' if mode == 'editable' else 'preserved_nonlinear'
+                state['mode_after'] = curve.get('mode', 'cubic')
+                continue
             x=np.asarray([value for value,_ in parsed],dtype=np.float64)
             y=np.asarray([value for _,value in parsed],dtype=np.float64)
             seconds=np.asarray([clock.to_seconds(float(v)+offset) for v in x])
@@ -216,6 +226,23 @@ def finalize_expression(data, *, step=.005, mode='dense', cancel=lambda:None):
                 if not np.array_equal(dense_y[knots],y):raise ValueError('原参数控制点校验失败。')
                 if dense_y.min()<y.min()-1e-12 or dense_y.max()>y.max()+1e-12:
                     raise ValueError('参数插值超出原曲线范围。')
+            if mode == 'editable':
+                spans = [(n['onset'], n['onset']+n['duration']) for n in notes]
+                # Long constant rests are absent from the 5 ms grid. Pin a
+                # flat shoulder at each end so cubic derivatives vanish there.
+                gaps = np.flatnonzero((np.diff(dense_x) > SV_QUARTER/4) & (np.diff(dense_y) == 0))
+                protected = set()
+                for j in gaps:
+                    a, b = dense_x[j], dense_x[j+1]
+                    protected.update((a, a+1, b-1, b))
+                fit = fit_editable_curve(dense_x, dense_y, channel=name, note_spans=spans,
+                                         protected_times=protected)
+                editable.append((curve, name, fit))
+                state.update(fit.receipt, status='editable', original_knots_preserved=False,
+                             original_coordinate_types_preserved=False, range_unchanged=False,
+                             source_points=count)
+                continue
+            if len(dense_x) != len(x):
                 original_at={int(slot):source_index for source_index,slot in enumerate(knots)}
                 replacement=[]
                 for output_index,(position,value) in enumerate(zip(dense_x.tolist(),dense_y.tolist())):
@@ -243,6 +270,10 @@ def finalize_expression(data, *, step=.005, mode='dense', cancel=lambda:None):
         if controls:rows.append({'track_index':index,'track_name':track.get('name',''),'controls':controls})
     # Validation/cancellation cannot leave a partially finalized in-memory file.
     cancel()
+    for curve, name, fit in editable:
+        group = {'parameters': {name: curve}}
+        curve.update(encode_automation_patch(group, name, fit.anchors, mode=fit.target_mode,
+                                             preserve_existing_mode=False))
     for curve,points in updates:curve['points']=points
     controls=[c for row in rows for c in row['controls'].values()]
     unsupported_nonlinear=sum(c.get('status')=='preserved_nonlinear' for c in controls)
@@ -253,10 +284,12 @@ def finalize_expression(data, *, step=.005, mode='dense', cancel=lambda:None):
     no_span=any(c.get('status')=='no_sampling_span' for c in controls)
     status=('preserved_original' if mode=='original' else 'partial_unsupported' if unsupported else
             'densified' if added else 'no_sampling_span' if no_span else 'already_dense' if present else 'no_curves')
+    if mode == 'editable':
+        status = 'editable' if editable else 'preserved_editable' if present else 'no_curves'
     return {'schema':2,'mode':mode,'status':status,'added_points':added,
             'unsupported_nonlinear_controls':unsupported_nonlinear,
             'unsupported_fractional_time_controls':unsupported_fractional,
-            'step_seconds':step,'interpolation':'original_piecewise_linear',
+            'step_seconds':step,'interpolation':'native' if mode == 'editable' else 'original_piecewise_linear',
             'scope':'main_group_expression','pitch_and_notes_untouched':True,
             'constant_rests_expanded':False,'sustained_note_spans_sampled':mode=='dense','tracks':rows}
 
@@ -673,7 +706,7 @@ def retain_parameters(target, source, *, track_index=0, source_track_index=0,
     return report
 
 
-def finalize_svp(path, *, step=.005, mode='dense', cancel=lambda:None):
+def finalize_svp(path, *, step=.005, mode='editable', cancel=lambda:None, generated_channels=None):
     """Validate actual serialized output and commit expression changes atomically."""
     import json
     import os
@@ -682,8 +715,8 @@ def finalize_svp(path, *, step=.005, mode='dense', cancel=lambda:None):
     from vwa.app.common import native_path
     path=Path(path);raw=path.read_bytes()
     data=json.loads(raw.removesuffix(b'\x00').decode('utf-8-sig'))
-    report=finalize_expression(data,step=step,mode=mode,cancel=cancel)
-    changed=any(c['added_points'] for row in report['tracks'] for c in row['controls'].values())
+    report=finalize_expression(data,step=step,mode=mode,cancel=cancel,generated_channels=generated_channels)
+    changed=report['status']=='editable' or any(c['added_points'] for row in report['tracks'] for c in row['controls'].values())
     report['changed']=changed
     if not changed:return report
     payload=json.dumps(data,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')

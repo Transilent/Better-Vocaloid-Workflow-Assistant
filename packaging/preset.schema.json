@@ -1095,7 +1095,8 @@
             "expression_density": {
               "enum": [
                 "original",
-                "dense"
+                "dense",
+                "editable"
               ]
             },
             "reference_controls": {

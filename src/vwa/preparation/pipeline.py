@@ -72,7 +72,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                reference_dynamics=False, dynamics_strength=.6,
                reference_tension=False, reference_breathiness=False, reference_voicing=False,
                reference_falsetto=False,
-               separation_flow='cascade', reference_calibration=None, bpm=None, expression_density='dense',
+               separation_flow='cascade', reference_calibration=None, bpm=None, expression_density='editable',
                project_export_enabled=None, audio_export_enabled=None, export_preferences=None,
                performance_style='none', style_strength=.6, style_scope='lead',style_pitch=False,prepare_only=False,style_detail=None,
                source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
@@ -1903,7 +1903,7 @@ def main():
     parser.add_argument('--expression-tier', choices=EXPRESSION_TIERS)
     parser.add_argument('--reference-dynamics', action='store_true', help='Transfer reference dynamics to SVP loudness (experimental)')
     parser.add_argument('--dynamics-strength', type=float, default=.6, help='Reference dynamics amount, from 0 to 1')
-    parser.add_argument('--expression-density', choices=('original','dense'), default='dense', help='SVP expression sampling; dense preserves the original linear contour at 5 ms')
+    parser.add_argument('--expression-density', choices=('editable','original','dense'), default='editable', help='SVP expression sampling; dense preserves the original linear contour at 5 ms')
     parser.add_argument('--performance-style',choices=tuple(PRESETS),default='none',help='Independent experimental SVP style candidate')
     parser.add_argument('--style-strength',type=float,default=.6)
     parser.add_argument('--style-scope',choices=('lead','all_vocals'),default='lead')

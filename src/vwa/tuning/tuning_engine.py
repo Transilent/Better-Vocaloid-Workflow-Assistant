@@ -177,7 +177,7 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
             transformed,primary=apply_project(view,sources,strength,cancel,
                 sv2_native=sv2_native, requested_features=requested_features,
                 dynamics=options['reference_dynamics'],
-                timbre=timbre, feature_cache=cache,density_mode='original',finalize=False,
+                timbre=timbre, feature_cache=cache,density_mode=options['expression_density'],finalize=False,
                 phoneme_timing=options['reference_phoneme_timing'], auto_breath=options['reference_auto_breath'],
                 **({'pitch_bindings': [pitch_bindings.get(i) for i in indices]} if pitch_bindings else {}))
             for index,track in zip(indices,transformed['tracks']):output['tracks'][index]=track
@@ -233,7 +233,8 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
     finalized=bool(finalize and density_indices)
     external_style = any(row.get('style_recipe') for row in regions) if regions else options.get('style_recipe')
     density=finalize_project(output,density_indices,options['expression_density'],cancel,
-                             before=data if mode=='preserve' and external_style else None) if finalized else {
+                             before=data if (mode=='preserve' and external_style or
+                                             options['expression_density']=='editable' and mode=='reference') else None) if finalized else {
         'status':'deferred','mode':options['expression_density'],'added_points':0,'unsupported_nonlinear_controls':0}
     if targets.placements:
         density['preserved_native_group_tracks']=[i for i in indices if i not in density_indices]
@@ -280,8 +281,73 @@ def primary_report(output,report):
     return compatible
 
 
-def rebuild_prepared_svp_pitch(data, job, inputs, stabilize):
+def _write_pitch(original, group, use_sv2, mode, region):
+    from vwa.formats.svp_curve_codec import encode_pitch_patch, transform_pitch_controls
+    from vwa.tuning.curve_follow import Interval
+    from vwa.tuning.curve_edit_engine import CurveEditEngine
+
+    old = original.get('pitchControls', [])
+    receipt = dict(pitch_write_mode=mode, replaced_native_pitch_controls=0)
+    if mode == 'preserve':
+        return receipt
+    if use_sv2:
+        incoming = group.get('pitchControls', [])
+        if mode == 'replace_region':
+            a, b = region
+            cut = Interval(a, b, a, b, deleted=True)
+            kept = transform_pitch_controls(old, [cut])
+            incoming = transform_pitch_controls(incoming, [
+                Interval(-2**53, a, -2**53, a, deleted=True),
+                Interval(b, 2**53, b, 2**53, deleted=True)])
+            receipt['replaced_native_pitch_controls'] = sum(
+                bool(transform_pitch_controls([c], [cut]) != [c]) for c in old)
+        elif mode == 'overlay':
+            kept = old
+        else:
+            kept = []
+            receipt['replaced_native_pitch_controls'] = len(old)
+            original.get('parameters', {}).pop('pitchDelta', None)
+        if kept or incoming:
+            encode_pitch_patch(original, controls=[*kept, *incoming])
+        else:
+            original.pop('pitchControls', None)
+    else:
+        import numpy as np
+        for name in ('pitchDelta', 'vibratoEnv'):
+            lane = group.get('parameters', {}).get(name)
+            if lane is None:
+                continue
+            if mode == 'regenerate_track':
+                original.setdefault('parameters', {})[name] = lane
+            elif name == 'pitchDelta':
+                raw = lane['points']
+                if not raw:
+                    continue
+                curve = original.setdefault('parameters', {}).setdefault(name, {'mode': 'linear', 'points': []})
+                samples = list(zip(raw[::2], raw[1::2]))
+                if mode == 'overlay':
+                    prior = curve['points']
+                    if prior:
+                        grid = np.union1d(raw[::2], prior[::2])
+                        grid = grid[(grid >= raw[0]) & (grid <= raw[-2])]
+                        values = np.interp(grid, raw[::2], raw[1::2]) + np.interp(grid, prior[::2], prior[1::2])
+                        samples = list(zip(grid.tolist(), values.tolist()))
+                a, b = region or (raw[0], raw[-2]+1)
+                patch = CurveEditEngine.patch_region(curve, a, b, samples=samples, channel=name)
+                receipt.update(status=patch.status, reason=patch.reason)
+    return receipt
+
+
+def rebuild_prepared_svp_pitch(data, job, inputs, stabilize, *, pitch_write_mode='regenerate_track',
+                               region=None):
     """Recreate only measured SVP pitch from verified Preparation inputs."""
+    if pitch_write_mode not in ('preserve', 'overlay', 'replace_region', 'regenerate_track'):
+        raise ValueError('Invalid pitch_write_mode')
+    if pitch_write_mode == 'replace_region' and (not region or region[0] >= region[1]):
+        raise ValueError('Expected a nonempty pitch region')
+    receipt = dict(pitch_write_mode=pitch_write_mode, replaced_native_pitch_controls=0, tracks=[])
+    if pitch_write_mode == 'preserve' or not inputs:
+        return receipt
     from vwa.analysis.pitch_accuracy import absolute_curve, load_pitch, soften_svp_pitch_delta
     from vwa.app.common import cancelled, file_hash
     from vwa.formats.project_io import library, ustx_playback
@@ -335,16 +401,10 @@ def rebuild_prepared_svp_pitch(data, job, inputs, stabilize):
                 != [tuple(note[key] for key in identity) for note in original['notes']]
                 or rebuilt['time'] != data['time']):
             raise ValueError('连续音高缓存与声部无法一一对应，请重新提取 MIDI。')
-        if use_sv2:
-            if 'pitchControls' in group:
-                original['pitchControls'] = group['pitchControls']
-            else:
-                original.pop('pitchControls', None)
-            original.setdefault('parameters', {}).pop('pitchDelta', None)
-        else:
-            for name in ('pitchDelta', 'vibratoEnv'):
-                if name in group['parameters']:
-                    original['parameters'][name] = group['parameters'][name]
+        row = _write_pitch(original, group, use_sv2, pitch_write_mode, region)
+        receipt['tracks'].append(dict(row, track_index=index))
+        receipt['replaced_native_pitch_controls'] += row['replaced_native_pitch_controls']
+    return receipt
 
 
 def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
@@ -353,12 +413,13 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     Explicit preparation reference mapping and legacy retained automation share this transaction.
     """
     from vwa.tuning.vocal_expression import expression_settings
+    from vwa.tuning.tuning_expression_helpers import density_settings
     dynamics,strength,timbre=expression_settings(request)
     vocals=[i for i,t in enumerate(data['tracks']) if not t.get('mainRef',{}).get('isInstrumental')]
     generated=list(zip(vocals,tracks,strict=True))
     empty=[i for i,row in generated if row.get('notes')==0]
     indices=[i for i in vocals if i not in empty]
-    options={'track_indices':indices,'expression_density':request.get('expression_density','dense'),
+    options={'track_indices':indices,'expression_density':density_settings(request),
              **reference_detail_options(request)}
     profile=request.get('reference_calibration') if not request.get('prepare_only') and strength>0 else None
     retained=request.get('retained_expression')

@@ -53,7 +53,9 @@ from vwa.formats.project_io import (
 )
 
 
-STYLE_CANDIDATE_CACHE_VERSION = 4  # Bump when style candidate generation or style/pitch recipe semantics change.
+from vwa.tuning.tuning_expression_helpers import density_settings
+
+STYLE_CANDIDATE_CACHE_VERSION = 5  # Bump when style candidate generation or style/pitch recipe semantics change.
 
 
 def _style_target(job, request, baseline):
@@ -67,7 +69,7 @@ def _style_target(job, request, baseline):
         f'style-candidate-v{STYLE_CANDIDATE_CACHE_VERSION}',
         baseline['sha256'], preset, strength, scope, enabled(request),
         detail_settings(request.get('style_detail')),
-        request.get('expression_density', 'dense'),
+        density_settings(request),
         (STYLE_CANDIDATE_CACHE_VERSION, style_presets_version, style_pitch_version,
          tuning_plan_version, expression_algorithm_version),
     ])
@@ -122,7 +124,7 @@ def export_style(job, request):
         source=job/'exports/voices.svp';original_hash=baseline['sha256']
         data=json.loads(source.read_text(encoding='utf-8-sig').rstrip('\x00'))
         result,transaction=process_project(data,{'performance_style':preset,'style_strength':strength,
-            'track_indices':track_indices_for(data,scope),'expression_density':request.get('expression_density','dense'),
+            'track_indices':track_indices_for(data,scope),'expression_density':density_settings(request),
             'style_pitch':enabled(request),'style_detail':detail_settings(request.get('style_detail'))},cancel=lambda:cancelled(job))
         adaptation=dict(transaction['style'])
         adaptation['transaction']={key:value for key,value in transaction.items() if key!='style'}

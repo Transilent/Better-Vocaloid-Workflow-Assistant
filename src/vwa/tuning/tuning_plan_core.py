@@ -39,7 +39,7 @@ DEFAULTS = {
     "style_detail": None,
     "style_recipe": None,
     "style_regions": [],
-    "expression_density": "dense",
+    "expression_density": "editable",
     "style_technique": "none",
     "technique_strength": 0.6,
     "technique_pitch": True,
@@ -55,6 +55,12 @@ def digest(data):
 def settings(options):
     if not isinstance(options, dict):
         raise ValueError("调音选项必须为对象。")
+    from vwa.tuning.tuning_expression_helpers import density_settings
+    if 'schema' in options or 'schema_version' in options:
+        fallback = density_settings(options)
+        payload = options.get('options', options)
+        options = {k: v for k, v in payload.items() if k not in ('schema', 'schema_version')}
+        options.setdefault('expression_density', fallback)
     unknown = set(options) - set(DEFAULTS)
     if unknown:
         raise ValueError("未知调音选项：" + ",".join(sorted(unknown)))
@@ -82,8 +88,6 @@ def settings(options):
 
     if "style_pitch" not in options:
         result["style_pitch"] = pitch_default(result["performance_style"])
-    from vwa.tuning.tuning_expression_helpers import density_settings
-
     style_settings(result)
     density_settings(result)
     result["style_detail"] = detail_settings(result["style_detail"])
