@@ -178,6 +178,34 @@ def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=No
                 song_revision=doc.get('song_revision', 0))
 
 
+def compare_lyrics(job, *, reference_text, source=None, track_index=0, compare_mode='auto',
+                   write_mode='reference', limit=200, _asset=Path):
+    """Compare a track's score lyrics against reference text using banded DP (read-only)."""
+    from vwa.tuning.lyric_alignment_diff import compare_score_lyrics
+
+    if not isinstance(reference_text, str) or not reference_text.strip():
+        raise ValueError('请提供非空的参考歌词文本。')
+    doc = resolve_paths(job, read_project(job))
+    snap = _source(job, doc, source, _asset)
+    score = snap.score
+    if not 0 <= track_index < len(score.tracks):
+        raise ValueError('轨道索引无效。')
+    track = score.tracks[track_index]
+    note_rows = [
+        {'id': f'{track_index}:{idx}', 'start': n.start_sec, 'end': n.end_sec,
+         'pitch': n.pitch, 'lyric': n.lyric}
+        for idx, n in enumerate(track.notes)
+    ]
+    diff = compare_score_lyrics(note_rows, reference_text, compare_mode=compare_mode, write_mode=write_mode)
+    rows = diff['rows']
+    return dict(
+        source=str(snap.path), format=snap.format, track_index=track_index, track_name=track.name,
+        stats=diff['stats'], rows=rows[:max(1, min(int(limit), 500))],
+        total_rows=len(rows), rows_truncated=len(rows) > max(1, min(int(limit), 500)),
+        suggested_edits=diff['suggested_edits'], song_revision=doc.get('song_revision', 0),
+    )
+
+
 def _reference(snap, stems, audio, params, asset):
     from vwa.tuning.tuning_sources import apply_native_source
     from vwa.tuning.vocal_expression import apply_project

@@ -562,9 +562,9 @@ def _request_summary(row):
         else '粤语' if lang_code.startswith('yue')
         else '中文'
     )
-    steps = request.get('midi_steps', 16)
+    steps = request.get('midi_steps', 8)
     if type(steps) is not int or steps <= 0:
-        steps = 16
+        steps = 8
     tools = request.get('tools') if isinstance(request.get('tools'), dict) else {}
     separation_device = _text(tools.get('separation_device')) or 'dml'
     midi_device = _text(tools.get('midi_device')) or 'dml'

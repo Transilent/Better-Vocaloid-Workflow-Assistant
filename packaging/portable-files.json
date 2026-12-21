@@ -674,6 +674,10 @@
       "source": "src/vwa/analysis/vocal_analyzer.py"
     },
     {
+      "file": "src/vwa/analysis/voice_roles.py",
+      "source": "src/vwa/analysis/voice_roles.py"
+    },
+    {
       "file": "src/vwa/app/__init__.py",
       "source": "src/vwa/app/__init__.py"
     },
@@ -1392,6 +1396,10 @@
     {
       "file": "src/vwa/tuning/expression_proposal.py",
       "source": "src/vwa/tuning/expression_proposal.py"
+    },
+    {
+      "file": "src/vwa/tuning/lyric_alignment_diff.py",
+      "source": "src/vwa/tuning/lyric_alignment_diff.py"
     },
     {
       "file": "src/vwa/tuning/mimicry_ablation.py",

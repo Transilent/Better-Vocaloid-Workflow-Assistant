@@ -138,11 +138,13 @@ def split_batch_lyrics(text, mode='auto', *, language='', split_by_char=True):
     return result
 
 
-def batch_lyric_row(project, note, proposed):
-    """Prepare a UI row. A slur, breath or special native marker retains its text."""
+def batch_lyric_row(project, note, proposed, *, allow_sustain_override=False):
+    """Prepare a UI row. A slur, breath or special native marker retains its text unless overridden."""
     old = note['lyric']
+    is_sustain = str(old or '').strip() in ('-', '+', '+~', '+*')
+    preserved = _special_lyric(old) and not (allow_sustain_override and is_sustain)
     row = {**note, 'before': old, 'after': proposed, 'reason': '', 'readings': [],
-           'preserved': _special_lyric(old), 'changed': False}
+           'preserved': preserved, 'changed': False}
     if row['preserved']:
         marker = project.score_editor.rows[note['id']].get('lyric_raw') or old
         return {**row, 'before': marker, 'after': marker, 'reason': '延音、换气或原生标记已保留。'}
@@ -409,8 +411,7 @@ class ProjectNotes:
             return []
         return [row['id'] for row in notes[indices[0]:indices[-1] + 1]]
 
-    def lyric_batch(self, track, start, end, text, *, selected=(), mode='auto', language='',
-                    repeat=False, split_by_char=True):
+    def _batch_scope_notes(self, track, start, end, *, selected=()):
         track_notes = self._windows.get(track, ((), ()))[0]
         if selected:
             identities = set(selected)
@@ -429,6 +430,15 @@ class ProjectNotes:
             raise ValueError('当前轨道没有可填词的音符。')
         if len(notes) > LYRIC_BATCH_LIMIT:
             raise ValueError('目标音符过多，请框选部分区域后填词。')
+        return notes, track_notes
+
+    def lyric_batch(self, track, start, end, text, *, selected=(), mode='auto', language='',
+                    repeat=False, split_by_char=True, overflow='truncate', tail='keep'):
+        if overflow not in ('truncate', 'extend'):
+            raise ValueError('超出歌词处理方式无效。')
+        if tail not in ('keep', 'blank'):
+            raise ValueError('剩余音符处理方式无效。')
+        notes, track_notes = self._batch_scope_notes(track, start, end, selected=selected)
         japanese = track in self.score_editor.japanese_tracks or any(
             _contains_kana(row['lyric']) for row in track_notes)
         words = split_batch_lyrics(
@@ -436,21 +446,78 @@ class ProjectNotes:
         rows, index = [], 0
         overlapping = {row['id'] for note, other in _notes_and_overlaps(notes)
                        if other is not None for row in (note, other)}
+        last_replaced_row_idx = -1
         for note in notes:
             special = _special_lyric(note['lyric'])
             if special or not words:
                 proposed = note['lyric']
+                status_label = '延音保留' if special else '未改'
+                ref_word = ''
             elif index < len(words):
                 proposed = words[index]
+                status_label = '未改' if str(note['lyric'] or '') == str(proposed) else '替换'
+                ref_word = proposed
+                last_replaced_row_idx = len(rows)
             elif repeat:
                 proposed = words[index % len(words)]
+                status_label = '未改' if str(note['lyric'] or '') == str(proposed) else '替换'
+                ref_word = proposed
+                last_replaced_row_idx = len(rows)
+            elif tail == 'blank':
+                proposed = '-'
+                status_label = '清空'
+                ref_word = ''
             else:
                 proposed = note['lyric']
-            rows.append({**batch_lyric_row(self, note, proposed), 'overlap': note['id'] in overlapping})
+                status_label = '保留'
+                ref_word = ''
+            row = {**batch_lyric_row(self, note, proposed), 'overlap': note['id'] in overlapping,
+                   'statusLabel': status_label, 'reference': ref_word}
+            rows.append(row)
             if not special:
                 index += 1
-        extra = [] if (repeat or not words) else words[index:]
+        extra = [] if (repeat or not words) else list(words[index:])
+        if overflow == 'extend' and extra and last_replaced_row_idx >= 0:
+            consumed = 0
+            for idx in range(last_replaced_row_idx + 1, len(rows)):
+                if consumed >= len(extra):
+                    break
+                if rows[idx]['preserved'] and str(notes[idx]['lyric'] or '').strip() in ('-', '+', '+~', '+*'):
+                    note = notes[idx]
+                    word = extra[consumed]
+                    updated = batch_lyric_row(self, note, word, allow_sustain_override=True)
+                    updated['overlap'] = rows[idx]['overlap']
+                    updated['statusLabel'] = '扩展到延音位'
+                    updated['reference'] = word
+                    rows[idx] = updated
+                    consumed += 1
+            extra = extra[consumed:]
         return rows, extra
+
+    def lyric_compare(self, track, start, end, text, *, selected=(), mode='auto', language=''):
+        """Compare track notes against reference lyrics via banded DP without blind shifting."""
+        from vwa.tuning.lyric_alignment_diff import compare_score_lyrics
+        notes, _ = self._batch_scope_notes(track, start, end, selected=selected)
+        compare_mode = 'pinyin' if mode == 'zh-pinyin' else 'auto'
+        write_mode = 'pinyin' if mode == 'zh-pinyin' else 'reference'
+        result = compare_score_lyrics(notes, text, compare_mode=compare_mode, write_mode=write_mode)
+        overlapping = {row['id'] for note, other in _notes_and_overlaps(notes)
+                       if other is not None for row in (note, other)}
+        enriched = []
+        for row in result['rows']:
+            note_id = row.get('id')
+            if row['status'] == 'wrong' and note_id and note_id in self.notes:
+                checked = batch_lyric_row(self, self.notes[note_id], row['after'])
+                enriched.append({
+                    **row,
+                    'blocked': bool(checked.get('blocked', False)),
+                    'readings': checked.get('readings', []),
+                    'reason': checked.get('reason') or row['reason'],
+                    'overlap': note_id in overlapping,
+                })
+            else:
+                enriched.append({**row, 'overlap': bool(note_id and note_id in overlapping)})
+        return enriched, result['stats']
 
     def editing_issues(self, track, limit=120):
         """Locate actual collisions and authored phoneme guards without modifying notes."""

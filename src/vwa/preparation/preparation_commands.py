@@ -296,7 +296,8 @@ class PreparationDraft:
         return self.edit(field, values)
 
     def set_stem(self, key, path):
-        if key not in _STEMS:
+        from vwa.analysis.voice_roles import EXTRA_VOICE_RE
+        if key not in _STEMS and not EXTRA_VOICE_RE.fullmatch(str(key)):
             raise ValueError('分轨名称无效。')
         stems = dict(self.fields['imported_stems'])
         if path:
@@ -449,31 +450,39 @@ def restore_draft_settings(draft):
 
 
 def validate_imported_stems(draft):
-    """Require a lead WAV and validate each optional stem before creating a job."""
+    """Require a lead WAV and validate each optional/extra stem before creating a job."""
     if draft.voice_mode != 'import':
         return {}
+    from vwa.analysis.voice_roles import EXTRA_VOICE_RE, imported_vocal_keys
     labels = {'lead': '主唱', 'backing': '和声', 'instrumental': '伴奏'}
     paths = {}
     values = draft.view['imported_stems']
-    for key in _STEMS:
+    extra_keys = [k for k in imported_vocal_keys(values) if k not in _STEMS]
+    check_keys = [*_STEMS, *extra_keys]
+    if isinstance(values, dict):
+        for k, v in values.items():
+            if v and k not in check_keys and not EXTRA_VOICE_RE.fullmatch(str(k)):
+                raise ValueError('分轨名称无效：' + str(k))
+    for key in check_keys:
         raw = values.get(key) if isinstance(values, dict) else None
         if not isinstance(raw, str) or not raw.strip():
             if key == 'lead':
                 raise ValueError('请先选择人声干声 WAV。')
             continue
+        label = labels.get(key, f"额外干声 {key.split('_', 1)[1]}" if key.startswith('vocal_') else str(key))
         path = app_path(raw)
         if path.suffix.casefold() != '.wav':
-            raise ValueError(labels[key] + '分轨须为 WAV 文件。')
+            raise ValueError(label + '分轨须为 WAV 文件。')
         try:
             if not path.is_file() or path.stat().st_size == 0:
                 raise OSError
             import soundfile as sf
             info = sf.info(str(path))
         except (ImportError, OSError, RuntimeError, ValueError) as error:
-            raise ValueError(labels[key] + '分轨不是可读取的完整 WAV 文件。') from error
+            raise ValueError(label + '分轨不是可读取的完整 WAV 文件。') from error
         if (str(info.format).upper() != 'WAV' or info.frames <= 0
                 or info.channels not in (1, 2) or info.samplerate <= 0):
-            raise ValueError(labels[key] + '分轨不是可用的单/双声道 WAV 文件。')
+            raise ValueError(label + '分轨不是可用的单/双声道 WAV 文件。')
         paths[key] = path
     if len(set(paths.values())) != len(paths):
         raise ValueError('请选择不同的分轨文件。')

@@ -83,7 +83,7 @@ def _build_models():
         parent: Any = None
         voice_mode: str = "dual"
         imported_stems: Any = None
-        midi_steps: int = Field(default=16, ge=1, le=256)
+        midi_steps: int = Field(default=8, ge=1, le=256)
         backing_lyrics: str = ""
         remember: bool = True
         local_music: Any = None

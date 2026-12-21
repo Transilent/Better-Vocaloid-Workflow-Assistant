@@ -415,6 +415,20 @@ Rectangle {
                         ColumnLayout {
                             Layout.fillWidth: true
                             visible: page.showStems
+                            readonly property var extraVocalKeys: {
+                                var stemsMap = page.draft.imported_stems || ({})
+                                return Object.keys(stemsMap)
+                                    .filter(k => /^vocal_[1-9][0-9]*$/.test(k) && !!stemsMap[k])
+                                    .sort((a, b) => Number(a.split("_")[1]) - Number(b.split("_")[1]))
+                            }
+                            function nextExtraVocalKey() {
+                                var stemsMap = page.draft.imported_stems || ({})
+                                for (var idx = 1; idx <= 16; ++idx) {
+                                    var candidate = "vocal_" + idx
+                                    if (!stemsMap[candidate]) return candidate
+                                }
+                                return ""
+                            }
                             Repeater {
                                 model: [{key: "lead", label: "人声干声 WAV"}, {key: "instrumental", label: "伴奏 WAV（可选）"},
                                         {key: "backing", label: "和声 WAV（可选）"}]
@@ -431,11 +445,51 @@ Rectangle {
                                     }
                                 }
                             }
-                            Action {
-                                visible: page.importing
-                                quiet: true
-                                text: page.t("改用歌曲文件")
-                                onClicked: page.set("voice_mode", "dual")
+                            Repeater {
+                                model: parent.extraVocalKeys
+                                delegate: Setting {
+                                    required property string modelData
+                                    title: page.t("额外干声") + " " + modelData.split("_")[1]
+                                    detail: page.name((page.draft.imported_stems || {})[modelData])
+                                    helpText: (page.draft.imported_stems || {})[modelData] || ""
+                                    action: RowLayout {
+                                        spacing: 6
+                                        Action {
+                                            enabled: !page.locked
+                                            quiet: true
+                                            text: page.t("更换…")
+                                            onClicked: { page.stemKey = modelData; stems.open() }
+                                        }
+                                        Action {
+                                            enabled: !page.locked
+                                            quiet: true
+                                            text: page.t("移除")
+                                            onClicked: page.controller.chooseStem(modelData, "")
+                                        }
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Action {
+                                    objectName: "addExtraVocalStem"
+                                    enabled: !page.locked && !!parent.parent.nextExtraVocalKey()
+                                    quiet: true
+                                    leadingGlyph: "plus"
+                                    text: page.t("添加更多干声轨…")
+                                    helpText: page.t("支持导入任意多条人声干声，自动按与主唱音程归类为上/下和声或八度轨。")
+                                    onClicked: {
+                                        var nextKey = parent.parent.nextExtraVocalKey()
+                                        if (nextKey) { page.stemKey = nextKey; stems.open() }
+                                    }
+                                }
+                                Action {
+                                    visible: page.importing
+                                    quiet: true
+                                    text: page.t("改用歌曲文件")
+                                    onClicked: page.set("voice_mode", "dual")
+                                }
                             }
                         }
                     }

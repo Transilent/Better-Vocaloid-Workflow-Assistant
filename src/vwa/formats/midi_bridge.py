@@ -166,16 +166,39 @@ class _IsolatedAsr:
             session.close()
 
 
+GAME_ALIGNED_THRESHOLDS = (0.2, 0.2)
+GAME_PITCH_ONLY_THRESHOLDS = (0.10, 0.15)
+
+
+def resolve_game_thresholds(recognize_lyrics, *, seg_setting=None, est_setting=None):
+    """Select mode-adaptive GAME decoding thresholds (credit: @茉茶旷世奇才 ablation).
+
+    Aligned TiFA+GAME keeps conservative 0.20/0.20 to prevent intra-word false splits;
+    pitch-only (no-lyrics) mode lowers to 0.10/0.15 for stronger onset recall.
+    Explicit non-default INI overrides are preserved.
+    """
+    seg = GAME_ALIGNED_THRESHOLDS[0] if seg_setting is None else float(seg_setting)
+    est = GAME_ALIGNED_THRESHOLDS[1] if est_setting is None else float(est_setting)
+    if not recognize_lyrics:
+        if seg_setting is None or abs(seg - GAME_ALIGNED_THRESHOLDS[0]) < 1e-6:
+            seg = GAME_PITCH_ONLY_THRESHOLDS[0]
+        if est_setting is None or abs(est - GAME_ALIGNED_THRESHOLDS[1]) < 1e-6:
+            est = GAME_PITCH_ONLY_THRESHOLDS[1]
+    return seg, est, ('aligned' if recognize_lyrics else 'pitch_only')
+
+
 def run(job, voice="vocals", asr_session=None, *, device_override=None):
     global _DIRECTML_USED
-    if voice not in ("vocals", "lead", "backing"):
+    from vwa.analysis.voice_roles import is_valid_voice_id
+    if not is_valid_voice_id(voice):
         raise ValueError("声部名称无效。")
     job = app_path(job)
     request = load_preparation_request(job)
     language = request["language"]
     recognize_lyrics = request.get('recognize_lyrics', True)
-    reference_lyrics = (clean_lyrics(request.get('backing_lyrics' if voice == 'backing' else 'lyrics', ''),
-                                     language=language) if recognize_lyrics else '')
+    lyric_text = (request.get('backing_lyrics', '') if voice == 'backing'
+                  else request.get('lyrics', '') if voice in ('vocals', 'lead') else '')
+    reference_lyrics = (clean_lyrics(lyric_text, language=language) if recognize_lyrics else '')
     active_device = str(device_override or request["tools"].get("midi_device", "dml") or "dml").strip().lower()
     os.environ["VWA_MIDI_DEVICE"] = active_device
     if active_device not in ("cpu", "metal"):
@@ -267,6 +290,11 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         # The backend VSQX is only a pitch scratch (it writes "a" on every
         # note). Publish the native USTX input; final VSQX is voiced in export.
         formats.append('ustx')
+    seg_threshold, est_threshold, threshold_mode = resolve_game_thresholds(
+        recognize_lyrics,
+        seg_setting=settings.get("seg_thresh"),
+        est_setting=settings.get("est_thresh"),
+    )
     config_values = dict(
         audio_path=str(analysis_audio),
         output_filename=voice + ".wav", output_dir=pending,
@@ -281,8 +309,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         slice_max_sec=value("slice_max_sec", 10.0), tempo=tempo,
         quantization_step=0, quantization_mode="simple", pitch_format="name",
         round_pitch=value("round_pitch", True),
-        seg_threshold=value("seg_thresh", 0.2), seg_radius=value("seg_rad", 0.02),
-        est_threshold=value("est_thresh", 0.2), batch_size=value("batch_size", 1),
+        seg_threshold=seg_threshold, seg_radius=value("seg_rad", 0.02),
+        est_threshold=est_threshold, batch_size=value("batch_size", 1),
         asr_batch_size=value("asr_batch", 2),
         rmvpe_model_path=model("rmvpe_model", "experiments/RMVPE/rmvpe.onnx"),
         phoneme_asr_model_path=model("phoneme_asr_model", ROMAJI_MODEL),
@@ -411,6 +439,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         'pitch_source': 'absolute_rmvpe' if 'pitch.npz' in formats else None,
         'preserved_copies':preserved,
         "voice": voice, "inference_steps": nsteps,
+        "game_thresholds": {"seg_threshold": seg_threshold, "est_threshold": est_threshold, "mode": threshold_mode},
         "input_signature": signature, "midi_sha256": file_hash(out / (voice + ".mid")),
         'cache_schema': 6,
         "silent_input": empty_voice_reason == 'below_silence_threshold',

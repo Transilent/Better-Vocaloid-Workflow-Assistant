@@ -238,7 +238,9 @@ class SongTests(unittest.TestCase):
         self.assertTrue(Path(result['image_path']).read_bytes().startswith(b'\x89PNG'))
 
     def test_sandbox(self):
-        self.assertEqual(len(self.call('describe_capabilities')['actions']), 13)
+        actions = self.call('describe_capabilities')['actions']
+        self.assertEqual(len(actions), 14)
+        self.assertIn('compare_lyrics', actions)
         for args in (dict(request=dict(vocals=[dict(path='../escape')])),
                      dict(track_updates={'lead': dict(path='../escape')}),
                      dict(request=dict(output_path='../escape.wav')), dict(vocal_paths=['../escape']),

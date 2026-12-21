@@ -85,7 +85,15 @@ def library():
 
 
 def voices_for(request):
-    return ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')
+    if request.get('voice_mode') == 'single':
+        return ('vocals',)
+    stems = request.get('imported_stems') if isinstance(request, dict) else None
+    if stems:
+        from vwa.analysis.voice_roles import imported_vocal_keys
+        keys = imported_vocal_keys(stems)
+        if keys:
+            return keys
+    return ('lead', 'backing')
 
 
 def ustx_playback(project):

@@ -935,6 +935,13 @@ def export_projects(job, request):
         if isinstance(tracks, list):
             return _project_report(job, request, [existing[fmt] for fmt in formats], tracks, companion)
     converters,Project,SingingTrack,InstrumentalTrack=library()
+    from vwa.analysis.voice_roles import default_voice_title
+    try:
+        midi_summary = json.loads((job / 'midi/report.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        midi_summary = {}
+    voice_roles_map = (midi_summary.get('voice_roles') or {}).get('tracks') if isinstance(midi_summary, dict) else {}
+    stem_labels = request.get('imported_stem_labels') if isinstance(request.get('imported_stem_labels'), dict) else {}
     voices=voices_for(request)
     projects=[]
     tracks=[]
@@ -990,9 +997,12 @@ def export_projects(job, request):
                 track.edited_params.pitch.points.root.clear()
             for note in track.note_list:
                 note.pronunciation=None
-            track.title={'lead':'Lead Vocal','backing':'Backing Vocal','vocals':'Vocals'}[voice]
-            tracks.append({'voice':voice,'notes':len(track.note_list),
+            track.title = default_voice_title(voice, labels=stem_labels, roles=voice_roles_map)
+            role_entry = (voice_roles_map or {}).get(voice) if isinstance(voice_roles_map, dict) else None
+            tracks.append({'voice':voice,'title':track.title,'notes':len(track.note_list),
                            'pitch_source':pitch_source,
+                           **({'role': role_entry.get('role'), 'role_label': role_entry.get('role_label')}
+                              if isinstance(role_entry, dict) and role_entry.get('role') else {}),
                            **({'phoneme_report': phoneme_report} if phoneme_report else {}),
                            'pitch_points':sum(point.y!=-100 for point in track.edited_params.pitch.points.root)})
         project.track_list=vocal

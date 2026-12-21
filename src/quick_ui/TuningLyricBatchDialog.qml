@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
 
@@ -23,13 +24,20 @@ Pane {
     property string previewMode: ""
     property bool previewRepeat: false
     property bool previewSplitByChar: true
+    property string previewKind: "replace"
+    property string previewOverflow: "truncate"
+    property string previewTail: "keep"
     property bool awaitingRows: false
+    readonly property bool isCompare: batchKind.currentValue === "compare"
     readonly property bool effectiveSplitByChar: splitMode.currentValue !== "space"
     readonly property bool current: reviewed && !awaitingRows && !!review.scopeCurrent
                                     && previewText === words.text
                                     && previewMode === splitMode.currentValue
                                     && previewRepeat === repeatBox.checked
                                     && previewSplitByChar === effectiveSplitByChar
+                                    && previewKind === batchKind.currentValue
+                                    && previewOverflow === overflowMode.currentValue
+                                    && previewTail === tailMode.currentValue
 
     function label(text) { return controller.text(text) }
     function needsAsyncJapanese(text, mode, splitByChar) {
@@ -58,10 +66,16 @@ Pane {
             previewMode = "auto"
             previewRepeat = false
             previewSplitByChar = true
+            previewKind = "replace"
+            previewOverflow = "truncate"
+            previewTail = "keep"
             repeatBox.checked = false
             splitMode.currentIndex = 0
+            batchKind.currentIndex = 0
+            overflowMode.currentIndex = 0
+            tailMode.currentIndex = 0
             opened = true
-            controller.previewLyricBatch("", "auto", false, true)
+            controller.previewLyricBatch("", "auto", false, true, "replace", "truncate", "keep")
         }
         words.forceActiveFocus()
     }
@@ -86,20 +100,23 @@ Pane {
         previewMode = splitMode.currentValue
         previewRepeat = repeatBox.checked
         previewSplitByChar = effectiveSplitByChar
+        previewKind = batchKind.currentValue
+        previewOverflow = overflowMode.currentValue
+        previewTail = tailMode.currentValue
         if (previewText.trim().length === 0) {
             reviewed = false
             awaitingRows = false
             slots = []
-            controller.previewLyricBatch("", previewMode, previewRepeat, previewSplitByChar)
+            controller.previewLyricBatch("", previewMode, previewRepeat, previewSplitByChar, previewKind, previewOverflow, previewTail)
             return
         }
-        if (forceAsync || needsAsyncJapanese(previewText, previewMode, previewSplitByChar)) {
-            if (!controller.requestLyricBatch(previewText, previewMode, previewRepeat, previewSplitByChar)) return
+        if (forceAsync || (!isCompare && needsAsyncJapanese(previewText, previewMode, previewSplitByChar))) {
+            if (!controller.requestLyricBatch(previewText, previewMode, previewRepeat, previewSplitByChar, previewKind, previewOverflow, previewTail)) return
             reviewed = true
             awaitingRows = true
             finishReview()
         } else {
-            var res = controller.previewLyricBatch(previewText, previewMode, previewRepeat, previewSplitByChar)
+            var res = controller.previewLyricBatch(previewText, previewMode, previewRepeat, previewSplitByChar, previewKind, previewOverflow, previewTail)
             slots = (res && res.rows) ? res.rows : []
             reviewed = true
             awaitingRows = false
@@ -124,6 +141,14 @@ Pane {
 
     onReviewChanged: finishReview()
     onSourceKeyChanged: close()
+
+    VwaFileDialog {
+        id: exportCsvDialog
+        title: panel.label("导出歌词对照表 CSV")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV (*.csv)"]
+        onChosen: f => panel.controller.exportLyricBatchCsv(f)
+    }
 
     contentItem: ColumnLayout {
         spacing: Math.round(6 * panel.uiScale)
@@ -216,6 +241,31 @@ Pane {
             Layout.fillWidth: true
             spacing: Math.round(8 * panel.uiScale)
             UiComboBox {
+                id: batchKind
+                objectName: "tuningLyricBatchKind"
+                theme: panel.theme
+                fieldLabel: panel.label("用途")
+                Layout.fillWidth: true
+                enabled: !panel.awaitingRows
+                onActivated: if (panel.opened) autoPreviewTimer.restart()
+                model: [
+                    { label: panel.label("原位填词（灌词 / 翻填）"), value: "replace" },
+                    { label: panel.label("对照原词（逐字查错）"), value: "compare" }
+                ]
+            }
+            UiButton {
+                objectName: "tuningLyricBatchExportCsv"
+                theme: panel.theme
+                quiet: true
+                text: panel.label("导出 CSV…")
+                enabled: panel.current && panel.slots.length > 0
+                onClicked: exportCsvDialog.openDeferred()
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Math.round(8 * panel.uiScale)
+            UiComboBox {
                 id: splitMode
                 objectName: "tuningLyricBatchMode"
                 theme: panel.theme
@@ -238,6 +288,7 @@ Pane {
                 id: repeatBox
                 objectName: "tuningLyricBatchRepeat"
                 theme: panel.theme
+                visible: !panel.isCompare
                 text: panel.label("循环填充")
                 checked: false
                 enabled: !panel.awaitingRows
@@ -247,9 +298,40 @@ Pane {
                 objectName: "tuningLyricBatchPreview"
                 theme: panel.theme
                 quiet: true
-                text: panel.label("核对配对")
+                text: panel.label(panel.isCompare ? "开始对照" : "核对配对")
                 enabled: !panel.awaitingRows && words.text.trim().length > 0
                 onClicked: panel.refresh()
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Math.round(8 * panel.uiScale)
+            visible: !panel.isCompare && !repeatBox.checked
+            UiComboBox {
+                id: overflowMode
+                objectName: "tuningLyricBatchOverflow"
+                theme: panel.theme
+                fieldLabel: panel.label("多出字处理")
+                Layout.fillWidth: true
+                enabled: !panel.awaitingRows
+                onActivated: if (panel.opened) autoPreviewTimer.restart()
+                model: [
+                    { label: panel.label("超出忽略"), value: "truncate" },
+                    { label: panel.label("落到后续延音位"), value: "extend" }
+                ]
+            }
+            UiComboBox {
+                id: tailMode
+                objectName: "tuningLyricBatchTail"
+                theme: panel.theme
+                fieldLabel: panel.label("剩余槽处理")
+                Layout.fillWidth: true
+                enabled: !panel.awaitingRows
+                onActivated: if (panel.opened) autoPreviewTimer.restart()
+                model: [
+                    { label: panel.label("保留原歌词"), value: "keep" },
+                    { label: panel.label("清空为 -"), value: "blank" }
+                ]
             }
         }
         Text {
@@ -263,6 +345,13 @@ Pane {
                 panel.reviewed && !panel.current ? panel.label("输入已修改，正在更新预览…")
                 : panel.current && panel.review.blocked
                     ? panel.label("有音符存在手工发音保护，请修改或点击保留。")
+                : panel.current && panel.isCompare && panel.review.compareStats && panel.review.compareStats.reference_chars > 0
+                    ? panel.label("一致率 %1% · 一致 %2 · 错字 %3 · 丢字 %4 · 多字 %5")
+                        .replace("%1", (Number(panel.review.compareStats.match_rate || 0) * 100).toFixed(1))
+                        .replace("%2", String(panel.review.compareStats.matched || 0))
+                        .replace("%3", String(panel.review.compareStats.wrong || 0))
+                        .replace("%4", String(panel.review.compareStats.missing || 0))
+                        .replace("%5", String(panel.review.compareStats.extra || 0))
                 : panel.current && (panel.review.extraCount || 0) > 0
                     ? panel.label("拟修改 %1 处 · 末尾 %2 词超出范围将自动忽略")
                         .replace("%1", String(panel.review.changes || 0))
@@ -330,6 +419,15 @@ Pane {
                             Accessible.name: panel.label("替换歌词")
                             onTextEdited: panel.controller.reviseLyricBatch(slot.modelData.id, text)
                         }
+                        Text {
+                            visible: !!slot.currentRow.statusLabel
+                            text: panel.label(String(slot.currentRow.statusLabel || ""))
+                            font.pixelSize: Math.round(11 * panel.uiScale)
+                            color: slot.currentRow.status === "wrong" ? panel.theme.error
+                                 : slot.currentRow.status === "missing" || slot.currentRow.status === "extra" ? panel.theme.warning
+                                 : panel.theme.muted
+                            textFormat: Text.PlainText
+                        }
                         UiButton {
                             theme: panel.theme
                             text: panel.label("保留")
@@ -360,7 +458,7 @@ Pane {
             objectName: "tuningLyricBatchApply"
             theme: panel.theme
             primary: true
-            text: panel.label("确定填入")
+            text: panel.label(panel.isCompare ? "只修正错字" : "确定填入")
             enabled: panel.current && !!panel.review.canApply
             onClicked: panel.applyNow()
         }

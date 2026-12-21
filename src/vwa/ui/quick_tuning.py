@@ -1730,6 +1730,8 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         return {'rows': [{**row, 'reason': tr(row['reason'])} for row in visible_rows],
                 'rowsTruncated': len(rows) > len(visible_rows),
                 'scopeCurrent': scoped, 'scopeMode': review.get('scopeMode', 'selected'),
+                'batchKind': review.get('batchKind', 'replace'),
+                'compareStats': review.get('compareStats') or {},
                 'noteCount': len(rows), 'preservedCount': preserved,
                 'fillableCount': len(rows) - preserved,
                 'original': ' '.join(row['before'] for row in rows[:200] if not row['preserved'] and row['before']),

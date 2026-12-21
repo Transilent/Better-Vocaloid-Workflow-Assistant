@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 from vwa.analysis.vocal_analyzer import energy_frames, verify_acoustic_pitch
 
-ALGORITHM_VERSION = 13
+ALGORITHM_VERSION = 14
 PAUSE_LIMIT = .15
 CONSONANT_LIMIT = .35
 _state = {}
@@ -65,6 +65,14 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
         return {'type': 'set_pitch', 'pitch': pitch, 'delta': delta, 'label': label}
 
     phones = aligned_phonemes or []
+    review_energy = None
+    if audio_path and Path(audio_path).is_file():
+        try:
+            e_times, e_db, _ = energy_frames(audio_path)
+            if len(e_times) >= 8:
+                review_energy = (e_times, e_db)
+        except Exception:
+            review_energy = None
     if pitch_result is not None and phones:
         values = np.asarray(pitch_result.midi_pitch).copy()
         mask = (np.isfinite(values) if pitch_result.voiced_mask is None
@@ -109,6 +117,17 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
                     and left.get('mad', 99) < .5 and right.get('mad', 99) < .5
                     and abs(left['median'] - right['median']) >= 2):
                 add(i, 'under_segmented', '音符内存在持续变音', {'type': 'split_note', 'split_time': middle, 'second_pitch': int(round(right['median'])), 'label': '在变音处拆分'})
+        if duration >= .45 and review_energy is not None and (i not in findings or findings[i]['category'] != 'under_segmented'):
+            dip_splits = detect_rearticulation_splits(
+                SimpleNamespace(onset=start, offset=end, pitch=key),
+                review_energy, pitch_result,
+            )
+            if dip_splits:
+                split_t = dip_splits[0]
+                following = _pitch_summary(pitch_result, split_t, end) if pitch_result is not None else None
+                sec_pitch = int(round(following['median'])) if (following and following.get('count')) else key
+                add(i, 'under_segmented', '同音高长音内存在明显能量谷，可能合并了相邻重起音',
+                    {'type': 'split_note', 'split_time': round(split_t, 4), 'second_pitch': sec_pitch, 'label': '在能量谷处拆分'})
         for hint in (pitch_spike_hints or []):
             if hint.get('reason') != 'sustained_large_offset_review' or hint.get('note_index') != i:
                 continue
@@ -994,11 +1013,109 @@ def aligned_coverage_gaps(notes, syllables, result, exclusions=()):
             'limits':'Only already timed syllables are checked; missing ASR text and score/listening truth remain unknown.'}
 
 
-def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, reference_text='', *, confirmed_boundaries=(), merge_aligned_continuations=False):
+def trim_unvoiced_tail(note, pitch_result, *, unvoiced=(), min_excess=.08, tail_pad=.04, min_duration=.07):
+    """Shorten a note whose release extends well past the last voiced RMVPE frame.
+
+    Inspired by @茉茶旷世奇才's RMVPE note refinement; guarded so aligned unvoiced
+    consonant regions or short notes are never trimmed.
+    """
+    import numpy as np
+    if pitch_result is None or note.offset - note.onset <= min_duration + min_excess:
+        return None
+    step = float(getattr(pitch_result, 'time_step_seconds', 0.0) or 0.0)
+    if step <= 0:
+        return None
+    values = np.asarray(pitch_result.midi_pitch, dtype=float)
+    voiced = (np.isfinite(values) if getattr(pitch_result, 'voiced_mask', None) is None
+              else np.asarray(pitch_result.voiced_mask, dtype=bool) & np.isfinite(values))
+    i0 = max(0, int(round(note.onset / step)))
+    i1 = min(len(voiced), int(round(note.offset / step)))
+    if i1 <= i0 + 2:
+        return None
+    sub = voiced[i0:i1]
+    if not sub.any():
+        return None
+    last = i0 + int(np.max(np.nonzero(sub)[0]))
+    candidate = min(note.offset, (last + 1) * step + tail_pad)
+    if note.offset - candidate <= min_excess or candidate - note.onset < min_duration:
+        return None
+    for span in (unvoiced or ()):
+        u_start = float(span.get('start', 0.0) if isinstance(span, dict) else getattr(span, 'start', 0.0))
+        u_end = float(span.get('end', 0.0) if isinstance(span, dict) else getattr(span, 'end', 0.0))
+        if u_start < note.offset and u_end > candidate:
+            return None
+    return float(candidate)
+
+
+def detect_rearticulation_splits(note, energy, pitch_result=None, *, min_duration=.45,
+                                 dip_db=6.5, min_piece=.10):
+    """Detect same-pitch internal re-articulation dips inside sustained notes.
+
+    Inspired by @茉茶旷世奇才's RMVPE/RMS energy-dip detector: locates deep
+    smoothed RMS valleys (>= dip_db below the quieter shoulder) inside notes
+    longer than min_duration without disturbing pitch-center estimation.
+    """
+    import numpy as np
+    if energy is None or note.offset - note.onset < min_duration:
+        return []
+    times, db = energy
+    times = np.asarray(times, dtype=np.float64)
+    db = np.asarray(db, dtype=np.float64)
+    if times.size < 8 or times.size != db.size:
+        return []
+    step = float(np.median(np.diff(times)))
+    if not math.isfinite(step) or step <= 0:
+        return []
+    ker = np.hanning(5)
+    ker = ker / ker.sum() if ker.sum() > 0 else np.ones(5) / 5.0
+    smooth = np.convolve(db, ker, mode='same')
+    floor_db = float(np.percentile(smooth, 15))
+    i0 = int(np.searchsorted(times, note.onset, side='left'))
+    i1 = int(np.searchsorted(times, note.offset, side='right'))
+    edge = max(2, int(round(.06 / step)))
+    a, b = i0 + edge, i1 - edge
+    wr = max(3, int(round(.12 / step)))
+    if b - a < 3 or smooth.size <= 2 * wr:
+        return []
+    cands = []
+    for k in range(max(a, wr), min(b, smooth.size - wr)):
+        seg = smooth[k - wr:k + wr + 1]
+        if smooth[k] <= float(seg.min()) + 1e-6:
+            left = float(smooth[k - wr:k - 2].max()) if k - wr < k - 2 else -120.0
+            right = float(smooth[k + 3:k + wr + 1].max()) if k + 3 < k + wr + 1 else -120.0
+            depth = min(left, right) - float(smooth[k])
+            if depth >= dip_db and min(left, right) > floor_db + 6.0:
+                t_val = float(times[k])
+                if pitch_result is not None:
+                    left_p = _pitch_summary(pitch_result, max(note.onset, t_val - .08), t_val)
+                    right_p = _pitch_summary(pitch_result, t_val, min(note.offset, t_val + .08))
+                    if not (left_p and right_p and left_p.get('count', 0) >= 2 and right_p.get('count', 0) >= 2):
+                        continue
+                cands.append((k, t_val, depth))
+    if not cands:
+        return []
+    cluster_span = max(1, int(round(.06 / step)))
+    clusters = []
+    for item in cands:
+        if clusters and item[0] - clusters[-1][-1][0] <= cluster_span:
+            clusters[-1].append(item)
+        else:
+            clusters.append([item])
+    chosen = []
+    for cl in clusters:
+        best_t = max(cl, key=lambda x: x[2])[1]
+        if best_t - note.onset >= min_piece - 1e-9 and note.offset - best_t >= min_piece - 1e-9:
+            if not chosen or best_t - chosen[-1] >= min_piece - 1e-9:
+                chosen.append(best_t)
+    return chosen
+
+
+def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, reference_text='', *, confirmed_boundaries=(), merge_aligned_continuations=False, unvoiced=()):
     """Preserve raw notes in the report; never guess missing lyric characters."""
     import numpy as np
     report = {'algorithm_version': ALGORITHM_VERSION, 'input_notes': len(notes),
               'removed': [], 'pitch_changes': [], 'splits': [], 'recovered': [], 'phrase_rests': [],
+              'trimmed_tails': [], 'rearticulation_splits': [],
               'aligned_continuations': [],
               'aligned_continuation_policy': 'experimental_extend' if merge_aligned_continuations else 'separate'}
     output = []
@@ -1014,6 +1131,10 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
         floor = -math.inf
     for original in sorted(notes, key=lambda n: n.onset):
         note = copy.copy(original)
+        trimmed_end = trim_unvoiced_tail(note, result, unvoiced=unvoiced)
+        if trimmed_end is not None:
+            report['trimmed_tails'].append({'start': note.onset, 'old_end': note.offset, 'new_end': trimmed_end})
+            note.offset = trimmed_end
         units = [row for row in syllables if min(row['end'], note.offset) - max(row['start'], note.onset) >= .025]
         summary = _pitch_summary(result, note.onset, note.offset)
         level = _interval_level(times,db,note.onset,note.offset) if energy is not None else 0.
@@ -1038,9 +1159,15 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
         lyric_boundaries = [row['start'] for row in units
                             if row['start'] - note.onset >= .035-1e-9 and note.offset - row['start'] >= .035-1e-9]
         pitch_boundaries = _plateau_splits(note, result,confirmed=confirmed_boundaries)
+        dip_boundaries = ([] if syllables else
+                          detect_rearticulation_splits(note, energy, result))
         boundaries = [(boundary, .035) for boundary in lyric_boundaries]
         boundaries += [(boundary, .07) for boundary in pitch_boundaries
                        if all(abs(boundary-anchor) >= .08 for anchor in lyric_boundaries)]
+        boundaries += [(boundary, .10) for boundary in dip_boundaries
+                       if all(abs(boundary-anchor) >= .08 for anchor in (*lyric_boundaries, *pitch_boundaries))]
+        if dip_boundaries:
+            report['rearticulation_splits'].append({'start': note.onset, 'end': note.offset, 'boundaries': dip_boundaries})
         selected = []
         for boundary, minimum in sorted(boundaries):
             if (boundary - (selected[-1] if selected else note.onset) >= minimum-1e-9
@@ -1091,7 +1218,7 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
                 small = .75 <= distance <= 2.3 and abs(measured['median']-key)<=.3
                 independent = (2.3 < distance <= 24 and bool(units) and verify_pitch is not None
                     and verify_pitch(start,end,measured['median']))
-                new_plateau = index > 0 and any(abs(start-boundary) <= .08 for boundary in pitch_boundaries)
+                new_plateau = index > 0 and any(abs(start-boundary) <= .08 for boundary in (*pitch_boundaries, *dip_boundaries))
                 if key != round(item.pitch) and (small or independent or new_plateau):
                     report['pitch_changes'].append({'start': start, 'old': item.pitch, 'new': key,
                         'evidence_frames': measured['count'], 'brief_evidence': bool(brief)})
@@ -1369,7 +1496,7 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
             notes=keep
         result, report = refine_notes(notes, pitch, _state['syllables'], (times, db),
             lambda start,end,pitch: verify_acoustic_pitch(_state['audio'],start,end,pitch),_state['reference'],
-            confirmed_boundaries=_state['confirmed_boundaries'])
+            confirmed_boundaries=_state['confirmed_boundaries'], unvoiced=_state['unvoiced'])
         report['cross_voice_exclusions']=[]
         if pitch is not None and _state['peer'] is not None:
             from vwa.tuning.vocal_partition import suppress_shared_notes

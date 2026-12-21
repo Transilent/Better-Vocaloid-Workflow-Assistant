@@ -43,7 +43,8 @@ class QuickTuningReviewMixin:
                 'reason': self._score_block()}
 
     @staticmethod
-    def _lyric_batch_rows(scope, text, mode, job=None, *, repeat=False, split_by_char=True):
+    def _lyric_batch_rows(scope, text, mode, job=None, *, repeat=False, split_by_char=True,
+                          batch_kind='replace', overflow='truncate', tail='keep'):
         project, track, start, end, selected = scope
         language = ''
         if job and text and mode == 'auto':
@@ -53,30 +54,44 @@ class QuickTuningReviewMixin:
             except (OSError, ValueError, TypeError):
                 pass
         try:
+            if batch_kind == 'compare':
+                rows, stats = project.lyric_compare(
+                    track, start, end, text, selected=selected, mode=mode, language=language)
+                return {'rows': rows, 'extra': [], 'batchKind': 'compare', 'compareStats': stats, 'reason': ''}
             rows, extra = project.lyric_batch(
                 track, start, end, text, selected=selected, mode=mode, language=language,
-                repeat=bool(repeat), split_by_char=bool(split_by_char))
-            return {'rows': rows, 'extra': extra, 'reason': ''}
+                repeat=bool(repeat), split_by_char=bool(split_by_char),
+                overflow=overflow, tail=tail)
+            return {'rows': rows, 'extra': extra, 'batchKind': 'replace', 'compareStats': {}, 'reason': ''}
         except ValueError as error:
-            return {'reason': str(error)}
+            return {'reason': str(error), 'batchKind': batch_kind, 'compareStats': {}}
 
     @Slot(str, result='QVariantMap')
     @Slot(str, str, bool, bool, result='QVariantMap')
-    def previewLyricBatch(self, text, mode='auto', repeat=False, split_by_char=True):
+    @Slot(str, str, bool, bool, str, str, str, result='QVariantMap')
+    def previewLyricBatch(self, text, mode='auto', repeat=False, split_by_char=True,
+                          batch_kind='replace', overflow='truncate', tail='keep'):
         review = self._lyric_batch_request()
+        review['batchKind'] = batch_kind
+        review['compareStats'] = {}
         if not review['reason'] and not self._editing_blocked:
             review.update(self._lyric_batch_rows(
-                review['scope'], text, mode, self.job, repeat=repeat, split_by_char=split_by_char))
+                review['scope'], text, mode, self.job, repeat=repeat, split_by_char=split_by_char,
+                batch_kind=batch_kind, overflow=overflow, tail=tail))
         self._lyric_batch = review
         self.changed.emit()
         return self.lyricBatch
 
     @Slot(str, str, result=bool)
     @Slot(str, str, bool, bool, result=bool)
-    def requestLyricBatch(self, text, mode, repeat=False, split_by_char=True):
+    @Slot(str, str, bool, bool, str, str, str, result=bool)
+    def requestLyricBatch(self, text, mode, repeat=False, split_by_char=True,
+                          batch_kind='replace', overflow='truncate', tail='keep'):
         if self._editing_blocked:
             return False
         review = self._lyric_batch_request()
+        review['batchKind'] = batch_kind
+        review['compareStats'] = {}
         self._lyric_batch = review
         if review['reason']:
             self.changed.emit()
@@ -88,7 +103,8 @@ class QuickTuningReviewMixin:
             if stop.is_set():
                 raise InterruptedError()
             result = self._lyric_batch_rows(
-                scope, text, mode, job, repeat=repeat, split_by_char=split_by_char)
+                scope, text, mode, job, repeat=repeat, split_by_char=split_by_char,
+                batch_kind=batch_kind, overflow=overflow, tail=tail)
             if stop.is_set():
                 raise InterruptedError()
             return result
@@ -111,6 +127,20 @@ class QuickTuningReviewMixin:
             review['pending'] = False
         self.changed.emit()
         return started
+
+    @Slot(QUrl, result=bool)
+    def exportLyricBatchCsv(self, url):
+        review = self._lyric_batch
+        if not review or not review.get('rows') or not url.isLocalFile():
+            return False
+        from vwa.tuning.lyric_alignment_diff import export_lyric_diff_csv
+        try:
+            target = export_lyric_diff_csv(review['rows'], url.toLocalFile())
+        except OSError as error:
+            self._notice(f'导出歌词对照表失败：{error}', 'warning')
+            return False
+        self._notice(f'已导出歌词对照表：{target.name}', 'success')
+        return True
 
     @Slot(str, str)
     def reviseLyricBatch(self, identity, text):

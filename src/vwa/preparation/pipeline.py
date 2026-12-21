@@ -63,7 +63,7 @@ def create_job_from_spec(spec):
 
 
 def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, parent=None,
-               voice_mode="dual", imported_stems=None, midi_steps=16, backing_lyrics="", remember=True,
+               voice_mode="dual", imported_stems=None, midi_steps=8, backing_lyrics="", remember=True,
                local_music=None, roformer_device='auto', zh_lyric_mode='hanzi', yue_lyric_mode='hanzi',
                workflow_graph=None, separation_device=None, midi_device=None,
                midi_backend=None, alignment_engine=None, project_formats=None,
@@ -217,11 +217,12 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         duality_require_ready()
         require_onnx_ready()
     if voice_mode == "import":
+        from vwa.analysis.voice_roles import EXTRA_VOICE_RE, imported_vocal_keys
         imported_stems = {key: saved_path(path) for key, path in (imported_stems or {}).items()
-                          if path and key in ('lead', 'backing', 'instrumental')}
+                          if path and (key in ('lead', 'backing', 'instrumental') or EXTRA_VOICE_RE.fullmatch(str(key)))}
         if 'lead' not in imported_stems or any(not app_path(path).is_file() for path in imported_stems.values()):
             raise ValueError('请选择可以读取的人声干声 WAV。')
-        if 'backing' not in imported_stems:
+        if imported_vocal_keys(imported_stems) == ('lead',):
             voice_mode = 'single'
     timestamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y%m%d-%H%M%S-%f")
     destination = validate_job_root(parent)
@@ -1027,17 +1028,21 @@ def separate(job, request, *, audition=False, raw_stage=None, plan=None):
                 pending.unlink(missing_ok=True)
                 if info.samplerate != 44100: del audio, blocks
         from contextlib import ExitStack
+        from vwa.analysis.voice_roles import imported_vocal_keys
+        vocal_keys = imported_vocal_keys(request.get('imported_stems')) or (('lead',) if mode == 'single' else ('lead', 'backing'))
         pending = job / 'audio/vocals.pending.wav'
         try:
             with ExitStack() as stack:
                 output = stack.enter_context(sf.SoundFile(str(pending), 'w', samplerate=44100, channels=2, subtype='FLOAT'))
-                lead = stack.enter_context(sf.SoundFile(str(job / 'audio/lead.wav')))
-                backing = stack.enter_context(sf.SoundFile(str(job / 'audio/backing.wav'))) if mode != 'single' else None
-                for block in lead.blocks(blocksize=65536, dtype='float32', always_2d=True):
-                    cancelled(job)
-                    if backing:
-                        block += backing.read(len(block), dtype='float32', always_2d=True)
-                    output.write(block)
+                handles = [stack.enter_context(sf.SoundFile(str(job / 'audio' / f'{key}.wav')))
+                           for key in vocal_keys if (job / 'audio' / f'{key}.wav').is_file()]
+                if handles:
+                    primary, others = handles[0], handles[1:]
+                    for block in primary.blocks(blocksize=65536, dtype='float32', always_2d=True):
+                        cancelled(job)
+                        for extra_handle in others:
+                            block += extra_handle.read(len(block), dtype='float32', always_2d=True)
+                        output.write(block)
             pending.replace(job / 'audio/vocals.wav')
         finally:
             pending.unlink(missing_ok=True)
@@ -1455,8 +1460,11 @@ def midi(job, request):
         _run_midi_worker([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job)],
                          job, "midi", midi_device)
         return
+    from vwa.formats.project_io import voices_for
+    from vwa.analysis.voice_roles import classify_voice_roles, default_voice_title
+    voices = list(voices_for(request))
     pending = []
-    for voice in ("lead", "backing"):
+    for voice in voices:
         cancelled(job)
         output = job / "midi" / voice
         if completed_voice(job, request, voice):
@@ -1474,10 +1482,11 @@ def midi(job, request):
                          job, 'midi_voices', midi_device)
     for voice in ([] if reuse else pending):
         from vwa.state.progress_state import publish
-        publish(job, 'midi', ('主唱' if voice == 'lead' else '和声')+' · 准备模型')
+        stage_label = '主唱' if voice == 'lead' else ('和声' if voice == 'backing' else default_voice_title(voice))
+        publish(job, 'midi', stage_label + ' · 准备模型')
         _run_midi_worker([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), voice],
                          job, "midi_" + voice, midi_device)
-    from vwa.formats.midi_io import merge_voices
+    from vwa.formats.midi_io import merge_voices, review_midi_notes
     try:
         previous_merge = json.loads((job/'midi/report.json').read_text(encoding='utf-8'))
     except (OSError,ValueError):
@@ -1487,13 +1496,27 @@ def midi(job, request):
         separation = json.loads((job / 'separation-report.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         separation = {}
-    report = merge_voices([("Lead Vocal", job / "midi/lead/lead.mid"),
-                           ("Backing Vocal", job / "midi/backing/backing.mid")], job / "midi/voices.mid",
+    voice_notes = {}
+    for voice in voices:
+        mid_path = job / "midi" / voice / f"{voice}.mid"
+        try:
+            voice_notes[voice] = review_midi_notes(mid_path) if mid_path.is_file() else []
+        except (OSError, ValueError):
+            voice_notes[voice] = []
+    voice_roles = classify_voice_roles(voice_notes, lead_hint='lead')
+    stem_labels = request.get('imported_stem_labels') if isinstance(request.get('imported_stem_labels'), dict) else {}
+    merge_inputs = [
+        (default_voice_title(voice, labels=stem_labels, roles=voice_roles.get('tracks')),
+         job / "midi" / voice / f"{voice}.mid")
+        for voice in voices
+    ]
+    report = merge_voices(merge_inputs, job / "midi/voices.mid",
                           job=job, expected_sha256=previous_merge.get('merged_sha256'),
                           bpm=effective_bpm({**request, 'tempo_analysis': separation.get('tempo_analysis')}))
     report.update({key: separation[key] for key in ('tempo_analysis', 'dry_vocal_health') if key in separation})
     report["voices"] = {voice: json.loads((job / "midi" / voice / "report.json").read_text(encoding="utf-8"))
-                         for voice in ("lead", "backing")}
+                         for voice in voices}
+    report["voice_roles"] = voice_roles
     report["merged_sha256"] = file_hash(job / "midi/voices.mid")
     from vwa.formats.midi_io import write_review_csv
     items = []
@@ -1518,7 +1541,7 @@ def midi(job, request):
         'truncated': truncated}
     write_review_csv(job / 'midi/需要核对的音符.csv', items)
     atomic_json(job / "midi/report.json", report)
-    print("已合并双轨 MIDI：voices.mid（Lead Vocal / Backing Vocal）。", flush=True)
+    print(f"已合并多轨 MIDI：voices.mid（{' / '.join(title for title, _ in merge_inputs)}）。", flush=True)
 
 
 def subtitles(job, request):

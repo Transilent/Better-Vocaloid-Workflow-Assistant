@@ -239,9 +239,9 @@ def get_diagnostics(_scope):
     return {'version': current_version(), 'operations': list(support_lines(journal.history()))}
 
 
-SONG_ACTIONS = ['describe_capabilities', 'inspect_song', 'inspect_tuning', 'apply_tuning', 'inspect_mixdown',
-                'diff_mixdown', 'update_mixdown_and_render', 'preview_contact_sheet', 'get_journal',
-                'checkpoint', 'list_checkpoints', 'restore_checkpoint', 'undo_last']
+SONG_ACTIONS = ['describe_capabilities', 'inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning',
+                'inspect_mixdown', 'diff_mixdown', 'update_mixdown_and_render', 'preview_contact_sheet',
+                'get_journal', 'checkpoint', 'list_checkpoints', 'restore_checkpoint', 'undo_last']
 
 
 def song_ops(scope, *, project, action, args=None):
@@ -275,13 +275,14 @@ def song_ops(scope, *, project, action, args=None):
         return build_contact_sheet(**payload)
     if action == 'list_checkpoints':
         return {'checkpoints': song_commands.list_checkpoints(job, **payload)}
-    if action in ('inspect_song', 'inspect_tuning', 'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
+    if action in ('inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
         for folder in ('exports', 'mixdown', 'audio', 'exports/report.json'):
             scope.asset(folder, job)
         if action != 'inspect_song':
             payload['_asset'] = lambda path: scope.asset(path, job)
     handlers = dict(inspect_song=songs.inspect_song, inspect_tuning=songs.inspect_tuning,
-                    apply_tuning=songs.apply_tuning, inspect_mixdown=songs.inspect_mixdown,
+                    compare_lyrics=songs.compare_lyrics, apply_tuning=songs.apply_tuning,
+                    inspect_mixdown=songs.inspect_mixdown,
                     update_mixdown_and_render=songs.update_mixdown_and_render,
                     get_journal=song_commands.read_journal, checkpoint=song_commands.create_checkpoint,
                     restore_checkpoint=song_commands.restore_checkpoint, undo_last=song_commands.undo_last_command)

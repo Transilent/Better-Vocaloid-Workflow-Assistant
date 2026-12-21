@@ -81,6 +81,6 @@ VWA は、楽曲単位でカバー制作やボーカル処理の前後工程を 
 
 ## 謝辞・ライセンス
 
-コミュニティ貢献者の [@reqiqiu111](https://github.com/reqiqiu111)（ACE Studio ピッチ連携）、[@AU-ki](https://github.com/AU-ki)（BS-RoFormer ONNX / WebGPU 検証）、**@耀光听雪**（アップデーター状態整合性の調査・修正パッチ）をはじめ、すべてのオープンソース上流プロジェクトに感謝いたします。
+コミュニティ貢献者の [@reqiqiu111](https://github.com/reqiqiu111)（ACE Studio ピッチ連携）、[@AU-ki](https://github.com/AU-ki)（BS-RoFormer ONNX / WebGPU 検証）、**@耀光听雪**（アップデーター状態整合性の調査・修正パッチ）、**@茉茶旷世奇才**（GAME 8 ステップ／モード適応デコード閾値、RMVPE 語尾トリム・同音高エネルギー谷検出、N トラック干声インポート＆声部自動分類、帯状 DP 歌詞照合・原位置換詞の設計貢献）をはじめ、すべてのオープンソース上流プロジェクトに感謝いたします。
 
 VWA 本体コードは [MIT ライセンス](LICENSE)です。サードパーティ製コンポーネントとモデル重みは各ライセンスに従います（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
