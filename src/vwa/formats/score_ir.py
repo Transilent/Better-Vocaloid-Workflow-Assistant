@@ -82,6 +82,12 @@ class ScoreProject:
         layout.native = NativeProject(data, format_id, layout)
         return cls(Path(source_path) if source_path is not None else None, format_id, score, layout, adapter)
 
+    def to_editable_score(self, *, source_bytes=None, persisted_ids=None):
+        from vwa.formats.edit_bindings import extract_editable_score
+        return extract_editable_score(self._layout.native.source, self.format_id,
+                                      source_bytes=source_bytes, persisted_ids=persisted_ids,
+                                      sv2_native=getattr(self._layout, 'sv2', None))
+
     @property
     def geometry(self):
         return self._score, self._layout

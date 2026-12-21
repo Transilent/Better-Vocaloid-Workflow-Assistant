@@ -113,6 +113,16 @@ class ProjectClock(TempoMap):
     def native_position(self, tick):
         return (tick - self.native_origin) * self.step
 
+    def native_tick_to_music_time(self, tick):
+        return round(self.native_position(tick))
+
+    def music_time_to_native_tick(self, music_time):
+        from fractions import Fraction
+        return self.native_origin + round(Fraction(music_time) / self.step)
+
+    def interval_to_seconds(self, start, end):
+        return self.to_seconds(end) - self.to_seconds(start)
+
     def position_at_bar(self, bar):
         i = self._meter_index(bar)
         meter = self.meters[i]

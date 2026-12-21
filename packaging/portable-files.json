@@ -974,6 +974,18 @@
       "source": "src/vwa/formats/conversion_registry.py"
     },
     {
+      "file": "src/vwa/formats/curve_codec.py",
+      "source": "src/vwa/formats/curve_codec.py"
+    },
+    {
+      "file": "src/vwa/formats/edit_bindings.py",
+      "source": "src/vwa/formats/edit_bindings.py"
+    },
+    {
+      "file": "src/vwa/formats/edit_ir.py",
+      "source": "src/vwa/formats/edit_ir.py"
+    },
+    {
       "file": "src/vwa/formats/export_receipts.py",
       "source": "src/vwa/formats/export_receipts.py"
     },
@@ -1388,6 +1400,10 @@
     {
       "file": "src/vwa/tuning/__init__.py",
       "source": "src/vwa/tuning/__init__.py"
+    },
+    {
+      "file": "src/vwa/tuning/curve_evaluator.py",
+      "source": "src/vwa/tuning/curve_evaluator.py"
     },
     {
       "file": "src/vwa/tuning/curve_follow.py",

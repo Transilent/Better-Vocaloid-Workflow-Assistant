@@ -42,6 +42,16 @@ def _anchors(pairs, scale=1., *, mode='anchors'):
     return _curve(mode, xs, ys)
 
 
+def extract_native_pitch_segments(data, fmt, **options):
+    from vwa.formats.edit_bindings import extract_editable_score
+    return tuple(extract_editable_score(data, fmt, **options).pitch_segments.values())
+
+
+def evaluate_pitch_viewport(segment, start_time, end_time, pixel_width):
+    from vwa.tuning.curve_evaluator import project_viewport
+    return project_viewport(segment, start_time, end_time, pixel_width)
+
+
 def has_authored_pitch(data, format, part):
     """Check presence without materializing SVP curves for the renderer."""
     if format != 'svp':

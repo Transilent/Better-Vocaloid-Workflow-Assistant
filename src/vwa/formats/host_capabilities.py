@@ -32,6 +32,12 @@ class HostCapabilities:
     declared_vocal_modes: tuple[str, ...] = ()
     declared_expressions: tuple[str, ...] = ()
     declared_voice_colors: tuple[str, ...] = ()
+    curve_modes: tuple[str, ...] = ()
+    supports_sv2_pitch_controls: bool = False
+    supports_acep_anchor: bool = False
+    acep_container: str | None = None
+    writable_container: bool | None = None
+    min_native_tick: int = 1
 
 
 def requested_expression(options):
@@ -77,6 +83,7 @@ def inspect_project_capabilities(data, fmt, *, track_index=None, sv2_native=None
     tracks = [row for i, row in enumerate(data.get('tracks') or []) if isinstance(row, dict)
               and (track_index is None or i == track_index)]
     variant = fmt
+    version = None
     modes = expressions = colors = ()
     reason = 'pitch_or_notes_only' if fmt in _SCORE_ONLY else 'no_native_mapping'
     features = dict.fromkeys(FEATURES, FeatureCapability('unsupported', reason=reason))
@@ -112,7 +119,22 @@ def inspect_project_capabilities(data, fmt, *, track_index=None, sv2_native=None
         variant = 'standard' if types == {0} else 'ai' if types == {2} else 'mixed' if types else 'unknown'
         features['breathiness'] = (FeatureCapability('direct', 'breathiness') if variant == 'standard' else
                                    FeatureCapability('unsupported', reason='requires_standard_vpr'))
-    return HostCapabilities(fmt, variant, features, modes, expressions, colors)
+    container = writable = None
+    curve_modes = ()
+    if fmt in ('acep', 'acep2'):
+        from vwa.formats.edit_bindings import ace_container
+        container, writable = ace_container(data, fmt)
+        curve_modes = ('linear', 'pchip', 'step')
+    elif fmt == 'svp':
+        curve_modes = ('linear', 'cosine', 'cubic')
+    elif fmt == 'ustx':
+        curve_modes = ('linear', 'cosine')
+    elif fmt in ('vsqx', 'vsqx3', 'vsqx4', 'vpr', 'vprx'):
+        curve_modes = ('step',)
+    return HostCapabilities(fmt, variant, features, modes, expressions, colors,
+                            curve_modes, variant == 'sv2' or (fmt == 'svp' and isinstance(version, (int, float))
+                                                             and version >= 182),
+                            container is not None, container, writable)
 
 
 def _feature_set(value):
