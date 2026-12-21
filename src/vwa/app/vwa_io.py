@@ -15,7 +15,7 @@ try:
     # Restricted portable installs can expose a namespace without the extension.
     if not hasattr(_orjson, 'dumps'):
         _orjson = None
-except ImportError:
+except (ImportError, PermissionError):
     _orjson = None
 import os
 from pathlib import Path

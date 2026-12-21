@@ -12,11 +12,12 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from vwa.app import common
+from vwa.state import song_commands
 from vwa.state.project_state import read_project, resolve_paths, update_project
 
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
-SERVER_INFO = {'name': 'VWA', 'version': '4.0.0'}
+SERVER_INFO = {'name': 'VWA', 'version': '4.2.0'}
 MAX_REQUEST_BYTES = 1024 * 1024
 
 
@@ -84,7 +85,7 @@ def list_projects(scope, *, project=None):
     return {'projects': rows}
 
 
-def run_preparation(scope, *, source=None, project=None, language='zh', lyrics='', separation_only=False):
+def run_preparation(scope, *, source=None, project=None, language='zh', lyrics='', separation_only=False, **options):
     from vwa.preparation.pipeline import create_job, run
     from vwa.preparation.preparation_commands import graph_for
     from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
@@ -100,10 +101,10 @@ def run_preparation(scope, *, source=None, project=None, language='zh', lyrics='
             bv = common.extract_bv(source)
         except ValueError:
             job = create_job(local_music=str(scope.asset(source)), lyrics=lyrics, language=language,
-                             remember=False, workflow_graph=graph_for('separation') if separation_only else None)
+                             remember=False, workflow_graph=graph_for('separation') if separation_only else None, **options)
         else:
             job = create_job(bv, lyrics=lyrics, language=language, remember=False,
-                             workflow_graph=graph_for('separation') if separation_only else None)
+                             workflow_graph=graph_for('separation') if separation_only else None, **options)
     run(job, until='separation' if separation_only else None)
     status = read_preparation_status(job)
     if status.get('state') in ('failed', 'cancelled'):
@@ -238,6 +239,55 @@ def get_diagnostics(_scope):
     return {'version': current_version(), 'operations': list(support_lines(journal.history()))}
 
 
+SONG_ACTIONS = ['describe_capabilities', 'inspect_song', 'inspect_tuning', 'apply_tuning', 'inspect_mixdown',
+                'diff_mixdown', 'update_mixdown_and_render', 'preview_contact_sheet', 'get_journal',
+                'checkpoint', 'list_checkpoints', 'restore_checkpoint', 'undo_last']
+
+
+def song_ops(scope, *, project, action, args=None):
+    from vwa.state import song_ops_service as songs
+    from vwa.delivery.contact_sheet import build_contact_sheet
+    from vwa.mixdown.mixdown_metrics_diff import diff_audio_metrics
+
+    job = scope.job(project)
+
+    def scoped(value, key=''):
+        if key in ('ffmpeg', 'ffprobe'):
+            raise ValueError('不支持指定外部程序。')
+        if key == 'vocal_paths':
+            if not isinstance(value, list):
+                raise ValueError('人声路径必须是数组。')
+            return [scoped(item, 'path') for item in value]
+        if key.endswith('_path') or key in ('source', 'output', 'path', 'source_audio'):
+            return str(scope.asset(value, job)) if value is not None else None
+        if isinstance(value, list):
+            return [scoped(item) for item in value]
+        if isinstance(value, dict):
+            return {name: scoped(item, name) for name, item in value.items()}
+        return value
+
+    payload = scoped(args or {})
+    if action == 'describe_capabilities':
+        return {'actions': SONG_ACTIONS, 'actors': ['agent', 'human'], 'version': '2.0'}
+    if action == 'diff_mixdown':
+        return diff_audio_metrics(**payload)
+    if action == 'preview_contact_sheet':
+        return build_contact_sheet(**payload)
+    if action == 'list_checkpoints':
+        return {'checkpoints': song_commands.list_checkpoints(job, **payload)}
+    if action in ('inspect_song', 'inspect_tuning', 'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
+        for folder in ('exports', 'mixdown', 'audio', 'exports/report.json'):
+            scope.asset(folder, job)
+        if action != 'inspect_song':
+            payload['_asset'] = lambda path: scope.asset(path, job)
+    handlers = dict(inspect_song=songs.inspect_song, inspect_tuning=songs.inspect_tuning,
+                    apply_tuning=songs.apply_tuning, inspect_mixdown=songs.inspect_mixdown,
+                    update_mixdown_and_render=songs.update_mixdown_and_render,
+                    get_journal=song_commands.read_journal, checkpoint=song_commands.create_checkpoint,
+                    restore_checkpoint=song_commands.restore_checkpoint, undo_last=song_commands.undo_last_command)
+    return handlers[action](job, **payload)
+
+
 STRING = {'type': 'string', 'minLength': 1}
 TEXT = {'type': 'string'}
 BOOL = {'type': 'boolean'}
@@ -247,7 +297,12 @@ PROJECT = {'project': STRING}
 TOOLS = (
     (list_projects, '列出歌曲工程，或传入 project 查看一首歌的详情。', PROJECT, []),
     (run_preparation, '准备本地素材或 B 站视频，也可继续已有工程。',
-     {**PROJECT, 'source': STRING, 'language': STRING, 'lyrics': TEXT, 'separation_only': BOOL}, []),
+     {**PROJECT, 'source': STRING, 'language': STRING, 'lyrics': TEXT, 'separation_only': BOOL,
+      'voice_mode': {'enum': ['dual', 'single']},
+      'partition_policy': {'enum': ['raw', 'light_repair', 'strong_repair', 'preserve_unison']},
+      'expression_tier': {'enum': ['notes_only', 'pitch_only', 'full_reference']},
+      'project_formats': {'type': 'array', 'items': STRING},
+      'svp_version': {'enum': ['sv1_compat', 'sv2_native']}}, []),
     (convert_score_project, '将乐谱或虚拟歌手工程转换到另一种格式。',
      {**PROJECT, 'source': STRING, 'target_format': STRING, 'output_dir': STRING}, ['source', 'target_format']),
     (apply_tuning_style_and_export, '应用唱腔风格文件并导出新的虚拟歌手工程。',
@@ -271,6 +326,8 @@ TOOLS = (
       'keep_audition': BOOL}, ['request']),
     (package_delivery, '从工程的交付资料生成本地发布包。', PROJECT, ['project']),
     (get_diagnostics, '读取 VWA 版本和近期处理摘要。', {}, []),
+    (song_ops, '检查、修改或撤销歌曲工程操作。', {**PROJECT, 'action': {'enum': SONG_ACTIONS},
+                                             'args': OBJECT}, ['project', 'action']),
 )
 
 
@@ -281,7 +338,7 @@ def schema(fields, required):
 def validate(arguments, fields, required):
     if not isinstance(arguments, dict) or arguments.keys() - fields.keys() or set(required) - arguments.keys():
         raise ValueError('请按工具说明填写必填字段。')
-    types = {'string': (str,), 'boolean': (bool,), 'number': (int, float), 'object': (dict,)}
+    types = {'string': (str,), 'boolean': (bool,), 'number': (int, float), 'object': (dict,), 'array': (list,)}
     for name, value in arguments.items():
         expected = fields[name]
         if (('type' in expected and type(value) not in types[expected['type']])
@@ -289,6 +346,9 @@ def validate(arguments, fields, required):
                 or ('minLength' in expected and not value.strip())
                 or ('minimum' in expected and not expected['minimum'] <= value <= expected['maximum'])):
             raise ValueError(f'检查参数 {name} 的值或类型。')
+        if 'items' in expected:
+            for item in value:
+                validate({name: item}, {name: expected['items']}, [])
 
 
 def invoke(scope, params):
@@ -305,6 +365,8 @@ def invoke(scope, params):
         validate(args, fields, required)
         result = action(scope, **args)
         return tool_result(result)
+    except song_commands.RevisionConflictError as error:
+        return tool_result(dict(code='revision_conflict', message=str(error), **vars(error)), failed=True)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
         code = ('invalid_input' if isinstance(error, (ValueError, TypeError, KeyError))
                 else 'file_error' if isinstance(error, OSError) else 'operation_failed')

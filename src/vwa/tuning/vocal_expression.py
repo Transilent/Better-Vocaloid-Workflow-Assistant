@@ -577,6 +577,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             cache = Path(feature_cache)/(cache_key+'.timbre.npz') if feature_cache is not None else None
             result['timbre'] = analyze_timbre(source['path'], notes, strength, timbre, cancel,
                 cache=cache, nuclei=nuclei, preserve_samples=True, phonemes=phonemes,
+                falsetto_synergy=(requested_features or {}).get('falsetto', True),
                 **({'pitch_binding': binding} if binding else {}))
             if result['timbre'].get('cache_hit'):
                 print(f'{title}音色分析已复用，正在应用参数设置。', flush=True)

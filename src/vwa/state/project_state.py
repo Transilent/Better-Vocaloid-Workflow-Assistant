@@ -251,7 +251,8 @@ def read_project(job, *, allow_future_readonly: bool = False):
             raise ValueError('无法打开这首歌的工程文件。请检查文件是否完整，或使用更新版本打开。')
     elif source == 'missing':
         data = _upgrade(job, legacy_reader.read_job(job))
-    return _paths(_merge({'schema_version': SCHEMA_VERSION, 'linked_external_files': [], **deepcopy(STAGES)}, data), job)
+    return _paths(_merge({'schema_version': SCHEMA_VERSION, 'song_revision': 0,
+                          'linked_external_files': [], **deepcopy(STAGES)}, data), job)
 
 
 _JOB_STATE_LOCAL = _thread_local()
@@ -283,11 +284,12 @@ def job_state_lock(job, *, timeout: float | None = 20.0):
             held.pop(key, None)
 
 
-def update_project(job, changes, *, replace=()):
+def update_project(job, changes, *, replace=(), replace_document=False):
     job = Path(job).resolve()
     job.mkdir(parents=True, exist_ok=True)
     with job_state_lock(job):
-        data = _merge(read_project(job, allow_future_readonly=False), changes)
+        current = read_project(job, allow_future_readonly=False)
+        data = deepcopy(changes) if replace_document else _merge(current, changes)
         for key in replace:
             parts = (key,) if isinstance(key, str) else key
             target, incoming = data, changes

@@ -922,6 +922,10 @@
       "source": "src/vwa/delivery/__init__.py"
     },
     {
+      "file": "src/vwa/delivery/contact_sheet.py",
+      "source": "src/vwa/delivery/contact_sheet.py"
+    },
+    {
       "file": "src/vwa/delivery/cover_art.py",
       "source": "src/vwa/delivery/cover_art.py"
     },
@@ -1126,6 +1130,10 @@
       "source": "src/vwa/mixdown/mixdown_metering.py"
     },
     {
+      "file": "src/vwa/mixdown/mixdown_metrics_diff.py",
+      "source": "src/vwa/mixdown/mixdown_metrics_diff.py"
+    },
+    {
       "file": "src/vwa/mixdown/mixdown_native_core.py",
       "source": "src/vwa/mixdown/mixdown_native_core.py"
     },
@@ -1324,6 +1332,14 @@
     {
       "file": "src/vwa/state/project_state.py",
       "source": "src/vwa/state/project_state.py"
+    },
+    {
+      "file": "src/vwa/state/song_commands.py",
+      "source": "src/vwa/state/song_commands.py"
+    },
+    {
+      "file": "src/vwa/state/song_ops_service.py",
+      "source": "src/vwa/state/song_ops_service.py"
     },
     {
       "file": "src/vwa/state/storage.py",

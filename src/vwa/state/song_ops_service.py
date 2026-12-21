@@ -1,0 +1,384 @@
+"""Song inspection and native score operations. Only publication holds the state lock."""
+from dataclasses import asdict
+from datetime import datetime
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from vwa.formats import project_io
+from vwa.formats.host_capabilities import inspect_project_capabilities, requested_expression
+from vwa.mixdown.mixdown_export import publish_without_overwrite
+from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, job_state_lock, read_project, resolve_paths
+from vwa.state.song_commands import commit_song_mutation, prepare_mutation, read_journal
+from vwa.tuning.tuning_pitch_math import simplify
+
+
+def _assets(job, doc):
+    prep = doc['preparation']
+    stems = dict(prep['stems'])
+    for voice in ('lead', 'vocals', 'instrumental', 'backing'):
+        path = Path(job) / 'audio' / (voice + '.wav')
+        if path.is_file():
+            stems.setdefault(voice, str(path))
+    folder = Path(job) / 'exports'
+    report = folder / 'report.json'
+    data = json.loads(report.read_text(encoding='utf-8-sig')) if report.is_file() else {}
+    projects = data.get('projects', {})
+    outputs = projects.get('outputs', []) if isinstance(projects, dict) else projects
+    files = [*prep['projects'], *outputs, *sorted(folder.glob('*'))]
+    scores = []
+    for item in files:
+        if isinstance(item, dict):
+            item = item.get('file') or item.get('path')
+        if not item or Path(item).suffix.lower() not in PREPARATION_SCORE_SUFFIXES:
+            continue
+        path = Path(item)
+        if not path.is_absolute():
+            path = (folder if len(path.parts) == 1 else Path(job)) / path
+        if path.is_file() and str(path) not in scores:
+            scores.append(str(path))
+    receipts = {}
+    for key in ('capability_negotiation', 'expression_proposal'):
+        value = projects.get(key) if isinstance(projects, dict) else None
+        receipts[key] = value or data.get(key) or {
+            Path(row['file']).suffix[1:]: row[key] for row in outputs
+            if isinstance(row, dict) and row.get('file') and key in row}
+    receipts['exported_files'] = [row['file'] for row in (*outputs, *data.get('audio', []))
+                                  if isinstance(row, dict) and row.get('file')]
+    return {k: v for k, v in stems.items() if v and Path(v).is_file()}, scores, receipts
+
+
+def inspect_song(job):
+    with job_state_lock(job):
+        doc = resolve_paths(job, read_project(job))
+        history = read_journal(job, limit=5)
+    stems, scores, receipts = _assets(job, doc)
+    tuning = doc['tuning']
+    tuned = Path(tuning['active_project_path']).is_file()
+    mixed = Path(doc['mixdown']['last_export_path']).is_file()
+    delivered = any(doc['delivery'].get(k) and Path(doc['delivery'][k]).exists()
+                    for k in ('last_pack_dir', 'last_mp4_path'))
+    dry = any(Path(p).is_file() for p in doc['chorus']['last_export_paths']) or any(
+        row.get('id') != 'instrumental' and Path(row.get('path') or '').is_file()
+        for row in doc['mixdown']['tracks'])
+    steps = []
+
+    def add(action, stage, title, reason):
+        steps.append(dict(action_id=action, stage=stage, title_zh=title, reason_zh=reason,
+                          priority=len(steps) + 1))
+
+    if mixed and not delivered:
+        add('render_pv', 'delivery', '合成视频', '混音已导出，可检查画面与对齐。')
+        add('package_delivery', 'delivery', '生成发布包', '整理成品和发布资料。')
+    elif not mixed and (tuned or dry):
+        add('update_mixdown_and_render', 'mixdown', '对齐并导出混音', '请核对干声与伴奏的起点。')
+    elif scores and not tuned:
+        if receipts['capability_negotiation']:
+            add('review_negotiation', 'tuning', '检查表现力回执', '确认宿主实际写入的参数。')
+        add('inspect_tuning', 'tuning', '检查并精调唱腔', '已有可编辑乐谱。')
+        add('export_to_host', 'tuning', '在宿主导出干声', '用目标声库试听。')
+    elif stems and not mixed:
+        add('transcribe', 'preparation', '继续转谱', '已有分轨，可生成乐谱。')
+        add('import_chorus', 'chorus', '导入修音', '可直接修正人声。')
+        add('inspect_mixdown', 'mixdown', '导入混音', '可使用已有分轨。')
+    elif not mixed:
+        add('run_preparation', 'preparation', '准备歌曲', '尚无分轨或乐谱。')
+    return dict(history, title=doc.get('title', Path(job).name), stems=stems, projects=scores,
+                preparation_status=doc['preparation']['status'], active_project_path=tuning['active_project_path'],
+                tuning_receipt=tuning.get('capability_negotiation', {}),
+                last_export_path=doc['mixdown']['last_export_path'],
+                readiness=dict(separated=bool(stems), prepared=bool(scores), tuned=tuned,
+                               dry_vocal=dry, mixed=mixed, delivered=delivered),
+                next_steps=steps, **receipts)
+
+
+def _source(job, doc, source, asset):
+    if source:
+        return project_io.read_source(asset(source))
+    active = doc['tuning']['active_project_path']
+    if active and Path(active).is_file():
+        return project_io.read_source(asset(active))
+    scores = _assets(job, doc)[1]
+    if not scores:
+        raise ValueError('请先准备或指定乐谱工程。')
+    return project_io.read_source(asset(scores[0]))
+
+
+def _preview(points, maximum):
+    if len(points) <= maximum:
+        return points
+    return [points[round(i * (len(points) - 1) / (maximum - 1))] for i in range(maximum)]
+
+
+def _track_curves(score, index):
+    """Expose native controller units where the common score has no projected curves."""
+    track = score.tracks[index]
+    yield from (('pitchDelta', track.pitch_points), ('loudness', track.dynamics_points),
+                ('tension', track.tension_points), ('breathiness', track.breathiness_points))
+    layout = score.geometry[1]
+    step = layout.clock.step
+    for part in layout.tracks[index].placements:
+        raw = layout.native.parts[index, part.key].raw
+        if score.format_id == 'vsqx':
+            raw = layout.sequence['tracks'][index]['parts'][part.index]
+        if score.format_id in ('vpr', 'vprx', 'vsqx'):
+            for control in raw.get('controllers') or ():
+                yield control['name'], ((part.offset + step * event['pos'], event['value'])
+                                        for event in control.get('events') or ())
+        elif score.format_id == 'acep':
+            from vwa.formats.project_convert_compat import _parse_acep_anchor_runs
+            for name, spans in (raw.get('parameters') or {}).items():
+                if not isinstance(spans, list):
+                    continue
+                for span in spans:
+                    if not isinstance(span, dict):
+                        continue
+                    for run in _parse_acep_anchor_runs(span.get('points')):
+                        yield name, ((part.offset + step * x, y) for x, y in run)
+                    if isinstance(span.get('values'), list):
+                        yield name, ((part.offset + step * x, y)
+                                     for x, y in enumerate(span['values'], span.get('offset', 0))
+                                     if type(y) in (int, float))
+
+
+def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=None,
+                   offset=0, limit=50, include_curves=True, _asset=Path):
+    doc = resolve_paths(job, read_project(job))
+    snap = _source(job, doc, source, _asset)
+    score = snap.score
+    clock = score.geometry[1].clock
+    start = float('-inf') if start_s is None else start_s
+    end = float('inf') if end_s is None else end_s
+    if start > end or offset < 0 or not 1 <= limit <= 500 or (
+            track_index is not None and not 0 <= track_index < len(score.tracks)):
+        raise ValueError('轨道、时间窗口或分页范围无效。')
+    caps = inspect_project_capabilities(snap.data, snap.format, track_index=track_index)
+    tracks, notes, curves = [], [], []
+    for index, track in enumerate(score.tracks):
+        tracks.append(dict(track_index=index, name=track.name, role=track.role, note_count=len(track.notes)))
+        if track_index is not None and track_index != index:
+            continue
+        notes.extend(dict(track_index=index, onset_s=n.start_sec, end_s=n.end_sec,
+                          duration_s=n.end_sec - n.start_sec, pitch=n.pitch, lyric=n.lyric)
+                     for n in track.notes if n.start_sec <= end and n.end_sec >= start)
+        if not include_curves:
+            continue
+        for name, raw in _track_curves(score, index):
+            points = [(t, v) for x, v in raw if start <= (t := clock.to_seconds(x)) <= end]
+            if points:
+                values = [v for _, v in points]
+                anchors = simplify(_preview(sorted(dict(points).items()), 1024))
+                curves.append(dict(track_index=index, parameter=name, point_count=len(points),
+                                   min=min(values), max=max(values), mean=sum(values) / len(values),
+                                   variation=max(values) != min(values), preview=_preview(anchors, 32)))
+    notes.sort(key=lambda row: row['onset_s'])
+    return dict(source=str(snap.path), format=snap.format, host_variant=caps.host_variant,
+                host_capabilities=asdict(caps), tracks=tracks, notes=notes[offset:offset + limit],
+                offset=offset, limit=limit, total_notes=len(notes), curves=curves,
+                song_revision=doc.get('song_revision', 0))
+
+
+def _reference(snap, stems, audio, params, asset):
+    from vwa.tuning.tuning_sources import apply_native_source
+    from vwa.tuning.vocal_expression import apply_project
+
+    _, layout = project_io.score_layout(snap.data, snap.format)
+    indices = [t.index for t in layout.tracks if t.instrumental is False]
+    if not indices or snap.path.suffix.lower() not in PREPARATION_SCORE_SUFFIXES:
+        raise ValueError('请指定可写入参考演唱的乐谱和演唱轨。')
+    sources = []
+    for pos, index in enumerate(indices):
+        voice = 'backing' if pos else 'lead' if stems.get('lead') else 'vocals'
+        path = audio if not pos and audio else stems.get(voice)
+        if not path or not Path(path).is_file() or pos > 1:
+            raise ValueError('请为各演唱轨准备对应的参考人声。')
+        sources.append(dict(track_index=index, voice=voice, path=str(asset(path))))
+    options = {'reference_' + key: value for key, value in params.items()}
+    wanted = requested_expression(options)
+    if snap.format == 'svp':
+        timbre = ['mouthOpening' if k == 'mouth_opening' else k
+                  for k in ('tension', 'breathiness', 'voicing', 'mouth_opening') if params[k]]
+        return apply_project(snap.data, sources, params['strength'], dynamics=params['dynamics'],
+                             timbre=timbre, phoneme_timing=params['phoneme_timing'],
+                             auto_breath=params['auto_breath'], requested_features=wanted,
+                             loudness_compensation=params['loudness_compensation'],
+                             calibration_applied=params['calibration_applied'])
+    options.update(expression_mode='reference', dynamics_strength=params['strength'], reference_sources=sources)
+    output, _, _, report = apply_native_source(snap.data, snap.format, layout, indices, options,
+                                               cancel=lambda: None, progress=lambda _: None)
+    return output, report
+
+
+def _destination(job, folder, stem, suffix, explicit):
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    path = Path(explicit).absolute() if explicit else Path(job) / folder / f'{stem}-{stamp}{suffix}'
+    if path.suffix.lower() != suffix.lower():
+        raise ValueError('请使用对应的输出格式。')
+    if path.exists() or path.is_symlink():
+        raise FileExistsError(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path, path.with_name(f'.vwa-{uuid4().hex}{suffix}')
+
+
+def apply_tuning(job, *, source=None, output=None, mode='reference', strength=.6, style_path=None,
+                 source_audio=None, dynamics=True, tension=True, breathiness=True, voicing=True,
+                 falsetto=False, mouth_opening=False, phoneme_timing=False, auto_breath=False,
+                 loudness_compensation='auto', calibration_applied=False, actor='agent',
+                 if_revision=None, command_id=None, note='', _asset=Path):
+    from vwa.tuning import tuning_workflow
+    from vwa.tuning.preset_documents import freeze_recipe
+    from vwa.tuning.style_patch import recipe_has_pitch
+
+    doc, replay = prepare_mutation(job, actor, command_id, if_revision)
+    if replay:
+        return replay
+    doc = resolve_paths(job, doc)
+    snap = _source(job, doc, source, _asset)
+    if mode not in ('style', 'reference', 'preserve') or not 0 <= strength <= 1:
+        raise ValueError('调音模式或强度无效。')
+    path, staged = _destination(job, 'exports', 'tuning', snap.path.suffix, output)
+    if snap.format in ('acep', 'ufdata') and path.parent != snap.path.parent:
+        raise ValueError('请将工程保存到原目录以保留音频引用。')
+    params = dict(strength=strength, dynamics=dynamics, tension=tension, breathiness=breathiness,
+                  voicing=voicing, falsetto=falsetto, mouth_opening=mouth_opening, auto_breath=auto_breath,
+                  phoneme_timing=phoneme_timing, loudness_compensation=loudness_compensation,
+                  calibration_applied=calibration_applied)
+    report = {}
+    try:
+        if mode == 'reference':
+            data, report = _reference(snap, _assets(job, doc)[0], source_audio, params, _asset)
+            tuning_workflow.export_processed_project(snap, data, staged)
+        else:
+            options = {}
+            if mode == 'style':
+                recipe = freeze_recipe(Path(style_path).read_bytes())
+                options = dict(expression_mode='preserve', style_recipe=recipe, style_strength=strength,
+                               style_pitch=recipe_has_pitch(recipe))
+            tuning_workflow.export_current_project(snap.path, snap.sha256, options, staged,
+                                                   dict.fromkeys(('loudness', 'tension', 'breathiness'), 1.))
+        receipts = {key: report.get(key, {}) for key in ('capability_negotiation', 'expression_proposal')}
+
+        def apply(current):
+            current['tuning'].update(active_project_path=str(path), mode=mode, params=params, **receipts)
+            publish_without_overwrite(staged, path)
+
+        return commit_song_mutation(job, action='apply_tuning', actor=actor, command_id=command_id,
+                                    if_revision=doc.get('song_revision', 0), mutate_fn=apply, note=note,
+                                    summary_zh='已导出调音工程', result=dict(file=str(path), **receipts))
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def inspect_mixdown(job, *, _asset=Path):
+    from vwa.mixdown.mixdown_metrics_diff import analyze_audio_metrics
+
+    doc = resolve_paths(job, read_project(job))
+    mix = doc['mixdown']
+    path = Path(mix['last_export_path'])
+    return dict(mixdown=mix, stems=_assets(job, doc)[0], last_export_path=mix['last_export_path'],
+                song_revision=doc.get('song_revision', 0),
+                metrics=analyze_audio_metrics(_asset(path)) if path.is_file() else None)
+
+
+def _mix_request(doc, stems, request, updates, master):
+    mix = doc['mixdown']
+    params = dict(instrumental_path=stems.get('instrumental'), instrumental_db=0.,
+                  eq_low_cut_hz=0., eq_presence_db=0., compression_strength=0., reverb_mix=0.)
+    params.update(mix.get('request', {}))
+    if any(value is not None and not isinstance(value, dict) for value in (request, master)):
+        raise ValueError('混音请求与总线设置必须是对象。')
+    params.update(request or {})
+    if 'vocals' not in params:
+        rows = mix['tracks'] or [dict(path=p, id=str(i)) for i, p in enumerate(doc['chorus']['last_export_paths'])]
+        if not rows:
+            rows = [dict(id=k, path=stems[k]) for k in ('lead', 'vocals', 'backing')
+                    if k in stems and not (k == 'vocals' and 'lead' in stems)]
+        params['vocals'] = [dict(row) for row in rows if row.get('id') != 'instrumental' and row.get('path')]
+        for row in rows:
+            if row.get('id') == 'instrumental':
+                params.update(instrumental_path=row['path'], instrumental_db=row.get('gain', 0.),
+                              instrumental_mute=row.get('muted', False), instrumental_pan=row.get('pan', 0.),
+                              instrumental_solo=row.get('solo', False), instrumental_offset_seconds=row.get('offset', 0.))
+    params.update(master or {})
+    if not isinstance(params['vocals'], list) or not all(isinstance(row, dict) for row in params['vocals']):
+        raise ValueError('人声轨必须是对象数组。')
+    vocals = params['vocals'] = [dict(row) for row in params['vocals']]
+    if isinstance(updates, dict):
+        if not all(isinstance(change, dict) for change in updates.values()):
+            raise ValueError('请按轨道标识提供混音参数。')
+        updates = [dict(change, id=key) for key, change in updates.items()]
+    for pos, patch in enumerate(updates or []):
+        if not isinstance(patch, dict):
+            raise ValueError('音轨设置必须是对象。')
+        key = patch.get('id', patch.get('track_id', patch.get('track_index', patch.get('index', pos))))
+        changes = {k: v for k, v in patch.items() if k not in ('id', 'track_id', 'track_index', 'index')}
+        if 'offset_ms' in changes:
+            changes['offset_seconds'] = changes.pop('offset_ms') / 1000
+        if 'deess' in changes:
+            changes['deess_strength'] = float(changes.pop('deess'))
+        if key == 'instrumental':
+            for name, value in changes.items():
+                params['instrumental_' + ('db' if name == 'gain_db' else name)] = value
+            continue
+        row = next((row for i, row in enumerate(vocals)
+                    if str(key) in (str(i), row.get('id'), row.get('name'))), None)
+        if row is None:
+            raise ValueError('找不到指定混音轨道。')
+        row.update(changes)
+    for row in vocals:
+        row.setdefault('gain_db', row.get('gain', 0.))
+        row.setdefault('mute', row.get('muted', False))
+        row.setdefault('offset_seconds', row['offset_ms'] / 1000 if 'offset_ms' in row else row.get('offset', 0.))
+        row.setdefault('reverb_send', row.get('send', 1.))
+    return params
+
+
+def update_mixdown_and_render(job, *, request=None, track_updates=None, master_updates=None,
+                              render=True, output_path=None, keep_audition=False, actor='agent',
+                              if_revision=None, command_id=None, note='', _asset=Path):
+    from vwa.mixdown.mixdown_export import render_wav
+    from vwa.mixdown.mixdown_metrics_diff import analyze_audio_metrics, diff_audio_metrics
+    from vwa.mixdown.mixdown_request import export_guard_warnings
+
+    doc, replay = prepare_mutation(job, actor, command_id, if_revision)
+    if replay:
+        return replay
+    doc = resolve_paths(job, doc)
+    mix = doc['mixdown']
+    params = _mix_request(doc, _assets(job, doc)[0], request, track_updates, master_updates)
+    for row in params['vocals']:
+        row['path'] = str(_asset(row['path']))
+    if params.get('instrumental_path'):
+        params['instrumental_path'] = str(_asset(params['instrumental_path']))
+    explicit = params.pop('output_path', None)
+    mix.update(request=params, tracks=params['vocals'])
+    mix['master'].update(master_updates or {})
+    if 'target_lufs' in params:
+        mix['master']['target_lufs'] = params['target_lufs']
+    staged = diff = None
+    result = {}
+    try:
+        if render:
+            if any(export_guard_warnings(params).values()) and not keep_audition:
+                raise ValueError('混音正在独奏或对比原声，请先恢复完整混音。')
+            path, staged = _destination(job, 'mixdown', 'mixdown', '.wav', output_path or explicit)
+            render_wav(dict(params, output_path=str(staged)))
+            before = Path(mix['last_export_path'])
+            if before.is_file():
+                diff = diff_audio_metrics(_asset(before), staged)
+            else:
+                result['metrics'] = analyze_audio_metrics(staged)
+            mix['last_export_path'] = result['output_path'] = str(path)
+
+        def apply(current):
+            current['mixdown'] = mix
+            if staged:
+                publish_without_overwrite(staged, path)
+
+        return commit_song_mutation(job, action='update_mixdown_and_render', actor=actor,
+                                    if_revision=doc.get('song_revision', 0), command_id=command_id,
+                                    summary_zh='已导出混音' if render else '已更新混音设置',
+                                    metrics_diff=diff, note=note, result=result, mutate_fn=apply)
+    finally:
+        if staged:
+            staged.unlink(missing_ok=True)

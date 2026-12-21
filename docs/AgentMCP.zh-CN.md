@@ -1,10 +1,10 @@
 # VWA 4.x 本地 MCP
 
-> 演进规划：当前 MCP 已深度支持真人修音闭环（`chorus_ops`）与基础全曲工具；后续将在 **v4.2（M7 · Song-Level MCP 2.0）** 基于 Qt-free 共享歌曲命令层扩展全曲准备/调音/混音客观 Diff/PV 操控与单写入者桌面 GUI Command Bridge，详见 [路线图](ROADMAP.md) 与 [贡献指南](../CONTRIBUTING.zh-CN.md)。
+> **Song-Level MCP 2.0** 提供十个工具。离线歌曲命令和真人修音各自维护历史。桌面联动仍在规划中，见[路线图](ROADMAP.md)与[贡献指南](../CONTRIBUTING.zh-CN.md)。
 
 从 VWA 安装目录执行以下命令，生成客户端配置。VWA 使用现有 Python 和音频运行库。
 
-    ./tools/Setup-AgentMCP.ps1 -ExchangeRoot C:\VWA-Exchange
+    ./tools/Setup-AgentMCP.ps1 -ExchangeRoot ./exchange
 
 源码开发可用 WorkerPython 参数指定维护环境中的便携 Python。ExchangeRoot 为可选的已有目录，用于打开和保存工程目录以外的文件。ControlDirectory 为可选的已有目录，用于额外写出 vwa-mcp.json。将输出的 vwa 配置合并到支持本地 stdio MCP 的客户端。
 
@@ -19,9 +19,46 @@
 | export_mixdown | 使用原生混音请求导出 WAV。请求含 instrumental_path、vocals、output_path 及混音参数。 |
 | package_delivery | 从当前工程已保存的成品和交付文案生成发布资料包。 |
 | get_diagnostics | 查看版本与近期操作摘要。 |
+| song_ops | 查看整首歌、调音、混音、比较成品、检查视频或回退操作。 |
 
 使用项目路径和交换目录路径时，输出选择新文件名。运行失败时，工具返回结构化错误。已有歌姬和修音工程均可通过桌面程序打开。
 
+
+## 歌曲命令
+
+新建歌曲时，`run_preparation` 可选 `voice_mode`（dual、single）、`partition_policy`（raw、light_repair、strong_repair、preserve_unison）、`expression_tier`（notes_only、pitch_only、full_reference）、`project_formats`（如 `["svp","ustx"]`）和 `svp_version`（sv1_compat、sv2_native）。继续已有工程时沿用原准备请求。
+
+将 `list_projects` 中的工程名或完整目录传给 `song_ops.project`。相对路径从歌曲目录解析；绝对路径限于工程或交换目录，嵌套的音轨路径同样受限。每个输出使用新文件名。
+
+| action | args 和结果 |
+| --- | --- |
+| describe_capabilities | 列出可用操作。 |
+| inspect_song | 查看分轨、乐谱、准备阶段 M6A 表现力提案和宿主协商回执、版本、最近五次操作与 next_steps。 |
+| inspect_tuning | 默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves。每条曲线最多 32 个预览点。 |
+| apply_tuning | mode 选 reference、style 或 preserve。参考音频 source_audio 默认主唱或人声，双轨另需和声。风格需 style_path。可传 output、strength（0–1）及下列开关。 |
+| inspect_mixdown | 查看混音参数、分轨、上次导出及实测指标。 |
+| update_mixdown_and_render | 接受原生 request 或按轨道 ID 提交 track_updates，支持 gain_db、pan、offset_ms、mute、solo、deess。master_updates.target_lufs 用作目标记录。render 为 false 时只存设置。独奏或旁通导出须确认 keep_audition。可传 output_path。 |
+| diff_mixdown | 比较 before_path 和 after_path，可附 instrumental_path 和 vocal_paths。返回综合响度、采样峰值、四频段能量、立体声宽度及差值。短片或静音的响度可能为空。 |
+| preview_contact_sheet | 传 video_path 和 PNG output_path，可选 cols、rows、tile_width 和 timestamps_s。默认按时长的 5% 到 95% 取六帧。 |
+| get_journal | 传 limit 或 since_seq 查看命令、song_revision 与 can_undo。 |
+| checkpoint / list_checkpoints | 用 label 保存当前工程，或列出可恢复的 checkpoint_id。 |
+| restore_checkpoint / undo_last | 按 checkpoint_id 恢复工程，或撤销最近一次尚未撤销的修改。恢复操作本身也可以撤销。 |
+
+参考调音可选 dynamics、tension、breathiness、voicing、falsetto、mouth_opening、phoneme_timing、auto_breath。SVP 支持 loudness_compensation 和 calibration_applied。以返回的 capability_negotiation 为准，检查实际写入和降级项。
+
+先保存并关闭桌面工程。用 inspect_song 取得 song_revision，再给调音、混音、恢复和撤销传入 if_revision 和唯一 command_id。断线重试使用相同 ID，幂等回执带 idempotent_replay。遇到 revision_conflict 时核对 expected_revision 和 actual_revision，重读后再决定是否提交新命令。每次修改或回退都增加版本。旧工具和桌面修改不参与此版本检查。快照恢复整个工程文档，保留磁盘上的导出文件，请避免同时写入。
+
+例如，假设初始版本为 7，下列对象依次作为 song_ops 的参数传入。
+
+```jsonl
+{"project":"moon","action":"checkpoint","args":{"label":"副歌调整前"}}
+{"project":"moon","action":"inspect_tuning","args":{"track_index":0,"start_s":45,"end_s":60,"limit":20}}
+{"project":"moon","action":"apply_tuning","args":{"mode":"reference","strength":0.45,"if_revision":7,"command_id":"moon-ref-1"}}
+{"project":"moon","action":"update_mixdown_and_render","args":{"track_updates":{"lead":{"gain_db":-1,"offset_ms":20}},"if_revision":8,"command_id":"moon-mix-1"}}
+{"project":"moon","action":"undo_last","args":{"if_revision":9,"command_id":"moon-undo-1"}}
+```
+
+日常可直接要求助手“先查看这首歌的宿主回执，列出副歌缺失的表现力参数，再等我决定是否重做调音”，或“将主唱降低 1 dB 后另存，与上一版比较响度和临场区，最后把成片拼成六格图供我检查字幕”。
 
 ## 真人精修与试听
 

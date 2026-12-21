@@ -21,7 +21,7 @@ def rpc(method, params=None, identifier=1):
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.job = self.root / 'jobs' / 'moon'
@@ -60,7 +60,7 @@ class ServerTests(unittest.TestCase):
         # so agents get full note/curve/region control while staying well under the 500-line cap.
         self.assertEqual(names, {'list_projects', 'run_preparation', 'convert_score_project',
                                 'apply_tuning_style_and_export', 'analyze_and_correct_chorus',
-                                'chorus_ops', 'export_mixdown', 'package_delivery', 'get_diagnostics'})
+                                'chorus_ops', 'export_mixdown', 'package_delivery', 'get_diagnostics', 'song_ops'})
         source_paths = (APP / 'src/vwa/mcp').glob('*.py')
         self.assertLessEqual(sum(len(p.read_text(encoding='utf-8').splitlines()) for p in source_paths), 500)
 

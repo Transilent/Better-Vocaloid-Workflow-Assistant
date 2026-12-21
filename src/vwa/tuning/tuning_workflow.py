@@ -1348,6 +1348,12 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
                                observe_score=lambda data: score_base.__setitem__(0, data)) if options else (baseline.data, {})
     output = blend_studio_expression(score_base[0], output, format, studio_blend_amounts(options, amounts))
     output = paint_studio_expression(output, format, expression_gestures)
+    return export_processed_project(snapshot, output, destination, cancel=cancel)
+
+
+def export_processed_project(snapshot, output, destination, *, cancel=lambda: None):
+    """Publish an already processed native document with the same readback checks."""
+    source, format, expected_sha = snapshot.path, snapshot.format, snapshot.sha256
     if destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)
         _relocate_media(output, source, format)

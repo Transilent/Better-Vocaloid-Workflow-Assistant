@@ -48,8 +48,9 @@
   - **M6B（已完成）**：建立多语种白盒表达四轴消融工具链（`src/vwa/tuning/mimicry_ablation.py` + `tools/benchmark_vocal_mimicry.py`），完成 12 轨日/英/中/粤真实干声与分离主唱实测（见 [VocalMimicryM6BReport.zh-CN.md](VocalMimicryM6BReport.zh-CN.md)），落地气口 RMVPE 边缘容错与宽窗口峰突度、音素时长曲内中位锚定去饱和、假声 120ms 最小持续门控三项证据驱动改进；
   - **M6C（基线已完成）**：完成日英六段 [GTSinger 金标评测](AlignmentM6CReport.zh-CN.md)，实测 TiFA 1.0、GAME 1.0.3 与 HubertFA ONNX，保留默认链路。待补中粤人工音素和 SOFA 外部对照，ROSVOT 暂缓。
 - **M7：Song-Level MCP 2.0 与单写入者 GUI Command Bridge**
-  - 新增 **Qt-free 共享歌曲命令层**（`song_commands` + `song_revision` + `command_journal`），先完成离线 MCP 2.0（收敛为 8–10 个稳定入口、按时间窗/轨道分页读取、复用曲线简化预算、混音真实渲染指标 Diff、JIZURA Contact Sheet 校验；紧凑音乐 DSL 后置）；
-  - 再接入默认关闭的本地文件邮箱 **GUI Command Bridge**（打开中工程由 GUI 独占写入权、复用 `job_state_lock()` 仅包短提交窗口、幂等 `command_id` 与 `indeterminate` 状态恢复、单工作台单次 Undo、草稿冲突双份保留）。
+  - **Wave 1 已完成**。[离线 MCP 2.0](AgentMCP.zh-CN.md) 保持十个工具入口，共享 Qt-free 歌曲命令、版本检查、幂等日志、检查点与撤销。支持按轨道和时间窗分页、调音回执、混音渲染对比与视频抽帧拼图。紧凑音乐 DSL 后置。
+  - **Wave 2 计划**。桌面复用歌曲下一步建议、M6A 回执卡片和撤销反馈。
+  - **Wave 3 计划**。接入默认关闭的本地文件邮箱 **GUI Command Bridge**。打开中的工程由 GUI 独占写入权，复用短提交锁和命令 ID，处理不确定状态恢复、工作台撤销及草稿冲突双份保留。
 - **M8：宿主活体桥接与有限步半自动渲染闭环**
   - 鉴于 M5 实测证实 TuneLab 无声库干净沙箱无头渲染输出纯静音 WAV（No-Go），暂缓 TuneLab 无人值守渲染回流，仅保留只读工程状态探测；
   - 借鉴 `synthv-agent-bridge` 模式（Wrap）落地 **Synthesizer V Studio 2 Pro 活体桥**：先只读（版本/选区/NoteGroup vs NoteGroupReference/声库能力），后有限局部写入 + 单次 Undo；
