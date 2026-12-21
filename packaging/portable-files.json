@@ -1422,6 +1422,14 @@
       "source": "src/vwa/tuning/curve_follow.py"
     },
     {
+      "file": "src/vwa/tuning/edit_plan.py",
+      "source": "src/vwa/tuning/edit_plan.py"
+    },
+    {
+      "file": "src/vwa/tuning/edit_policy.py",
+      "source": "src/vwa/tuning/edit_policy.py"
+    },
+    {
       "file": "src/vwa/tuning/expression_proposal.py",
       "source": "src/vwa/tuning/expression_proposal.py"
     },
@@ -1434,12 +1442,24 @@
       "source": "src/vwa/tuning/mimicry_ablation.py"
     },
     {
+      "file": "src/vwa/tuning/note_edit_engine.py",
+      "source": "src/vwa/tuning/note_edit_engine.py"
+    },
+    {
+      "file": "src/vwa/tuning/note_field_specs.py",
+      "source": "src/vwa/tuning/note_field_specs.py"
+    },
+    {
       "file": "src/vwa/tuning/preset_documents.py",
       "source": "src/vwa/tuning/preset_documents.py"
     },
     {
       "file": "src/vwa/tuning/review_audio_preview.py",
       "source": "src/vwa/tuning/review_audio_preview.py"
+    },
+    {
+      "file": "src/vwa/tuning/score_edit_engine.py",
+      "source": "src/vwa/tuning/score_edit_engine.py"
     },
     {
       "file": "src/vwa/tuning/style_authoring.py",

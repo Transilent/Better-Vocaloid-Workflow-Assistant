@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from vwa.tuning.style_presets import _curve
+from vwa.tuning.tuning_expression_helpers import _curve_points
 from vwa.tuning.tuning_clock import SV_QUARTER
 from vwa.tuning.tuning_expression_helpers import singing_lyric as _singing_lyric
 from vwa.tuning.tuning_native import at_path as _get
@@ -18,11 +18,11 @@ from vwa.tuning.tuning_native_pitch import NativePitch
 from vwa.tuning.tuning_score_edits import DIRECT_FORMATS, FORMATS, VOCALOID_FORMATS, native_group_path
 
 
-MAX_CENTS = 200
+LEGACY_MAX_CENTS = 200
+MAX_CENTS = 1200
 TICK_FORMATS = VOCALOID_FORMATS | frozenset(('acep', 'ufdata'))
 MAX_POINTS = 16_384
 MAX_BYTES = 224 * 1024
-MIN_NOTE_SECONDS = .08
 MIN_STROKE_SECONDS = .012
 EDGE_SECONDS = .018
 from vwa.tuning.tuning_pitch_math import CAPACITY, LIMIT, PROTECTED, mix_pitch_samples, pitch_tick_grid
@@ -51,7 +51,8 @@ def _normalize_strokes(rows, known_sizes=None):
             count += len(row['points'])
             byte_count += known[1]
             continue
-        if (not isinstance(row, dict) or set(row) != {'note_id', 'points'}
+        if (not isinstance(row, dict) or set(row) - {'continuous'} != {'note_id', 'points'}
+                or type(row.get('continuous', False)) is not bool
                 or not isinstance(row['note_id'], str) or not re.fullmatch(r'note_[0-9a-f]{24}', row['note_id'])
                 or not isinstance(row['points'], list) or len(row['points']) < 2):
             raise ValueError('手绘音高笔触无效或过多。')
@@ -66,6 +67,8 @@ def _normalize_strokes(rows, known_sizes=None):
             points.append(point.copy())
             previous = point[0]
         normalized = {'note_id': row['note_id'], 'points': points}
+        if row.get('continuous'):
+            normalized['continuous'] = True
         size = len(json.dumps(normalized, separators=(',', ':')))
         sizes[id(normalized)] = normalized, size
         result.append(normalized)
@@ -209,6 +212,24 @@ class Anchor:
     lyric: str
 
 
+def _curve(curve):
+    if curve is None:
+        return [], []
+    if curve.get('mode', 'cubic') not in ('linear', 'cosine', 'cubic'):
+        raise ValueError(PROTECTED)
+    pairs = _curve_points(curve, track_index=None, channel='pitchDelta', source='manual')
+    return [x for x, _ in pairs], [y for _, y in pairs]
+
+
+def _samples(curve, xs, ys, grid):
+    if not xs:
+        return np.zeros(len(grid))
+    from vwa.formats.edit_ir import SplineAnchor
+    from vwa.formats.svp_curve_codec import evaluate_anchors
+    anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(zip(xs, ys))]
+    return evaluate_anchors(anchors, grid, mode=curve.get('mode', 'cubic'))
+
+
 def _native_group(format, data, part, score_target):
     """Find a native group and its per-note protections once per placement."""
     if format in VOCALOID_FORMATS:
@@ -233,14 +254,11 @@ def _native_group(format, data, part, score_target):
     if format == 'ustx':
         from vwa.formats.ustx_adapter import _native_curve
         return path, not _native_curve(data, raw, 'pitd')[2], set()
-    system = part.ref.get('systemPitchDelta')
-    if isinstance(system, dict):
-        system = system.get('points', system)
     try:
         _curve(raw.get('parameters', {}).get('pitchDelta'))
     except ValueError:
         return path, False, set()
-    return path, not (raw.get('pitchControls') or system), set()
+    return path, True, set()
 
 
 class PitchLayer:
@@ -292,10 +310,8 @@ class PitchLayer:
             if ((onset, onset + duration) in protected or not _singing_lyric(lyric)
                     or type(pitch) is not int or not 0 <= pitch <= 127):
                 continue
-            if self.format == 'svp':
-                native = _get(data, target.path)
-                if native.get('pitchControls') or native.get('retakes'):
-                    continue
+            if identity in score.locked_ids or 'pitch' in score.field_locks.get(identity, ()):
+                continue
             self.notes[identity] = Anchor(path, key, part.track_index, part.offset, step, onset, duration, pitch, lyric)
             self.tracks.add(part.track_index)
         self.preview = NativePitch(self.native, score.rows, data, score) if preview else None
@@ -325,7 +341,7 @@ class PitchLayer:
     def reason(self, identity, note):
         if identity not in self.notes or not (_singing_lyric(note['lyric']) or note['lyric'] == '-'):
             return PROTECTED
-        return SHORT if note['end'] - note['start'] < MIN_NOTE_SECONDS else ''
+        return SHORT if note['end'] <= note['start'] else ''
 
     def _basis(self, identity, patch):
         if identity not in self.notes:
@@ -341,10 +357,11 @@ class PitchLayer:
         absolute = target.offset + onset * step
         clock = self.clock
         start, end = clock.to_seconds(absolute), clock.to_seconds(absolute + duration * step)
-        if end - start < MIN_NOTE_SECONDS:
+        edge = min(EDGE_SECONDS, (end - start) * .2)
+        if duration < 5:
             raise ValueError(SHORT)
-        inner_a = max(2, math.ceil((clock.to_position(start + EDGE_SECONDS) - absolute) / step))
-        inner_b = min(duration - 2, math.floor((clock.to_position(end - EDGE_SECONDS) - absolute) / step))
+        inner_a = max(2, math.ceil((clock.to_position(start + edge) - absolute) / step))
+        inner_b = min(duration - 2, math.floor((clock.to_position(end - edge) - absolute) / step))
         return target, onset, absolute, duration, inner_a, inner_b
 
     def validate(self, strokes, patches, previous, previous_patches):
@@ -374,12 +391,30 @@ class PitchLayer:
                 raise ValueError(BOUNDS)
             step = target.step
             start, end = clock.to_seconds(absolute + a * step), clock.to_seconds(absolute + b * step)
-            guard_a = max(1, min(a - 1, round((clock.to_position(start - EDGE_SECONDS) - absolute) / step)))
-            guard_b = min(duration - 1, max(b + 1, round((clock.to_position(end + EDGE_SECONDS) - absolute) / step)))
+            edge = min(EDGE_SECONDS, (clock.to_seconds(absolute + duration * step) - clock.to_seconds(absolute)) * .2)
+            guard_a = max(1, min(a - 1, round((clock.to_position(start - edge) - absolute) / step)))
+            guard_b = min(duration - 1, max(b + 1, round((clock.to_position(end + edge) - absolute) / step)))
             rows.append(Span(target.placement, target.track, target.group,
                              [[x + onset, y] for x, y in points], guard_a + onset, guard_b + onset,
                              patch.get('pitch', target.pitch)))
-        return rows
+        # Join contiguous note interiors only for an explicitly continuous
+        # gesture. Gaps, other placements and ordinary draft strokes stay local.
+        if not any(row.get("continuous") for row in strokes):
+            return rows
+        joined = []
+        previous = None
+        for row, span in sorted(zip(strokes, rows), key=lambda pair: (pair[1].placement, pair[1].left)):
+            identity = row['note_id']
+            if row.get('continuous') and self.format in ('svp', 'ustx'):
+                _, onset, _, duration, lower, upper = self._basis(identity, patches.get(identity, {}))
+                if previous == (span.placement, onset) and row['points'][0][0] == lower:
+                    head = joined.pop()
+                    span = replace(head, points=head.points + span.points, right=span.right)
+                previous = (span.placement, onset + duration) if row['points'][-1][0] == upper else None
+            else:
+                previous = None
+            joined.append(span)
+        return joined
 
     def gesture(self, rows, patches, identity, kind, samples, *, normalize=normalize_strokes):
         if kind not in ('draw', 'erase'):
@@ -403,7 +438,8 @@ class PitchLayer:
     def _drawable(self, basis, points):
         target, _, absolute, _, _, _ = basis
         start, end = (self.clock.to_seconds(absolute + points[i][0] * target.step) for i in (0, -1))
-        return end - start >= MIN_STROKE_SECONDS
+        duration = self.clock.to_seconds(absolute + basis[3] * target.step) - self.clock.to_seconds(absolute)
+        return end - start >= min(MIN_STROKE_SECONDS, duration * .2)
 
     def brush(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes):
         """Intersect a gesture with writable note interiors and commit it as one edit."""
@@ -439,6 +475,13 @@ class PitchLayer:
         if not replacements and kind == 'draw':
             raise ValueError('请划过可编辑音符的内部，留出一小段曲线。')
         return _replace_spans(rows, kind, replacements, normalize)
+
+    def brush_continuous(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes):
+        def mark(items):
+            return normalize([dict(item, continuous=True) if kind == 'draw' and item not in rows else item
+                              for item in items])
+
+        return self.brush(rows, patches, visible, kind, samples, normalize=mark)
 
     def edit_node(self, rows, patches, identity, first_tick, index, seconds, cents, *, normalize=normalize_strokes):
         """Move a real saved node, or insert one within an existing stroke."""
@@ -714,13 +757,15 @@ def _apply_native_layer(base, output, format, spans, *, cancel):
             if len(xs) + len(old_x) + len(ends) > 2_000_000:
                 raise ValueError(CAPACITY)
             grid = np.unique(np.asarray(xs + old_x + ends, dtype=np.float64))
-            values = np.interp(grid, xs, ys) if xs else np.zeros(len(grid))
-            baseline = np.interp(grid, old_x, old_y) if old_x else np.zeros(len(grid))
+            values = _samples(styled, xs, ys, grid)
+            baseline = _samples(original.get('parameters', {}).get(parameter), old_x, old_y, grid)
             target = mix_pitch_samples(grid, baseline, values, batch, -1200, 1200, cancel=cancel)
             from dataclasses import asdict
             from vwa.tuning.curve_edit_engine import CurveEditEngine
 
             curve = deepcopy(styled or {'mode': 'linear', 'points': []})
+            if styled:
+                curve.setdefault('mode', 'cubic')
             windows = []
             for left, right in sorted((s.left, s.right) for s in batch):
                 if windows and left <= windows[-1][1]:
@@ -738,6 +783,21 @@ def _apply_native_layer(base, output, format, spans, *, cancel):
                     samples, pins = [], []
                 receipt = CurveEditEngine.patch_region(curve, left, right+1, channel=parameter,
                                                        samples=samples, anchors=pins, pinned=True)
+                if (samples and curve['mode'] in ('cubic', 'cosine')
+                        and receipt.reason == 'outside_interpolation_changed'):
+                    # A cubic knot affects its two neighbouring polynomial
+                    # pieces. Pin every existing support knot and verify the
+                    # full affected interval, including those neighbours.
+                    raw = curve['points']
+                    knots = raw[::2]
+                    lo = max(0, bisect_left(knots, left) - 2)
+                    hi = min(len(knots), bisect_right(knots, right) + 2)
+                    support = dict(zip(knots[lo:hi], raw[2*lo+1:2*hi:2]))
+                    support.update(samples)
+                    start, stop = min(support), max(support) + 1
+                    receipt = CurveEditEngine.patch_region(curve, start, stop, channel=parameter,
+                                                           anchors=sorted(support.items()), pinned=True)
+                    receipt.detail['support_interval'] = [start, stop]
                 if not samples:
                     receipt.reason = 'unchanged'
                 if receipt.status == 'applied':

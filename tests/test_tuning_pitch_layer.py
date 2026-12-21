@@ -79,6 +79,19 @@ class ManualPitchTest(unittest.TestCase):
         return p.pitch_layer.gesture([], p.note_patches, note['id'], 'draw',
                                     [[start+lo, 0], [start + (lo+hi)/2, 70], [start+hi, -30]])
 
+    def test_short_continuous(self):
+        for ms in (10, 20, 40, 79, 80):
+            data = example('svp', authored=False)
+            a, b = data['tracks'][0]['mainGroup']['notes']
+            a['duration'] = b['duration'] = Q * ms // 500
+            b['onset'] = a['onset'] + a['duration']
+            _, project, first, last = self.load('svp', data=data)
+            rows = project.pitch_layer.brush_continuous([], {}, [first, last], 'draw',
+                        [[first['start'], -1200], [last['end'], 1200]])
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(len(project.pitch_layer.resolve(rows, {})), 1)
+            self.assertGreater(max(abs(y) for r in rows for _, y in r['points']), 200)
+
     def test_meter_and_note_local_pitch_share_one_clock(self):
         data = example('ustx', authored=False)
         native = data['voice_parts'][0]['notes'][0]
@@ -294,6 +307,22 @@ class ManualPitchTest(unittest.TestCase):
             normalize_strokes(zeros * 2)
         data = example('svp')
         data['tracks'][0]['mainGroup']['parameters']['pitchDelta']['mode'] = 'cubic'
+        group = data['tracks'][0]['mainGroup']
+        group['pitchControls'] = [{'type': 'point', 'pos': 0, 'pitch': 60}]
+        group['notes'][0]['retakes'] = {'opaque': True}
+        data['tracks'][0]['mainRef']['systemPitchDelta'] = {'points': [0, 10]}
+        _, editable, first, _ = self.load('svp', data=data)
+        from vwa.tuning.tuning_pitch_layer import apply_layer
+        spans = editable.pitch_layer.resolve(self.draw(editable, first), {})
+        output = deepcopy(data)
+        changes = apply_layer(data, output, 'svp', spans, cancel=lambda: None)
+        self.assertEqual(changes[0]['patch']['status'], 'applied')
+        updated = output['tracks'][0]['mainGroup']
+        self.assertEqual(updated['parameters']['pitchDelta']['mode'], 'cubic')
+        self.assertNotEqual(updated['parameters'], group['parameters'])
+        self.assertEqual(updated['pitchControls'], group['pitchControls'])
+        self.assertEqual(output['tracks'][0]['mainRef'], data['tracks'][0]['mainRef'])
+        group['parameters']['pitchDelta']['mode'] = 'unknown'
         _, blocked, first, _ = self.load('svp', data=data)
         with self.assertRaisesRegex(ValueError, PROTECTED):
             self.draw(blocked, first)

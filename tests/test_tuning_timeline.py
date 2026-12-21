@@ -47,6 +47,12 @@ class TimelineTest(unittest.TestCase):
         self.project = ProjectNotes.load(self.source)
         self.lead, self.backing, self.third = self.project.editable
 
+    def test_policy_mapping(self):
+        from vwa.tuning.edit_policy import EditPolicy
+        self.assertTrue(self.project.score_editor.policy.legacy_protection)
+        policy = EditPolicy(curve_follow='fixed')
+        self.assertEqual(ProjectNotes.load(self.source, policy=policy).score_editor.policy, policy)
+
     def test_phrase_identity_tempo_offset_and_overlap(self):
         match = self.project.matches('你 好')
         self.assertEqual(len(match), 6)

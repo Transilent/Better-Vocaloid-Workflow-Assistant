@@ -1,6 +1,9 @@
 """Small, explicitly bound native note parameters for the tuning inspector."""
 from dataclasses import dataclass
 
+from vwa.tuning.note_field_specs import (apply_note_patch as apply_note_patch,
+                                         read_canonical_note as read_canonical_note)
+
 
 @dataclass(frozen=True)
 class Detail:

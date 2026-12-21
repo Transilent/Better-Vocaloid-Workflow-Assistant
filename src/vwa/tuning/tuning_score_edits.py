@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from vwa.preparation.preparation_languages import lyric_continuation, normalize_english_punctuation
+from vwa.tuning.edit_policy import EditPolicy, HardBoundaryError, LOCK_KEYS
 from vwa.tuning.vocal_expression import SV_QUARTER
 from vwa.tuning.tuning_native import at_path as _native, native_group_path
 from vwa.tuning.tuning_note_detail import DETAILS, field_views, integer_field, read_fields, valid_value
@@ -43,7 +44,7 @@ def _lyric(text):
         raise ValueError('歌词必须是文字。')
     text = text.strip()
     if (not text or len(text) > 300 or any(unicodedata.category(c) in ('Cc', 'Cs', 'Zl', 'Zp') for c in text)
-            or _special_lyric(text, extended=False)):
+            or (text not in ('-', '+', 'br') and _special_lyric(text, extended=False))):
         raise ValueError('请输入单个音符的歌词文字；延音、换气和手工发音请在原编辑器处理。')
     return text
 
@@ -77,7 +78,7 @@ def _normalize_insert(row):
     if not isinstance(identity, str) or not re.fullmatch(pattern, identity):
         raise ValueError('插入音符的身份无效。')
     item = dict(row, lyric='-' if source and row['lyric'] == '-' else _lyric(row['lyric']))
-    if _special_lyric(item['lyric']) and not (source and item['lyric'] == '-'):
+    if _special_lyric(item['lyric']) and item['lyric'] not in ('-', '+', 'br'):
         raise ValueError('请输入可演唱的插入歌词。')
     for field in ('track_index', 'onset', 'duration', 'pitch'):
         item[field] = _score_integer(field, row[field])
@@ -99,7 +100,7 @@ def _normalize_split(value):
     split = {field: _score_integer(field, value[field]) for field in ('onset', 'pitch') if field in value}
     if 'lyric' in value:
         split['lyric'] = '-' if value['lyric'] == '-' else _lyric(value['lyric'])
-        if split['lyric'] != '-' and _special_lyric(split['lyric']):
+        if split['lyric'] not in ('-', '+', 'br') and _special_lyric(split['lyric']):
             raise ValueError('请输入可演唱的拆分歌词。')
     return split
 
@@ -367,10 +368,14 @@ class Target:
 
 
 class ScoreEdits:
-    def __init__(self, data, format, geometry, context, *, allow_curve_edits=False):
+    def __init__(self, data, format, geometry, context, *, allow_curve_edits=False, policy: EditPolicy | None = None):
         self.format = format
         self.context = context
-        self.allow_curve_edits = bool(allow_curve_edits)
+        self.policy = policy or EditPolicy.from_legacy(allow_curve_edits=allow_curve_edits)
+        self.allow_curve_edits = not self.policy.legacy_protection
+        self.minimum_seconds = 0 if self.allow_curve_edits else MIN_STRUCTURAL_SECONDS
+        self.locked_ids = set()
+        self.field_locks = {}
         project, layout = geometry
         self.vsqx_sequence = layout.sequence if format == 'vsqx' else None
         native_data = self.vsqx_sequence if self.vsqx_sequence is not None else data
@@ -506,7 +511,8 @@ class ScoreEdits:
             else:
                 lyric_reason = PHONEMES if (not self.allow_curve_edits and manual_phones) or _special_lyric(old['lyric'], extended=False) else ''
             structural_reason = ''
-            if any(note.get(key) for key in ('locked', 'isLocked', 'isProtected', 'timingProtected')):
+            if self.policy.respect_explicit_locks and any(note.get(key) for key in LOCK_KEYS):
+                self.locked_ids.add(row['note_id'])
                 structural_reason = TIMING
             if not self.allow_curve_edits and format == 'ustx' and (anchor := note.get('pitch')):
                 points = anchor.get('data') if isinstance(anchor, dict) else None
@@ -547,6 +553,21 @@ class ScoreEdits:
                     fields['pronunciation'] = ('lyric',)
                 if 'pronunciation' in fields:
                     old['pronunciation'] = phones.strip() if isinstance(phones, str) else ''
+            if self.allow_curve_edits and format in ('svp', 'ustx', 'acep'):
+                if old['lyric'] in ('-', '+', 'br') or row['singing']:
+                    structural_reason = lyric_reason = ''
+                    if format == 'acep' and (old['onset'], old['onset'] + old['duration']) not in group.protected:
+                        timed = False
+            if self.policy.respect_explicit_locks and note.get('lockedFields'):
+                locks = self.field_locks[row['note_id']] = set(note['lockedFields'])
+                timed = timed or bool(locks & {'duration', 'onset'})
+                pitched = pitched or 'pitch' in locks
+                if 'lyric' in locks:
+                    lyric_reason = PHONEMES
+                structural_reason = TIMING
+            if row['note_id'] in self.locked_ids:
+                timed = pitched = True
+                structural_reason = lyric_reason = TIMING
             target = Target(
                 track, (*path, 'notes', local_index), place.offset, step, minimum, maximum, old, fields,
                 lyric_reason, TIMING if timed else '', PITCH if pitched else '',
@@ -609,7 +630,8 @@ class ScoreEdits:
         if text != target.old['lyric']:
             if target.lyric_reason:
                 raise ValueError(target.lyric_reason)
-            if self.format in ADAPTED_FIELDS and _special_lyric(text):
+            if (self.format in ADAPTED_FIELDS or self.policy.legacy_protection) and _special_lyric(text) and not (
+                    self.allow_curve_edits and text in ('-', '+', 'br')):
                 raise ValueError(PHONEMES)
             if self.format in VOCALOID_FORMATS:
                 self._pronunciations(target, text)
@@ -629,6 +651,8 @@ class ScoreEdits:
         target = self.targets.get(identity)
         if target is None:
             raise ValueError('所选音符不能进行结构修改。')
+        if identity in self.locked_ids or identity in self.field_locks:
+            raise HardBoundaryError('EXPLICIT_LOCK', TIMING, identity)
         lyric_block = '' if (deleting and self.allow_curve_edits) else target.lyric_reason
         if reason := (target.structural_reason or target.timing_reason or target.pitch_reason
                       or lyric_block or (VOCALOID_LINKED_LYRIC if target.linked_notes else '')):
@@ -699,6 +723,8 @@ class ScoreEdits:
 
     def _plan_insert(self, edit):
         track = edit['track_index']
+        if self.policy.legacy_protection and _special_lyric(edit['lyric']):
+            raise ValueError(PHONEMES)
         key, (place, path, step, minimum, maximum, raw) = self._insert_part(edit)
         onset, remainder = divmod(edit['onset'] * step - place.offset, step)
         duration, pitch, lyric = (edit[field] for field in ('duration', 'pitch', 'lyric'))
@@ -724,7 +750,7 @@ class ScoreEdits:
         interval = self._interval(place.offset, step, onset, duration)
         if remainder or onset < minimum or onset + duration > maximum:
             raise ValueError('插入音符超出片段的可编辑范围。')
-        if interval['end_seconds'] - interval['start_seconds'] < MIN_STRUCTURAL_SECONDS - 1e-9:
+        if interval['end_seconds'] - interval['start_seconds'] < self.minimum_seconds - 1e-9:
             raise ValueError('插入音符至少需要 25 毫秒。')
         return path, None, {**interval, 'note_id': edit['insert_id'], 'note_index': len(raw['notes']),
                             'track_id': self.track_ids[track], 'track_index': track,
@@ -753,10 +779,15 @@ class ScoreEdits:
             target = self.targets.get(identity)
             if target is None:
                 raise ValueError('所选音符的身份或原生编辑能力已变化，请重新载入。')
+            if identity in self.locked_ids or self.field_locks.get(identity, set()).intersection(edit):
+                raise HardBoundaryError('EXPLICIT_LOCK', TIMING, identity)
             if edit.get('deleted'):
                 self._structural_target(identity, deleting=True)
                 deleted.add(identity)
                 continue
+            if ('lyric' in edit and target.pronunciation and 'pronunciation' not in edit
+                    and self.policy.phoneme_policy in ('replace', 'rebind') and edit['lyric'] != target.old['lyric']):
+                raise HardBoundaryError('PHONEME_REBIND_REQUIRED', PHONEMES, identity)
             local = dict(target.old)
             patch = {key: value for key, value in edit.items() if key not in ('split', 'curve_offset')}
             for field in edit.keys() & FIELDS:
@@ -780,13 +811,15 @@ class ScoreEdits:
                 changed_timing.add(identity)
             row = self.rows[identity]
             if split := edit.get('split'):
+                if self.policy.legacy_protection and split.get('lyric') in ('+', 'br'):
+                    raise ValueError(PHONEMES)
                 self._structural_target(identity)
                 second = split['onset']
                 first_duration, second_duration = second - onset, onset + duration - second
                 first_interval = self._interval(target.offset, target.step, onset, first_duration)
                 second_interval = self._interval(target.offset, target.step, second, second_duration)
                 if (min(first_duration, second_duration) < target.minimum_duration
-                        or any(interval['end_seconds'] - interval['start_seconds'] < MIN_STRUCTURAL_SECONDS - 1e-9
+                        or any(interval['end_seconds'] - interval['start_seconds'] < self.minimum_seconds - 1e-9
                                for interval in (first_interval, second_interval))):
                     raise ValueError('拆分后的每个音符至少需要 25 毫秒，并须保留原有最短时长。')
                 pitch, lyric = split.get('pitch', local['pitch']), split.get('lyric', '-')
@@ -914,6 +947,8 @@ class ScoreEdits:
                 self._register_insert(row, addition[0], addition[2])
             target = self.targets[identity]
             split = row['split']
+            if identity in self.locked_ids or identity in self.field_locks:
+                raise HardBoundaryError('EXPLICIT_LOCK', TIMING, identity)
             start = row.get('onset', target.old['onset'])
             if row.get('op') == 'insert':
                 start -= target.offset // target.step
@@ -1030,13 +1065,13 @@ class ScoreEdits:
                     a = peer['project_onset_tick']
                     b = a + peer['duration_tick']
                     if action == 'resize':
-                        floor = math.floor((self.clock.to_position(self.clock.to_seconds(b) - MIN_STRUCTURAL_SECONDS)
+                        floor = math.floor((self.clock.to_position(self.clock.to_seconds(b) - self.minimum_seconds)
                                            - peer_target.offset) / peer_target.step)
                         after = min(target.offset + target.maximum * target.step,
                                     peer_target.offset + min(floor, (b - peer_target.offset) // peer_target.step
                                                             - peer_target.minimum_duration) * peer_target.step)
                     else:
-                        floor = math.ceil((self.clock.to_position(self.clock.to_seconds(a) + MIN_STRUCTURAL_SECONDS)
+                        floor = math.ceil((self.clock.to_position(self.clock.to_seconds(a) + self.minimum_seconds)
                                            - peer_target.offset) / peer_target.step)
                         before = max(target.offset + target.minimum * target.step,
                                      peer_target.offset + max(floor, (a - peer_target.offset) // peer_target.step
@@ -1127,10 +1162,10 @@ class ScoreEdits:
                     _native(native, path[:-1])[path[-1]] = value
                 changed[field] = {'before': target.old[field], 'after': value}
             if changed:
-                if self.format == 'svp' and 'lyric' in changed and 'pronunciation' not in changed and native.get('phonemes'):
+                if self.policy.phoneme_policy == 'regenerate' and self.format == 'svp' and 'lyric' in changed and 'pronunciation' not in changed and native.get('phonemes'):
                     derived['phonemes'] = {'before': native['phonemes'], 'after': ''}
                     native['phonemes'] = ''
-                elif self.format == 'ustx' and 'lyric' in changed and native.get('phoneme_overrides'):
+                elif self.policy.phoneme_policy == 'regenerate' and self.format == 'ustx' and 'lyric' in changed and native.get('phoneme_overrides'):
                     derived['phoneme_overrides'] = {'before': native['phoneme_overrides'], 'after': []}
                     native['phoneme_overrides'] = []
                 if self.format == 'ufdata' and changed.keys() & {'onset', 'duration'}:
@@ -1189,7 +1224,8 @@ class ScoreEdits:
         return output, details
 
     def _follow_curves(self, output, projected, edits):
-        from vwa.tuning.curve_follow import Interval, follow_native_group
+        from vwa.tuning.curve_follow import Interval
+        from vwa.tuning.note_edit_engine import follow_owned
 
         after = {row['note_id']: row for row in projected['notes']}
         mappings = {}
@@ -1225,6 +1261,8 @@ class ScoreEdits:
             start = new['onset_tick'] // target.step
             end = start + new['duration_tick'] // target.step
             if split := edit.get('split'):
+                if self.policy.legacy_protection and split.get('lyric') in ('+', 'br'):
+                    raise ValueError(PHONEMES)
                 cut = split['onset']
                 child = _split_identity(identity, cut)
                 tail = after[child]
@@ -1239,7 +1277,7 @@ class ScoreEdits:
                 rows.append(Interval(a, source_end, start, min(merged) if merged else end, new['pitch'] - old['pitch'],
                                      time_shift=edit.get('curve_offset')))
         for path, rows in mappings.items():
-            follow_native_group(_native(output, path), self.format, rows)
+            follow_owned(_native(output, path), self.format, rows, self.policy)
 
 
 def plan_merge_notes(score_edits, first_note_id, second_note_id, existing_edits=()):

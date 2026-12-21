@@ -38,6 +38,13 @@ class HostCapabilities:
     acep_container: str | None = None
     writable_container: bool | None = None
     min_native_tick: int = 1
+    available_takes: tuple = ()
+
+    def note_field_status(self, key, status):
+        if self.writable_container is False:
+            return 'unsupported'
+        feature = self.features.get(key)
+        return feature.status if feature else status
 
 
 def requested_expression(options):

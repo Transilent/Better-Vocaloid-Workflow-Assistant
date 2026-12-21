@@ -71,7 +71,7 @@ class TuningCurveTests(unittest.TestCase):
 
     def test_dense_fractional_preserves_source_types_shape_and_idempotence(self):
         source=project();frozen=copy.deepcopy(source);output=copy.deepcopy(source)
-        report=finalize_expression(output)
+        report=finalize_expression(output,mode='dense')
         self.assertEqual(source,frozen,'The caller project was changed by a deep-copy transaction')
         self.assertEqual(report['status'],'densified')
         self.assertEqual(report['unsupported_nonlinear_controls'],0)
@@ -92,7 +92,7 @@ class TuningCurveTests(unittest.TestCase):
             self.assertTrue(state['fractional_input_positions'])
             self.assertTrue(state['original_coordinate_types_preserved'])
         once=copy.deepcopy(output)
-        again=finalize_expression(output)
+        again=finalize_expression(output,mode='dense')
         self.assertEqual(again['added_points'],0)
         self.assertEqual(output,once,'Second density pass was not idempotent')
 
@@ -125,7 +125,7 @@ class TuningCurveTests(unittest.TestCase):
         cubic={'mode':'cubic','points':[.25,0.,Q+.25,.1]}
         nonlinear['tracks'][0]['mainGroup']['parameters']={
             'loudness':{'mode':'linear','points':[0,0.,2*Q,.2]},'tension':copy.deepcopy(cubic)}
-        report=finalize_expression(nonlinear)
+        report=finalize_expression(nonlinear,mode='dense')
         self.assertEqual(report['status'],'partial_unsupported')
         self.assertEqual(report['tracks'][0]['controls']['tension']['status'],'preserved_nonlinear')
         self.assertEqual(nonlinear['tracks'][0]['mainGroup']['parameters']['tension'],cubic)
@@ -146,7 +146,7 @@ class TuningCurveTests(unittest.TestCase):
                 }
                 frozen=copy.deepcopy(data)
                 with self.assertRaises(ValueError) as caught:
-                    finalize_expression(data)
+                    finalize_expression(data,mode='dense')
                 message=str(caught.exception)
                 self.assertIn('轨道=0',message)
                 self.assertIn('通道=tension',message)
@@ -176,7 +176,7 @@ class TuningCurveTests(unittest.TestCase):
             'tension':{'mode':'linear','points':[0,0.,Q,.2,2*Q,0.]},
         }
         frozen=copy.deepcopy(data)
-        report=finalize_expression(data)
+        report=finalize_expression(data,mode='dense')
         self.assertEqual(report['status'],'densified')
         for name in ('loudness','tension'):
             curve=data['tracks'][0]['mainGroup']['parameters'][name]

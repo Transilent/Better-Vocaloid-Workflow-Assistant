@@ -159,6 +159,28 @@ class StructuralTests(unittest.TestCase):
                         with ZipFile(target) as archive:
                             self.assertEqual(archive.read('Project/Additional/opaque.bin'), b'preserve archive member')
 
+    def test_transaction_native_bindings(self):
+        from vwa.formats.edit_bindings import extract_editable_score
+        from vwa.tuning.edit_plan import EditOperation, EditPlan
+        from vwa.tuning.score_edit_engine import ScoreEditEngine
+        for host in FORMATS:
+            with self.subTest(host=host):
+                data = workflow.read_project(self.source(host))
+                fmt = 'vsqx' if host.startswith('vsqx') else host
+                key = next(iter(extract_editable_score(data, fmt).notes))
+                plan = EditPlan((EditOperation('update', dict(note_id=key, patch=dict(pitch=66))),))
+                receipt = ScoreEditEngine.apply(data, fmt, plan)
+                self.assertTrue(receipt.ok, receipt.preview.conflicts)
+                updated = extract_editable_score(receipt.output_data, fmt)
+                self.assertEqual(updated.notes[key].pitch_cents, 6600)
+
+    def test_open_short_split(self):
+        from vwa.tuning.edit_policy import EditPolicy
+        project = ProjectNotes.load(self.source('svp'), policy=EditPolicy())
+        first = next(iter(project.notes))
+        result = project.with_note_edits([dict(note_id=first, split=dict(onset=4 * BLICK))])
+        self.assertEqual(len(result.notes), 4)
+
     def test_protection_guards(self):
         for format in FORMATS:
             with self.subTest(format=format):

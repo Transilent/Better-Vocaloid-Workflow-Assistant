@@ -268,6 +268,12 @@ class Layout:
             row.placements.append(placement)
 
 
+def visible_local_range(placement):
+    end = placement.visible_end
+    return (max(0, placement.visible_start - placement.time_offset),
+            end - placement.time_offset if end is not None else 2**52 - 1)
+
+
 def score_note(onset, duration, pitch, lyric):
     return {'onset': onset, 'duration': duration, 'lyrics': lyric, 'pitch': pitch,
             'phonemes': '', 'attributes': {}}
