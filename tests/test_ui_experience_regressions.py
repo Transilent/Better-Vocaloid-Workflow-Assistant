@@ -1,0 +1,615 @@
+"""Regression coverage for the VWA 4.1.0 interface-experience handoff.
+
+Covers the structural fixes for Issue A (text is not part of the liquid-glass
+capture layer), Issue B (optimistic/non-blocking navigation, async/hibernating
+PageLoader, hidden idle prefetch, lazy ResultsPage detail/dialogs, background
+history groups and deferred size scans) and Issue C's bridge filtering side.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('VWA_TESTING', '1')
+os.environ.setdefault('BVWA_TESTING', '1')
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtCore import QObject, QPointF, Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickItem
+from PySide6.QtTest import QTest
+
+from vwa.ui.quick_app import create_workspace
+from vwa.ui.quick_history import MEASURE_DELAY_MS
+from vwa.ui.win_taskbar import TaskbarProgress
+from vwa.state.project_state import update_project
+
+
+APP = Path(__file__).resolve().parents[1]
+SRC = APP / 'src'
+
+
+def _visual_walk(root, name=None):
+    stack = [root]
+    seen = set()
+    while stack:
+        node = stack.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        try:
+            if name is None or node.objectName() == name:
+                yield node
+        except (AttributeError, TypeError):
+            pass
+        try:
+            stack.extend(node.childItems())
+        except (AttributeError, TypeError):
+            pass
+
+
+def find_item(window, name):
+    """Find a QML item including Repeater delegates (not QObject children)."""
+    if not hasattr(window, 'contentItem'):
+        for node in _visual_walk(window, name):
+            return node
+        return window.findChild(QObject, name) if hasattr(window, 'findChild') else None
+    found = window.findChild(QObject, name)
+    if found is not None:
+        return found
+    # Touching the QQuickItem child set makes lazy Repeater delegates queryable in
+    # PySide; without this pass the sidebar's nav buttons are not yet materialized.
+    window.findChildren(QQuickItem)
+    # Repeater delegates (sidebar nav items) live in the visual item tree, not the
+    # QObject child tree. The sidebar is a direct QObject child; walk its subtree.
+    sidebar = window.findChild(QObject, 'shellSidebar')
+    if sidebar is not None:
+        for node in _visual_walk(sidebar, name):
+            return node
+    return None
+
+
+def _texts(root):
+    values = []
+    for node in _visual_walk(root):
+        try:
+            value = node.property('text')
+        except (AttributeError, TypeError):
+            continue
+        if isinstance(value, str) and value:
+            values.append(value)
+    return values
+
+
+def _descendant(root, target):
+    stack = [root]
+    seen = set()
+    while stack:
+        node = stack.pop()
+        if node is None or id(node) in seen:
+            continue
+        if node is target:
+            return True
+        seen.add(id(node))
+        try:
+            stack.extend(node.childItems())
+        except (AttributeError, TypeError):
+            pass
+    return False
+
+
+class UiExperienceRegressionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QGuiApplication.instance() or QGuiApplication([])
+
+    def setUp(self):
+        self._workspaces = []
+
+    def tearDown(self):
+        for engine, window, bridge in reversed(self._workspaces):
+            try:
+                bridge.close()
+            finally:
+                window.close()
+                engine.deleteLater()
+        self.app.processEvents()
+
+    def open_workspace(self, *, viewport=(1440, 900), scale=100, defer_song_apply=False):
+        engine, window, bridge, _ = create_workspace(
+            self.app, root=Path.cwd(), show=True, viewport=viewport, scale=scale,
+            defer_song_apply=defer_song_apply,
+        )
+        self._workspaces.append((engine, window, bridge))
+        return window, bridge
+
+    def wait_until(self, predicate, *, timeout=8.0, message='condition did not settle'):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.app.processEvents()
+            value = predicate()
+            if value:
+                return value
+            QTest.qWait(10)
+        self.fail(message)
+
+    def page_ready(self, window, route, *, timeout=8.0):
+        loader = find_item(window, 'shellLoader_' + route)
+        pages = find_item(window, 'shellPages')
+
+        def ready():
+            return (loader is not None and loader.property('item') is not None
+                    and loader.property('visible')
+                    and (pages is None or pages.property('currentRoute') == route))
+
+        self.wait_until(ready, timeout=timeout, message=f'page {route} did not become ready')
+        return loader
+
+    # ------------------------------------------------------------------ Issue A + sidebar
+    def test_segmented_text_above_glass_and_sidebar_lens_restored(self):
+        seg = (SRC / 'quick_ui/core/UiSegmentedControl.qml').read_text(encoding='utf-8')
+        # Structural proof from source: the captured track cannot contain labels, and
+        # choices render strictly above the glass and below the pointer handler.
+        self.assertIn('id: trackLayer', seg)
+        self.assertIn('objectName: "segmentTrackLayer"', seg)
+        self.assertIn('objectName: "segmentChoices"', seg)
+        self.assertIn('sourceItem: trackLayer', seg)
+        self.assertNotIn('choices', seg[seg.index('id: trackLayer'):seg.index('// Real-time Liquid Glass')])
+        self.assertLess(seg.index('id: liquidGlassLoader'), seg.index('id: choices'))
+        self.assertNotIn('live: true', seg)
+        self.assertIn('live: segments.liquidGlassActive &&', seg)
+
+        main = (SRC / 'quick_ui/Main.qml').read_text(encoding='utf-8')
+        # Sidebar look is restored to the 1d3699f baseline: lens sits above the full
+        # content (including labels/icons), no backdrop-only capture and no 2D capsule.
+        self.assertIn('color: theme.glassSidebar', main)
+        self.assertNotIn('sidebarNavBackdrop', main)
+        self.assertNotIn('sidebarNavLiquidGlassBackdrop', main)
+        self.assertNotIn('navMotionCapsule', main)
+        self.assertIn('sourceItem: sidebarNavContent', main)
+        self.assertIn('live: sidebar.navGlassLive', main)
+        self.assertIn('z: 5\n            onLoaded:', main)
+        self.assertNotIn('navGlassPill.visible', main)
+        self.assertNotIn('z: 2\n\n            ColumnLayout', main)
+        # First-frame / content-change warmup: live two frames, then one cached capture.
+        self.assertIn('property int navGlassWarmupFrames: 0', main)
+        self.assertIn('live: sidebar.navGlassLive', main)
+        self.assertIn('sidebar.navGlassWarmupFrames = 2', main)
+        self.assertIn('running: sidebar.navGlassLive && sidebar.navGlassWarmupFrames > 0', main)
+        self.assertIn('sidebar.navGlassWarmupFrames -= 1', main)
+        self.assertIn('sidebar.finishNavGlassWarmup()', main)
+        self.assertIn('function onFrameSwapped()', main)
+        self.assertIn('function onFontChanged()', main)
+        self.assertIn('navGlassSource.scheduleUpdate()', main)
+        self.assertIn('onTextChanged:', main)
+        self.assertIn('onPlayingChanged:', main)
+        self.assertIn('onReviewCountChanged:', main)
+        self.assertIn('onActivityChanged:', main)
+        # Navigation-response behavior from the previous round stays in place.
+        self.assertIn('property string requestedRoute: ""', main)
+        self.assertIn('function noteNavPressed(item)', main)
+        self.assertIn('function releaseNavPress(item)', main)
+        self.assertIn('function scheduleNavSync(animate)', main)
+        self.assertIn('asynchronous: true', main)
+        self.assertIn('prefetchRoutes: ["results", "updates"]', main)
+
+        window, bridge = self.open_workspace()
+        bridge.navigate('results', skip_song_apply=True)
+        self.page_ready(window, 'results')
+        segment = self.wait_until(lambda: find_item(window, 'taskStateFilter'))
+        self.wait_until(lambda: find_item(segment, 'segmentChoices') is not None)
+
+        track = find_item(segment, 'segmentTrackLayer')
+        choices = find_item(segment, 'segmentChoices')
+        glass = find_item(segment, 'segmentLiquidGlassLoader')
+        pointer = find_item(segment, 'segmentPointerArea')
+        self.assertIsNotNone(track)
+        self.assertIsNotNone(choices)
+        self.assertIsNotNone(glass)
+        self.assertIsNotNone(pointer)
+        self.assertIs(choices.parentItem(), segment)
+        self.assertIs(track.parentItem(), segment)
+        self.assertEqual(_texts(track), [], 'captured track layer still contains label text')
+        self.assertTrue({'全部', '运行中', '已完成', '报错'} <= set(_texts(choices)),
+                        f'label text missing from above-glass choices: {_texts(choices)}')
+        self.assertEqual(float(track.property('z')), 0.0)
+        self.assertEqual(float(glass.property('z')), 10.0)
+        self.assertEqual(float(choices.property('z')), 15.0)
+        self.assertEqual(float(pointer.property('z')), 20.0)
+        self.assertFalse(_descendant(track, choices))
+
+        self.assertIsNone(find_item(window, 'sidebarNavLiquidGlassBackdrop'))
+        self.assertIsNone(find_item(window, 'sidebarNavLiquidGlassMotionCapsule'))
+        sidebar_loader = find_item(window, 'sidebarNavLiquidGlassLoader')
+        self.assertIsNotNone(sidebar_loader)
+        self.assertEqual(float(sidebar_loader.property('z')), 5.0)
+
+    # ------------------------------------------------------------- Issue B (nav)
+    def test_optimistic_nav_coalesces_and_press_updates_sidebar_immediately(self):
+        window, bridge = self.open_workspace()
+        self.page_ready(window, 'processing')
+        seen = []
+        bridge.navigationChanged.connect(lambda: seen.append(bridge.route))
+
+        def nav(name):
+            control = self.wait_until(lambda: (c if (c := find_item(window, name)) is not None
+                                                and c.isVisible() and c.width() > 20 else None),
+                                      message=f'nav item {name} not visible')
+            return control
+
+        results = nav('nav_results')
+        settings = nav('nav_settings')
+        tuning = nav('nav_tuning')
+        processing_loader = find_item(window, 'shellLoader_processing')
+        self.assertTrue(processing_loader.property('visible'))
+
+        # Three clicks in one input turn coalesce to the final route; the local
+        # requested route and sidebar selection react before the backend does.
+        tuning.clicked.emit()
+        results.clicked.emit()
+        settings.clicked.emit()
+        self.assertEqual(window.property('requestedRoute'), 'updates')
+        self.assertEqual(bridge.route, 'processing')
+        self.assertTrue(processing_loader.property('visible'),
+                        'old page must remain visible while the target is still loading')
+        # Make sure no intermediate navigation is committed on the next event turn.
+        self.page_ready(window, 'updates')
+        self.assertEqual(seen, ['updates'])
+        self.assertEqual(bridge.route, 'updates')
+        self.assertTrue(settings.property('selected'))
+        self.assertFalse(processing_loader.property('visible'))
+
+        # Pressing an unselected item gives immediate pill/press feedback without
+        # committing the route; releasing inside it then commits normally.
+        results = nav('nav_results')
+        point = results.mapToScene(QPointF(results.width() / 2.0, results.height() / 2.0)).toPoint()
+        sidebar = find_item(window, 'shellSidebar')
+        self.assertIsNotNone(sidebar)
+        QTest.mousePress(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+        QTest.qWait(30)
+        active = sidebar.property('activeNavItem')
+        self.assertIsNotNone(active)
+        self.assertEqual(active.objectName(), 'nav_results')
+        self.assertEqual(window.property('requestedRoute'), 'updates')
+        QTest.mouseRelease(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+        self.page_ready(window, 'results')
+        self.assertEqual(bridge.route, 'results')
+        self.assertEqual(window.property('requestedRoute'), 'results')
+
+    def _visible_page_loaders(self, window):
+        routes = ('processing', 'tuning', 'chorus', 'audio_mixdown', 'video_mixdown',
+                  'results', 'updates', 'components', 'project_convert')
+        visible = []
+        for route in routes:
+            loader = find_item(window, 'shellLoader_' + route)
+            if loader is not None and loader.property('visible'):
+                visible.append((route, float(loader.property('opacity')), float(loader.property('y'))))
+        return visible
+
+    def test_single_page_visible_during_tool_switches_and_rapid_clicks(self):
+        window, bridge = self.open_workspace()
+        self.page_ready(window, 'processing')
+        pages = find_item(window, 'shellPages')
+        self.assertIsNotNone(pages)
+
+        def nav(name):
+            return self.wait_until(
+                lambda: (c if (c := find_item(window, name)) is not None
+                         and c.isVisible() and c.width() > 20 else None),
+                message=f'nav item {name} not visible',
+            )
+
+        def check_single(stage):
+            visible = self._visible_page_loaders(window)
+            self.assertLessEqual(len(visible), 1, f'{stage}: multiple pages visible: {visible}')
+            for _route, opacity, _y in visible:
+                self.assertGreaterEqual(opacity, 0.999,
+                                        f'{stage}: visible page is translucent ({opacity})')
+            return visible
+
+        # Visit all three tool/system entries first, so the rapid switch below is
+        # the worst case of transitions between already-instantiated pages.
+        for name, route in (('nav_convert', 'project_convert'),
+                            ('nav_results', 'results'),
+                            ('nav_settings', 'updates')):
+            nav(name).clicked.emit()
+            self.page_ready(window, route, timeout=8)
+            self.wait_until(lambda route=route: pages.property('currentRoute') == route,
+                            message=f'{route} reveal did not settle')
+            self.assertEqual([row[0] for row in check_single(route)], [route])
+
+        # Rapid tool switches: project_convert -> results -> updates, ~60ms apart.
+        # Any time a page is visible it must be the only one and fully opaque.
+        for name in ('nav_convert', 'nav_results', 'nav_settings'):
+            nav(name).clicked.emit()
+            for _ in range(12):
+                check_single(f'after click {name}')
+                QTest.qWait(5)
+
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            check_single('settling updates')
+            if (pages.property('currentRoute') == 'updates' and bridge.route == 'updates'
+                    and pages.property('retainedRoute') == '' and pages.property('revealingRoute') == ''):
+                break
+            QTest.qWait(5)
+        self.assertEqual(pages.property('currentRoute'), 'updates')
+        self.assertEqual(bridge.route, 'updates')
+        QTest.qWait(30)
+        final = check_single('final updates')
+        self.assertEqual([row[0] for row in final], ['updates'], final)
+        self.assertEqual(final[0][1], 1.0, final)
+        self.assertEqual(final[0][2], 0.0, final)
+
+    def test_idle_prefetch_preinstantiates_only_results_and_updates_hidden(self):
+        window, bridge = self.open_workspace()
+        self.page_ready(window, 'processing')
+        results = self.wait_until(
+            lambda: (loader if (loader := find_item(window, 'shellLoader_results')) is not None
+                     and loader.property('prefetched') and loader.property('item') is not None else None),
+            timeout=8.0, message='results was not pre-instantiated during idle startup',
+        )
+        self.assertEqual(bridge.route, 'processing')
+        self.assertTrue(results.property('asynchronous'))
+        self.assertTrue(results.property('prefetched'))
+        self.assertFalse(results.property('selected'))
+        self.assertFalse(results.property('pageActive'))
+        self.assertFalse(results.property('visible'))
+        self.assertFalse(results.property('enabled'))
+        self.assertTrue(self.wait_until(lambda: not bridge.loading and not bridge.workBusy))
+        tuning = find_item(window, 'shellLoader_tuning')
+        self.assertFalse(tuning.property('prefetched'))
+        self.assertIsNone(tuning.property('item'))
+        updates = self.wait_until(
+            lambda: (loader if (loader := find_item(window, 'shellLoader_updates')) is not None
+                     and loader.property('prefetched') and loader.property('item') is not None else None),
+            timeout=8.0, message='updates was not pre-instantiated after results',
+        )
+        self.assertEqual(bridge.route, 'processing')
+        self.assertFalse(updates.property('selected'))
+        self.assertFalse(updates.property('visible'))
+
+        # A prefetched page becomes interactive without a cold QML incubation.
+        nav_results = self.wait_until(lambda: find_item(window, 'nav_results'))
+        started = time.perf_counter()
+        nav_results.clicked.emit()
+        self.page_ready(window, 'results', timeout=4.0)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self.assertLess(elapsed_ms, 1500.0, f'prefetched click took {elapsed_ms:.1f}ms')
+        self.assertTrue(results.property('visible'))
+
+    def test_second_click_before_deferred_reveal_retains_the_actual_visible_page(self):
+        window, bridge = self.open_workspace()
+        self.page_ready(window, 'processing')
+        pages = find_item(window, 'shellPages')
+        results = self.wait_until(
+            lambda: (loader if (loader := find_item(window, 'shellLoader_results')) is not None
+                     and loader.property('prefetched') and loader.property('item') is not None else None),
+            timeout=8.0, message='results was not prefetched for the same-turn switch test',
+        )
+        nav_results = self.wait_until(lambda: find_item(window, 'nav_results'))
+        nav_tuning = self.wait_until(lambda: find_item(window, 'nav_tuning'))
+
+        # Both clicks happen in the same input turn: results is already visible
+        # (prefetched) while its deferred reveal has not started; tuning is cold.
+        # Retaining `currentRoute` here would wrongly flash the older processing
+        # page over the visible results page.
+        nav_results.clicked.emit()
+        nav_tuning.clicked.emit()
+        observed = []
+        for _ in range(24):
+            visible = self._visible_page_loaders(window)
+            self.assertLessEqual(len(visible), 1, visible)
+            observed.append([row[0] for row in visible])
+            QTest.qWait(5)
+        seen = [route for row in observed for route in row]
+        self.assertNotIn('processing', seen, f'stale older page leaked back in: {observed}')
+        self.assertIn('results', seen, f'actual visible prefetched page was not retained: {observed}')
+
+        self.page_ready(window, 'tuning')
+        self.wait_until(lambda: pages.property('currentRoute') == 'tuning')
+        final = self._visible_page_loaders(window)
+        self.assertEqual([row[0] for row in final], ['tuning'], final)
+        self.assertTrue(results.property('item') is not None)
+        self.assertFalse(results.property('visible'))
+
+    # ---------------------------------------------------- Issue B (ResultsPage)
+    def test_results_detail_and_all_dialogs_are_created_on_demand(self):
+        window, bridge = self.open_workspace()
+        bridge.navigate('results', skip_song_apply=True)
+        self.page_ready(window, 'results')
+        page = find_item(window, 'resultsPage')
+        self.assertIsNotNone(page)
+        self.assertIsNotNone(find_item(window, 'taskDetailPanel'))
+        detail_loader = find_item(window, 'resultsTaskDetailLoader')
+        self.assertIsNotNone(detail_loader)
+        self.assertFalse(detail_loader.property('active'))
+        self.assertIsNone(detail_loader.property('item'))
+        for name in ('resultsPreparedStyleLoader', 'resultsLinkFileLoader', 'resultsRenameLoader',
+                     'resultsDetailsLogLoader', 'resultsCleanupLoader', 'resultsRegisterFolderLoader'):
+            loader = find_item(window, name)
+            self.assertIsNotNone(loader, name)
+            self.assertFalse(loader.property('active'), name)
+            self.assertIsNone(loader.property('item'), name)
+
+        # A selected task creates just the detail; still none of the six dialogs.
+        job = str(Path.cwd() / 'work' / 'ui-experience-probe-job')
+        row = {'jobId': job, 'title': 'Probe Song', 'searchText': 'Probe Song',
+               'statusText': '完成', 'state': 'done', 'modified': time.time()}
+        bridge.state.set_task_rows([row])
+        bridge.taskListChanged.emit()
+        bridge.state.focus_task(job)
+        bridge.taskChanged.emit()
+        self.wait_until(lambda: detail_loader.property('active') and detail_loader.property('item') is not None,
+                        message='selected task did not instantiate detail panel')
+        self.assertIsNotNone(find_item(window, 'resultsTaskDetailLoader'))
+        for name in ('resultsRenameLoader', 'resultsDetailsLogLoader', 'resultsCleanupLoader',
+                     'resultsPreparedStyleLoader', 'resultsLinkFileLoader'):
+            self.assertIsNone(find_item(window, name).property('item'), name)
+
+        # Invoke the QML action helper: the rename dialog is instantiated and prefilled.
+        from PySide6.QtCore import QMetaObject
+        QMetaObject.invokeMethod(page, 'openRename')
+        rename_loader = find_item(window, 'resultsRenameLoader')
+        self.wait_until(lambda: rename_loader.property('item') is not None,
+                        message='rename dialog loader did not create its item')
+        dialog = rename_loader.property('item')
+        self.assertEqual(dialog.property('job'), job)
+        self.wait_until(lambda: dialog.property('opened'), message='rename dialog did not open')
+        QMetaObject.invokeMethod(dialog, 'close')
+        QTest.qWait(30)
+
+        # Opening rename must not eagerly create unrelated dialogs.
+        self.assertIsNone(find_item(window, 'resultsCleanupLoader').property('item'))
+        # Deselecting unloads the detail again while the empty-state panel stays.
+        bridge.state.focus_task('')
+        bridge.taskChanged.emit()
+        self.wait_until(lambda: not detail_loader.property('active') and detail_loader.property('item') is None,
+                        message='detail panel did not unload after deselection')
+        self.assertIsNotNone(find_item(window, 'taskDetailPanel'))
+
+    # ---------------------------------------------------- Issue B (history/perf)
+    def test_history_groups_use_worker_and_measure_is_deferred(self):
+        window, bridge = self.open_workspace()
+        bridge.navigate('results', skip_song_apply=True)
+        self.page_ready(window, 'results')
+        history = bridge.history
+        job = Path.cwd() / 'work' / 'ui-experience-history-job'
+        job.mkdir(parents=True, exist_ok=True)
+        update_project(job, {'title': 'History Probe'})
+        row = {'jobId': str(job), 'title': 'History Probe', 'searchText': 'History Probe',
+               'statusText': '完成', 'state': 'done', 'modified': time.time()}
+        bridge.state.set_task_rows([row])
+        bridge.taskListChanged.emit()
+
+        main_thread = threading.get_ident()
+        group_threads = []
+
+        def fake_groups(target, check=None):
+            group_threads.append(threading.get_ident())
+            time.sleep(0.25)
+            return [{'title': 'Probe files', 'files': [
+                {'path': str(job / 'voice.wav'), 'name': 'voice.wav', 'actions': []}]}]
+
+        with patch('vwa.ui.quick_history._group_rows', side_effect=fake_groups):
+            started = time.perf_counter()
+            bridge.state.focus_task(str(job))
+            bridge.taskChanged.emit()
+            call_ms = (time.perf_counter() - started) * 1000.0
+            self.assertLess(call_ms, 100.0, f'_open_groups blocked the click frame: {call_ms:.1f}ms')
+            self.wait_until(lambda: bool(history.groups), message='background groups never committed')
+            self.assertTrue(group_threads and group_threads[0] != main_thread)
+            self.assertEqual(history.groups[0]['title'], 'Probe files')
+
+        # Incremental row update with a stable key: no model reset, data refreshed.
+        resets = []
+        model = history.model
+        model.modelReset.connect(lambda: resets.append(1))
+        updated = {**row, 'title': 'History Probe Renamed', 'searchText': 'History Probe Renamed'}
+        bridge.state.set_task_rows([updated])
+        bridge.taskListChanged.emit()
+        self.wait_until(lambda: model.rowAt(0) and model.rowAt(0).get('title') == 'History Probe Renamed')
+        self.assertEqual(resets, [])
+
+        # Size measurement is deferred off the navigation frame and off the UI thread.
+        self.wait_until(lambda: not history._measure_lane.kind and not history._measure_timer.isActive(),
+                        timeout=6.0, message='prior size scan did not settle')
+        calls = []
+        original_sizes = history_module_sizes()
+        def spy_sizes(jobs, stop, **kwargs):
+            calls.append((threading.get_ident(), time.perf_counter()))
+            return original_sizes(jobs, stop, **kwargs)
+
+        with patch('vwa.ui.quick_history._sizes', spy_sizes):
+            history._measure(force=True)
+            self.assertEqual(calls, [], 'size scan started synchronously in the navigation frame')
+            QTest.qWait(min(120, max(20, MEASURE_DELAY_MS // 2)))
+            self.assertEqual(calls, [], f'size scan started before the {MEASURE_DELAY_MS}ms delay')
+            self.wait_until(lambda: bool(calls), timeout=5.0, message='deferred size scan never started')
+            self.assertNotEqual(calls[0][0], main_thread, 'size scan ran on the UI thread')
+
+    # ---------------------------------------------------- Issue C bridge side
+    def test_bridge_taskbar_operations_filter_quiet_lanes_and_navigation_is_generation_guarded(self):
+        window, bridge = self.open_workspace()
+        self.page_ready(window, 'processing')
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def wait_work(stop, _send):
+            release.wait(5.0)
+            return []
+
+        self.assertTrue(bridge._read.start('scan', wait_work, lambda *_args: None))
+        self.wait_until(lambda: 'scan' in {row['kind'] for row in bridge.activeOperations})
+        active = bridge.activeOperations
+        taskbar = bridge.taskbarOperations
+        self.assertTrue(any(row['kind'] == 'scan' for row in active))
+        self.assertFalse(any(row['kind'] == 'scan' for row in taskbar))
+        self.assertTrue(any(row['kind'] == 'scan' and row.get('userFacing') is False for row in active))
+
+        progress = TaskbarProgress(enabled=False)
+        self.addCleanup(progress.close)
+        seen = []
+        original_sync = progress.sync_operations
+
+        def recording_sync(operations, **kwargs):
+            seen.append([dict(row) for row in operations])
+            return original_sync(operations, **kwargs)
+
+        with patch.object(progress, 'sync_operations', side_effect=recording_sync):
+            progress.bind(bridge)
+            release.set()
+            self.wait_until(lambda: not bridge._read.kind)
+            self.assertTrue(seen, 'taskbar bind never observed controller activity')
+            self.assertTrue(all(not any(row.get('kind') == 'scan' for row in rows) for rows in seen),
+                            f'quiet scan leaked to taskbar: {seen}')
+
+        # Navigation callback is non-blocking and stale generation hydration is rejected.
+        started = time.perf_counter()
+        bridge.navigate('results', skip_song_apply=True)
+        callback_ms = (time.perf_counter() - started) * 1000.0
+        self.assertLess(callback_ms, 100.0, f'navigate callback blocked UI: {callback_ms:.1f}ms')
+        self.assertEqual(bridge.route, 'results')
+        self.page_ready(window, 'results')
+        old_generation = bridge.navigationGeneration
+        new_generation = bridge.begin_navigation('updates', skip_song_apply=True)
+        self.assertGreater(new_generation, old_generation)
+        self.assertEqual(bridge.route, 'updates')
+        self.assertFalse(bridge.hydrate_route('results', old_generation))
+        self.page_ready(window, 'updates')
+
+    # ------------------------------------------- async component inspection replay
+    def test_component_inspection_intent_survives_async_page_mount(self):
+        from vwa.app import component_operations
+
+        window, bridge = self.open_workspace()
+        self.page_ready(window, 'processing')
+        with patch.object(component_operations.expression_component, 'status',
+                          return_value={'ready': False}):
+            row = component_operations._expression_row()
+            bridge.state.set_catalog(bridge.state.runtime, [row])
+            bridge._update_rows()
+            bridge.selectComponent('expression')
+            bridge.navigate('components', skip_song_apply=True)
+            self.page_ready(window, 'components')
+            page = find_item(window, 'componentsPage')
+            self.assertIsNotNone(page)
+            self.assertEqual(page.property('viewMode'), 'atomic',
+                             'inspection intent was lost before async ComponentsPage mounted')
+            install = find_item(window, 'componentInstall')
+            self.assertIsNotNone(install)
+            self.wait_until(lambda: install.isVisible(), message='componentInstall never became visible')
+
+
+def history_module_sizes():
+    from vwa.ui import quick_history
+    return quick_history._ORIGINAL_SIZES
+
+
+if __name__ == '__main__':
+    unittest.main()

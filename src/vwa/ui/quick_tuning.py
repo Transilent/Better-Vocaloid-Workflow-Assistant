@@ -7,6 +7,7 @@ import json
 import logging
 import math
 from pathlib import Path
+from threading import Event
 from time import monotonic
 from uuid import uuid4
 from typing import Any, Callable
@@ -201,6 +202,10 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._legacy_revision = None
         self._draft_revision = None
         self._dirty = False
+        self._draft_epoch = 0
+        self._draft_write_done = None
+        self._draft_write_started = None
+        self._draft_flush_lane = None
         self._draft_saved_at = ''
         self._draft_conflict = None
         self._draft_review = None
@@ -427,11 +432,16 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     def _save_current_tuning(self):
         if not self._dirty or not self.project:
             return True
+        inflight = self._draft_write_done
+        if inflight is not None and not inflight.is_set() and not inflight.wait(3.0):
+            # The off-thread write is still not done; do not race it on the UI thread.
+            return False
         try:
             saved = self._drafts.write(self.project, self._draft(), self.job, source=self._display_source)
         except (OSError, ValueError):
             _LOG.exception('Could not save tuning edits')
             return False
+        self._draft_epoch += 1
         self._draft_revision, self._dirty = saved['revision'], False
         self._draft_saved_at = datetime.now().strftime('%H:%M')
         self._draft_conflict = None
@@ -445,8 +455,117 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self.changed.emit()
         return True
 
+    def _draft_flush_snapshot(self):
+        """Capture the pending tuning draft for an off-thread save."""
+        if not self._autosave.pending or not self._dirty or not self.project:
+            return None
+        self._autosave.timer.stop()
+        self._autosave.pending = False
+        self._draft_epoch += 1
+        started = Event()
+        done = Event()
+        self._draft_write_done = done
+        self._draft_write_started = started
+        return {
+            'epoch': self._draft_epoch,
+            'project': self.project,
+            'sha256': self.project.sha256,
+            'path': str(self.project.project.get('path') or self._display_source),
+            'job': self.job,
+            'source': self._display_source,
+            'data': deepcopy(self._draft()),
+            'revision': self._draft_revision,
+            'started': started,
+            'done': done,
+        }
+
+    def flush_draft_async(self, lane):
+        """Save pending tuning edits on *lane*; commit only while the draft is unchanged.
+
+        A snapshot is taken on the UI thread (the draft is plain data). The worker
+        writes it with a project identity shim, so no live UI object is touched
+        off-thread. If the draft changed, was replaced or the lane was busy, dirty
+        state is preserved for the regular autosave path.
+        """
+        if lane.kind or not self._autosave.pending or not self._dirty or not self.project:
+            return False
+        snapshot = self._draft_flush_snapshot()
+        if snapshot is None:
+            return False
+        done = snapshot['done']
+        started = snapshot['started']
+        self._draft_flush_lane = lane
+        from types import SimpleNamespace
+        identity = SimpleNamespace(sha256=snapshot['sha256'], project={'path': snapshot['path']})
+
+        def work(_stop, _send):
+            started.set()
+            try:
+                return self._drafts.write(identity, snapshot['data'], snapshot['job'], source=snapshot['source'])
+            finally:
+                done.set()
+
+        def finish(saved, error):
+            self._commit_draft_flush(snapshot, saved, error)
+
+        if lane.start('tuning-draft-flush', work, finish):
+            return True
+        done.set()
+        self._draft_write_done = self._draft_write_started = self._draft_flush_lane = None
+        if self.project is snapshot['project'] and self._dirty and not self._autosave.pending:
+            self._autosave.pending = True
+            self._autosave.timer.start()
+        return False
+
+    def _commit_draft_flush(self, snapshot, saved, error):
+        if self._draft_write_done is snapshot['done']:
+            self._draft_write_done = self._draft_write_started = self._draft_flush_lane = None
+        current = (self.project is snapshot['project'] and self.job == snapshot['job']
+                   and self._display_source == snapshot['source']
+                   and self._draft_epoch == snapshot['epoch'] and self._dirty)
+        if error is not None or not isinstance(saved, dict) or 'revision' not in saved:
+            if error is not None:
+                _LOG.warning('Could not save tuning edits off-thread', exc_info=error)
+            if self.project is snapshot['project'] and self._dirty and not self._autosave.pending:
+                self._autosave.pending = True
+                self._autosave.timer.start()
+            return
+        if not current:
+            # A newer edit or another project superseded this snapshot: keep the
+            # dirty flag and let the autosave timer (or the next flush) write it.
+            if (self.project is snapshot['project'] and self._dirty
+                    and not self._autosave.pending and not self._autosave.timer.isActive()):
+                self._autosave.pending = True
+                self._autosave.timer.start()
+            return
+        self._draft_revision = saved['revision']
+        self._dirty = False
+        self._draft_saved_at = datetime.now().strftime('%H:%M')
+        self._draft_conflict = None
+        marker = self._recovery_marker(self.project, self.job, self._display_source)
+        if marker != self._owned_recovery_marker:
+            try:
+                atomic_json(marker, {'source': self.project.sha256})
+                self._owned_recovery_marker = marker
+            except OSError:
+                _LOG.warning('Could not mark tuning changes for recovery', exc_info=True)
+        self.changed.emit()
+
+    def _reclaim_unwritten_draft(self):
+        """Put an unwritten async snapshot back before the synchronous close flush."""
+        done, started, lane = self._draft_write_done, self._draft_write_started, self._draft_flush_lane
+        if done is None or done.is_set():
+            return
+        if lane is not None and lane.is_closed and (started is None or not started.is_set()):
+            # The flush lane was force-closed before the worker ran.
+            self._draft_write_done = self._draft_write_started = self._draft_flush_lane = None
+            self._autosave.pending = True
+            return
+        done.wait(2.0)
+
     def _dirty_draft(self, *, invalidate=True, keep_style=False, schedule_curves=True, notify=True):
         if self.project and not self._legacy:
+            self._draft_epoch += 1
             self._draft_review = None
             self._dirty = True
             self._autosave.schedule()
@@ -1133,6 +1252,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     def saveDraftRevision(self):
         if self.project and not self.worker.kind and not self._legacy:
             self._dirty = True
+            self._draft_epoch += 1
             self._autosave.schedule()
             self._flush_draft()
 
@@ -1859,6 +1979,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._selection_notify.stop()
         self._editor_retry.stop()
         self._curve_timer.stop()
+        self._reclaim_unwritten_draft()
         if self._flush_draft():
             self._clear_recovery_marker(self._owned_recovery_marker)
         self._autosave.cancel()

@@ -22,6 +22,44 @@ class ComponentRequest:
     precision: str = ''
 
 
+def build_task_indexes(rows):
+    """Build the immutable task-row indexes without touching any UI state.
+
+    Pure Python: callers may compute this on a worker lane (for example right
+    after scanning the library) and hand the returned mapping to
+    ``WorkspaceController.set_task_rows(rows, indexes=indexes)`` so the UI
+    thread only swaps references instead of sorting twice.
+    """
+    index = tuple((row, str(row.get('searchText') or row['title']).casefold()) for row in rows)
+    title = tuple(sorted(index, key=lambda pair: (str(pair[0].get('title') or '').casefold(),
+                                                  pair[0].get('jobId') or '')))
+    recent = tuple(sorted(title, key=lambda pair: float(pair[0].get('modified') or 0),
+                          reverse=True))
+    return {None: index, 'title': title, 'recent': recent}
+
+
+# Explicit alias for callers that prefer the noun form.
+task_row_indexes = build_task_indexes
+
+
+def _checked_task_indexes(indexes, rows):
+    """Return *indexes* only when it still describes exactly *rows*."""
+    if not isinstance(indexes, dict):
+        return None
+    try:
+        index = tuple(indexes[None])
+        title = tuple(indexes['title'])
+        recent = tuple(indexes['recent'])
+    except (KeyError, TypeError):
+        return None
+    if len(index) != len(rows) or len(title) != len(rows) or len(recent) != len(rows):
+        return None
+    for pair, row in zip(index, rows):
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2 or (pair[0] is not row and pair[0] != row):
+            return None
+    return {None: index, 'title': title, 'recent': recent}
+
+
 class WorkspaceController:
     """All mutable state belongs to the application, independent of a page instance."""
 
@@ -109,14 +147,18 @@ class WorkspaceController:
         return tuple(row for row, text in index
                      if (not needle or needle in text) and (states is None or row.get('state') in states))
 
-    def set_task_rows(self, rows):
-        self.task_rows = tuple(rows)
-        index = tuple((row, str(row.get('searchText') or row['title']).casefold()) for row in self.task_rows)
-        title = tuple(sorted(index, key=lambda pair: (str(pair[0].get('title') or '').casefold(),
-                                                      pair[0].get('jobId') or '')))
-        self._task_index = {None: index, 'title': title,
-                            'recent': tuple(sorted(title, key=lambda pair: float(pair[0].get('modified') or 0),
-                                                   reverse=True))}
+    def set_task_rows(self, rows, indexes=None):
+        """Install task rows and their search/sort indexes.
+
+        ``indexes`` is optional; when omitted the indexes are built here for
+        backward compatibility.  A worker may precompute them with
+        :func:`build_task_indexes`; stale or malformed mappings are ignored and
+        rebuilt so callers can never observe indexes that disagree with rows.
+        """
+        rows = tuple(rows)
+        self.task_rows = rows
+        resolved = _checked_task_indexes(indexes, rows) if indexes is not None else None
+        self._task_index = resolved if resolved is not None else build_task_indexes(rows)
 
     def focus_task(self, job_id):
         """Switch the inspected task without keeping an unrelated file selected."""

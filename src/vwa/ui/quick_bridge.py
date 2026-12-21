@@ -185,6 +185,11 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._read = WorkerLane(self, 'vwa-task-library', journal=self.journal)
         self._details = WorkerLane(self, 'vwa-task-detail', journal=self.journal)
         self._task_work = WorkerLane(self, 'vwa-task-mutations', journal=self.journal)
+        # Background flush of the page being left (delivery/tuning drafts). It is
+        # intentionally not in ``_activities``: cleanup must never look like a
+        # user-facing operation or drive taskbar progress/attention.
+        self._navigation_work = WorkerLane(self, 'vwa-navigation-cleanup')
+        self._navigation_work.changed.connect(self._navigation_flush_done)
         self._preset_read = WorkerLane(self, 'vwa-preparation-presets')
         self._dml_adapters_read = WorkerLane(self, 'vwa-dml-adapters')
         self._dml_adapter_choices = [{'label': tr('自动选择'), 'value': 'auto'}]
@@ -231,6 +236,11 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self.state.set_draft(draft)
         self._component_draft = self._component_draft_key()
         self._saved_preparation_choices = preparation.draft_settings_changes(draft)
+        # Monotonic request id for component inspection.  The Components page is
+        # created asynchronously; it reads this on mount so an inspection request
+        # that arrived before the QML item existed is not lost and still opens
+        # the atomic view for the selected component.
+        self._component_inspection_revision = 0
         self._preparation_writes = DeferredPreferenceWrites(
             self, lambda changes: save_ui_state(changes, preparation.ROOT), self._error)
         self._rows = RowsModel(self, (('componentId', 'id'), ('title', 'title'), ('summary', 'summary'),
@@ -255,6 +265,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._detail_job_id = ''
         self._next_detail = None
         self._rescan = False
+        self._navigation_generation = 0
+        self._settled_navigation_generation = 0
+        self._pending_navigation = None
         self._task_state_filter = 'all'
         self._task_sort = 'recent'
         self._task_safety_timer = QTimer(self)
@@ -354,6 +367,10 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def componentBundles(self):
         from vwa.app.component_bundles import project_bundles
         return project_bundles(self.componentCards)
+
+    @Property(int, notify=componentInspectionRequested)
+    def componentInspectionRevision(self):
+        return self._component_inspection_revision
 
     @Property('QVariantMap', notify=componentWorkChanged)
     def activeBundleOperation(self):
@@ -591,7 +608,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         return any(lane.kind for lane in self._activities if lane not in self._quiet_lanes)
 
     def _refresh_activity(self):
-        busy = any(lane.kind for lane in self._activities)
+        # Quiet reads (task scan/detail, catalog, log, discovery) must not keep the
+        # 1s taskbar pulse alive; still emit so UI bindings always see the change.
+        busy = any(lane.kind for lane in self._activities if lane not in self._quiet_lanes)
         if busy and not self._operation_timer.isActive():
             self._operation_timer.start()
         elif not busy:
@@ -645,9 +664,20 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Property('QVariantList', notify=operationActivityChanged)
     def activeOperations(self):
+        return self._operation_rows()
+
+    @Property('QVariantList', notify=operationActivityChanged)
+    def taskbarOperations(self):
+        """User-facing operations only: quiet background lanes are excluded."""
+        return self._operation_rows(user_facing_only=True)
+
+    def _operation_rows(self, *, user_facing_only=False):
         from vwa.state.task_store import format_size
         active = []
         for lane in self._activities:
+            user_facing = lane not in self._quiet_lanes
+            if user_facing_only and not user_facing:
+                continue
             row = lane.activity
             if not row:
                 continue
@@ -681,6 +711,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                 row['timing'] = tr('正在等外部编辑器导出 · 已等待 {0}', clock_text(row['elapsed']))
             elif row['quiet'] >= 15:
                 row['timing'] = tr('等待下一次进度 · 已等待 {0}', clock_text(row['elapsed']))
+            row['userFacing'] = user_facing
             if row.get('total'):
                 row['fraction'] = row['done'] / row['total']
                 unit = row['unit']
@@ -1102,6 +1133,11 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def route(self):
         return self.state.route
 
+    @Property(int, notify=navigationChanged)
+    def navigationGeneration(self):
+        """Monotonic id of the last accepted route; stale async work must match it."""
+        return self._navigation_generation
+
     @Property('QVariantList', constant=True)
     def routes(self):
         icons = {
@@ -1364,53 +1400,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Slot(str)
     def navigate(self, destination, *, tuning_source=None, skip_song_apply=False):
-        if destination == 'tuning_workshop':
-            self.setTuningTab(1)
-            destination = 'tuning'
-        if destination == 'project_convert' and self.route != destination:
-            self._convert_return = self.state.return_route if self.route == 'components' else self.route
-        previous = self.state.route
-        if not self.state.navigate(destination):
-            if tuning_source is not None and destination == previous == 'tuning':
-                self.songs.apply_to_page('tuning', tuning_source=tuning_source)
-            return
-        if previous != self.state.route:
-            if previous == 'audio_mixdown' and (mix := self.loaded_panel('mixdown')) is not None:
-                mix.leave()
-            elif previous == 'chorus' and (ch := self.loaded_panel('chorus')) is not None:
-                ch.leave()
-            elif previous in ('video_mixdown', 'publishing') and (dlv := self.loaded_panel('delivery')) is not None:
-                dlv.flush()
-            elif previous == 'tuning' and (tn := self.loaded_panel('tuning')) is not None:
-                tn.stopReviewAudio()
-                tn._flush_draft()
-        self.navigationChanged.emit()
-        if skip_song_apply:
-            self.songs.mark_applied(self.state.route)
-        else:
-            self.songs.apply_to_page(self.state.route, tuning_source=tuning_source)
-        if self.state.route == 'audio_mixdown':
-            self._mixdown.enter()
-        elif self.state.route == 'results':
-            self._invalidate_task_safety(emit=False)
-            self._schedule_task_safety()
-        self._route_refresh_timer.start()
-
-    def _refresh_visible_route(self):
-        route = self.state.route
-        if route == 'results':
-            if not self._read.kind:
-                self.refreshTasks()
-        elif route == 'components' and not self._catalog_has_disk_usage:
-            self.refresh()
-        elif route == 'tuning':
-            self._tuning.refresh_presets()
-        elif route == 'audio_mixdown':
-            self._mixdown.refresh_presets()
-        elif route == 'processing':
-            self._refresh_preparation_presets()
-        elif route == 'updates' and self._support.presetLibrary['loaded']:
-            self._support.refreshPresetLibrary()
+        """Accept a route now (fast feedback); flush/hydrate on the next event-loop tick."""
+        return self.begin_navigation(destination, tuning_source=tuning_source, skip_song_apply=skip_song_apply)
 
     @Slot()
     def returnToPreparation(self):
@@ -1577,6 +1568,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._task_safety_timer.stop()
         self._route_refresh_timer.stop()
         self._operation_timer.stop()
+        # Let an already-running navigation draft flush finish its atomic write
+        # before lanes are force-closed (and before panels flush synchronously).
+        self._navigation_work.close(timeout=max(0.0, min(1.0, deadline - monotonic())))
         lanes = self.findChildren(WorkerLane)
         for lane in lanes:
             lane.begin_close()

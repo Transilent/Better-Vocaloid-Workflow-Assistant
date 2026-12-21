@@ -1,11 +1,12 @@
 """UI integration for reviewed imports and clipboard-only component failure reports."""
 import tempfile
+import time
 import unittest
 import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QObject
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
@@ -46,7 +47,15 @@ class ReviewAndDiagnosticsTests(unittest.TestCase):
 
     def route(self, route):
         self.bridge.navigate(route, skip_song_apply=True)
-        QTest.qWait(150)
+        loader = self.window.findChild(QObject, 'shellLoader_' + route)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if loader.property('item') is not None and loader.property('visible'):
+                break
+            QTest.qWait(10)
+        self.assertIsNotNone(loader.property('item'), route)
+        # Let the short reveal transition settle before locating controls.
+        QTest.qWait(220)
 
     def item(self, name):
         hits = list(visual_items(self.window.contentItem(), name))

@@ -2,9 +2,11 @@
 from collections import Counter
 from datetime import datetime
 import logging
+import os
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl
+from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot, QUrl
 
 from vwa.app.common import job_directories
 from vwa.app.i18n import tr
@@ -33,6 +35,7 @@ CACHE_PATHS = ('cache/analysis', 'cache/delivery-preview', 'temp')
 AUDIO = {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.aac'}
 SCORES = frozenset(SCORE_SUFFIXES)
 VIDEO = VIDEO_EXTS
+MEASURE_DELAY_MS = 250
 
 
 def _overlaps(target, references):
@@ -74,18 +77,151 @@ def _stage_names(job):
     return [tr(label) for label, present in tests if present]
 
 
-def _sizes(jobs, stop):
-    jobs = [Path(job) for job in jobs]
-    refs = {path for path, _, _ in _references(jobs, check=stop.is_set)}
+def _job_key(job):
+    """Normalize a task id the same way the old ``str(Path(job))`` keys did."""
+    try:
+        return str(Path(job))
+    except (TypeError, ValueError):
+        return str(job)
+
+
+def _modified_stamp(row):
+    try:
+        return float(row.get('modified') or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _task_signature(rows):
+    """Order-independent cache key for the current task library."""
+    return tuple(sorted((_job_key(row['jobId']), _modified_stamp(row)) for row in rows))
+
+
+class _SizeResult(dict):
+    """Measurement mapping that also carries per-job cache entries to the UI commit."""
+
+    __slots__ = ('cache_entries',)
+
+    def __init__(self, measurements, cache_entries):
+        super().__init__(measurements)
+        self.cache_entries = cache_entries
+
+
+def _sizes(jobs, stop, *, cache=None, priority=(), modified=None, progress=None):
+    """Measure task sizes, reusing unchanged per-job cache entries when given."""
+    measurements, updated = _measure_sizes(jobs, stop, cache=cache, priority=priority,
+                                            modified=modified, progress=progress)
+    return _SizeResult(measurements, updated)
+
+
+# Kept so the worker can still honor a harness that monkeypatches ``_sizes``
+# with the legacy ``(jobs, stop)`` signature.
+_ORIGINAL_SIZES = _sizes
+
+
+def _measure_sizes(jobs, stop, *, cache=None, priority=(), modified=None, progress=None):
+    """Worker body for size/stage measurement.
+
+    ``cache`` maps a task key to ``{'modified', 'measurement', 'references'}``.
+    Jobs whose modified stamp still matches are reused without touching disk;
+    the rest are measured in ``priority`` order (selected/visible tasks first)
+    and partial results are sent through ``progress`` for safe UI commits.
+    Only plain Python values cross the thread boundary.
+    """
+    job_list = [Path(job) for job in jobs]
+    keys = [str(job) for job in job_list]
+    by_key = dict(zip(keys, job_list))
+    stamps = modified or {key: None for key in keys}
+    cache = cache or {}
+    reuse, changed = {}, []
+    for key in keys:
+        entry = cache.get(key)
+        if entry is not None and key in by_key and entry.get('modified') == stamps.get(key):
+            reuse[key] = entry
+        else:
+            changed.append(key)
+    refs = set()
+    for entry in reuse.values():
+        refs.update(entry.get('references') or ())
     measurements = {}
-    for job in jobs:
-        if stop.is_set():
+    for key in keys:
+        if key in reuse:
+            measurements[key] = dict(reuse[key].get('measurement') or {})
+    if reuse and progress is not None:
+        progress(dict(measurements))
+    new_entries = {}
+    if changed:
+        changed_paths = [by_key[key] for key in changed]
+        rows = _references(changed_paths, check=stop.is_set)
+        refs.update(path for path, _, _ in rows)
+        own_refs = {key: set() for key in changed}
+        # ``_references`` owners are Paths; match them case-insensitively on Windows.
+        lookup = {os.path.normcase(key): key for key in own_refs}
+        for path, owner, _ in rows:
+            owner_key = lookup.get(os.path.normcase(_job_key(owner)))
+            if owner_key is not None:
+                own_refs[owner_key].add(path)
+        ordered = []
+        seen = set()
+        for key in (*priority, *changed):
+            if key in own_refs and key not in seen:
+                seen.add(key)
+                ordered.append(key)
+        for key in ordered:
+            if stop.is_set():
+                raise InterruptedError
+            job = by_key[key]
+            total = task_store.size(job, check=stop.is_set)
+            cache_total = sum(task_store.size(path, check=stop.is_set) for path in cache_paths(job, refs))
+            measurements[key] = {'bytes': total, 'cache': cache_total, 'sizeText': task_store.format_size(total),
+                                 'stages': _stage_names(job)}
+            new_entries[key] = {'modified': stamps.get(key), 'measurement': dict(measurements[key]),
+                                'references': frozenset(own_refs[key])}
+            if progress is not None:
+                progress(dict(measurements))
+    updated = {}
+    for key in keys:
+        entry = reuse.get(key) or new_entries.get(key)
+        if entry is not None:
+            updated[key] = entry
+    return measurements, updated
+
+
+def _group_rows(job, check=None):
+    """Traverse one task's project and build display groups on a worker lane.
+
+    ``check`` is the lane's cancellation predicate.  A cancelled traversal
+    raises ``InterruptedError`` so superseded reads never commit; unreadable
+    projects simply return an empty group list.  Only plain values are
+    returned (no QObject, timers or models are touched off the UI thread).
+    """
+    def verify():
+        if check is not None and check():
             raise InterruptedError
-        total = task_store.size(job, check=stop.is_set)
-        cache = sum(task_store.size(path, check=stop.is_set) for path in cache_paths(job, refs))
-        measurements[str(job)] = {'bytes': total, 'cache': cache, 'sizeText': task_store.format_size(total),
-                                  'stages': _stage_names(job)}
-    return measurements
+
+    verify()
+    try:
+        root = Path(job)
+        doc = resolve_paths(root, read_project(root))
+        verify()
+        stage_groups = _song_files(root, doc)
+    except InterruptedError:
+        raise
+    except (OSError, ValueError):
+        return []
+    verify()
+    stage_files = {stage: [] for _, stages in GROUPS for stage in stages}
+    for group in stage_groups:
+        verify()
+        for row in group['files']:
+            verify()
+            stage = group['stage']
+            if stage == 'preparation' and Path(row['path']).suffix.lower() in SCORES:
+                stage = 'tuning'
+            stage_files[stage].append({**row, 'actions': _actions(row, stage)})
+    return [{'title': tr(label), 'files': files}
+            for label, stages in GROUPS
+            if (files := [file for stage in stages for file in stage_files[stage]])]
 
 
 def clear_projects(jobs, clean_only, stop):
@@ -177,9 +313,20 @@ class QuickHistory(QObject):
         self.sizes = {}
         self._size_revision = 0
         self._measured = ()
+        self._measured_signature = None
+        self._size_cache = {}
+        self._measure_revision = 0
+        self._measure_pending = False
+        self._measure_due = False
+        self._measure_force = False
+        self._measure_running_signature = None
+        self._closed = False
         self._groups = []
         self._group_job = ''
         self._group_detail = None
+        self._group_shown_job = ''
+        self._group_revision = 0
+        self._pending_group = None
         self._sort_size = False
         self._indexed_tasks = None
         self._indexed_sizes = None
@@ -188,9 +335,17 @@ class QuickHistory(QObject):
         self._model = VwaListModel(lambda row: row['jobId'], self)
         self.changed.connect(self._sync_rows)
         bridge.taskListChanged.connect(self._sync_rows)
+        self._group_lane = WorkerLane(self, 'vwa-history-groups')
         self._measure_lane = WorkerLane(self, 'vwa-history-sizes')
+        self._measure_timer = QTimer(self)
+        self._measure_timer.setSingleShot(True)
+        self._measure_timer.setInterval(MEASURE_DELAY_MS)
+        self._measure_timer.timeout.connect(self._on_measure_timeout)
         bridge.taskChanged.connect(lambda: self._refresh())
         bridge.songs.changed.connect(lambda: self._refresh(force=True))
+        navigation_changed = getattr(bridge, 'navigationChanged', None)
+        if navigation_changed is not None:
+            navigation_changed.connect(self._on_navigation)
         self._refresh(force=True)
 
     @Property(QObject, constant=True)
@@ -221,7 +376,7 @@ class QuickHistory(QObject):
     def _sync_rows(self):
         rows = self.rows
         self._visible_rows = {row['jobId']: row for row in rows}
-        self._model.sync_rows(rows, replace_dense_projection=True)
+        self._model.sync_rows(rows)
         self.rowsChanged.emit()
 
     @Property('QVariantList', notify=changed)
@@ -250,50 +405,332 @@ class QuickHistory(QObject):
         detail = self.bridge.state.task_detail
         if force or job != self._group_job or detail is not self._group_detail:
             self._group_job, self._group_detail = job, detail
-            if job:
-                self._open_groups(job)
-            else:
-                self._groups = []
-            self.changed.emit()
+            self._open_groups(job)
         self._measure()
 
     def _open_groups(self, job):
-        self._groups = []
-        try:
-            root = Path(job)
-            doc = resolve_paths(root, read_project(root))
-            stage_groups = _song_files(root, doc)
-        except (OSError, ValueError):
+        """Request a non-blocking refresh of one task's file groups.
+
+        The project/file traversal runs on ``_group_lane``.  Every request bumps
+        a monotonic revision; changing the job clears stale groups and notifies
+        QML immediately.  Superseded reads are cancelled and only the latest
+        request is queued behind an in-flight read.
+        """
+        job = str(job or '')
+        shown = _job_key(job)
+        self._group_revision += 1
+        revision = self._group_revision
+        if shown != self._group_shown_job:
+            # Different task: old files are stale, clear and notify immediately
+            # while the new traversal runs in the background.  A same-task
+            # refresh (links/song edits) keeps the previous list visible until
+            # the fresh result commits to avoid flicker.
+            self._groups = []
+            self._group_shown_job = shown
+            self.changed.emit()
+        self._pending_group = None
+        if not job or self._closed:
+            if self._group_lane.kind:
+                self._group_lane.cancel()
             return
-        stage_files = {stage: [] for _, stages in GROUPS for stage in stages}
-        for group in stage_groups:
-            for row in group['files']:
-                stage = group['stage']
-                if stage == 'preparation' and Path(row['path']).suffix.lower() in SCORES:
-                    stage = 'tuning'
-                stage_files[stage].append({**row, 'actions': _actions(row, stage)})
-        self._groups = [{'title': tr(label), 'files': files}
-                        for label, stages in GROUPS
-                        if (files := [file for stage in stages for file in stage_files[stage]])]
+        self._pending_group = (revision, job, self._group_detail)
+        self._pump_groups()
+
+    def _pump_groups(self):
+        pending = self._pending_group
+        if pending is None or self._closed:
+            return
+        if self._group_lane.kind:
+            # A readable traversal cannot be interrupted mid-call; ask it to
+            # stop and start the queued latest request from its finish callback.
+            self._group_lane.cancel()
+            return
+        if self._group_lane.is_closed:
+            self._pending_group = None
+            return
+        revision, job, detail = pending
+        self._pending_group = None
+
+        def finish(value, error):
+            self._finish_groups(revision, job, detail, value, error)
+
+        if not self._group_lane.start('groups', lambda stop, _send: _group_rows(job, stop.is_set), finish):
+            self._pending_group = (revision, job, detail)
+            if not self._closed:
+                self._group_lane.cancel()
+
+    def _finish_groups(self, revision, job, detail, value, error):
+        if self._closed:
+            return
+        if isinstance(error, InterruptedError):
+            self._after_group_read()
+            return
+        current = _job_key(self.bridge.selectedTaskId or '')
+        superseded = (revision != self._group_revision or _job_key(job) != current
+                      or detail is not self._group_detail)
+        if error is not None:
+            value = []
+        if superseded:
+            self._after_group_read()
+            return
+        self._groups = value if isinstance(value, list) else []
+        self._group_shown_job = _job_key(job)
+        self.changed.emit()
+        if self._pending_group is not None:
+            self._pump_groups()
+        else:
+            self._measure()
+
+    def _after_group_read(self):
+        if self._pending_group is not None:
+            self._pump_groups()
+        elif self._measure_due or self._measure_pending:
+            self._resume_pending_measure()
+
+    def _on_navigation(self):
+        if self._closed:
+            return
+        if getattr(self.bridge, 'route', 'results') != 'results':
+            # Leaving the task page: stop the deferred timer and any scan that
+            # has not produced a result yet so background disk work is cancelled.
+            self._measure_timer.stop()
+            self._measure_due = False
+            self._measure_pending = False
+            self._measure_force = False
+            if self._measure_lane.kind:
+                self._measure_revision += 1
+                self._cancel_measure_lane()
+            return
+        self._measure()
+
+    def _on_measure_timeout(self):
+        if self._closed:
+            return
+        self._measure_due = True
+        self._start_measure_if_ready()
+
+    def _cancel_measure_lane(self):
+        """Cancel the in-flight size scan; its finish is treated as stale."""
+        if self._measure_lane.kind:
+            self._measure_running_signature = None
+            self._measure_lane.cancel()
 
     def _measure(self, *, force=False):
-        all_rows = self.bridge.state.task_rows
-        jobs = tuple(row['jobId'] for row in all_rows)
-        if force:
-            self._measured = ()
-        if self._measure_lane.kind or jobs == self._measured:
+        """Schedule a deferred, cancellable size scan; never scans the click frame."""
+        if self._closed:
             return
-        def finish(value, error):
-            if error is None:
-                self.sizes = value
-                self._measured = jobs
+        if force:
+            self._measure_force = True
+            self._size_cache.clear()
+            self._measured_signature = None
+            if self._measure_lane.kind:
+                # Supersede the in-flight scan; the latest request is queued below.
+                self._measure_revision += 1
+                self._measure_pending = True
+                self._measure_due = False
+                self._cancel_measure_lane()
+        if getattr(self.bridge, 'route', 'results') != 'results':
+            self._measure_timer.stop()
+            self._measure_due = False
+            self._measure_pending = False
+            self._measure_force = False
+            if self._measure_lane.kind:
+                self._measure_revision += 1
+                self._cancel_measure_lane()
+            return
+        rows = self.bridge.state.task_rows
+        if not rows:
+            self._measure_timer.stop()
+            self._measure_due = False
+            self._measure_pending = False
+            self._measure_force = False
+            if self._measure_lane.kind:
+                self._measure_revision += 1
+                self._cancel_measure_lane()
+            if self.sizes or self._measured or self._measured_signature not in (None, ()):
+                self.sizes = {}
+                self._size_cache.clear()
+                self._measured = ()
+                self._measured_signature = ()
                 self._size_revision += 1
                 self.sizesChanged.emit()
+                self.changed.emit()
+            return
+        signature = _task_signature(rows)
+        if (not force and not self._measure_pending and not self._measure_lane.kind
+                and self._measured_signature == signature):
+            return
+        if (not force and self._measure_lane.kind
+                and self._measure_running_signature == signature):
+            # An in-flight scan already covers exactly this row set; fold this
+            # request into it instead of cancelling and restarting it.
+            return
+        if (self._measure_lane.kind and self._measure_running_signature not in (None, signature)):
+            # Rows changed while a scan is running: cancel it and queue the latest.
+            self._measure_revision += 1
+            self._measure_due = False
+            self._cancel_measure_lane()
+        self._measure_pending = True
+        if self._measure_due:
+            self._start_measure_if_ready()
+        elif not self._measure_timer.isActive():
+            self._measure_timer.start()
+
+    def _start_measure_if_ready(self):
+        if self._closed or not self._measure_pending:
+            return
+        if getattr(self.bridge, 'route', 'results') != 'results':
+            self._measure_timer.stop()
+            self._measure_due = False
+            self._measure_pending = False
+            self._measure_force = False
+            return
+        if self._group_lane.kind or self._pending_group is not None:
+            # Let the selected job's group read finish; its completion calls _measure().
+            return
+        if self._measure_lane.kind:
+            self._cancel_measure_lane()
+            return
+        self._start_measure()
+
+    def _start_measure(self):
+        if self._closed:
+            return
+        rows = self.bridge.state.task_rows
+        if not rows:
+            self._measure_pending = False
+            self._measure_due = False
+            return
+        jobs = tuple(_job_key(row['jobId']) for row in rows)
+        job_set = set(jobs)
+        signature = _task_signature(rows)
+        force = self._measure_force
+        if not force and signature == self._measured_signature:
+            self._measure_pending = False
+            self._measure_due = False
+            self._measure_force = False
+            return
+        try:
+            visible = self.rows
+        except (AttributeError, KeyError, TypeError):
+            visible = rows
+        selected = _job_key(self.bridge.selectedTaskId) if self.bridge.selectedTaskId else ''
+        priority, seen = [], set()
+        for job in (selected, *(row['jobId'] for row in visible)):
+            key = _job_key(job)
+            if key in seen or key not in job_set:
+                continue
+            seen.add(key)
+            priority.append(key)
+        modified = {_job_key(row['jobId']): _modified_stamp(row) for row in rows}
+        cache = {} if force else dict(self._size_cache)
+        self._measure_revision += 1
+        revision = self._measure_revision
+        self._measure_pending = False
+        self._measure_due = False
+        self._measure_force = False
+        self._measure_running_signature = signature
+        self._measure_timer.stop()
+
+        def work(stop, send):
+            if _sizes is _ORIGINAL_SIZES:
+                result = _sizes(jobs, stop, cache=cache, priority=tuple(priority),
+                                modified=modified, progress=send)
+            else:
+                try:
+                    result = _sizes(jobs, stop, cache=cache, priority=tuple(priority),
+                                    modified=modified, progress=send)
+                except TypeError:
+                    # A harness replaced the worker body with the legacy (jobs, stop) contract.
+                    result = _sizes(jobs, stop)
+            if isinstance(result, tuple) and len(result) == 2:
+                return result
+            if isinstance(result, _SizeResult):
+                return result
+            return result, {}
+
+        def progress(value):
+            if self._closed or revision != self._measure_revision:
+                return
+            if not isinstance(value, dict) or not value:
+                return
+            current = {_job_key(row['jobId']) for row in self.bridge.state.task_rows}
+            incoming = {key: row for key, row in value.items() if key in current}
+            if not incoming:
+                return
+            merged = {key: row for key, row in self.sizes.items() if key in current}
+            merged.update(incoming)
+            self.sizes = merged
+            self._size_revision += 1
+            self.sizesChanged.emit()
             self.changed.emit()
-            current_jobs = tuple(row['jobId'] for row in self.bridge.state.task_rows)
-            if jobs != current_jobs:
-                self._measure()
-        self._measure_lane.start('measure', lambda stop, _send: _sizes(jobs, stop), finish)
+
+        def finish(value, error):
+            self._finish_measure(revision, jobs, signature, value, error)
+
+        if not self._measure_lane.start('measure', work, finish, progress):
+            self._measure_running_signature = None
+            if self._closed or self._measure_lane.is_closed:
+                self._measure_pending = False
+                return
+            self._measure_pending = True
+            if not self._measure_timer.isActive():
+                self._measure_due = False
+                self._measure_timer.start()
+
+    def _finish_measure(self, revision, jobs, signature, value, error):
+        if self._closed:
+            return
+        self._measure_running_signature = None
+        if revision != self._measure_revision:
+            self._resume_pending_measure()
+            return
+        if isinstance(error, InterruptedError):
+            self._resume_pending_measure()
+            return
+        if error is not None:
+            self._measure_pending = False
+            self._measure_due = False
+            self._measure_force = False
+            self.changed.emit()
+            return
+        current_rows = self.bridge.state.task_rows
+        if _task_signature(current_rows) != signature:
+            self._measured_signature = None
+            self._measure_pending = True
+            self._measure_due = False
+            self._measure_force = False
+            self._resume_pending_measure()
+            return
+        if isinstance(value, tuple) and len(value) == 2:
+            measurements, updated_cache = value
+        else:
+            measurements, updated_cache = value, getattr(value, 'cache_entries', {})
+        self.sizes = dict(measurements) if isinstance(measurements, dict) else {}
+        self._size_cache = updated_cache if isinstance(updated_cache, dict) else {}
+        self._measured = jobs
+        self._measured_signature = signature
+        self._measure_pending = False
+        self._measure_due = False
+        self._measure_force = False
+        self._size_revision += 1
+        self.sizesChanged.emit()
+        self.changed.emit()
+        if self._measure_pending:
+            self._resume_pending_measure()
+
+    def _resume_pending_measure(self):
+        if self._closed or not self._measure_pending:
+            return
+        if getattr(self.bridge, 'route', 'results') != 'results':
+            self._measure_pending = False
+            self._measure_due = False
+            self._measure_force = False
+            return
+        if self._measure_due:
+            self._start_measure_if_ready()
+        elif not self._measure_timer.isActive():
+            self._measure_timer.start()
 
     @Slot(str)
     def sort(self, rule):
@@ -388,6 +825,7 @@ class QuickHistory(QObject):
             self.bridge.songs._edit_links(lambda rows: [remove] if remove else
                                            [str(add)] if str(add) not in {row.get('path') for row in rows} else [],
                                            remove=bool(remove), job=job)
+            # Non-blocking: traverses the updated project on _group_lane.
             self._open_groups(str(job))
             self.changed.emit()
         except (OSError, ValueError):
@@ -450,4 +888,14 @@ class QuickHistory(QObject):
         return True
 
     def close(self, timeout=2.5):
-        self._measure_lane.close(timeout=timeout)
+        self._closed = True
+        self._measure_timer.stop()
+        self._group_revision += 1
+        self._measure_revision += 1
+        self._pending_group = None
+        self._measure_pending = False
+        self._measure_due = False
+        self._measure_force = False
+        deadline = monotonic() + max(0.0, float(timeout))
+        self._group_lane.close(timeout=max(0.0, deadline - monotonic()))
+        self._measure_lane.close(timeout=max(0.0, deadline - monotonic()))

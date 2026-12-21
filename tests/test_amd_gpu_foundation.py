@@ -249,8 +249,17 @@ class AmdGpuFoundationQt6Tests(unittest.TestCase):
         engine, window, bridge, modes = create_workspace(app, viewport=(1280, 720), scale=100)
         try:
             bridge.navigate('processing')
-            QTest.qWait(350)
-            button = window.findChild(QObject, 'preparationPresetButton')
+            # PageLoader is asynchronous; wait for the initial page to incubate
+            # instead of assuming create_workspace already created it synchronously.
+            deadline = time.monotonic() + 8
+            button = None
+            while time.monotonic() < deadline:
+                app.processEvents()
+                button = window.findChild(QObject, 'preparationPresetButton')
+                if button is not None and button.property('visible'):
+                    break
+                time.sleep(.02)
+            self.assertIsNotNone(button)
             self.assertTrue(button.property('visible'))
             for _ in range(100):
                 if bridge.preparationPresets:

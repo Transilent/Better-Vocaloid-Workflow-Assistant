@@ -1,5 +1,6 @@
 """Delivery summary and project disambiguation through the actual Quick workspace."""
 import os
+import time
 import unittest
 from pathlib import Path
 
@@ -41,9 +42,13 @@ class DeliveryHistoryPresentationTests(unittest.TestCase):
         self.app.processEvents()
 
     def page(self, route):
+        # PageLoader is asynchronous now: wait for the cold target page instead of
+        # assuming the old synchronous setSource contract.
         self.bridge.navigate(route, skip_song_apply=True)
-        QTest.qWait(130)
         loader = self.window.findChild(QObject, 'shellLoader_' + route)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and loader.property('item') is None:
+            QTest.qWait(10)
         item = loader.property('item')
         self.assertIsNotNone(item)
         return item

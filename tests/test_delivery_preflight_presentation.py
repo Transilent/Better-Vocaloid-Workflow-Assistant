@@ -4,10 +4,11 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
@@ -53,6 +54,17 @@ class DeliveryAndConversionTests(unittest.TestCase):
         self.assertEqual(len(hits), 1, name)
         return hits[0]
 
+    def wait_page(self, route, *, settle_ms=220):
+        loader = self.window.findChild(QObject, 'shellLoader_' + route)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if loader.property('item') is not None and loader.property('visible'):
+                break
+            QTest.qWait(10)
+        self.assertIsNotNone(loader.property('item'), route)
+        if settle_ms:
+            QTest.qWait(settle_ms)
+
     def load_delivery(self):
         self.bridge.songs._job = self.job
         self.bridge.songs._project = read_project(self.job)
@@ -60,7 +72,7 @@ class DeliveryAndConversionTests(unittest.TestCase):
         panel = self.bridge.delivery
         panel._probed = panel.draft.get('video_path', '')
         self.bridge.navigate('video_mixdown', skip_song_apply=True)
-        QTest.qWait(130)
+        self.wait_page('video_mixdown')
         return panel
 
     def test_export_receipt_survives_reopen_and_detects_offset_and_input_replacement(self):
@@ -155,7 +167,7 @@ class DeliveryAndConversionTests(unittest.TestCase):
                                           hasPitch=True, hasLyrics=True)])
         panel._selected_tracks = [0]
         panel.setTargetFormat('mid')
-        QTest.qWait(150)
+        self.wait_page('project_convert')
         # Intercept the worker rather than replace the registered Qt slot.
         with patch.object(panel.worker, 'start', return_value=True) as start:
             self.item('convertStart').clicked.emit()
