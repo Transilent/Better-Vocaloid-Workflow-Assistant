@@ -12,6 +12,9 @@ from importlib import import_module
 import json
 try:
     import orjson as _orjson
+    # Restricted portable installs can expose a namespace without the extension.
+    if not hasattr(_orjson, 'dumps'):
+        _orjson = None
 except ImportError:
     _orjson = None
 import os

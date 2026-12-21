@@ -642,6 +642,10 @@
       "source": "src/vwa/analysis/__init__.py"
     },
     {
+      "file": "src/vwa/analysis/alignment_benchmark.py",
+      "source": "src/vwa/analysis/alignment_benchmark.py"
+    },
+    {
       "file": "src/vwa/analysis/audio_primitives.py",
       "source": "src/vwa/analysis/audio_primitives.py"
     },
