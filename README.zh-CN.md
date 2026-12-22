@@ -33,6 +33,7 @@
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>立即下载最新版</strong></a> ·
   <a href="docs/QuickStart.zh-CN.md">快速上手</a> ·
   <a href="docs/UserGuide.zh-CN.md">使用指南</a> ·
+  <a href="llms.txt">AI Agent / MCP 接入</a> ·
   <a href="docs/ROADMAP.md">路线图</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose">问题反馈</a>
@@ -102,6 +103,26 @@ VWA（Vocaloid Workflow Assistant）是一个以「单首歌曲」为中心组�
 
 ---
 
+## 面向 AI Agent 与本地 MCP 接入
+
+VWA 内置本地 **stdio MCP 服务**（`src/vwa/mcp/server.py`，提供 10 个结构化工具，支持歌曲级 `song_ops`、16+ 格式互转、人声分离扒谱、调音与唱腔风格应用、人声精修 `chorus_ops`、多轨混音导出、检查点与撤销）。Claude Code、Codex、Cursor、Antigravity 等支持 MCP 的 AI 助手可直接接入协助调音与后期工作流。
+
+- **面向大模型的结构化索引**：[llms.txt](llms.txt)
+- **可安装的 Agent Skill 指南**：[skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)
+- **MCP 详细文档与配置示例**：[本地 Agent / MCP 文档](docs/AgentMCP.zh-CN.md) · [agent-mcp.example.json](packaging/agent-mcp.example.json)
+
+在 VWA 安装目录执行（Windows PowerShell）：
+
+```powershell
+# 只读自检：验证便携 Python 与 MCP 握手是否正常
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -AutoDetect -Check
+
+# 输出对应客户端配置或注册命令（generic | claude-code | codex | claude-desktop | cursor | antigravity）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -AutoDetect -Client codex -ExchangeRoot .\exchange
+```
+
+---
+
 ## 文档、社区与参与贡献
 
 - **使用文档**：[快速上手指南](docs/QuickStart.zh-CN.md) · [完整使用指南](docs/UserGuide.zh-CN.md) · [路线图](docs/ROADMAP.md) · [本地 Agent / MCP](docs/AgentMCP.zh-CN.md) · [合唱修音工作台](docs/ChorusWorkspace.zh-CN.md) · [便携版与安装](docs/Portable.zh-CN.md) · [下载源设置](docs/DownloadSources.zh-CN.md) · [更新日志](CHANGELOG.md)
@@ -115,6 +136,6 @@ VWA（Vocaloid Workflow Assistant）是一个以「单首歌曲」为中心组�
 感谢所有上游开源项目与社区贡献者：
 
 - **核心技术与模型**：[Vocal2Midi](https://github.com/Xiantaidu/Vocal2Midi)、[LibreSVIP](https://github.com/SoulMelody/LibreSVIP)、[Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch)、[SwiftF0](https://github.com/lars76/swift-f0)、[UVR](https://github.com/Anjok07/ultimatevocalremovergui)、[Pymss](https://github.com/pymss-project/pymss)、[becruily BS-RoFormer](https://huggingface.co/becruily/bs-roformer-karaoke)、[JIZURA](https://github.com/852wa/JIZURA/)、[WORLD](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder)、[FFmpeg / Jellyfin](https://github.com/jellyfin/jellyfin-ffmpeg)、[yt-dlp](https://github.com/yt-dlp/yt-dlp)、[ONNX Runtime](https://github.com/microsoft/onnxruntime)、[Qt Quick / PySide6](https://doc.qt.io/qtforpython-6.10/)。
-- **特别致谢**：[@reqiqiu111](https://github.com/reqiqiu111)（ACE Studio 音高桥接与 ACEP2 锚点解析 [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42)）、[@AU-ki](https://github.com/AU-ki)（BS-RoFormer ONNX 导出与跨厂商 WebGPU 验证）、**@耀光听雪**（v4.0.5→v4.1 更新器状态机一致性排查与修复补丁）、**@茉茶旷世奇才**（GAME 8 步与模式自适应解码阈值、RMVPE 释放尾音/能量谷重起音检测、N 轨干声导入与角色归类及带状 DP 歌词对照/原位翻填设计贡献）、[CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces) 与 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（液态玻璃着色参考）、[Pymss Studio](https://github.com/pymss-project/pymss-studio)（界面布局参考）。
+- **特别致谢**：[@reqiqiu111](https://github.com/reqiqiu111)（ACE Studio 音高桥接与 ACEP2 锚点解析 [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42)）、[@AU-ki](https://github.com/AU-ki)（BS-RoFormer ONNX 导出与跨厂商 WebGPU 验证）、[@YaoGuangTX](https://github.com/YaoGuangTX)（**@耀光听雪**，v4.0.5→v4.1 更新器状态机修复、Windows 任务栏提醒策略 [#44](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/44) 与异步导航/UI 稳定化 [#43](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/43)）、**@茉茶旷世奇才**（GAME 8 步与模式自适应解码阈值、RMVPE 释放尾音/能量谷重起音检测、N 轨干声导入与角色归类及带状 DP 歌词对照/原位翻填设计贡献）、[CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces) 与 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（液态玻璃着色参考）、[Pymss Studio](https://github.com/pymss-project/pymss-studio)（界面布局参考）。
 
 VWA 原创代码采用 [MIT 许可证](LICENSE)；第三方组件、运行库与模型权重遵循各自原许可，详见 [第三方说明](THIRD_PARTY_NOTICES.zh-CN.md) 与 [运行库源码声明](docs/ThirdPartyRuntime.md)。

@@ -1,28 +1,87 @@
-param(
+﻿param(
     [string]$ApplicationRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$WorkerPython,
     [string]$BootstrapPython,
     [string]$ControlDirectory,
     [string]$RuntimeDirectory,
-    [string]$ExchangeRoot
+    [string]$ExchangeRoot,
+    [switch]$AutoDetect,
+    [ValidateSet('generic', 'claude-desktop', 'claude-code', 'codex', 'cursor', 'antigravity')]
+    [string]$Client = 'generic',
+    [switch]$Check,
+    [switch]$Write
 )
 
 $ErrorActionPreference = 'Stop'
-$ApplicationRoot = (Resolve-Path -LiteralPath $ApplicationRoot).Path
-$server = Join-Path $ApplicationRoot 'src/vwa/mcp/server.py'
-if (!(Test-Path -LiteralPath $server -PathType Leaf)) {
-    throw "找不到 VWA 的 MCP 服务。请选择 VWA 4.0 安装目录。"
+
+function Write-Utf8NoBom {
+    param([string]$Path, [string]$Text)
+    $parent = Split-Path -Parent $Path
+    if ($parent -and !(Test-Path -LiteralPath $parent -PathType Container)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
 }
-$python = if ($WorkerPython) { $WorkerPython } elseif ($BootstrapPython) { $BootstrapPython } else {
+
+function Find-VwaRoot {
+    param([string]$Preferred)
+    $candidates = @()
+    if ($Preferred) { $candidates += $Preferred }
+    $candidates += (Split-Path -Parent $PSScriptRoot)
+    if ($env:VWA_HOME) { $candidates += $env:VWA_HOME }
+    if ($env:LOCALAPPDATA) {
+        $candidates += (Join-Path $env:LOCALAPPDATA 'VWA')
+        $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\VWA')
+    }
+    $candidates += @('C:\VWA', 'D:\VWA', 'E:\VWA')
+    foreach ($candidate in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
+        if (!(Test-Path -LiteralPath $candidate -PathType Container)) { continue }
+        $serverPath = Join-Path $candidate 'src\vwa\mcp\server.py'
+        if (Test-Path -LiteralPath $serverPath -PathType Leaf) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+    return $null
+}
+
+function Find-VwaPython {
+    param([string]$Root, [string]$Worker, [string]$Bootstrap, [string]$RuntimeDir)
+    if ($Worker) { return $Worker }
+    if ($Bootstrap) { return $Bootstrap }
     $locations = @()
-    if ($RuntimeDirectory) { $locations += (Join-Path $RuntimeDirectory 'python.exe') }
-    $locations += (Join-Path $ApplicationRoot 'dependencies/vocal2midi/python/python.exe')
-    $locations += (Join-Path $ApplicationRoot 'runtime/python/python.exe')
-    $locations | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if ($RuntimeDir) { $locations += (Join-Path $RuntimeDir 'python.exe') }
+    $locations += (Join-Path $Root 'dependencies\vocal2midi\python\python.exe')
+    $locations += (Join-Path $Root 'runtime\python\python.exe')
+    return ($locations | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
 }
+
+function Quote-Arg {
+    param([string]$Value)
+    if ($Value -match '[\s"]') {
+        return '"' + ($Value -replace '"', '\"') + '"'
+    }
+    return $Value
+}
+
+if ($AutoDetect) {
+    $detected = Find-VwaRoot -Preferred $ApplicationRoot
+    if ($detected) { $ApplicationRoot = $detected }
+}
+
+if (!(Test-Path -LiteralPath $ApplicationRoot -PathType Container)) {
+    throw "找不到 VWA 目录：$ApplicationRoot。请先安装 VWA（https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest）或通过 -ApplicationRoot 指定安装路径。"
+}
+$ApplicationRoot = (Resolve-Path -LiteralPath $ApplicationRoot).Path
+$server = Join-Path $ApplicationRoot 'src\vwa\mcp\server.py'
+if (!(Test-Path -LiteralPath $server -PathType Leaf)) {
+    throw "找不到 VWA 的 MCP 服务（$server）。请选择 VWA 4.x 安装目录。"
+}
+
+$python = Find-VwaPython -Root $ApplicationRoot -Worker $WorkerPython -Bootstrap $BootstrapPython -RuntimeDir $RuntimeDirectory
 if (!$python -or !(Test-Path -LiteralPath $python -PathType Leaf)) {
-    throw "找不到可用的 Python。请通过 WorkerPython 指定 VWA 使用的 Python。"
+    throw "找不到可用的 Python。请通过 -WorkerPython 指定 VWA 使用的 Python。"
 }
+$python = (Resolve-Path -LiteralPath $python).Path
 
 $arguments = @('-B', $server)
 if ($ExchangeRoot) {
@@ -30,9 +89,43 @@ if ($ExchangeRoot) {
     if (!$directory.PSIsContainer) { throw "请选择用于交换文件的目录。" }
     $arguments += @('--exchange-root', $directory.FullName)
 }
+
+if ($Check) {
+    $probe = @(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"vwa-setup-check","version":"1.0"}}}',
+        '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+    ) -join "`n"
+    $output = $probe | & $python @arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "VWA MCP 自检失败（exit=$LASTEXITCODE）：$($output -join ' ')"
+    }
+    $lines = @($output | Where-Object { $_ -is [string] -and $_.Trim().StartsWith('{') })
+    if ($lines.Count -lt 2) {
+        throw "VWA MCP 自检未返回完整的 initialize / tools/list 响应。"
+    }
+    $initResp = $lines[0] | ConvertFrom-Json
+    $toolsResp = $lines[1] | ConvertFrom-Json
+    $toolNames = @($toolsResp.result.tools | ForEach-Object { $_.name })
+    $summary = [ordered]@{
+        ok = $true
+        applicationRoot = $ApplicationRoot
+        python = $python
+        server = $server
+        serverInfo = $initResp.result.serverInfo
+        toolCount = $toolNames.Count
+        tools = $toolNames
+    }
+    $summary | ConvertTo-Json -Depth 6
+    return
+}
+
+$serverEntry = [ordered]@{
+    command = $python
+    args = $arguments
+}
 $configuration = [ordered]@{
     mcpServers = [ordered]@{
-        vwa = [ordered]@{ command = (Resolve-Path -LiteralPath $python).Path; args = $arguments }
+        vwa = $serverEntry
     }
 } | ConvertTo-Json -Depth 5
 
@@ -40,6 +133,71 @@ if ($ControlDirectory) {
     $directory = Get-Item -LiteralPath $ControlDirectory
     if (!$directory.PSIsContainer) { throw "请选择保存配置的目录。" }
     $destination = Join-Path $directory.FullName 'vwa-mcp.json'
-    $configuration | Set-Content -LiteralPath $destination -Encoding utf8NoBOM
+    Write-Utf8NoBom -Path $destination -Text $configuration
 }
+
+if ($Client -eq 'claude-code') {
+    $joinedArgs = ($arguments | ForEach-Object { Quote-Arg $_ }) -join ' '
+    $cmd = "claude mcp add vwa -- $(Quote-Arg $python) $joinedArgs"
+    if ($Write) {
+        if (!(Get-Command claude -ErrorAction SilentlyContinue)) {
+            throw "未在 PATH 中找到 claude CLI，请手动执行：$cmd"
+        }
+        & claude mcp add vwa -- $python @arguments
+        if ($LASTEXITCODE -ne 0) { throw "claude mcp add 执行失败（exit=$LASTEXITCODE）。" }
+    }
+    Write-Output $cmd
+    return
+}
+
+if ($Client -eq 'codex') {
+    $joinedArgs = ($arguments | ForEach-Object { Quote-Arg $_ }) -join ' '
+    $cmd = "codex mcp add vwa -- $(Quote-Arg $python) $joinedArgs"
+    if ($Write) {
+        if (!(Get-Command codex -ErrorAction SilentlyContinue)) {
+            throw "未在 PATH 中找到 codex CLI，请手动执行：$cmd"
+        }
+        & codex mcp add vwa -- $python @arguments
+        if ($LASTEXITCODE -ne 0) { throw "codex mcp add 执行失败（exit=$LASTEXITCODE）。" }
+    }
+    Write-Output $cmd
+    return
+}
+
+$targetConfigPath = $null
+if ($Client -eq 'claude-desktop' -and $env:APPDATA) {
+    $targetConfigPath = Join-Path $env:APPDATA 'Claude\claude_desktop_config.json'
+} elseif ($Client -eq 'cursor' -and $env:USERPROFILE) {
+    $targetConfigPath = Join-Path $env:USERPROFILE '.cursor\mcp.json'
+} elseif ($Client -eq 'antigravity' -and $env:USERPROFILE) {
+    $targetConfigPath = Join-Path $env:USERPROFILE '.gemini\antigravity\mcp_config.json'
+}
+
+if ($Write) {
+    if (!$targetConfigPath) {
+        throw "Client=$Client 未指定目标配置文件；请指定 -Client claude-desktop|cursor|antigravity|claude-code|codex 或使用 -ControlDirectory。"
+    }
+    $existing = [ordered]@{}
+    if (Test-Path -LiteralPath $targetConfigPath -PathType Leaf) {
+        Copy-Item -LiteralPath $targetConfigPath -Destination ($targetConfigPath + '.bak') -Force
+        $parsed = Get-Content -LiteralPath $targetConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($parsed) {
+            foreach ($prop in $parsed.PSObject.Properties) {
+                $existing[$prop.Name] = $prop.Value
+            }
+        }
+    }
+    $servers = [ordered]@{}
+    if ($existing.Contains('mcpServers') -and $existing['mcpServers']) {
+        foreach ($prop in $existing['mcpServers'].PSObject.Properties) {
+            $servers[$prop.Name] = $prop.Value
+        }
+    }
+    $servers['vwa'] = $serverEntry
+    $existing['mcpServers'] = $servers
+    $merged = $existing | ConvertTo-Json -Depth 10
+    Write-Utf8NoBom -Path $targetConfigPath -Text $merged
+    Write-Output "已写入 $targetConfigPath（原有配置已备份至 $targetConfigPath.bak）"
+}
+
 $configuration

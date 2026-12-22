@@ -32,6 +32,7 @@
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>Download Latest</strong></a> ·
   <a href="docs/QuickStart.zh-CN.md">Quick Start (ZH)</a> ·
   <a href="docs/UserGuide.en.md">User Guide</a> ·
+  <a href="llms.txt">For AI Agents (MCP)</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose">Issues</a>
@@ -101,6 +102,26 @@ Visit the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-W
 
 ---
 
+## For AI Agents & MCP Integration
+
+VWA ships with a local **stdio MCP server** (`src/vwa/mcp/server.py`, 10 tools including song-level `song_ops`, `convert_score_project`, `run_preparation`, `chorus_ops`, and `export_mixdown`) with checkpoints, optimistic revision guards, and undo — so Claude Code, Codex, Cursor, Antigravity, or other MCP-compatible agents can inspect, convert, tune, mix, and verify vocal projects safely on Windows.
+
+- **Machine-readable index**: [llms.txt](llms.txt)
+- **Installable Agent Skill**: [skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)
+- **Local MCP guide & schema**: [docs/AgentMCP.zh-CN.md](docs/AgentMCP.zh-CN.md) · [packaging/agent-mcp.example.json](packaging/agent-mcp.example.json)
+
+Quickly verify and generate client config from your VWA install folder (PowerShell):
+
+```powershell
+# Verify bundled Python & MCP handshake (read-only)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -AutoDetect -Check
+
+# Print config or CLI registration command (generic | claude-code | codex | claude-desktop | cursor | antigravity)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -AutoDetect -Client codex -ExchangeRoot .\exchange
+```
+
+---
+
 ## Docs & Contributing
 
 - **Documentation**: [Documentation Hub](docs/README.md) · [User Guide](docs/UserGuide.en.md) · [Roadmap](docs/ROADMAP.md) · [Portable Guide](docs/Portable.en.md) · [Architecture](docs/Architecture.en.md) · [Changelog](CHANGELOG.md)
@@ -108,6 +129,6 @@ Visit the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-W
 
 ## License & Credits
 
-Special thanks to community contributors including [@reqiqiu111](https://github.com/reqiqiu111) (ACE Studio pitch bridge & ACEP2 anchors [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42)), [@AU-ki](https://github.com/AU-ki) (BS-RoFormer ONNX export & cross-vendor WebGPU verification), **@耀光听雪** (updater state consistency diagnosis & fix patch), and **@茉茶旷世奇才** (GAME decoding threshold & RMVPE refinement insights, N-stem vocal role classification, and banded-DP lyric comparison / in-place replacement design).
+Special thanks to community contributors including [@reqiqiu111](https://github.com/reqiqiu111) (ACE Studio pitch bridge & ACEP2 anchors [#42](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/42)), [@AU-ki](https://github.com/AU-ki) (BS-RoFormer ONNX export & cross-vendor WebGPU verification), [@YaoGuangTX](https://github.com/YaoGuangTX) (**@耀光听雪**, updater state consistency fix, Windows taskbar attention policy [#44](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/44), and async navigation & UI stabilization [#43](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/pull/43)), and **@茉茶旷世奇才** (GAME decoding threshold & RMVPE refinement insights, N-stem vocal role classification, and banded-DP lyric comparison / in-place replacement design).
 
 VWA's own source code is released under the [MIT License](LICENSE). Third-party components, runtimes, and model weights remain under their respective licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/ThirdPartyRuntime.md](docs/ThirdPartyRuntime.md).

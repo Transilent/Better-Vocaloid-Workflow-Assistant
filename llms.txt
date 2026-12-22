@@ -1,0 +1,66 @@
+# VWA · Vocaloid Workflow Assistant
+
+> Open-source Windows desktop workbench and local stdio MCP server for singing-voice synthesis (Synthesizer V, VOCALOID, OpenUtau, ACE Studio, TuneLab) — covering vocal separation, transcription, tuning, lyrics, vocal repair, multitrack mixdown, PV delivery, and 16+ project format conversions.
+
+## When to Use VWA
+
+Use VWA when a user asks an AI agent to assist with singing-voice synthesis or vocal cover production on Windows 10/11 x64:
+
+- Separate lead vocal, backing vocal, and instrumental stems from local audio/video or Bilibili sources, with 4 post-separation harmony-repair policies (`raw`, `light_repair`, `strong_repair`, `preserve_unison`).
+- Transcribe vocals into tempo-aligned notes, reference pitch curves, vocal expression parameters (loudness, breathiness, tension, voicing, falsetto, mouth opening), and Mandarin / Cantonese / Japanese / English lyrics.
+- Convert singing-voice projects across **16+ formats**: `SVP` (SV1/SV2), `USTX`, `VPR`, `VPRX`, `VSQX`, `ACEP`, `UFData`, `TLPX`/`TLP`, `UST`, `SVIP`, `CCS`, `DS`, `DSPX`, `MusicXML`, `MIDI`, plus `LRC`/`SRT`.
+- Inspect song projects, compare lyrics, apply reference or style tuning with capability negotiation, create/restore checkpoints, and undo changes with optimistic concurrency (`if_revision`, `command_id`).
+- Repair recorded vocal stems (`chorus_ops`: take comping, declip/depop/declick, pitch/timing nudges, A/B loudness-matched clip renders).
+- Mix vocals and instrumentals (`export_mixdown` / `update_mixdown_and_render`, automatic alignment, REAPER `.rpp` export) and inspect rendered loudness/metrics (`diff_mixdown`) or video contact sheets (`preview_contact_sheet`).
+
+VWA does **not** bundle commercial voicebanks or synthesis engines; final vocal rendering runs in Synthesizer V, VOCALOID, OpenUtau, TuneLab, or ACE Studio.
+
+## Agent Skill & MCP Quick Setup
+
+- **Installable Agent Skill**: [skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)
+- **Official Windows Release**: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest
+  - Recommended installer: `VWA-Setup-<version>-x64.exe` (choose **Core** ~512 MB or **Full** ~4.67 GB; SHA-256 verified).
+  - Portable option: `VWA-Windows-x64-Core.zip` (extract and run `VWA.exe`).
+- **Configure Local MCP (stdio)**:
+  From a VWA installation directory on Windows PowerShell:
+  ```powershell
+  # Print generic MCP JSON (read-only, auto-detects VWA install & bundled Python)
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -AutoDetect -ExchangeRoot .\exchange
+
+  # Print setup command or config for a specific client (claude-code | codex | claude-desktop | cursor | antigravity)
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -AutoDetect -Client codex -ExchangeRoot .\exchange
+
+  # Verify that bundled Python can launch and list tools from VWA's MCP server
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -AutoDetect -Check
+  ```
+- **Safety boundary**: Always ask the user before downloading/installing software or passing `-Write` to edit an external client's MCP configuration file. Save and close any open desktop VWA project before running mutating MCP commands.
+
+## MCP Tools (Stdio · `src/vwa/mcp/server.py`)
+
+VWA's local stdio MCP server exposes 10 tools (`get_project_summary` is also supported as an alias of `list_projects`):
+
+- `list_projects`: List song jobs or inspect one song (`project`).
+- `run_preparation`: Separate stems, transcribe notes/pitch/expression, and recognize/align lyrics (`source`, `language`, `lyrics`, `voice_mode`, `partition_policy`, `expression_tier`, `project_formats`, `svp_version`).
+- `convert_score_project`: Convert a score/project between supported formats (`source`, `target_format`, `output_dir`).
+- `apply_tuning_style_and_export`: Apply a vocal style file to a project and export a new file (`source`, `style`, `output`, `strength`).
+- `analyze_and_correct_chorus`: Pitch/timing correction against a reference score inside a `.vwachorus` project.
+- `chorus_ops`: Fine-grained vocal repair operations (`describe_capabilities`, `status`, `inspect_window`, `detect_artifacts`, `scan_recordings`, `find_takes`, `select_take`, `repair_region`, `nudge_pitch`, `protect_region`, `render_ab_matrix`, `checkpoint`, `restore`, `undo`, `batch`, etc.).
+- `export_mixdown`: Render a WAV mixdown via VWA's native audio chain.
+- `package_delivery`: Build a local creator delivery package from saved project assets.
+- `get_diagnostics`: Read VWA version and recent operation summary.
+- `song_ops`: Song-level command gateway (`describe_capabilities`, `inspect_song`, `inspect_tuning`, `compare_lyrics`, `apply_tuning`, `inspect_mixdown`, `diff_mixdown`, `update_mixdown_and_render`, `preview_contact_sheet`, `get_journal`, `checkpoint`, `list_checkpoints`, `restore_checkpoint`, `undo_last`).
+
+## Documentation Map
+
+- [README (English)](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+- [Agent Skill Playbook](skills/vwa-tuning/SKILL.md)
+- [Local MCP Reference (ZH)](docs/AgentMCP.zh-CN.md) · [Example MCP Config](packaging/agent-mcp.example.json)
+- [User Guide (EN)](docs/UserGuide.en.md) · [User Guide (ZH)](docs/UserGuide.zh-CN.md) · [Quick Start (ZH)](docs/QuickStart.zh-CN.md)
+- [Portable & Installer Guide (EN)](docs/Portable.en.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
+
+## Optional (For Contributors)
+
+- [Documentation Hub](docs/README.md)
+- [Contributor & Agent Constitution](AGENTS.md)
+- [Domain Invariants](docs/invariants.json)
+- [Architecture Overview (EN)](docs/Architecture.en.md) · [Contributing](CONTRIBUTING.md)

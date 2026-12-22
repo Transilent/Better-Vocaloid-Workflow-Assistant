@@ -24,7 +24,7 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 - [Architecture Overview (EN)](Architecture.en.md) · [架构说明 (ZH)](Architecture.zh-CN.md)
 - [Frontend Architecture (EN)](Frontend.en.md) · [前端架构 (ZH)](Frontend.zh-CN.md)
 - [Task Contracts (EN)](TaskContracts.en.md) · [任务契约 (ZH)](TaskContracts.zh-CN.md)
-- [Local Agent / MCP Guide (ZH)](AgentMCP.zh-CN.md)
+- [Local Agent / MCP Guide (ZH)](AgentMCP.zh-CN.md) · [LLM Orientation Map (`llms.txt`)](../llms.txt) · [User Agent Skill (`skills/vwa-tuning/SKILL.md`)](../skills/vwa-tuning/SKILL.md)
 
 ## 4. Studio Workspaces & Research Notes
 - **Preparation, Separation & Transcription**: [Transcription Quality (EN)](TranscriptionQuality.en.md) · [(ZH)](TranscriptionQuality.zh-CN.md) · [Optional Workflows (EN)](OptionalWorkflows.en.md) · [(ZH)](OptionalWorkflows.zh-CN.md)
