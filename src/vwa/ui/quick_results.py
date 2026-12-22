@@ -679,6 +679,7 @@ def detail(job, check=None, *, include_history=False):
     expose no openable artifacts, and disable task actions.
     """
     _cancelled(check)
+    from vwa.state.negotiation_summary import load_receipt
     row = task_store.record(job)
     path = row['path']
     state = _text(row.get('state')) or _text((row.get('status') or {}).get('state')) or 'ready'
@@ -762,6 +763,7 @@ def detail(job, check=None, *, include_history=False):
         'artifacts': artifacts,
         'styleProfile': prepared_style_view(path, load_prepared_style(path))
         if not locked and not error_message and state in ('done', 'partial', 'completed') else {'available': False},
+        'negotiationReceipt': load_receipt(path),
         'preparationDiagnostics': preparation_diagnostics(path, review_target),
         'referenceVocalRoles': vocals if not locked and not error_message and action != 'processing' else {},
         'artifactDetails': artifact_details,

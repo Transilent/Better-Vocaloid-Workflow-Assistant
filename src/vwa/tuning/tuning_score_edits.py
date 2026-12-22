@@ -106,7 +106,7 @@ def _normalize_split(value):
 
 
 def _normalize_note_edit(row):
-    if not row.keys() <= FIELDS | {'note_id', 'deleted', 'split', 'curve_offset'} or len(row) < 2:
+    if not row.keys() <= FIELDS | {'note_id', 'deleted', 'split', 'curve_offset', 'native'} or len(row) < 2:
         raise ValueError('音符修改含有未知字段。')
     identity = row.get('note_id')
     if not isinstance(identity, str) or not re.fullmatch(r'note_[0-9a-f]{24}', identity):
@@ -116,6 +116,19 @@ def _normalize_note_edit(row):
             raise ValueError('删除不能与同一音符的其他修改一起保存。')
         return {'note_id': identity, 'deleted': True}
     item = {'note_id': identity}
+    if 'native' in row:
+        native = row['native']
+        if (not isinstance(native, dict) or not native or not native.keys() <= {'patch', 'detach', 'splices'}
+                or not isinstance(native.get('patch', {}), dict) or type(native.get('detach', False)) is not bool
+                or not isinstance(native.get('splices', []), list)):
+            raise HardBoundaryError('INVALID_GEOMETRY')
+        from .edit_plan import validate_note_patch
+        validate_note_patch(native.get('patch', {}))
+        for splice in native.get('splices', []):
+            if (not isinstance(splice, list) or len(splice) != 3 or any(type(x) is not int for x in splice[:2])
+                    or not isinstance(splice[2], list) or len(splice[2]) > 1):
+                raise HardBoundaryError('INVALID_GEOMETRY')
+        item['native'] = deepcopy(native)
     if 'split' in row:
         item['split'] = _normalize_split(row['split'])
     if 'curve_offset' in row:
@@ -374,6 +387,7 @@ class ScoreEdits:
         self.policy = policy or EditPolicy.from_legacy(allow_curve_edits=allow_curve_edits)
         self.allow_curve_edits = not self.policy.legacy_protection
         self.minimum_seconds = 0 if self.allow_curve_edits else MIN_STRUCTURAL_SECONDS
+        self.shared_ids = set()
         self.locked_ids = set()
         self.field_locks = {}
         project, layout = geometry
@@ -400,6 +414,10 @@ class ScoreEdits:
             return
         placements = {(track.index, place.key): place for track in layout.tracks if track.writable
                       for place in track.style_placements}
+        shared = {}
+        if format == 'svp' and self.allow_curve_edits:
+            shared = {(track.index, place.key): place for track in layout.tracks for place in track.placements
+                      if place.protection and place.protection[0] == 'track.group_shared'}
         part_limits = {}
         self.native_groups = {}
         self.group_rows = {}
@@ -407,8 +425,12 @@ class ScoreEdits:
         for row in context['notes']:
             track = row['track_index']
             self.track_notes.setdefault(track, []).append(row)
-            place = placements.get((track, row.get('group_placement', 'main')))
-            if place is None or row.get('read_only_reason'):
+            coordinate = track, row.get('group_placement', 'main')
+            place = placements.get(coordinate)
+            if coordinate in shared:
+                place = shared[coordinate]
+                self.shared_ids.add(row['note_id'])
+            elif place is None or row.get('read_only_reason'):
                 continue
             local_index = row['note_index']
             minimum = 0
@@ -565,6 +587,9 @@ class ScoreEdits:
                 if 'lyric' in locks:
                     lyric_reason = PHONEMES
                 structural_reason = TIMING
+            if row['note_id'] in self.shared_ids:
+                timed = pitched = True
+                structural_reason = lyric_reason = 'SHARED_SCOPE_REQUIRED'
             if row['note_id'] in self.locked_ids:
                 timed = pitched = True
                 structural_reason = lyric_reason = TIMING
@@ -781,6 +806,8 @@ class ScoreEdits:
                 raise ValueError('所选音符的身份或原生编辑能力已变化，请重新载入。')
             if identity in self.locked_ids or self.field_locks.get(identity, set()).intersection(edit):
                 raise HardBoundaryError('EXPLICIT_LOCK', TIMING, identity)
+            if identity in self.shared_ids and edit.keys() - {'note_id', 'native'}:
+                raise HardBoundaryError('SHARED_SCOPE_REQUIRED')
             if edit.get('deleted'):
                 self._structural_target(identity, deleting=True)
                 deleted.add(identity)
@@ -789,7 +816,11 @@ class ScoreEdits:
                     and self.policy.phoneme_policy in ('replace', 'rebind') and edit['lyric'] != target.old['lyric']):
                 raise HardBoundaryError('PHONEME_REBIND_REQUIRED', PHONEMES, identity)
             local = dict(target.old)
-            patch = {key: value for key, value in edit.items() if key not in ('split', 'curve_offset')}
+            native_fields = edit.get('native', {}).get('patch', {})
+            for key in ('onset', 'duration', 'lyric', 'pitch'):
+                if key in native_fields:
+                    local[key] = native_fields[key]
+            patch = {key: value for key, value in edit.items() if key not in ('split', 'curve_offset', 'native')}
             for field in edit.keys() & FIELDS:
                 if field in local and edit[field] == local[field]:
                     continue
@@ -1064,14 +1095,16 @@ class ScoreEdits:
                         and not peer_target.timing_reason and not peer_target.structural_reason):
                     a = peer['project_onset_tick']
                     b = a + peer['duration_tick']
+                    # A pushed neighbor keeps its existing length if already shorter than the gesture floor.
+                    reserve = min(MIN_STRUCTURAL_SECONDS, self.clock.to_seconds(b) - self.clock.to_seconds(a))
                     if action == 'resize':
-                        floor = math.floor((self.clock.to_position(self.clock.to_seconds(b) - self.minimum_seconds)
+                        floor = math.floor((self.clock.to_position(self.clock.to_seconds(b) - reserve)
                                            - peer_target.offset) / peer_target.step)
                         after = min(target.offset + target.maximum * target.step,
                                     peer_target.offset + min(floor, (b - peer_target.offset) // peer_target.step
                                                             - peer_target.minimum_duration) * peer_target.step)
                     else:
-                        floor = math.ceil((self.clock.to_position(self.clock.to_seconds(a) + self.minimum_seconds)
+                        floor = math.ceil((self.clock.to_position(self.clock.to_seconds(a) + reserve)
                                            - peer_target.offset) / peer_target.step)
                         before = max(target.offset + target.minimum * target.step,
                                      peer_target.offset + max(floor, (a - peer_target.offset) // peer_target.step
@@ -1134,13 +1167,20 @@ class ScoreEdits:
         edits = normalize_edits(rows)
         if self.allow_curve_edits:
             edits = normalize_edits(self._flatten_splits(edits))
+        native_edits = [row for row in edits if 'native' in row]
+        if native_edits:
+            from .desktop_score import apply_native
+            data = apply_native(self, data, edits)
+            edits = [{key: value for key, value in row.items() if key != 'native'} for row in edits]
+            edits = [row for row in edits if len(row) > 1]
         output = deepcopy(self.vsqx_sequence if self.vsqx_sequence is not None else data)
+        details = [dict(note_id=row['note_id'], track_index=self.targets[row['note_id']].track,
+                        operation='native', fields=row['native']) for row in native_edits]
         if not edits:
-            return deepcopy(data), []
+            return deepcopy(data), details
         projected, field_edits, deleted, added, split_phones = self._plan(edits)
         if self.allow_curve_edits:
             self._follow_curves(output, projected, edits)
-        details = []
         for edit in field_edits:
             target = self.targets[edit['note_id']]
             native = _native(output, target.path)

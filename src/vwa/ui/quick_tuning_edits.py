@@ -1,6 +1,7 @@
 """Quick tuning piano-roll pitch drawing, note geometry/structural edits, regions, and QUndoStack history."""
 
 from copy import deepcopy
+import json
 import math
 from uuid import uuid4
 from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
@@ -11,7 +12,7 @@ from vwa.tuning.style_patch import recipe_has_pitch
 from vwa.tuning.style_presets import DETAIL_DEFAULTS, region_settings, time_range_settings
 from vwa.tuning import tuning_engine as engine
 from vwa.tuning.tuning_note_detail import DETAILS
-from vwa.tuning.tuning_pitch_layer import (EDGE_SECONDS, FORMATS as DRAW_FORMATS, MAX_CENTS, MIN_STROKE_SECONDS,
+from vwa.tuning.tuning_pitch_layer import (FORMATS as DRAW_FORMATS,
                                 UNSUPPORTED as DRAW_UNSUPPORTED)
 from vwa.tuning.tuning_score_edits import FORMATS as SCORE_EDIT_FORMATS, UNSUPPORTED as SCORE_EDIT_UNSUPPORTED
 from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
@@ -25,6 +26,140 @@ _REGION_BRUSH_FIELDS = {
 
 class QuickTuningEditsMixin:
     """Vertical controller slice extracted from quick_tuning.py."""
+
+    @Slot(str, str, 'QVariant', result=bool)
+    def editNoteField(self, identity, key, value):
+        from vwa.tuning.note_field_specs import SPECS, TOKENS
+        if not self.project or self._editing_blocked:
+            return False
+        spec = SPECS.get((self.project.score_editor.format, key))
+        if not spec:
+            return False
+        try:
+            if hasattr(value, 'toVariant'):
+                value = value.toVariant()
+            if spec.value_type in ('number', 'integer', 'approx'):
+                value = float(value)
+                if value.is_integer():
+                    value = int(value)
+            elif spec.value_type in ('phones', 'bool') and isinstance(value, str):
+                value = json.loads(value)
+            if key == 'lyric_kind' and value in TOKENS:
+                key = 'lyric'
+            if key in ('onset', 'duration', 'pitch', 'lyric') and identity not in self.project.score_editor.shared_ids:
+                return self._desktop_edit(identity, {key: value})
+            native = deepcopy(self.project.note_patches.get(identity, {}).get('native', {}))
+            patch = native.setdefault('patch', {})
+            if key in ('vibrato.frequency_hz', 'vibrato.period_ms'):
+                patch.pop('vibrato.period_ms' if key.endswith('hz') else 'vibrato.frequency_hz', None)
+            patch[key] = value
+            return self._desktop_edit(identity, {'native': native})
+        except (TypeError, ValueError) as error:
+            self._error(error)
+            return False
+
+    @Slot(str, result=bool)
+    def detachSharedGroup(self, identity):
+        if not self.project:
+            return False
+        native = dict(self.project.note_patches.get(identity, {}).get('native', {}), detach=True)
+        return self._desktop_edit(identity, {'native': native})
+
+    def _desktop_edit(self, identity, changes):
+        from vwa.tuning.desktop_score import apply_native
+        previous = self.project
+        if self._editing_blocked or self._editor_block() or identity not in previous.score_editor.targets:
+            return False
+        try:
+            edits = previous.score_editor.update(previous.note_edits, identity, changes)
+            if tuple(edits) == previous.note_edits:
+                return False
+
+            def work(stop, send):
+                strokes = self._rebase_pitch_strokes(previous, edits)
+                if 'native' not in changes and edits:
+                    apply_native(previous.score_editor, previous.snapshot.data, edits, validate_core=identity)
+                return previous.with_edits(edits, strokes)
+
+            def finish(project):
+                if previous is not self.project:
+                    return
+                rows = project.rebase_regions(previous, self._regions) if changes.keys() & {'onset', 'duration'} else self._regions
+                self._record_edit()
+                self._selected_notes = (identity,)
+                self._start, self._end = self._note_bounds(project, self._selected_notes)
+                self._replace_edits(project, rows, '已更新乐谱。')
+                self.selectionChanged.emit()
+
+            if previous.snapshot.size > 1000000 or 'splices' in changes.get('native', {}):
+                return self._command('editing', '正在更新乐谱…', work, finish)
+            finish(work(None, None))
+            return True
+        except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as error:
+            self._error(error)
+            return False
+
+    @Slot(str, float, float, result='QVariantList')
+    def sparseAnchors(self, identity, left, right):
+        from vwa.tuning.desktop_score import local_knots, pitch_lane
+        lane = pitch_lane(self.project, identity) if self.project and identity else None
+        return local_knots(lane, left, right) if lane else []
+
+    @Slot(str, int, result=bool)
+    def beginCurveGesture(self, identity, index):
+        from vwa.tuning.desktop_score import pitch_lane
+        self._curve_drag = None
+        lane = pitch_lane(self.project, identity) if self.project and not self._editing_blocked else None
+        if not lane or index < -1 or index >= len(lane[3]) // 2:
+            return False
+        self._curve_drag = (self.project, identity, index, lane)
+        return True
+
+    @Slot(float, float, result='QVariantList')
+    def updateCurveGesturePreview(self, seconds, cents):
+        from vwa.ui.quick_tuning_canvas import local_anchor_preview
+        drag = getattr(self, '_curve_drag', None)
+        if not drag or drag[0] is not self.project:
+            return []
+        return local_anchor_preview(drag[3], drag[2], seconds, cents)
+
+    @Slot(float, float, result=bool)
+    def commitCurveGesture(self, seconds, cents):
+        drag = getattr(self, '_curve_drag', None)
+        self._curve_drag = None
+        return bool(drag and drag[0] is self.project and self.setSparseAnchor(drag[1], drag[2], seconds, cents))
+
+    @Slot(str, int, float, float, result=bool)
+    def setSparseAnchor(self, identity, index, seconds, cents):
+        return self._splice(identity, index, seconds, cents)
+
+    @Slot(str, float, float, result=bool)
+    def insertSparseAnchor(self, identity, seconds, cents):
+        return self._splice(identity, -1, seconds, cents)
+
+    @Slot(str, int, result=bool)
+    def deleteSparseAnchor(self, identity, index):
+        return self._splice(identity, index, None, None)
+
+    def _splice(self, identity, index, seconds, cents):
+        from vwa.tuning.desktop_score import pitch_lane
+        lane = pitch_lane(self.project, identity) if self.project else None
+        if not lane or index < -1 or index >= len(lane[3]) // 2:
+            return False
+        clock, offset, mode, raw = lane
+        if seconds is None and index < 0:
+            return False
+        if seconds is not None and not (math.isfinite(seconds) and math.isfinite(cents)):
+            return False
+        tick = round(clock.to_position(seconds) - offset) if seconds is not None else raw[2*index]
+        old = raw[2*index] if index >= 0 else tick
+        if index >= 0 and ((index and tick <= raw[2*index-2]) or
+                           (2*index+2 < len(raw) and tick >= raw[2*index+2])):
+            return False
+        points = [] if seconds is None else [[tick, max(-1200, min(1200, cents))]]
+        native = deepcopy(self.project.note_patches.get(identity, {}).get('native', {}))
+        native.setdefault('splices', []).append([min(tick, old), max(tick, old)+1, points])
+        return self._desktop_edit(identity, {'native': native})
 
     def _brush(self, recipe=None):
         if recipe is None:
@@ -146,6 +281,7 @@ class QuickTuningEditsMixin:
             if before == after:
                 raise ValueError('这段没有可编辑的曲线，或没有可擦除的手绘。')
             self._record_edit()
+            self._change_toast('表现力曲线', len(self._expression_gestures), len(gestures))
             self._expression_gestures = gestures
             self._dirty_draft(keep_style=True)
             return True
@@ -174,35 +310,8 @@ class QuickTuningEditsMixin:
             visible = sorted((n for n in self._notes if n['trackId'] == track), key=lambda r: r['start'])
             if not visible:
                 return False
-            pts = sorted(((float(p[0]), float(p[1])) for p in samples if p and len(p) >= 2), key=lambda p: p[0])
-            if not pts:
-                return False
-            lo_t, hi_t = pts[0][0], pts[-1][0]
-            strokes = project.pitch_strokes
-            changed = False
-            for note in visible:
-                if note.get('drawReason') or note['end'] <= lo_t or note['start'] >= hi_t:
-                    continue
-                edge = EDGE_SECONDS
-                n_lo, n_hi = note['start'] + edge, note['end'] - edge
-                if n_hi <= n_lo:
-                    continue
-                if kind == 'erase':
-                    seg = [[max(n_lo, min(n_hi, lo_t)), 0.0], [max(n_lo, min(n_hi, hi_t)), 0.0]]
-                else:
-                    seg = []
-                    for t_val, midi_val in pts:
-                        if note['start'] <= t_val <= note['end']:
-                            ct = max(n_lo, min(n_hi, t_val))
-                            cents = max(-MAX_CENTS, min(MAX_CENTS, (midi_val - float(note['pitch'])) * 100.0))
-                            seg.append([ct, cents])
-                    if len(seg) < 2 or seg[-1][0] - seg[0][0] < MIN_STROKE_SECONDS:
-                        continue
-                strokes = project.pitch_layer.gesture(
-                    strokes, project.note_patches, note['id'], kind, seg, normalize=None)
-                changed = True
-            if not changed:
-                return False
+            strokes = project.pitch_layer.brush_continuous(
+                project.pitch_strokes, project.note_patches, visible, kind, samples, absolute_pitch=True)
             notice = '已保存跨音符手绘音高，可撤销。' if kind == 'draw' else '已擦除手绘，原曲线和风格保留。'
             self._commit_pitch(strokes, notice)
             return True
@@ -693,13 +802,28 @@ class QuickTuningEditsMixin:
         return True
 
     def _edit_state(self):
-        return (self.project.note_edits, self.project.pitch_strokes, self._regions,
-                frozenset(self._muted_regions), self._expression_gestures, self._review_resolved)
+        return (self.project, self._regions, frozenset(self._muted_regions),
+                self._expression_gestures, self._review_resolved)
+
+    def _invalidate_undo_action(self):
+        self._undo_action = ''
+
+    @Slot()
+    def undo(self):
+        self.undoRegions()
+
+    def _change_toast(self, text, before, after):
+        signal = getattr(self.parent(), 'toastActionRequested', None)
+        if signal is not None:
+            self._undo_action = uuid4().hex
+            signal.emit(f'{tr(text)}  {before} → {after}', 'success', tr('撤销'), self._undo_action)
 
     def _record_edit(self):
         self._history.record(self._edit_state())
 
     def _replace_edits(self, project, rows, notice, *, muted=None, notify=True):
+        old = self.project
+        previous_regions = self._regions
         changed_score = self.project.note_edits != project.note_edits
         changed_pitch = self.project.pitch_strokes != project.pitch_strokes
         changed_regions = rows != self._regions or (muted is not None and muted != self._muted_regions)
@@ -770,6 +894,39 @@ class QuickTuningEditsMixin:
             self.parameterPlotChanged.emit()
         if notify:
             self._notify_edit(keep_style)
+            if changed_score:
+                before, after = len(old.note_edits), len(project.note_edits)
+                for identity in self._selected_notes:
+                    a, b = old.notes.get(identity, {}), project.notes.get(identity, {})
+                    key = next((k for k in ('lyric', 'pitch', 'start', 'end') if a.get(k) != b.get(k)), None)
+                    if key:
+                        before, after = a.get(key, '–'), b.get(key, '–')
+                        break
+                    left = old.note_patches.get(identity, {}).get('native', {})
+                    right = project.note_patches.get(identity, {}).get('native', {})
+                    if right.get('splices') != left.get('splices'):
+                        from vwa.tuning.desktop_score import pitch_lane
+                        lane = pitch_lane(old, identity)
+                        start, end, points = right['splices'][-1]
+                        from bisect import bisect_left
+                        raw = lane[3]
+                        i = 2 * bisect_left(range(0, len(raw), 2), start, key=raw.__getitem__)
+                        before = raw[i+1] if i < len(raw) and raw[i] < end else '–'
+                        after = points[0][1] if points else '–'
+                        notice = tr('控制点')
+                        break
+                    if right.get('patch') != left.get('patch'):
+                        from vwa.tuning.desktop_score import note_fields
+                        fields = {r['key']: r['value'] for r in note_fields(old, identity)}
+                        for name, value in right.get('patch', {}).items():
+                            if value != left.get('patch', {}).get(name):
+                                before, after = fields.get(name) or 0, value
+                                break
+            elif changed_pitch:
+                before, after = len(old.pitch_strokes), len(project.pitch_strokes)
+            else:
+                before, after = len(previous_regions), len(rows)
+            self._change_toast(notice, before, after)
         return keep_style
 
     def _notify_edit(self, pitch_only):
@@ -942,10 +1099,11 @@ class QuickTuningEditsMixin:
 
         def restore(state):
             nonlocal pitch_only
-            edits, strokes, rows, muted, gestures, resolved = state
-            if (edits or strokes) and self._preset:
+            project, rows, muted, gestures, resolved = state
+            if project.has_score_changes and self._preset:
                 raise ValueError('请先解除预设绑定，再恢复改谱或手绘。')
-            project = self.project.with_edits(edits, strokes)
+            if project.sha256 != self.project.sha256:
+                raise ValueError('原工程已更改，请刷新同步。')
             restored_review = self._review_resolved - resolved
             review_changed = self._review_resolved != resolved
             self._review_resolved = resolved
@@ -968,6 +1126,7 @@ class QuickTuningEditsMixin:
         try:
             if operation(self._edit_state(), restore):
                 self._notify_edit(pitch_only)
+                self.selectionChanged.emit()
             if restored:
                 region = next((row for row in restored if row['track_id'] == self._active), restored[0])
                 self.focusTrack(region['track_id'])

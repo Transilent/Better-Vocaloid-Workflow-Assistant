@@ -332,7 +332,7 @@ CoreTimelineCanvas {
     }
 
     function pitchNoteAt(x, y) {
-        const note = controller.timeline.pitchNoteAt(x + plotLeft, y + plotTop, viewportState, view.pitchMaxCents || 200)
+        const note = controller.timeline.pitchNoteAt(x + plotLeft, y + plotTop, viewportState, view.pitchMaxCents || 1200)
         return note.id ? note : null
     }
 
@@ -1352,8 +1352,7 @@ CoreTimelineCanvas {
                     timeline.pitchSample(mouse.x, mouse.y, mouse.modifiers, true)
                     timeline.clearGesture()
                     const times = gesture.points.map(point => point[0])
-                    if (gesture.kind === "erase" || Math.max(...times) - Math.min(...times)
-                            >= Number(timeline.view.pitchStrokeMinimum || .012))
+                    if (gesture.kind === "erase" || Math.max(...times) > Math.min(...times))
                         timeline.controller.brushPitchAbsolute(timeline.activeTrack, gesture.kind, gesture.points)
                 } else {
                     timeline.clearGesture()

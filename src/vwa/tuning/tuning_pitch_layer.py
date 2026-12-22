@@ -82,22 +82,23 @@ def _normalize_strokes(rows, known_sizes=None):
     return result, sizes
 
 
-def _clip_points(points, first, last):
+def _clip_points(points, first, last, *, rounded=True):
     if first >= last:
         return None
 
     def sample(x):
-        i = bisect_right(points, [x, MAX_CENTS + 1]) - 1
+        i = bisect_right(points, [x, math.inf]) - 1
         a, y = points[i]
         if x == a:
             return [x, y]
         b, z = points[i + 1]
-        return [x, round(y + (z - y) * (x - a) / (b - a))]
+        value = y + (z - y) * (x - a) / (b - a)
+        return [x, round(value) if rounded else value]
 
     return [sample(first), *(point for point in points if first < point[0] < last), sample(last)]
 
 
-def _pointer_samples(samples):
+def _pointer_samples(samples, absolute_pitch=False):
     if not 1 <= len(samples) <= 2048:
         raise ValueError(SPAN)
     for sample in samples:
@@ -105,7 +106,7 @@ def _pointer_samples(samples):
                 or not all(type(value) in (int, float) and -1e7 <= value <= 1e7 for value in sample)):
             raise ValueError(SPAN)
         seconds, cents = sample
-        yield [seconds, max(-MAX_CENTS, min(MAX_CENTS, round(cents)))]
+        yield [seconds, cents if absolute_pitch else max(-MAX_CENTS, min(MAX_CENTS, round(cents)))]
 
 
 def _simplify(points, tolerance):
@@ -441,11 +442,11 @@ class PitchLayer:
         duration = self.clock.to_seconds(absolute + basis[3] * target.step) - self.clock.to_seconds(absolute)
         return end - start >= min(MIN_STROKE_SECONDS, duration * .2)
 
-    def brush(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes):
+    def brush(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes, absolute_pitch=False):
         """Intersect a gesture with writable note interiors and commit it as one edit."""
         if kind not in ('draw', 'erase'):
             raise ValueError(SPAN)
-        by_time = dict(_pointer_samples(samples))
+        by_time = dict(_pointer_samples(samples, absolute_pitch))
         points = [[x, by_time[x]] for x in sorted(by_time)]
         start, end = points[0][0], points[-1][0]
         replacements = {}
@@ -462,9 +463,11 @@ class PitchLayer:
             if start == end:
                 part = points
             elif a < b:
-                part = _clip_points(points, a, b)
+                part = _clip_points(points, a, b, rounded=not absolute_pitch)
             else:
                 continue
+            if absolute_pitch:
+                part = [[x, max(-MAX_CENTS, min(MAX_CENTS, round((y - note['pitch']) * 100)))] for x, y in part]
             local = self._local_points(basis, part)
             if kind == 'erase':
                 # A continuous eraser stroke must not become a span delete after rounding.
@@ -476,12 +479,12 @@ class PitchLayer:
             raise ValueError('请划过可编辑音符的内部，留出一小段曲线。')
         return _replace_spans(rows, kind, replacements, normalize)
 
-    def brush_continuous(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes):
+    def brush_continuous(self, rows, patches, visible, kind, samples, *, normalize=normalize_strokes, absolute_pitch=False):
         def mark(items):
             return normalize([dict(item, continuous=True) if kind == 'draw' and item not in rows else item
                               for item in items])
 
-        return self.brush(rows, patches, visible, kind, samples, normalize=mark)
+        return self.brush(rows, patches, visible, kind, samples, normalize=mark, absolute_pitch=absolute_pitch)
 
     def edit_node(self, rows, patches, identity, first_tick, index, seconds, cents, *, normalize=normalize_strokes):
         """Move a real saved node, or insert one within an existing stroke."""

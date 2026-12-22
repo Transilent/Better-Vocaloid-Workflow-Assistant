@@ -165,10 +165,12 @@ class QuickSongWorkspace(QObject):
         self._job = None
         self._project = {}
         self._files = []
+        self._guidance = {}
         self._recent = []
         self._applied = set(bridge.state.available_routes)
         self._lane = WorkerLane(self, 'vwa-recent-songs')
         self._files_lane = WorkerLane(self, 'vwa-song-files')
+        self._guidance_lane = WorkerLane(self, 'vwa-song-guidance')
         self._files_revision = 0
         self._files_pending = False
         self._file_timer = QTimer(self)
@@ -213,6 +215,32 @@ class QuickSongWorkspace(QObject):
     def fileCount(self):
         return sum(len(row['files']) for row in self._files)
 
+    @Property('QVariantList', notify=changed)
+    def nextSteps(self):
+        from vwa.app.i18n import tr
+        return [dict(step, title=tr(step['title_zh']), reason=tr(step['reason_zh']))
+                for step in self._guidance.get('next_steps', [])]
+
+    @Property('QVariantMap', notify=changed)
+    def readiness(self):
+        return self._guidance.get('readiness', {})
+
+    @Slot(str)
+    def runNextStep(self, action_id):
+        step = next((row for row in self.nextSteps if row['action_id'] == action_id), None)
+        if not step:
+            return
+        route = {'preparation': 'processing', 'mixdown': 'audio_mixdown',
+                 'delivery': 'video_mixdown'}.get(step['stage'], step['stage'])
+        if action_id == 'package_delivery':
+            route = 'publishing'
+        self.bridge.navigate(route)
+        if route == 'tuning':
+            self.bridge.setTuningTab(0)
+            self.bridge.tuning.setReviewPanelOpen(False)
+            if action_id == 'review_negotiation':
+                self.bridge.tuning.request_negotiation()
+
     @Slot()
     def refreshFiles(self):
         if self._job:
@@ -236,14 +264,34 @@ class QuickSongWorkspace(QObject):
             if job == self._job and revision == self._files_revision:
                 if error is None:
                     self._project, self._files = result
+                    self._refresh_guidance()
                 else:
-                    self._files = []
+                    self._files, self._guidance = [], {}
                 self.changed.emit()
             if self._files_pending:
                 self._files_pending = False
                 self._refresh_files()
 
         self._files_lane.start('song-files', work, finish)
+
+    def _refresh_guidance(self):
+        if self._guidance_lane.kind or not self._job:
+            return
+        job, revision = self._job, self._files_revision
+
+        def work(stop, send):
+            from vwa.state.song_ops_service import inspect_song
+            info = inspect_song(job)
+            return {key: info[key] for key in ('next_steps', 'readiness')}
+
+        def finish(result, error):
+            if job != self._job or revision != self._files_revision:
+                self._refresh_guidance()
+                return
+            self._guidance = result if error is None else {}
+            self.changed.emit()
+
+        self._guidance_lane.start('song-guidance', work, finish)
 
     def _set_job(self, job, *, persist):
         job = Path(job).resolve() if job else None
@@ -258,6 +306,7 @@ class QuickSongWorkspace(QObject):
                 remember_job(job)
             else:
                 save_ui_state({'last_song_id': '', 'last_song_path': ''}, ROOT)
+        self._guidance = {}
         self._job, self._project, self._files = job, project, []
         self._applied.clear()
         self.changed.emit()
@@ -525,7 +574,7 @@ class QuickSongWorkspace(QObject):
         self._file_timer.stop()
         from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes
 
-        lanes = self._lane, self._files_lane
+        lanes = self._lane, self._files_lane, self._guidance_lane
         for lane in lanes:
             if not lane.is_closed:
                 lane.begin_close()

@@ -27,7 +27,7 @@ Item {
 
     property int nextId: 1
 
-    function push(message, kind) {
+    function push(message, kind, actionLabel, actionId) {
         const text = String(message || "").trim()
         if (!text)
             return
@@ -38,6 +38,8 @@ Item {
             toastId: nextId++,
             message: text,
             kind: tone,
+            actionLabel: actionLabel || "",
+            actionId: actionId || "",
             expiresAt: Date.now() + defaultDurationMs
         })
         sweepTimer.restart()
@@ -78,6 +80,12 @@ Item {
 
     Connections {
         target: stack.controller
+        ignoreUnknownSignals: true
+        function onToastActionRequested(message, kind, actionLabel, actionId) {
+            for (let i = toastModel.count - 1; i >= 0; --i)
+                if (toastModel.get(i).actionId) toastModel.remove(i)
+            stack.push(message, kind, actionLabel, actionId)
+        }
         function onToastRequested(message, kind) {
             stack.push(message, kind)
         }
@@ -95,6 +103,8 @@ Item {
                 required property int toastId
                 required property string message
                 required property string kind
+                required property string actionLabel
+                required property string actionId
                 width: column.width
                 height: row.implicitHeight + Math.round(18 * stack.theme.scale)
                 opacity: 1
@@ -145,6 +155,16 @@ Item {
                         font.pixelSize: stack.theme.fontSm
                         wrapMode: Text.WordWrap
                         textFormat: Text.PlainText
+                    }
+                    UiButton {
+                        theme: stack.theme
+                        visible: !!toastItem.actionId
+                        text: toastItem.actionLabel
+                        onClicked: {
+                            const key = toastItem.actionId
+                            stack.dismiss(toastItem.toastId)
+                            stack.controller.triggerToastAction(key)
+                        }
                     }
                     UiButton {
                         theme: stack.theme

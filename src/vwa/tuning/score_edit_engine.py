@@ -66,6 +66,8 @@ def _curve(work, op, p):
         xs = sorted({a, b - 1, *[x for x in raw[::2] if a <= x < b]})
         values = evaluate_anchors(anchors, xs, mode=lane.get("mode", "linear"), default=lane.get("default", 0))
         samples = [(x, float(y) * number(p.get("scale", 1)) + number(p.get("delta", 0))) for x, y in zip(xs, values)]
+    if op == "set_anchors" and p.get("splice") is True and channel == "pitchDelta":
+        return CurveEditEngine.splice(lane, a, b, samples)
     if not samples or any(not a <= x < b for x, y in samples):
         raise Boundary("INVALID_GEOMETRY")
     receipt = CurveEditEngine.patch_region(

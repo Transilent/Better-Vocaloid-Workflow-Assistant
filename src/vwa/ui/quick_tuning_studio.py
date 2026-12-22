@@ -94,6 +94,28 @@ class QuickTuningStudioMixin:
     def applyStudioStyle(self, identity):
         if not self.project or self._editing_blocked:
             return False
+        previous = self._options, self._preset
+        if not self._choose_studio_style(identity):
+            return False
+        current = self._options, self._preset
+        if previous != current:
+            def restore(state):
+                self._options, self._preset = state
+                self._dirty_draft()
+
+            def label(state):
+                options = state[0]
+                recipe = options.get('style_recipe') or {}
+                return recipe.get('name') or tr(style_catalog.style_label(options['performance_style']))
+
+            notice = tr('唱腔风格')
+            self._history.push_command(notice, lambda: restore(previous), lambda: restore(current),
+                                       skip_initial_redo=True)
+            self._change_toast(notice, label(previous), label(current))
+            self.editStatusChanged.emit()
+        return True
+
+    def _choose_studio_style(self, identity):
         if identity in style_catalog.VISIBLE_STYLES:
             self.setExpressionMode('preserve')
             self._set_options({'expression_mode': 'preserve', 'performance_style': identity,

@@ -14,7 +14,7 @@ Rectangle {
     readonly property var update: controller.startup
     readonly property bool detailStorage: tab === "storage"
     readonly property var storage: controller.storage
-    readonly property var tabs: ["general", "hardware", "storage", "about"]
+    readonly property var tabs: ["general", "hardware", "storage", "agent", "about"]
     readonly property string tab: workspace.settingsTab
     readonly property var disposable: (storage.rows || []).filter(row =>
         !row.protected && (row.kind === "temp" || row.kind === "cache"))
@@ -55,15 +55,15 @@ Rectangle {
             }
             RowLayout {
                 anchors.centerIn: parent
-                width: Math.min(760, parent.width - 32)
+                width: Math.min(1180, parent.width - 32)
                 spacing: 16
                 Label { text: page.t("设置"); color: page.theme.text; font.pixelSize: 18; font.bold: true }
                 UiSegmentedControl {
                     objectName: "settingsTabs"
                     Layout.fillWidth: true
-                    Layout.maximumWidth: 640
+                    Layout.maximumWidth: Math.max(840, implicitWidth)
                     theme: page.theme
-                    labels: ["常规与外观", "硬件与引擎", "下载与存储", "更新与关于"].map(page.t)
+                    labels: ["常规与外观", "硬件与引擎", "下载与存储", "AI 助手", "更新与关于"].map(page.t)
                     currentIndex: page.tabs.indexOf(page.tab)
                     onActivated: index => page.workspace.openSettingsTab(page.tabs[index])
                 }
@@ -87,10 +87,11 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(760, scroll.width - 40)
                 height: (page.tab === "hardware" ? hardwarePane
-                    : page.tab === "storage" ? storagePane : page.tab === "about" ? aboutPane : generalPane).height
+                    : page.tab === "storage" ? storagePane : page.tab === "agent" ? agentPane : page.tab === "about" ? aboutPane : generalPane).height
                 TabPane { id: generalPane; key: "general"; sourceComponent: general }
                 TabPane { id: hardwarePane; key: "hardware"; sourceComponent: hardware }
                 TabPane { id: storagePane; key: "storage"; sourceComponent: storageTab }
+                TabPane { id: agentPane; key: "agent"; sourceComponent: agentTab }
                 TabPane { id: aboutPane; key: "about"; sourceComponent: about }
             }
         }
@@ -143,6 +144,88 @@ Rectangle {
         font.pixelSize: page.theme.fontSm
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
+    }
+
+    FolderDialog {
+        id: exchangePicker
+        title: page.t("选择交换目录")
+        onAccepted: page.controller.setMcpExchangeDir(selectedFolder.toString())
+    }
+    Component {
+        id: agentTab
+        ColumnLayout {
+            id: agent
+            objectName: "agentSettings"
+            spacing: 12
+            readonly property var info: page.controller.mcpInfo
+            readonly property var result: info.result || ({})
+            property int selectedClient: 0
+            Group {
+                title: page.t("本地 AI 助手 (MCP)")
+                Setting {
+                    title: page.t("交换目录")
+                    detail: agent.info.exchangeDir
+                    action: RowLayout {
+                        Action { text: page.t("选择交换目录"); onClicked: exchangePicker.open() }
+                        Action { enabled: !agent.info.busy; text: page.t("打开"); onClicked: page.controller.openMcpExchange() }
+                        Action { text: page.t("重置"); onClicked: page.controller.setMcpExchangeDir("") }
+                    }
+                }
+                Setting {
+                    title: page.t("允许本地 AI 实时联动当前打开窗口")
+                    detail: page.t("默认关闭，无后台开销。第 5 阶段才会启用由当前窗口统一执行的写入操作。")
+                    action: Check { key: "mcp_live_bridge_enabled" }
+                }
+            }
+            RowLayout {
+                UiComboBox {
+                    id: client
+                    objectName: "mcpClient"
+                    theme: page.theme
+                    Layout.fillWidth: true
+                    model: page.options(agent.info.clients, agent.info.clients)
+                    currentIndex: agent.selectedClient
+                    onActivated: index => agent.selectedClient = index
+                }
+                Action { enabled: !agent.info.busy; text: page.t("一键复制配置"); onClicked: page.controller.copyMcpConfig(client.currentText) }
+            }
+            TextArea {
+                Layout.fillWidth: true
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.WrapAnywhere
+                color: page.theme.text
+                background: Rectangle { color: page.theme.base; radius: 8 }
+                text: agent.info.exchangeDir && agent.info.liveBridge !== undefined
+                      ? page.controller.mcpConfigSnippet(client.currentText) : ""
+            }
+            Action {
+                text: page.t("一键自检本机 MCP 就绪状态")
+                enabled: !agent.info.busy
+                onClicked: page.controller.runMcpSelfCheck()
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: agent.result.ok !== undefined
+                Repeater {
+                    model: [["Python", agent.result.python], ["MCP", agent.result.server],
+                            [page.t("MCP 握手"), agent.result.handshake],
+                            [page.t("工具") + " " + (agent.result.toolCount || 0) + "/10", agent.result.toolCount === 10],
+                            [page.t("交换目录"), agent.result.writable]]
+                    delegate: UiBadge {
+                        required property var modelData
+                        theme: page.theme
+                        text: (modelData[1] ? "✓ " : "× ") + modelData[0]
+                        ink: modelData[1] ? theme.success : theme.error
+                    }
+                }
+            }
+            Hint {
+                text: agent.info.busy ? page.t("正在自检…") : agent.result.ok === undefined ? ""
+                    : (agent.result.ok ? page.t("自检通过") : page.t("自检失败")) + " · " + agent.result.latencyMs + " ms"
+            }
+        }
     }
 
     Component {

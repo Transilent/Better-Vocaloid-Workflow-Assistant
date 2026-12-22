@@ -977,6 +977,23 @@ Rectangle {
                 ColumnLayout {
                     width: inspector.availableWidth
                     spacing: 4
+                    NegotiationReceiptCard {
+                        id: receiptCard
+                        Layout.fillWidth: true
+                        theme: page.theme
+                        receipt: page.view.negotiationReceipt || ({})
+                        function reveal() {
+                            if (!page.controller.takeNegotiationRequest()) return
+                            lyrics.close()
+                            expanded = true
+                            inspector.contentItem.contentY = 0
+                        }
+                        Component.onCompleted: reveal()
+                        Connections {
+                            target: page.controller
+                            function onShowNegotiation() { receiptCard.reveal() }
+                        }
+                    }
                     Section {
                         id: multiNoteSection
                         objectName: "tuningMultiNoteInspector"
@@ -1077,6 +1094,54 @@ Rectangle {
                         Caption {
                             Layout.fillWidth: true; visible: !page.note.pronunciationEditable
                             text: page.t("发音只读") + (page.note.pronunciation ? " · " + page.note.pronunciation : "")
+                        }
+                        Button {
+                            visible: !!page.view.sharedConflict
+                            text: page.t("独立此音符组后重试")
+                            onClicked: page.controller.detachSharedGroup(page.note.id)
+                        }
+                        Repeater {
+                            model: [["core", page.t("音符属性")], ["vibrato", page.t("颤音")],
+                                    ["transition", page.t("音符过渡")], ["expression", page.t("表现力")]]
+                            delegate: ColumnLayout {
+                                id: sectionFields
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Tool {
+                                    id: expandFields
+                                    checkable: true
+                                    text: (checked ? "▾ " : "▸ ") + sectionFields.modelData[1]
+                                }
+                                Repeater {
+                                    model: expandFields.checked ? (page.inspectorSelection.fields || [])
+                                        .filter(f => f.group === sectionFields.modelData[0]) : []
+                                    delegate: ColumnLayout {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        RowLayout {
+                                            Caption { Layout.fillWidth: true; text: modelData.label }
+                                            UiBadge {
+                                                theme: page.theme
+                                                text: modelData.status === "direct" ? page.t("直接支持")
+                                                    : modelData.status === "approximated" ? page.t("近似映射")
+                                                    : page.t("当前格式不支持")
+                                            }
+                                        }
+                                        Field {
+                                            readonly property string original: modelData.value == null ? ""
+                                                : modelData.kind === "phones" ? JSON.stringify(modelData.value) : String(modelData.value)
+                                            visible: modelData.status !== "unsupported"
+                                            enabled: !page.view.busy
+                                            text: original
+                                            placeholderText: modelData.key === "lyric_kind" ? "- / + / br" : modelData.label
+                                            onEditingFinished: {
+                                                if (text !== original && !page.controller.editNoteField(page.note.id, modelData.key, text))
+                                                    text = original
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Repeater {
                             model: (page.note.details || []).length

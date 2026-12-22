@@ -917,3 +917,23 @@ class TuningCurvePaintItem(QQuickItem):
             upload_triangle_batches(self._owned_children, chunks)
         self.painted.emit()
         return node
+
+
+def local_anchor_preview(lane, index, seconds, cents):
+    """Sample only the changed pieces plus one tangent neighbor per side."""
+    from vwa.formats.edit_ir import SplineAnchor
+    from vwa.formats.svp_curve_codec import evaluate_anchors
+    clock, offset, mode, raw = lane
+    if index < 0 or mode not in ('linear', 'cosine', 'cubic'):
+        return []
+    tick = round(clock.to_position(seconds) - offset)
+    if index and tick <= raw[2*index-2] or 2*index+2 < len(raw) and tick >= raw[2*index+2]:
+        return []
+    knots = [SplineAnchor(str(i), tick if i == index else raw[2*i],
+                          max(-1200, min(1200, cents)) if i == index else raw[2*i+1])
+             for i in range(max(0, index-3), min(index+4, len(raw)//2))]
+    left = knots[1 if index >= 3 else 0].time
+    right = knots[-2 if index + 3 < len(raw)//2 else -1].time
+    times = np.linspace(left, right, 49)
+    return [[clock.to_seconds(offset + x), float(y)] for x, y in
+            zip(times, evaluate_anchors(knots, times, mode=mode))]

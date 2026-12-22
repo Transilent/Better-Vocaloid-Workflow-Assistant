@@ -32,6 +32,21 @@ def _anchors(pairs):
 
 class CurveEditEngine:
     @staticmethod
+    def splice(curve, start, end, samples):
+        """Explicit point edits replace knots exactly, without adding fit guards."""
+        from bisect import bisect_left
+        from .edit_policy import HardBoundaryError
+        raw = curve['points']
+        if (curve.get('mode', 'linear') not in ('linear', 'cosine', 'cubic')
+                or any(not start <= x < end or abs(y) > 1200 for x, y in samples)
+                or any(a[0] >= b[0] for a, b in zip(samples, samples[1:]))):
+            raise HardBoundaryError('INVALID_GEOMETRY')
+        times = raw[::2]
+        i, j = bisect_left(times, start), bisect_left(times, end)
+        raw[2*i:2*j] = [v for point in samples for v in point]
+        return dict(status='applied', channel='pitchDelta', points_before=len(times), points_after=len(raw)//2)
+
+    @staticmethod
     def patch_region(curve, start, end, *, channel='loudness', samples=(), anchors=(), pinned=False):
         """Commit to the lane only after verifying interior and exterior samples."""
         mode = curve.get('mode', 'linear')

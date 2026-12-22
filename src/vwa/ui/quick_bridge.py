@@ -136,6 +136,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     preparationDiagnosticsChanged = Signal()
     preparedStyleActionChanged = Signal()
     toastRequested = Signal(str, str)
+    toastActionRequested = Signal(str, str, str, str)
     closeReady = Signal()
     shellAppearanceChanged = Signal()
     shellStatusChanged = Signal()
@@ -918,6 +919,12 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def ux(self): return self._ux
 
     @Slot(str)
+    def triggerToastAction(self, action_id):
+        tuning = self.loaded_panel('tuning')
+        if tuning and action_id and action_id == getattr(tuning, '_undo_action', None):
+            tuning.undo()
+
+    @Slot(str)
     @Slot(str, str)
     def pushToast(self, message, kind='info'):
         text = str(message or '').strip()
@@ -935,7 +942,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Slot(str)
     def openSettingsTab(self, tab):
-        if tab not in ('general', 'hardware', 'storage', 'about'):
+        if tab not in ('general', 'hardware', 'storage', 'agent', 'about'):
             return
         if tab != self._settings_tab:
             self._settings_tab = tab

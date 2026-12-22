@@ -24,7 +24,7 @@ Rectangle {
     readonly property bool rangeTool: tool === "freehand" || tool === "erase"
     readonly property var brushWindows: rangeTool && canEdit
         ? roll.visibleNotes.filter(note => !note.drawReason) : []
-    readonly property real pitchLimit: Number(view.pitchMaxCents || 200)
+    readonly property real pitchLimit: Number(view.pitchMaxCents || 1200)
     readonly property real extent: plotExtent()
     readonly property real inspectionTime: visible && isFinite(pointerTime) ? pointerTime : Number.NaN
     property bool showOriginal: true
@@ -32,6 +32,11 @@ Rectangle {
     property bool showManual: true
     property string tool: "line"
     property var gesture: null
+    property var segment: []
+    readonly property string anchorNote: roll.selection.noteId || ""
+    readonly property var knots: tool === "sparse" && anchorNote && !view.busy
+        ? controller.sparseAnchors(anchorNote, roll.visibleStart, roll.visibleStart + roll.visibleSpan) : []
+
     property var pointer: null
     property real pointerTime: Number.NaN
     property var hoverNote: null
@@ -87,7 +92,7 @@ Rectangle {
         const pad = 10 * uiScale
         const snap = view.snapEnabled && !(modifiers & Qt.AltModifier)
         const step = snap ? 10 : 1
-        const edge = Number(view.pitchEdgeSeconds || .018)
+        const edge = note ? Math.min(Number(view.pitchEdgeSeconds || .018), (note.end - note.start) * .2) : 0
         const low = note ? note.start + edge : roll.origin
         const high = note ? note.end - edge : roll.fullEnd
         const seconds = roll.clamp(raw, low, high)
@@ -245,7 +250,7 @@ Rectangle {
         } else if (moved) {
             const samples = current.kind === "line" ? [current.first, pair] : [...current.points, pair]
             const times = samples.map(point => point[0])
-            if (Math.max(...times) - Math.min(...times) >= Number(view.pitchStrokeMinimum || .012)) {
+            if (Math.max(...times) > Math.min(...times)) {
                 if (current.kind === "line")
                     controller.drawPitchLine(current.note.id, current.first[0], current.first[1], pair[0], pair[1])
                 else
@@ -342,12 +347,14 @@ Rectangle {
                     {id: "Freehand", tool: "freehand", title: "曲线笔", hint: "拖动绘制平滑音高曲线，可一笔跨多个音符。按 Alt 细调。"},
                     {id: "Line", tool: "line", title: "直线", hint: "在一个音符内拖动，画出两点之间的直线。"},
                     {id: "Nodes", tool: "nodes", title: "节点", hint: "点击线条插入节点。拖动调整，按 Shift 锁定时间，右键删除。"},
+                    {id: "Sparse", tool: "sparse", title: "控制点", hint: "选中音符后，双击插入控制点，拖动调整，右键删除。"},
                     {id: "Erase", tool: "erase", title: "橡皮", hint: "单击擦除整段手绘，拖动按时间擦除，可跨音符。"}
                 ]
                 LaneButton {
                     required property var modelData
                     objectName: "tuningParameter" + modelData.id
                     text: lane.label(modelData.title)
+                    visible: modelData.tool !== "sparse" || lane.view.format === "svp"
                     enabled: modelData.tool === "inspect" || (lane.canEdit
                         && ((modelData.tool !== "nodes" && modelData.tool !== "erase") || lane.hasStrokes))
                     selected: lane.tool === modelData.tool
@@ -553,6 +560,7 @@ Rectangle {
                     height: parent.height
                     clip: true
                     readonly property var liveState: {
+                        if (lane.segment.length) return {kind: "curve", points: lane.segment, nodes: false}
                         const g = lane.gesture
                         const ptr = lane.pointer
                         if (!g || !ptr)
@@ -613,6 +621,16 @@ Rectangle {
                     color: lane.theme.accent
                 }
 
+                Repeater {
+                    model: lane.knots
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: 9; height: 9; radius: 5
+                        color: lane.manualColor
+                        x: lane.xForTime(modelData.seconds) - 4
+                        y: lane.yForValue(modelData.value) - 4
+                    }
+                }
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
@@ -626,10 +644,36 @@ Rectangle {
                         || (lane.hoverNote && !!lane.hoverNote.drawReason))
                     ToolTip.delay: 600
                     ToolTip.text: lane.label(lane.view.pitchEditReason || (lane.hoverNote ? lane.hoverNote.drawReason : ""))
-                    onPressed: mouse => lane.startEdit(mouse)
-                    onPositionChanged: mouse => lane.trackPointer(mouse)
-                    onReleased: mouse => lane.finishEdit(mouse)
-                    onCanceled: lane.resetPointer()
+                    property bool draggingAnchor: false
+                    onPressed: mouse => {
+                        if (lane.tool !== "sparse") return lane.startEdit(mouse)
+                        const hit = lane.knots.find(k => Math.abs(lane.xForTime(k.seconds) - mouse.x) < 7
+                            && Math.abs(lane.yForValue(k.value) - mouse.y) < 7)
+                        if (!hit) return
+                        if (mouse.button === Qt.RightButton) lane.controller.deleteSparseAnchor(lane.anchorNote, hit.index)
+                        else draggingAnchor = lane.controller.beginCurveGesture(lane.anchorNote, hit.index)
+                    }
+                    onDoubleClicked: mouse => {
+                        if (lane.tool !== "sparse" || draggingAnchor || !lane.anchorNote) return
+                        const p = lane.pointAt(mouse.x, mouse.y, mouse.modifiers, null)
+                        lane.controller.insertSparseAnchor(lane.anchorNote, p[0], p[1])
+                    }
+                    onPositionChanged: mouse => {
+                        if (lane.tool !== "sparse") return lane.trackPointer(mouse)
+                        if (!draggingAnchor) return
+                        const p = lane.pointAt(mouse.x, mouse.y, mouse.modifiers, null)
+                        lane.segment = lane.controller.updateCurveGesturePreview(p[0], p[1])
+                    }
+                    onReleased: mouse => {
+                        if (lane.tool !== "sparse") return lane.finishEdit(mouse)
+                        if (draggingAnchor && lane.segment.length) {
+                            const p = lane.pointAt(mouse.x, mouse.y, mouse.modifiers, null)
+                            lane.controller.commitCurveGesture(p[0], p[1])
+                        }
+                        draggingAnchor = false
+                        lane.segment = []
+                    }
+                    onCanceled: { draggingAnchor = false; lane.segment = []; lane.resetPointer() }
                     onExited: if (!pressed) lane.resetPointer()
                     onWheel: wheel => wheel.accepted = pressed || lane.roll.viewportWheel(wheel, wheel.x - lane.leftInset)
                 }

@@ -706,7 +706,7 @@ Window {
                 self.assertEqual(row['pitchReason'], '')
                 self.assertEqual(row['lyricReason'], '')
 
-            # Timing/pitch edit preserves phonemes and dur; lyric edit clears stale phonemes
+            # Default preserve policy keeps manual phonemes across timing and lyric changes.
             raw = read_project(svp_path, 'svp')
             edited_geom, _ = interactive.score_editor.materialize(raw, [
                 {'note_id': inter_notes[0]['id'], 'duration': 600_000_000, 'pitch': 61},
@@ -719,7 +719,7 @@ Window {
             self.assertEqual(out_notes[0]['phonemes'], 'n i')
             self.assertEqual(out_notes[0]['attributes']['dur'], [0.9, 1.1])
             self.assertEqual(out_notes[1]['lyrics'], '呀')
-            self.assertEqual(out_notes[1]['phonemes'], '')
+            self.assertEqual(out_notes[1]['phonemes'], 'h a o')
 
 
 if __name__ == '__main__':

@@ -419,6 +419,27 @@ Item {
                                 onClicked: page.openRename()
                             }
                         }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            visible: page.current.id === page.selected && suggestions.count > 0
+                            Heading { text: qsTr("下一步建议") }
+                            Repeater {
+                                id: suggestions
+                                model: page.controller.songs.nextSteps || []
+                                delegate: Action {
+                                    required property var modelData
+                                    text: modelData.title
+                                    helpText: modelData.reason
+                                    onClicked: page.controller.songs.runNextStep(modelData.action_id)
+                                }
+                            }
+                        }
+                        NegotiationReceiptCard {
+                            Layout.fillWidth: true
+                            theme: page.theme
+                            receipt: page.detail.negotiationReceipt || ({})
+                        }
                         TextNote {
                             Layout.fillWidth: true
                             elide: Text.ElideRight

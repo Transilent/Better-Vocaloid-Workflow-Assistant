@@ -258,14 +258,16 @@ class QuickTuningPresetsMixin:
         original_source = self._display_source if resumed else str(baseline)
 
         def work(stop, send):
-            return _session_store.execute_frozen_run(
+            from vwa.state.negotiation_summary import load_receipt
+            result = _session_store.execute_frozen_run(
                 expected=expected, raw=raw, project=project, job=job, artifact=artifact,
                 session=session, resumed=resumed, baseline=baseline,
                 original_source=original_source, stop=stop, send=send,
             )
+            return result, load_receipt(job, result[0])
 
         def finish(value):
-            receipt, stale = value
+            (receipt, stale), project.negotiation_receipt = value
             self.candidate, self._candidate_stale = receipt, bool(stale)
             self._saved_copy = ''
             self.state, self.message = _session_store.classify_run_result(

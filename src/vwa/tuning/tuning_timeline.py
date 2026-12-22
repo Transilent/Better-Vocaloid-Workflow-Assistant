@@ -362,6 +362,11 @@ class ProjectNotes:
             raise ValueError('当前工程没有可编辑的原生音符。')
         result = copy(self)
         if rows != self.note_edits:
+            if any('native' in row for row in rows):
+                from .desktop_score import apply_native
+                result.native_preview = apply_native(self.score_editor, self.snapshot.data, rows)
+            else:
+                result.native_preview = self.snapshot.data
             self._project_note_edits(result, rows)
             if self.score_editor.allow_curve_edits:
                 result.pitch_layer = copy(self.pitch_layer)

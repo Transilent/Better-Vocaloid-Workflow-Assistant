@@ -15,7 +15,7 @@ from PySide6.QtCore import QIODevice, QObject, Property, QSaveFile, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app import vwa_config as startup_preferences
-from vwa.state import storage
+from vwa.state import storage, mcp_setup_helper as mcp
 from vwa.app import updater
 from vwa.app.updater_errors import classify_update_error, format_update_error
 from vwa.app.common import DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, environment_value, output_directory, registered_job_roots, resolve_component_path
@@ -169,6 +169,8 @@ class QuickSupport(QObject):
         self.worker = worker
         self.journal = getattr(owner, 'journal', None) or journal_for()
         self._audio_focus = getattr(owner, 'audio_focus', None)
+        self._mcp_lane = WorkerLane(self, 'vwa-mcp-check')
+        self._mcp_result = {}
         self.audio_probe_lane = WorkerLane(self, 'vwa-audio-probe', journal=self.journal)
         if self._audio_focus is not None:
             self._audio_focus.register('settings_probe', self._stop_audio_probe)
@@ -1086,6 +1088,61 @@ class QuickSupport(QObject):
     def _stop_audio_probe(self):
         self.audio_probe_lane.cancel()
         return not self.audio_probe_lane.kind
+
+    @Property('QVariantMap', notify=settingsChanged)
+    def mcpInfo(self):
+        values = self.state.values
+        return dict(defaultDir=str(mcp.DEFAULT_DIR), exchangeDir=values['mcp_exchange_dir'] or str(mcp.DEFAULT_DIR),
+                    liveBridge=values['mcp_live_bridge_enabled'], clients=list(mcp.CLIENTS),
+                    busy=bool(self._mcp_lane.kind), result=self._mcp_result)
+
+    @Slot(str, result=str)
+    def mcpConfigSnippet(self, client):
+        info = self.mcpInfo
+        return mcp.config_snippet(client, info['exchangeDir'], info['liveBridge'])
+
+    @Slot(str)
+    def copyMcpConfig(self, client):
+        if self.mcpConfigSnippet(client):
+            self._run_mcp('copy', client)
+
+    @Slot(str)
+    def setMcpExchangeDir(self, path):
+        self._mcp_result = {}
+        self.setSetting('mcp_exchange_dir', QUrl(path).toLocalFile() if path.startswith('file:') else path)
+
+    @Slot()
+    def runMcpSelfCheck(self):
+        self._run_mcp('check')
+
+    @Slot()
+    def openMcpExchange(self):
+        self._run_mcp('open')
+
+    def _run_mcp(self, operation, client=''):
+        if self._mcp_lane.kind:
+            return
+        folder = self.mcpInfo['exchangeDir']
+
+        def finish(value, error):
+            if folder == self.mcpInfo['exchangeDir']:
+                if error:
+                    self.owner.pushToast(tr('请选择本机可写目录。'), 'warning')
+                elif operation == 'copy':
+                    snippet = self.mcpConfigSnippet(client)
+                    clipboard = QGuiApplication.clipboard()
+                    clipboard.setText(snippet)
+                    if clipboard.text() == snippet:
+                        self.owner.pushToast(tr('已复制 MCP 配置。'), 'success')
+                elif operation == 'open':
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(str(value))))
+                else:
+                    self._mcp_result = value
+            self.settingsChanged.emit()
+
+        action = mcp.check_mcp_readiness if operation == 'check' else mcp.ensure_exchange
+        self._mcp_lane.start('mcp-check', lambda stop, send: action(folder), finish)
+        self.settingsChanged.emit()
 
     @Slot(str, 'QVariant')
     def setSetting(self, name, value):

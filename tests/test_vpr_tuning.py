@@ -234,6 +234,7 @@ class VprTuningTests(unittest.TestCase):
 
     def test_manual_pitch_keeps_pbs_audio_and_style_outside_the_stroke(self):
         data = project()
+        data['tracks'][1]['parts'][0]['notes'][0]['isProtected'] = False
         with tempfile.TemporaryDirectory(prefix='vpr-ink-', dir=APP) as root:
             root = Path(root)
             source = write_source(root / 'source.vpr', data)
@@ -299,6 +300,7 @@ class VprTuningTests(unittest.TestCase):
 
     def test_manual_pitch_does_not_raise_pbs_to_fit(self):
         data = project()
+        data['tracks'][1]['parts'][0]['notes'][0]['isProtected'] = False
         part = data['tracks'][1]['parts'][0]
         curve(part, PBS)['events'] = [{'pos':0, 'value':1}]
         with tempfile.TemporaryDirectory(prefix='vpr-ink-pbs-', dir=APP) as root:

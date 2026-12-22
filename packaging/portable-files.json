@@ -346,6 +346,10 @@
       "source": "src/quick_ui/MixdownPage.qml"
     },
     {
+      "file": "src/quick_ui/NegotiationReceiptCard.qml",
+      "source": "src/quick_ui/NegotiationReceiptCard.qml"
+    },
+    {
       "file": "src/quick_ui/PreparationPage.qml",
       "source": "src/quick_ui/PreparationPage.qml"
     },
@@ -1338,6 +1342,14 @@
       "source": "src/vwa/state/legacy_reader.py"
     },
     {
+      "file": "src/vwa/state/mcp_setup_helper.py",
+      "source": "src/vwa/state/mcp_setup_helper.py"
+    },
+    {
+      "file": "src/vwa/state/negotiation_summary.py",
+      "source": "src/vwa/state/negotiation_summary.py"
+    },
+    {
       "file": "src/vwa/state/preset_sqlite_store.py",
       "source": "src/vwa/state/preset_sqlite_store.py"
     },
@@ -1420,6 +1432,10 @@
     {
       "file": "src/vwa/tuning/curve_follow.py",
       "source": "src/vwa/tuning/curve_follow.py"
+    },
+    {
+      "file": "src/vwa/tuning/desktop_score.py",
+      "source": "src/vwa/tuning/desktop_score.py"
     },
     {
       "file": "src/vwa/tuning/edit_plan.py",
