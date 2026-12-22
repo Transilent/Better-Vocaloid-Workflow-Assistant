@@ -22,6 +22,19 @@ _REVIEW_FIXES = frozenset(('set_pitch', 'delete_note', 'merge_next', 'split_note
 class QuickTuningReviewMixin:
     """Vertical controller slice extracted from quick_tuning.py."""
 
+    _review_receipt = False
+
+    def request_negotiation(self):
+        self._review_receipt = True
+        self.setReviewPanelOpen(False)
+        self.showNegotiation.emit()
+
+    @Slot(result=bool)
+    def takeNegotiationRequest(self):
+        requested = self._review_receipt
+        self._review_receipt = False
+        return requested
+
     def _batch_scope(self):
         return self.project, self._active, self._start, self._end, self._selected_notes
 

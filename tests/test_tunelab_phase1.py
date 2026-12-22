@@ -13,7 +13,7 @@ from vwa.formats import conversion_registry, project_exports, project_io, tunela
 from vwa.preparation import preparation_commands
 from vwa.state import project_state, task_contract
 from vwa.tuning import preset_documents
-from vwa.ui import quick_history, quick_results, quick_song_workspace
+from vwa.ui import quick_results
 
 
 class TuneLabPhase1Tests(unittest.TestCase):
@@ -83,21 +83,24 @@ class TuneLabPhase1Tests(unittest.TestCase):
                 state = project_state.read_project(job)
                 self.assertEqual(state['preparation']['projects'], [f'exports/voices{suffix}'])
 
-                # 2. quick_song_workspace surfaces exported project in tuning stage and keeps midi/* out of tuning
-                resolved_state = project_state.resolve_paths(job, state)
-                stages = {section['stage']: [Path(item['path']).resolve() for item in section['files']]
-                          for section in quick_song_workspace._song_files(job, resolved_state)}
-                self.assertIn(exported.resolve(), stages.get('tuning', []))
-                self.assertNotIn((job / 'midi' / 'lead' / 'lead.ustx').resolve(), stages.get('tuning', []))
-                self.assertNotIn((job / 'midi' / 'lead' / 'lead.mid').resolve(), stages.get('tuning', []))
-
-                # 3. quick_history._group_rows puts ONLY exports/voices.<ext> in 「虚拟歌手工程与调音」
-                # and keeps midi/* intermediate files out of it (even when artifacts.json indexes midi/*).
-                groups = {group['title']: [Path(item['path']).resolve() for item in group['files']]
-                          for group in quick_history._group_rows(job)}
-                self.assertEqual(groups.get('虚拟歌手工程与调音'), [exported.resolve()])
-                self.assertIn((job / 'midi' / 'lead' / 'lead.ustx').resolve(), groups.get('素材与分轨', []))
-                self.assertIn((job / 'midi' / 'lead' / 'lead.mid').resolve(), groups.get('素材与分轨', []))
+                # 2. quick_song_workspace & quick_history (Qt6-dependent; run whenever PySide6 is provisioned)
+                try:
+                    from vwa.ui import quick_history, quick_song_workspace
+                except ImportError:
+                    quick_history = quick_song_workspace = None
+                if quick_song_workspace is not None:
+                    resolved_state = project_state.resolve_paths(job, state)
+                    stages = {section['stage']: [Path(item['path']).resolve() for item in section['files']]
+                              for section in quick_song_workspace._song_files(job, resolved_state)}
+                    self.assertIn(exported.resolve(), stages.get('tuning', []))
+                    self.assertNotIn((job / 'midi' / 'lead' / 'lead.ustx').resolve(), stages.get('tuning', []))
+                    self.assertNotIn((job / 'midi' / 'lead' / 'lead.mid').resolve(), stages.get('tuning', []))
+                if quick_history is not None:
+                    groups = {group['title']: [Path(item['path']).resolve() for item in group['files']]
+                              for group in quick_history._group_rows(job)}
+                    self.assertEqual(groups.get('虚拟歌手工程与调音'), [exported.resolve()])
+                    self.assertIn((job / 'midi' / 'lead' / 'lead.ustx').resolve(), groups.get('素材与分轨', []))
+                    self.assertIn((job / 'midi' / 'lead' / 'lead.mid').resolve(), groups.get('素材与分轨', []))
 
                 # 4. task_contract + quick_results._delivery expose exports/voices.<ext> as openable editor_project
                 rows = task_contract.inspect(job)

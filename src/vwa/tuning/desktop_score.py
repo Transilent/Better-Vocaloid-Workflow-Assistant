@@ -10,6 +10,15 @@ from .note_field_specs import NOTE_FIELD_SPECS, SPECS, _field
 from .score_edit_engine import ScoreEditEngine
 from .tuning_native import at_path
 
+FIELD_LABELS = dict(onset='起点（原生刻度）', duration='时长（原生刻度）', pitch='音高', lyric='歌词',
+                    lyric_kind='歌词类型', fine_tune_cents='微调（音分）', pronunciation='发音', phonemes='音素',
+                    enabled='启用', start_ms='起点（毫秒）', fade_in_ms='渐入（毫秒）', fade_out_ms='渐出（毫秒）',
+                    depth_cents='深度（音分）', frequency_hz='频率（Hz）', period_ms='周期（毫秒）',
+                    phase_rad='相位（弧度）', modulation='调制', offset_ms='偏移（毫秒）', left_ms='左侧（毫秒）',
+                    right_ms='右侧（毫秒）', left_depth_cents='左侧深度（音分）', right_depth_cents='右侧深度（音分）',
+                    drift_cents='漂移（音分）', velocity='力度', opening='开口度', breathiness='气声',
+                    vocal_mode='声线模式', voice_color='音色', take_id='演唱版本 ID')
+
 
 def apply_native(editor, data, rows, *, validate_core=None):
     score = extract_editable_score(data, editor.format)

@@ -390,11 +390,13 @@
                       "ccs",
                       "ds",
                       "dspx",
+                      "tlpx",
+                      "tlp",
                       "musicxml"
                     ]
                   },
                   "minItems": 0,
-                  "maxItems": 14,
+                  "maxItems": 16,
                   "uniqueItems": true
                 },
                 "audio_formats": {

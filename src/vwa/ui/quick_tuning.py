@@ -99,31 +99,8 @@ from vwa.ui.quick_tuning_review import QuickTuningReviewMixin
 from vwa.ui.quick_tuning_edits import QuickTuningEditsMixin
 from vwa.ui.quick_tuning_presets import QuickTuningPresetsMixin
 
-FIELD_LABELS = dict(onset='起点（原生刻度）', duration='时长（原生刻度）', pitch='音高', lyric='歌词',
-                    lyric_kind='歌词类型', fine_tune_cents='微调（音分）', pronunciation='发音', phonemes='音素',
-                    enabled='启用', start_ms='起点（毫秒）', fade_in_ms='渐入（毫秒）', fade_out_ms='渐出（毫秒）',
-                    depth_cents='深度（音分）', frequency_hz='频率（Hz）', period_ms='周期（毫秒）',
-                    phase_rad='相位（弧度）', modulation='调制', offset_ms='偏移（毫秒）', left_ms='左侧（毫秒）',
-                    right_ms='右侧（毫秒）', left_depth_cents='左侧深度（音分）', right_depth_cents='右侧深度（音分）',
-                    drift_cents='漂移（音分）', velocity='力度', opening='开口度', breathiness='气声',
-                    vocal_mode='声线模式', voice_color='音色', take_id='演唱版本 ID')
-
-
 class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEditsMixin, QuickTuningPresetsMixin, QObject):
     showNegotiation = Signal()
-    _review_receipt = False
-
-    def request_negotiation(self):
-        self._review_receipt = True
-        self.setReviewPanelOpen(False)
-        self.showNegotiation.emit()
-
-    @Slot(result=bool)
-    def takeNegotiationRequest(self):
-        requested = self._review_receipt
-        self._review_receipt = False
-        return requested
-
     changed = Signal()
     notesChanged = Signal()
     matchesChanged = Signal()
@@ -761,7 +738,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
 
     @Slot(result='QVariantMap')
     def inspectorSelection(self):
-        from vwa.tuning.desktop_score import note_fields
+        from vwa.tuning.desktop_score import FIELD_LABELS, note_fields
         region = self._region(self._selected_region)
         fields = note_fields(self.project, self._selected_notes[-1]) if self.project and self._selected_notes else []
         for field in fields:
