@@ -1,6 +1,6 @@
 # vwa-mcp
 
-<!-- mcp-name: io.github.transilent/vwa-mcp -->
+<!-- mcp-name: io.github.Transilent/vwa-mcp -->
 
 Run a local stdio MCP server on Windows, macOS or Linux with Python 3.11+ and uv.
 
