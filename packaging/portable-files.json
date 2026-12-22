@@ -970,6 +970,10 @@
       "source": "src/vwa/formats/acep_adapter.py"
     },
     {
+      "file": "src/vwa/formats/acep_curve_codec.py",
+      "source": "src/vwa/formats/acep_curve_codec.py"
+    },
+    {
       "file": "src/vwa/formats/commonnote.py",
       "source": "src/vwa/formats/commonnote.py"
     },
@@ -1074,8 +1078,16 @@
       "source": "src/vwa/formats/ustx_adapter.py"
     },
     {
+      "file": "src/vwa/formats/ustx_curve_codec.py",
+      "source": "src/vwa/formats/ustx_curve_codec.py"
+    },
+    {
       "file": "src/vwa/formats/ustx_tuning.py",
       "source": "src/vwa/formats/ustx_tuning.py"
+    },
+    {
+      "file": "src/vwa/formats/vocaloid_curve_codec.py",
+      "source": "src/vwa/formats/vocaloid_curve_codec.py"
     },
     {
       "file": "src/vwa/formats/vocaloid_english.py",
@@ -1368,6 +1380,14 @@
     {
       "file": "src/vwa/state/song_commands.py",
       "source": "src/vwa/state/song_commands.py"
+    },
+    {
+      "file": "src/vwa/state/song_edit_contract.py",
+      "source": "src/vwa/state/song_edit_contract.py"
+    },
+    {
+      "file": "src/vwa/state/song_edit_service.py",
+      "source": "src/vwa/state/song_edit_service.py"
     },
     {
       "file": "src/vwa/state/song_ops_service.py",

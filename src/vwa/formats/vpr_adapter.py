@@ -29,6 +29,9 @@ BLICK = 705600000 // 480
 DYN, PIT, PBS = 'dynamics', 'pitchBend', 'pitchBendSens'
 BRE = 'breathiness'
 CONTROLLERS = {DYN: (64, 0, 127), BRE: (0, 0, 127), PIT: PIT_SPEC, PBS: PBS_SPEC}
+# Sequence name, VSQX3 ID, VSQX4 ID.
+CONTROLLER_NAMES = {PIT: (PIT, 'PIT', 'P'), PBS: (PBS, 'PBS', 'S'),
+                    DYN: (DYN, 'DYN', 'D'), BRE: (BRE, 'BRE', 'B')}
 STYLE_ONLY = 'VPR 支持「保留原表现」下的 DYN 力度和 PIT 音高弯曲。'
 MAX_EDIT_TICKS = 750_000
 MAX_EVENTS = 250_000

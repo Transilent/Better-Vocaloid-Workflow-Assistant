@@ -14,6 +14,12 @@ from .note_field_specs import SPECS, apply_note_patch, classify_lyric_token, tak
 from .tuning_clock import TempoMap
 
 
+NOTE_OPERATIONS = frozenset({
+    "add", "update", "delete", "split", "merge", "duplicate", "transpose", "quantize",
+    "fill_lyrics", "assign_takes", "set_lock", "detach_group",
+})
+
+
 def follow_owned(group, fmt, mappings, policy):
     if not any(
         m.deleted or m.pitch_delta or m.time_shift or m.new_start != m.old_start or m.new_end != m.old_end
@@ -57,6 +63,7 @@ class NoteEditEngine:
         self.plan, self.policy, self.fmt, self.caps = plan, plan.policy, fmt, capabilities
         self.data = data
         self.copies = {}
+        self.declarations = set()
         self.detached = []
         self.score = score = extract_editable_score(self.data, fmt, persisted_ids=persisted_ids)
         self.ppq = score.metadata["ppq"]
@@ -105,6 +112,10 @@ class NoteEditEngine:
         # Only modified groups are copied during preview. Publish a fully
         # independent tree, including the untouched parts, on successful apply.
         result = deepcopy(self.data, self.copies.copy())
+        if self.declarations:
+            from vwa.formats.ustx_adapter import declare_reference_curve
+            for key in sorted(self.declarations):
+                declare_reference_curve(result, key)
         if self.detached:
             result.get("project", result)["library"].extend(self.detached)
         return result
@@ -268,20 +279,7 @@ class NoteEditEngine:
 
     def run(self, op, p):
         policy = replace(self.policy, phoneme_policy=p.get("phoneme_policy", self.policy.phoneme_policy))
-        if op not in (
-            "add",
-            "update",
-            "delete",
-            "split",
-            "merge",
-            "duplicate",
-            "transpose",
-            "quantize",
-            "fill_lyrics",
-            "assign_takes",
-            "set_lock",
-            "detach_group",
-        ):
+        if op not in NOTE_OPERATIONS:
             raise Boundary("UNKNOWN_NATIVE_CONFLICT", op)
         if op == "detach_group":
             self.placement(p["placement_id"], True, p.get("temp_group_id"))

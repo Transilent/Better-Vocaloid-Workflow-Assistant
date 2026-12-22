@@ -239,7 +239,8 @@ def get_diagnostics(_scope):
     return {'version': current_version(), 'operations': list(support_lines(journal.history()))}
 
 
-SONG_ACTIONS = ['describe_capabilities', 'inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning',
+EDIT_ACTIONS = ['edit_notes', 'edit_curves', 'batch', 'preview_edits']
+SONG_ACTIONS = [*EDIT_ACTIONS, 'describe_capabilities', 'inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning',
                 'inspect_mixdown', 'diff_mixdown', 'update_mixdown_and_render', 'preview_contact_sheet',
                 'get_journal', 'checkpoint', 'list_checkpoints', 'restore_checkpoint', 'undo_last']
 
@@ -275,11 +276,13 @@ def song_ops(scope, *, project, action, args=None):
         return build_contact_sheet(**payload)
     if action == 'list_checkpoints':
         return {'checkpoints': song_commands.list_checkpoints(job, **payload)}
-    if action in ('inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
+    if action in (*EDIT_ACTIONS, 'inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
         for folder in ('exports', 'mixdown', 'audio', 'exports/report.json'):
             scope.asset(folder, job)
         if action != 'inspect_song':
             payload['_asset'] = lambda path: scope.asset(path, job)
+    if action in EDIT_ACTIONS:
+        return getattr(songs, action)(job, **payload)
     handlers = dict(inspect_song=songs.inspect_song, inspect_tuning=songs.inspect_tuning,
                     compare_lyrics=songs.compare_lyrics, apply_tuning=songs.apply_tuning,
                     inspect_mixdown=songs.inspect_mixdown,
@@ -353,6 +356,7 @@ def validate(arguments, fields, required):
 
 
 def invoke(scope, params):
+    from vwa.tuning.edit_policy import HardBoundaryError
     name = params.get('name')
     if name == 'get_project_summary':
         tool = (get_project_summary, '', PROJECT, ['project'])
@@ -366,6 +370,9 @@ def invoke(scope, params):
         validate(args, fields, required)
         result = action(scope, **args)
         return tool_result(result)
+    except HardBoundaryError as error:
+        return tool_result(dict(code=error.code, error_code=error.code, message=str(error),
+                                recovery_suggestions=error.conflict.recovery_suggestions), failed=True)
     except song_commands.CommandIdReuseError as error:
         return tool_result(dict(code=error.code, error_code=error.code, message=str(error), **vars(error)), failed=True)
     except song_commands.RevisionConflictError as error:

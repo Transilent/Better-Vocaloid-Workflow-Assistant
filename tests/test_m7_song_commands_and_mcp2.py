@@ -86,6 +86,35 @@ class SongTests(unittest.TestCase):
         self.assertEqual(read_project(self.job)['song_revision'], 4)
         self.assertEqual(read_project(self.job)['schema_version'], 4)
 
+    def test_native_batch_and_replay(self):
+        path = self.exports / 'song.svp'
+        write_svp(path)
+        original = path.read_bytes()
+        view = self.call('inspect_tuning', anchor_limit=1)
+        first = view['notes'][0]
+        self.assertIn('pitch', first['editable_fields'])
+        self.assertEqual(len(view['anchors']), 1)
+        ops = [dict(op='transpose', note_id=first['note_id'], semitones=1),
+               dict(op='set_anchors', placement_id=first['placement_id'], channel='loudness',
+                    anchors=[[10, 1], [20, 2]])]
+        request = dict(operations=ops, source_sha256=view['source_sha256'], command_id='batch-1')
+        files = {f: f.read_bytes() for f in self.job.rglob('*') if f.is_file()}
+        preview = self.call('preview_edits', **request)
+        self.assertTrue(preview.get('ok'), preview)
+        self.assertEqual(files, {f: f.read_bytes() for f in self.job.rglob('*') if f.is_file()})
+        result = self.call('batch', **request)
+        self.assertEqual(result.get('song_revision'), 1, result)
+        self.assertNotEqual(path.read_bytes(), original)
+        self.assertTrue(self.call('batch', **request)['idempotent_replay'])
+        ops[0]['semitones'] = 2
+        self.assertEqual(self.call('batch', **request)['code'], 'COMMAND_ID_REUSED')
+        self.assertEqual(self.call('undo_last')['song_revision'], 2)
+        self.assertEqual(path.read_bytes(), original)
+        rejected = self.call('batch', operations=[ops[0], dict(op='delete', note_id='missing')])
+        self.assertEqual(rejected['code'], 'AMBIGUOUS_TARGET')
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(self.call('edit_notes', ops=[ops[0]])['song_revision'], 3)
+
     def test_inspection(self):
         self.wav()
         self.assertEqual(self.call('inspect_song')['next_steps'][0]['action_id'], 'transcribe')
@@ -121,6 +150,15 @@ class SongTests(unittest.TestCase):
         view = songs.inspect_tuning(self.job, start_s=1.1, end_s=1.4)
         self.assertEqual([n['pitch'] for n in view['notes']], [62])
         self.assertIn('declared_voice_colors', view['host_capabilities'])
+        target = view['notes'][0]
+        self.assertTrue(target['note_id'])
+        result = self.call('edit_curves', timebase='native_ticks', operations=[
+            dict(op='set_anchors', placement_id=target['placement_id'], channel='pitd',
+                 anchors=[[480, 4], [600, 20]])])
+        self.assertTrue(result.get('ok'), result)
+        page = self.call('inspect_tuning', anchor_offset=1, anchor_limit=1)
+        self.assertEqual(page['anchors'][0]['native_tick'], 600)
+        self.call('undo_last')
         self.wav(varying=True)
         result = songs.apply_tuning(self.job, tension=False, voicing=False, breathiness=False)
         self.assertEqual(result['capability_negotiation']['format'], 'ustx')
@@ -132,6 +170,11 @@ class SongTests(unittest.TestCase):
         write_source(self.exports / 'song.vpr', data)
         view = songs.inspect_tuning(self.job, track_index=1)
         self.assertTrue(view['curves'])
+        result = self.call('edit_curves', timebase='native_ticks', operations=[
+            dict(op='set_anchors', placement_id=view['notes'][0]['placement_id'], channel='DYN',
+                 anchors=[[10, 65], [20, 70]])])
+        self.assertTrue(result.get('ok'), result)
+        self.call('undo_last')
         self.wav(varying=True)
         result = songs.apply_tuning(self.job, tension=False, voicing=False, breathiness=False)
         self.assertEqual(result['capability_negotiation']['format'], 'vpr')
@@ -244,7 +287,7 @@ class SongTests(unittest.TestCase):
 
     def test_sandbox(self):
         actions = self.call('describe_capabilities')['actions']
-        self.assertEqual(len(actions), 14)
+        self.assertEqual(len(actions), 18)
         self.assertIn('compare_lyrics', actions)
         for args in (dict(request=dict(vocals=[dict(path='../escape')])),
                      dict(track_updates={'lead': dict(path='../escape')}),

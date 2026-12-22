@@ -1,10 +1,17 @@
-"""Read-only codec contracts and consistency checks for borrowed documents."""
+"""Native codec contracts and consistency checks for borrowed documents."""
 
 from dataclasses import dataclass
 import math
 from typing import Any, Literal, Mapping, Protocol, Sequence
 
-from .edit_ir import EditableScore, EditableCurve, PitchSegment, canonical_sha256, freeze_mapping
+import numpy as np
+from vwa.tuning.curve_evaluator import evaluate_anchors, evaluate_pitch_segment
+from vwa.tuning.curve_fit import fit_editable_curve
+from vwa.tuning.edit_plan import number
+from vwa.tuning.edit_policy import HardBoundaryError as Boundary
+
+from .edit_bindings import extract_editable_score
+from .edit_ir import EditableScore, EditableCurve, PitchSegment, SplineAnchor, canonical_sha256, freeze_mapping
 
 CodecVerificationLevel = Literal["exact", "estimated", "host_verified"]
 
@@ -172,3 +179,81 @@ def validate_noop_roundtrip(score: EditableScore, *, original_data: Any = None) 
         tuple(issues),
         freeze_mapping({"anchor_count": len(anchors)}),
     )
+
+
+class BoundCurveCodec:
+    verification_level = "estimated"
+    validate_round_trip = staticmethod(validate_noop_roundtrip)
+
+    def score(self, source):
+        return source if isinstance(source, EditableScore) else extract_editable_score(source, self.host)
+
+    def decode_curves(self, source):
+        return tuple(self.score(source).curves.values())
+
+    def decode_pitch_segments(self, source):
+        return tuple(self.score(source).pitch_segments.values())
+
+    def evaluate_native(self, segment, times):
+        return evaluate_pitch_segment(segment, times)
+
+
+def receipt(channel, mode, before, after, errors=(), **extra):
+    residual = np.asarray(errors, float)
+    return dict(status="applied", channel=channel, mode_before=mode, mode_after=mode,
+                points_before=before, points_after=after,
+                max_error=float(np.max(abs(residual))) if residual.size else 0.,
+                rms_error=float(np.sqrt(np.mean(residual**2))) if residual.size else 0., **extra)
+
+
+def targets(op, payload, samples, a, b, xs, evaluate, default):
+    if op == "clear_region":
+        if payload.get("clear_mode", "reveal_underlay") == "reveal_underlay":
+            return []
+        return [(x, number(payload.get("value", default))) for x in sorted({a, b - 1})]
+    if samples:
+        return samples
+    if op not in ("nudge_region", "shape_phrase", "refit_sparse"):
+        raise Boundary("INVALID_GEOMETRY")
+    grid = sorted({a, b - 1, *(x for x in xs if a <= x < b)})
+    scale, delta = number(payload.get("scale", 1)), number(payload.get("delta", 0))
+    return [(x, number(float(y) * scale + delta)) for x, y in zip(grid, evaluate(grid))]
+
+
+def sparse_patch(op, payload, samples, a, b, pairs, mode, default, limits, *, integer=False, guards=False):
+    if len(pairs) > 1000000:
+        raise Boundary("RESOURCE_LIMIT")
+    if any(x >= u for (x, _), (u, _) in zip(pairs, pairs[1:])):
+        raise Boundary("UNREPRESENTABLE_CURVE")
+    anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(pairs)]
+
+    def evaluate(grid):
+        values = evaluate_anchors(anchors, grid, mode=mode, default=default,
+                                  discontinuity_before=guards, discontinuity_after=guards)
+        return np.rint(values) if integer else values
+
+    wanted = targets(op, payload, samples, a, b, dict(pairs), evaluate, default)
+    patch = [(x, round(y) if integer else y) for x, y in wanted if limits[0] <= y <= limits[1]]
+    if len(patch) != len(wanted):
+        raise Boundary("UNREPRESENTABLE_CURVE")
+    if len(patch) > 2 and op != "set_anchors":
+        fit = fit_editable_curve(*zip(*patch), mode=mode, tolerance=(0.49, 0.2) if integer else (.008, .003))
+        patch = [(int(k.time), float(k.value) if not integer else int(k.value)) for k in fit.anchors]
+    out = {x: y for x, y in pairs if not a <= x < b}
+    if guards and patch:
+        for x, y in zip((a - 1, b), evaluate([a - 1, b])):
+            if pairs and pairs[0][0] <= x <= pairs[-1][0]:
+                out.setdefault(x, int(y))
+        if pairs and a > pairs[-1][0] + 1:
+            out[pairs[-1][0] + 1] = out[a - 1] = default
+        if pairs and b < pairs[0][0]:
+            out[b] = out[pairs[0][0] - 1] = default
+    out.update(patch)
+    result = sorted(out.items())
+    anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(result)]
+    errors = evaluate([x for x, _ in wanted]) - [y for _, y in wanted]
+    if len(patch) < len(wanted) and np.any(np.abs(errors) > (0.5 if integer else .008)):
+        # Joining a sparse run to old Hermite neighbours can alter endpoint slopes.
+        out.update((x, round(y) if integer else y) for x, y in wanted)
+        return sorted(out.items()), [out[x] - y for x, y in wanted]
+    return result, errors

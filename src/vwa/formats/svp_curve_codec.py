@@ -1,71 +1,15 @@
 """Lossless SVP group edits over the Stage 1 bindings."""
 from copy import deepcopy
-from operator import attrgetter
 from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
 
-from .curve_codec import CurveCodecRegistry, validate_noop_roundtrip
+from .curve_codec import CurveCodecRegistry, validate_noop_roundtrip, evaluate_anchors
+from .acep_curve_codec import AcepCurveCodec
+from .ustx_curve_codec import UstxCurveCodec
+from .vocaloid_curve_codec import VocaloidCurveCodec
 from .edit_bindings import extract_editable_score
 from .edit_ir import SplineAnchor
-
-
-_time = attrgetter("time")
-
-
-def _hermite(x, y, i, u, monotone):
-    # PCHIP follows the weighted harmonic mean in SciPy's PchipInterpolator
-    # documentation (BSD-3-Clause), as used in VWA's manual pitch layer.
-    h = np.diff(x)
-    d = np.diff(y) / h
-    m = np.r_[d[0], (d[:-1] + d[1:]) / 2, d[-1]]
-    if monotone and len(d) > 1:
-        a, b = d[:-1], d[1:]
-        w = 2 * h[1:] + h[:-1]
-        v = h[1:] + 2 * h[:-1]
-        m[1:-1] = np.divide((w + v) * a * b, w * b + v * a, out=np.zeros_like(a), where=a * b > 0)
-        for j, k in ((0, 1), (-1, -2)):
-            slope = d[j] + h[j] * (d[j] - d[k]) / (h[j] + h[k])
-            m[j] = np.sign(d[j]) * np.clip(np.sign(d[j]) * slope, 0, 3 * abs(d[j]))
-    return (
-        y[i] + (y[i + 1] - y[i]) * u * u * (3 - 2 * u) + h[i] * u * (1 - u) * ((1 - u) * m[i] - u * m[i + 1])
-    )
-
-
-def evaluate_anchors(
-    anchors, times, *, mode="linear", default=0.0, discontinuity_before=False, discontinuity_after=False
-):
-    t = np.asarray(times)
-    if not anchors or not t.size:
-        return np.full(t.shape, default, dtype=float)
-    anchors = sorted(anchors, key=_time)
-    anchors = list({a.time: a for a in anchors}.values())
-    x = np.array([a.time for a in anchors])
-    y = np.array([a.value for a in anchors], float)
-    index = np.searchsorted(x, t, side="right") - 1
-    if mode == "step" or len(x) == 1:
-        out = y[index.clip(0)]
-    else:
-        i = index.clip(0, len(x) - 2)
-        u = ((t - x[i]) / (x[i + 1] - x[i])).clip(0, 1)
-        if mode in ("cubic", "pchip"):
-            out = _hermite(x, y, i, u, mode == "pchip")
-        else:
-            if mode == "cosine":
-                roles = np.array([a.role for a in anchors])[i]
-                u = np.select(
-                    [roles == "l", roles == "i", roles == "o"],
-                    [u, np.sin(u * np.pi / 2), 1 - np.cos(u * np.pi / 2)],
-                    default=(1 - np.cos(u * np.pi)) / 2,
-                )
-            elif mode != "linear":
-                raise ValueError(mode)
-            out = y[i] + (y[i + 1] - y[i]) * u
-    return np.where(
-        ((index < 0) & (discontinuity_before or mode == "step")) | ((t > x[-1]) & discontinuity_after),
-        default,
-        out,
-    )
 
 
 def translate_pitch_control(control, delta_time, delta_key):
@@ -190,3 +134,7 @@ class SvpCurveCodec:
 
 DEFAULT_REGISTRY = CurveCodecRegistry()
 DEFAULT_REGISTRY.register(SvpCurveCodec())
+DEFAULT_REGISTRY.register(AcepCurveCodec())
+DEFAULT_REGISTRY.register(UstxCurveCodec())
+for host in ("vpr", "vprx", "vsqx"):
+    DEFAULT_REGISTRY.register(VocaloidCurveCodec(host))

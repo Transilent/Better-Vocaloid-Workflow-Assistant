@@ -123,6 +123,25 @@ def _check_cbor_json(value, codec=None):
     return visit(value, 0)
 
 
+def require_safe_container(data, fmt="acep"):
+    from .edit_bindings import ace_container
+    from vwa.tuning.edit_policy import HardBoundaryError as Boundary
+
+    if not ace_container(data, fmt)[1]:
+        raise Boundary("UNSAFE_CONTAINER_WRITE")
+    stack = [data]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            if "stateBlob" in item or item.get("undefined") or item.get("cborUndefined"):
+                raise Boundary("UNSAFE_CONTAINER_WRITE")
+            stack.extend(item.values())
+        elif isinstance(item, (tuple, list)):
+            stack.extend(item)
+        elif item is not None and type(item) not in (str, int, float, bool):
+            raise Boundary("UNSAFE_CONTAINER_WRITE")
+
+
 def _read_ace(raw):
     if not 0 < len(raw) <= FILE_LIMIT:
         raise ValueError('ACEP 工程为空或超过 64 MiB。')

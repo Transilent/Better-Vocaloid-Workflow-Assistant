@@ -11,6 +11,8 @@ from vwa.mixdown.mixdown_export import publish_without_overwrite
 from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, job_state_lock, read_project, resolve_paths
 from vwa.state.song_commands import commit_song_mutation, prepare_mutation, read_journal
 from vwa.tuning.tuning_pitch_math import simplify
+from vwa.tuning.note_field_specs import SPECS
+from .song_edit_service import SongEditService
 
 
 def _assets(job, doc):
@@ -104,6 +106,25 @@ def _source(job, doc, source, asset):
     return project_io.read_source(asset(scores[0]))
 
 
+_editor = SongEditService(_source)
+
+
+def edit_notes(job, **args):
+    return _editor.execute(job, 'edit_notes', **args)
+
+
+def edit_curves(job, **args):
+    return _editor.execute(job, 'edit_curves', **args)
+
+
+def batch(job, **args):
+    return _editor.execute(job, 'batch', **args)
+
+
+def preview_edits(job, **args):
+    return _editor.execute(job, 'preview_edits', **args)
+
+
 def _preview(points, maximum):
     if len(points) <= maximum:
         return points
@@ -142,7 +163,7 @@ def _track_curves(score, index):
 
 
 def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=None,
-                   offset=0, limit=50, include_curves=True, _asset=Path):
+                   offset=0, limit=50, include_curves=True, anchor_offset=None, anchor_limit=None, _asset=Path):
     doc = resolve_paths(job, read_project(job))
     snap = _source(job, doc, source, _asset)
     score = snap.score
@@ -153,16 +174,63 @@ def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=No
             track_index is not None and not 0 <= track_index < len(score.tracks)):
         raise ValueError('轨道、时间窗口或分页范围无效。')
     caps = inspect_project_capabilities(snap.data, snap.format, track_index=track_index)
-    tracks, notes, curves = [], [], []
+    ir = score.to_editable_score()
+    anchor_offset = offset if anchor_offset is None else anchor_offset
+    anchor_limit = limit if anchor_limit is None else anchor_limit
+    if anchor_offset < 0 or not 1 <= anchor_limit <= 500:
+        raise ValueError("Invalid anchor page.")
+    editable = [key for (host, key), spec in SPECS.items() if host == snap.format
+                and caps.note_field_status(key, spec.capability_status) == 'direct']
+    tracks, notes, curves, page = [], [], [], []
+    count = 0
     for index, track in enumerate(score.tracks):
         tracks.append(dict(track_index=index, name=track.name, role=track.role, note_count=len(track.notes)))
+        placements = ir.tracks[index].placements if index < len(ir.tracks) else ()
+        tracks[-1]['placement_ids'] = [p.placement_id for p in placements]
         if track_index is not None and track_index != index:
             continue
-        notes.extend(dict(track_index=index, onset_s=n.start_sec, end_s=n.end_sec,
-                          duration_s=n.end_sec - n.start_sec, pitch=n.pitch, lyric=n.lyric)
-                     for n in track.notes if n.start_sec <= end and n.end_sec >= start)
+        identities = {f'{index}:{part.key}:{n.binding.native_path[-1]}': n
+                      for part, placement in zip(score.geometry[1].tracks[index].placements, placements)
+                      for n in placement.notes}
+        for n in track.notes:
+            if n.start_sec > end or n.end_sec < start:
+                continue
+            target = identities.get(n.id)
+            notes.append(dict(track_index=index, onset_s=n.start_sec, end_s=n.end_sec,
+                              duration_s=n.end_sec - n.start_sec, pitch=n.pitch, lyric=n.lyric,
+                              note_id=target.note_id if target else None, editable_fields=editable if target else [],
+                              placement_id=target.placement_id if target else None))
         if not include_curves:
             continue
+        for placement in placements:
+            for curve in placement.curves:
+                for segment in curve.segments:
+                    for point in segment.anchors:
+                        seconds = clock.to_seconds(point.time)
+                        if not start <= seconds <= end:
+                            continue
+                        if anchor_offset <= count < anchor_offset + anchor_limit:
+                            page.append(dict(track_index=index, placement_id=placement.placement_id,
+                                             curve_id=curve.curve_id, channel=curve.parameter, value_basis=curve.basis,
+                                             anchor_id=point.anchor_id, time_s=seconds,
+                                             time=point.time - placement.time_offset,
+                                             native_tick=point.native_coord.native_tick,
+                                             value=point.native_coord.raw_value))
+                        count += 1
+            for segment in placement.pitch_segments:
+                if segment.kind != 'note_pitch':
+                    continue
+                for point in segment.anchors:
+                    seconds = clock.to_seconds(segment.origin_time + point.time)
+                    if not start <= seconds <= end:
+                        continue
+                    if anchor_offset <= count < anchor_offset + anchor_limit:
+                        page.append(dict(track_index=index, placement_id=placement.placement_id,
+                                         note_id=segment.owner_ids[0], channel='note.pitch.data',
+                                         anchor_id=point.anchor_id, time_s=seconds, time_unit='ms',
+                                         time=point.native_coord.native_tick, value=point.native_coord.raw_value,
+                                         shape=point.role))
+                    count += 1
         for name, raw in _track_curves(score, index):
             points = [(t, v) for x, v in raw if start <= (t := clock.to_seconds(x)) <= end]
             if points:
@@ -173,6 +241,8 @@ def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=No
                                    variation=max(values) != min(values), preview=_preview(anchors, 32)))
     notes.sort(key=lambda row: row['onset_s'])
     return dict(source=str(snap.path), format=snap.format, host_variant=caps.host_variant,
+                source_sha256=snap.sha256, anchors=page, total_anchors=count,
+                anchor_offset=anchor_offset, anchor_limit=anchor_limit,
                 host_capabilities=asdict(caps), tracks=tracks, notes=notes[offset:offset + limit],
                 offset=offset, limit=limit, total_notes=len(notes), curves=curves,
                 song_revision=doc.get('song_revision', 0))

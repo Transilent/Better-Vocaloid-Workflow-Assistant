@@ -27,8 +27,8 @@ _NAMES = {
             numerator='nu', denominator='de', measure='m', bpm='v'),
 }
 _CONTROL_IDS = {
-    3: {'DYN': vocaloid.DYN, 'BRE': vocaloid.BRE, 'PIT': vocaloid.PIT, 'PBS': vocaloid.PBS},
-    4: {'D': vocaloid.DYN, 'B': vocaloid.BRE, 'P': vocaloid.PIT, 'S': vocaloid.PBS},
+    version: {names[version - 2]: channel for channel, names in vocaloid.CONTROLLER_NAMES.items()}
+    for version in (3, 4)
 }
 
 

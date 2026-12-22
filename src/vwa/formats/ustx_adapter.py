@@ -393,6 +393,15 @@ def _native_curve(data, part, abbr, *, limits=None):
     return index, curve, ''
 
 
+def editable_curve(data, part, abbr):
+    """Use the same descriptor and range checks as the reference editor."""
+    index, curve, reason = _native_curve(data, part, abbr)
+    if reason:
+        from vwa.tuning.edit_policy import HardBoundaryError
+        raise HardBoundaryError("UNREPRESENTABLE_CURVE", reason)
+    return index, curve
+
+
 def declare_reference_curve(data, abbr):
     if abbr in REFERENCE_CURVES:
         name, _, low, high = REFERENCE_CURVES[abbr]

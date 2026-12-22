@@ -45,6 +45,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
         return result
 
+    def test_fine_edit_actions(self):
+        self.assertEqual(len(server.TOOLS), 10)
+        result = self.call('song_ops', project='moon', action='describe_capabilities')
+        self.assertTrue({'edit_notes', 'edit_curves', 'preview_edits', 'batch'}
+                        <= set(result['structuredContent']['actions']))
+
     def test_stdio_protocol_and_registration(self):
         messages = [rpc('initialize', {'protocolVersion': '2025-06-18'}), rpc('tools/list', identifier=2)]
         messages.insert(1, {'jsonrpc': '2.0', 'method': 'notifications/initialized'})

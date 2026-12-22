@@ -4,7 +4,9 @@ from dataclasses import asdict
 from collections.abc import Mapping
 from vwa.formats.edit_ir import canonical_sha256, SplineAnchor
 from vwa.formats.host_capabilities import inspect_project_capabilities
-from vwa.formats.svp_curve_codec import evaluate_anchors
+from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY, evaluate_anchors
+from vwa.formats.acep_adapter import require_safe_container
+from vwa.formats.ustx_curve_codec import LOCAL
 from .curve_edit_engine import CurveEditEngine
 from .edit_plan import EditPreview, EditReceipt, number
 from .edit_policy import HardBoundaryError as Boundary
@@ -14,27 +16,33 @@ CURVES = {"set_anchors", "draw_gesture", "nudge_region", "shape_phrase", "clear_
 
 
 def _curve(work, op, p):
-    if work.fmt != "svp":
+    if work.fmt not in DEFAULT_REGISTRY.list():
         raise Boundary("UNREPRESENTABLE_CURVE")
     binding = work.score.curves.get(p.get("curve_id"))
     pid = p.get("placement_id", binding.placement_id if binding else None)
     note_id = work.created.get(p.get("note_id"), p.get("note_id"))
     if note_id:
+        if pid is not None and pid != work.notes[note_id][0]:
+            raise Boundary("AMBIGUOUS_TARGET")
         pid = work.notes[note_id][0]
     group = work.placement(pid)
     channel = p.get("channel", binding.parameter if binding else "pitchDelta")
+    if binding and p.get("value_basis", binding.basis) != binding.basis:
+        raise Boundary("UNREPRESENTABLE_CURVE")
     if "curve_id" in p and (not binding or binding.placement_id != pid or binding.parameter != channel):
         raise Boundary("AMBIGUOUS_TARGET")
-    lane = group.setdefault("parameters", {}).setdefault(channel, dict(mode=p.get("mode", "linear"), points=[]))
-    raw = lane["points"]
-    if lane.get("locked") and work.policy.respect_explicit_locks:
-        raise Boundary("EXPLICIT_LOCK")
-    if len(raw) > 2000000:
-        raise Boundary("RESOURCE_LIMIT")
-    if len(raw) % 2 or any(number(a) >= number(b) for a, b in zip(raw[::2], raw[2::2])):
-        raise Boundary("UNREPRESENTABLE_CURVE")
-    for value in raw:
-        number(value)
+    codec = DEFAULT_REGISTRY.get(work.fmt)
+    if op == "clear_region" and p.get("clear_mode", "reveal_underlay") not in (
+        "reveal_underlay", "value", "explicit_value", "set_value", "zero", "reset"
+    ):
+        raise Boundary("INVALID_GEOMETRY")
+    if work.fmt == "ustx" and (channel in LOCAL or p.get("layer") == "note"):
+        if not note_id or channel not in (*LOCAL, "pitchDelta", "pitd"):
+            raise Boundary("AMBIGUOUS_TARGET")
+        note = work.notes[note_id][1]
+        work.check(pid, note, ["pitch"])
+        work.changed.add(note_id)
+        return codec.patch_note(note, op, p)
     points = p.get("anchors", p.get("samples", p.get("points", ())))
     samples = [
         (work.tick(x), number(y)) for x, y in ((v["time"], v["value"]) if isinstance(v, Mapping) else v for v in points)
@@ -43,7 +51,7 @@ def _curve(work, op, p):
         raise Boundary("RESOURCE_LIMIT")
     if note_id:
         note = work.notes[note_id][1]
-        work.check(pid, note, ["pitch" if channel == "pitchDelta" else channel])
+        work.check(pid, note, ["pitch" if channel in ("pitchDelta", "pitd", "PIT", "P", "pitchBend") else channel])
         a, b = work.span(note)
         work.changed.add(note_id)
     elif samples:
@@ -58,9 +66,27 @@ def _curve(work, op, p):
     for n in group.get("notes", ()):
         left, right = work.span(n)
         if a < right and b > left:
-            work.check(pid, n, ["pitch" if channel == "pitchDelta" else channel])
+            work.check(pid, n, ["pitch" if channel in ("pitchDelta", "pitd", "PIT", "P", "pitchBend") else channel])
+    if any(not a <= x < b for x, _ in samples) or any(x >= y for (x, _), (y, _) in zip(samples, samples[1:])):
+        raise Boundary("INVALID_GEOMETRY")
+    if codec.host != "svp":
+        return codec.patch(group, channel, op, p, samples, a, b, binding=binding, work=work)
+    lane = group.setdefault("parameters", {}).setdefault(channel, dict(mode=p.get("mode", "linear"), points=[]))
+    raw = lane["points"]
+    if lane.get("locked") and work.policy.respect_explicit_locks:
+        raise Boundary("EXPLICIT_LOCK")
+    if len(raw) > 2000000:
+        raise Boundary("RESOURCE_LIMIT")
+    if len(raw) % 2 or any(number(a) >= number(b) for a, b in zip(raw[::2], raw[2::2])):
+        raise Boundary("UNREPRESENTABLE_CURVE")
+    for value in raw:
+        number(value)
+    if op == "clear_region" and p.get("clear_mode", "reveal_underlay") == "reveal_underlay":
+        kept = [(x, y) for x, y in zip(raw[::2], raw[1::2]) if not a <= x < b]
+        lane["points"] = [v for pair in kept for v in pair]
+        return dict(status="applied", channel=channel, points_before=len(raw)//2, points_after=len(kept))
     if op == "clear_region":
-        samples = [(x, lane.get("default", 0)) for x in (a, b - 1)]
+        samples = [(x, number(p.get("value", lane.get("default", 0)))) for x in sorted({a, b - 1})]
     if op in ("refit_sparse", "nudge_region", "shape_phrase") and not samples:
         anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(zip(raw[::2], raw[1::2]))]
         xs = sorted({a, b - 1, *[x for x in raw[::2] if a <= x < b]})
@@ -103,12 +129,15 @@ class ScoreEditEngine:
 
     @staticmethod
     def _execute(data, fmt, plan, caps, publish):
-        sha = canonical_sha256(data)
+        sha = None
         fmt = fmt.lower().lstrip(".")
         work = output = digest = None
         receipts = []
         conflicts = ()
         try:
+            if fmt in ("acep", "acep2"):
+                require_safe_container(data, fmt)
+            sha = canonical_sha256(data)
             if plan.expected_source_sha256 is not None and plan.expected_source_sha256 != sha:
                 raise Boundary("STALE_REVISION")
             if len(plan.operations) > 4096 or sum(_budget(o.payload) for o in plan.operations) > 640 * 1024:
@@ -133,6 +162,7 @@ class ScoreEditEngine:
                 layout = Layout(data)
                 original = dict(layout.sequence, resolution=QUARTER // layout.step)
                 score = extract_editable_score(data, fmt)
+                xml_curves = score.curves
                 persisted = {
                     binding.native_path[1:]: key
                     for key, binding in score.bindings.items()
@@ -141,7 +171,18 @@ class ScoreEditEngine:
             work = NoteEditEngine(original if xml else data, fmt, plan, caps or actual, persisted_ids=persisted)
             for operation in plan.operations:
                 if operation.op in CURVES:
-                    receipts.append(_curve(work, operation.op, operation.payload))
+                    payload = operation.payload
+                    if xml and "curve_id" in payload:
+                        curve = xml_curves[payload["curve_id"]]
+                        if payload.get("placement_id", curve.placement_id) != curve.placement_id:
+                            raise Boundary("AMBIGUOUS_TARGET")
+                        payload = dict(payload, placement_id=curve.placement_id, channel=curve.parameter)
+                        del payload["curve_id"]
+                    row = _curve(work, operation.op, payload)
+                    capability = dict(key=row["channel"], status=row["status"])
+                    work.rows.append(capability)
+                    receipts.append(dict({"max_error": 0., "rms_error": 0., **row},
+                                         op=operation.op, capability_rows=[capability]))
                 else:
                     work.run(operation.op, operation.payload)
             work.verify()
@@ -158,7 +199,7 @@ class ScoreEditEngine:
                 edited = result
                 edited.pop("resolution")
                 original.pop("resolution")
-                result = merge_sequence(data, original, edited, note_origins=origins)
+                result = merge_sequence(data, original, edited, remove_missing_controls=True, note_origins=origins)
                 verify_sequence(result, edited)
             if work.inserted:
                 work.resolve_created(result)

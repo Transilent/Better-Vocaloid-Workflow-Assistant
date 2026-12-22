@@ -14,6 +14,7 @@ from vwa.formats import vpr_adapter as vpr
 
 
 MAX_FILE_BYTES = vpr.MAX_FILE_BYTES
+CONTROLLER_NAMES = vpr.CONTROLLER_NAMES
 apply_manual_pitch = vpr.apply_manual_pitch
 write_candidate = vpr.write_candidate
 
