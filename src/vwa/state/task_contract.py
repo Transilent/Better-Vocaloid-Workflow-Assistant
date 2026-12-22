@@ -16,6 +16,7 @@ import stat as _stat
 import threading
 import time
 from vwa.app.common import app_path, atomic_json, file_hash, locked, native_path, saved_path
+from vwa.formats.conversion_registry import EDITOR_PROJECT_SUFFIXES as _EDITOR_PROJECT_SUFFIXES
 from vwa.state.project_state import read_preparation_status
 from vwa.app.vwa_io import (
     SidecarBusy, cached_file_hash, exclusive_sidecar, file_hash as _RAW_FILE_HASH,
@@ -384,12 +385,6 @@ def fail_stage(job, stage, state, error):
         data = read(job)
         data['stages'].setdefault(stage, {}).update(state=state, error=str(error)[:2000], updated_at=time.time())
         _write(job, data)
-
-
-_EDITOR_PROJECT_SUFFIXES = frozenset((
-    '.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata',
-    '.ust', '.svip', '.ccs', '.ds', '.dspx', '.tlpx', '.tlp', '.musicxml',
-))
 
 
 def _role(name):

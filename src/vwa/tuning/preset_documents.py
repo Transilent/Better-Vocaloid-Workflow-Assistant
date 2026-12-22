@@ -16,6 +16,7 @@ import re
 import stat
 
 from vwa.app.common import native_path
+from vwa.formats.conversion_registry import PROJECT_FORMATS
 from vwa.tuning.style_patch import FORMAT as STYLE_FORMAT, RECIPE_CAPABILITY, StylePatch, recipe_reference
 from vwa.preparation.preparation_languages import LANGUAGES
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, STYLE_CONTROL_NAMES, control_limits
@@ -126,7 +127,7 @@ _PREPARATION_OPTIONS = _object({
     'zh_lyric_mode': _enum('hanzi', 'pinyin'), 'voice_mode': _enum('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
     'midi_steps': _enum(8, 16, 32), 'midi_backend': _enum('v1', 'v2'),
     'alignment_engine': _enum('hfa', 'tifa'),
-    'project_formats': _array(_enum('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'tlpx', 'tlp', 'musicxml'), 0, 16, unique=True),
+    'project_formats': _array(_enum(*PROJECT_FORMATS), 0, len(PROJECT_FORMATS), unique=True),
     'audio_formats': _array(_enum('wav', 'flac', 'mp3', 'ogg'), 0, 4, unique=True),
     'project_export_enabled': _BOOL, 'audio_export_enabled': _BOOL,
     'export_pitch': _BOOL, 'include_instrumental': _BOOL,

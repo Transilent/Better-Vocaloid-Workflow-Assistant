@@ -12,11 +12,10 @@ from vwa.app.common import job_directories
 from vwa.app.i18n import tr
 from vwa.app.process_control import job_lock
 from vwa.app.vwa_io import checked_tree, rmtree_checked
-from vwa.formats.score_contract import SCORE_SUFFIXES
 from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, SPECS_BY_ID
 from vwa.formats.project_io import TUNING_SUFFIXES
 from vwa.state import task_contract, task_store
-from vwa.state.project_state import read_project, resolve_paths
+from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, read_project, resolve_paths
 from vwa.state.ui_state import VIDEO_EXTS
 from vwa.ui.quick_list_model import VwaListModel
 from vwa.ui.quick_song_workspace import _paths, _song_files, file_action
@@ -33,7 +32,7 @@ GROUPS = (
 )
 CACHE_PATHS = ('cache/analysis', 'cache/delivery-preview', 'temp')
 AUDIO = {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.aac'}
-SCORES = frozenset(SCORE_SUFFIXES)
+SCORES = PREPARATION_SCORE_SUFFIXES | {'.midi'}
 VIDEO = VIDEO_EXTS
 MEASURE_DELAY_MS = 250
 

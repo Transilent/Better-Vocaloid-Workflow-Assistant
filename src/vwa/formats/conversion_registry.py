@@ -169,6 +169,20 @@ READABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_read)
 WRITABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_write)
 NATIVE_INSPECT_FORMATS = frozenset(('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep', 'ufdata'))
 
+# Single source of truth for exportable singing-synth / score project formats.
+# Downstream modules (project_io, task_contract, project_state, preset_documents,
+# quick_results, quick_history) derive their format/suffix sets from these constants.
+PROJECT_FORMATS: tuple[str, ...] = (
+    'ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid',
+    'ust', 'svip', 'ccs', 'ds', 'dspx', 'tlpx', 'tlp', 'musicxml',
+)
+PROJECT_PRIMARY_SUFFIXES: frozenset[str] = frozenset(
+    SPECS_BY_ID[fmt].extensions[0] for fmt in PROJECT_FORMATS
+)
+EDITOR_PROJECT_SUFFIXES: frozenset[str] = frozenset(
+    SPECS_BY_ID[fmt].extensions[0] for fmt in PROJECT_FORMATS if fmt != 'mid'
+)
+
 CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
     'svp': ('libresvip.plugins.svp.synthv_studio_converter', 'SynthVStudioConverter'),
     'ustx': ('libresvip.plugins.ustx.ustx_converter', 'OpenUtauConverter'),

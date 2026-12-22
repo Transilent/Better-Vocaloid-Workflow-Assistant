@@ -11,6 +11,7 @@ from pathlib import Path
 
 from vwa.app.i18n import tr
 from vwa.app.process_control import job_lock
+from vwa.formats.conversion_registry import PROJECT_PRIMARY_SUFFIXES
 
 from vwa.state import task_contract
 from vwa.state import task_store
@@ -102,11 +103,12 @@ TASK_MUTATION_CAPABILITIES = frozenset({
     'canRebuildArtifacts',
 })
 _RESUMABLE_ACTIONS = frozenset(('retry', 'continue', 'ready'))
-OPENABLE_SUFFIXES = frozenset(('.wav', '.flac', '.ogg', '.mp3', '.m4a', '.mp4', '.mkv', '.webm',
-                               '.mid', '.midi', '.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata',
-                               '.ust', '.svip', '.ccs', '.ds', '.dspx', '.tlpx', '.tlp', '.musicxml',
-                               '.srt', '.vtt', '.ass', '.lrc',
-                               '.txt', '.log', '.csv', '.json', '.png', '.jpg', '.jpeg', '.webp'))
+OPENABLE_SUFFIXES = frozenset((
+    '.wav', '.flac', '.ogg', '.mp3', '.m4a', '.mp4', '.mkv', '.webm',
+    '.midi', *PROJECT_PRIMARY_SUFFIXES,
+    '.srt', '.vtt', '.ass', '.lrc',
+    '.txt', '.log', '.csv', '.json', '.png', '.jpg', '.jpeg', '.webp',
+))
 
 
 def is_tuning_project(row):

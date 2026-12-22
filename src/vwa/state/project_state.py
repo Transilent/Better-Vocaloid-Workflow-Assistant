@@ -43,10 +43,24 @@ STAGES = {
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
                 'last_export_paths', 'projects', 'stems', 'imported_stems'}
-PREPARATION_SCORE_SUFFIXES = frozenset({
-    '.svp', '.vpr', '.vprx', '.vsqx', '.ustx', '.acep', '.ufdata',
-    '.mid', '.ust', '.svip', '.ccs', '.ds', '.dspx', '.tlpx', '.tlp', '.musicxml',
-})
+from vwa.formats.conversion_registry import PROJECT_PRIMARY_SUFFIXES as PREPARATION_SCORE_SUFFIXES
+
+
+def _is_midi_internal(value) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    norm = value.replace('\\', '/').lstrip('./')
+    if norm.lower().startswith('midi/'):
+        return True
+    parts = [p.lower() for p in Path(norm).parts]
+    return len(parts) >= 2 and parts[-2] == 'midi' or (len(parts) >= 3 and parts[-3] == 'midi')
+
+
+def _clean_preparation_projects(projects: list) -> list:
+    if not isinstance(projects, list) or not projects:
+        return list(projects) if isinstance(projects, list) else []
+    non_midi = [p for p in projects if not _is_midi_internal(p)]
+    return non_midi if non_midi else list(projects)
 
 
 class SongWriteGuard:
@@ -198,7 +212,13 @@ def _upgrade(job, records):
             relative = path.relative_to(job).as_posix()
             if relative not in exported_projects:
                 exported_projects.append(relative)
-    projects = exported_projects if exported_projects else fallback_projects
+    # Only fall back to midi/* intermediate drafts when no project_formats export is configured.
+    if exported_projects:
+        projects = exported_projects
+    elif request.get('project_formats'):
+        projects = []
+    else:
+        projects = fallback_projects
     stems = dict(request.get('imported_stems') or {})
     for voice in ('vocals', 'lead', 'backing', 'instrumental'):
         stem = f'audio/{voice}.wav'
@@ -271,8 +291,12 @@ def read_project(job, *, allow_future_readonly: bool = False):
             raise ValueError('无法打开这首歌的工程文件。请检查文件是否完整，或使用更新版本打开。')
     elif source == 'missing':
         data = _upgrade(job, legacy_reader.read_job(job))
-    return _paths(_merge({'schema_version': SCHEMA_VERSION, 'song_revision': 0,
-                          'linked_external_files': [], **deepcopy(STAGES)}, data), job)
+    merged = _paths(_merge({'schema_version': SCHEMA_VERSION, 'song_revision': 0,
+                            'linked_external_files': [], **deepcopy(STAGES)}, data), job)
+    prep = merged.get('preparation')
+    if isinstance(prep, dict) and isinstance(prep.get('projects'), list):
+        prep['projects'] = _clean_preparation_projects(prep['projects'])
+    return merged
 
 
 _JOB_STATE_LOCAL = _thread_local()
@@ -341,7 +365,16 @@ def save_preparation_status(job, status):
         current.update(_preparation(status, current['mode']))
         discovered = _upgrade(job, legacy_reader.read_job(job))
         current['stems'] = {**discovered['preparation']['stems'], **current['stems']}
-        for path in discovered['preparation']['projects']:
+        discovered_projects = discovered['preparation']['projects']
+        has_exports = (
+            any(not _is_midi_internal(p) for p in discovered_projects)
+            or any(not _is_midi_internal(p) for p in current['projects'])
+        )
+        if has_exports:
+            current['projects'] = [p for p in current['projects'] if not _is_midi_internal(p)]
+        for path in discovered_projects:
+            if has_exports and _is_midi_internal(path):
+                continue
             if path not in current['projects']:
                 current['projects'].append(path)
         data['source']['media_path'] = data['source']['media_path'] or discovered['source']['media_path']

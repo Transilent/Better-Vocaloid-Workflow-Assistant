@@ -409,6 +409,115 @@ def test_no_pedalboard_import_in_src():
     assert not offenders, f'GPL pedalboard is retired and forbidden in src/: {offenders}'
 
 
+def test_project_format_ssot_consistency():
+    """Keep all exportable project format/suffix registries derived from conversion_registry."""
+    import re
+    from vwa.formats import conversion_registry, project_io
+    from vwa.state import project_state, task_contract
+    from vwa.ui import quick_results
+
+    expected_ids = {
+        spec.id for spec in conversion_registry.FORMAT_SPECS
+        if spec.can_write and spec.group in ('core', 'extended')
+    }
+    assert set(conversion_registry.PROJECT_FORMATS) == expected_ids, (
+        f'PROJECT_FORMATS drifted from FORMAT_SPECS: '
+        f'missing={sorted(expected_ids - set(conversion_registry.PROJECT_FORMATS))}, '
+        f'extra={sorted(set(conversion_registry.PROJECT_FORMATS) - expected_ids)}'
+    )
+    assert project_io.PROJECT_FORMATS is conversion_registry.PROJECT_FORMATS
+    assert project_state.PREPARATION_SCORE_SUFFIXES == conversion_registry.PROJECT_PRIMARY_SUFFIXES
+    assert task_contract._EDITOR_PROJECT_SUFFIXES == conversion_registry.EDITOR_PROJECT_SUFFIXES
+    assert conversion_registry.PROJECT_PRIMARY_SUFFIXES <= quick_results.OPENABLE_SUFFIXES
+
+    prep_qml = (SRC / 'quick_ui' / 'PreparationPage.qml').read_text(encoding='utf-8')
+    qml_ids = set(re.findall(r'\{id:\s*"([a-z0-9_]+)",\s*label:', prep_qml))
+    ui_expected = expected_ids - {'tlp'}  # .tlp is legacy TuneLab JSON; Prep UI exposes .tlpx
+    assert ui_expected <= qml_ids, f'PreparationPage.qml missing export formats: {sorted(ui_expected - qml_ids)}'
+
+
+def test_preset_schema_in_sync():
+    """Keep packaging/preset.schema.json synchronized with preset_documents.schema_document()."""
+    import json
+    from vwa.tuning import preset_documents
+
+    schema_path = ROOT / 'packaging' / 'preset.schema.json'
+    assert schema_path.is_file(), f'Missing {schema_path}'
+    expected = preset_documents.schema_document()
+    actual = json.loads(schema_path.read_bytes())
+    assert actual == expected, (
+        'packaging/preset.schema.json is out of sync with preset_documents.schema_document()'
+    )
+
+
+def test_wave3c_controller_facade_line_bounds():
+    """Enforce Wave 3C UI controller facade line ceilings locally in VWA.ps1 check."""
+    ceilings = {
+        'quick_tuning.py': 2200,
+        'quick_bridge.py': 1700,
+        'quick_chorus.py': 1500,
+        'quick_mixdown.py': 1500,
+    }
+    offenders = []
+    for name, ceiling in ceilings.items():
+        lines = len((SRC / 'vwa' / 'ui' / name).read_text(encoding='utf-8').splitlines())
+        if lines > ceiling:
+            offenders.append(f'{name}: {lines} > {ceiling}')
+    assert not offenders, f'UI controller facade line ceiling exceeded: {offenders}'
+
+
+def _qt_importing_ui_modules() -> frozenset[str]:
+    qt_mods = set()
+    for path in sorted((SRC / 'vwa' / 'ui').glob('*.py')):
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Import):
+                if any(a.name.split('.')[0] in QT_MODULES for a in stmt.names):
+                    qt_mods.add(path.stem)
+                    break
+            elif isinstance(stmt, ast.ImportFrom) and stmt.module:
+                if stmt.module.split('.')[0] in QT_MODULES:
+                    qt_mods.add(path.stem)
+                    break
+    return frozenset(qt_mods)
+
+
+def test_ci_l0_tests_have_no_top_level_qt_imports():
+    """Prevent pure-Python CI --ci-l0 tests from importing PySide6 or Qt UI modules at module top level."""
+    tests_dir = ROOT / 'tests'
+    if str(tests_dir) not in sys.path:
+        sys.path.insert(0, str(tests_dir))
+    import run_tests
+
+    qt_ui_mods = _qt_importing_ui_modules()
+    offenders = []
+    for name in run_tests.classify_tests(tests_dir)['l0_shared']:
+        path = tests_dir / name
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    top = alias.name.split('.')[0]
+                    if top in QT_MODULES:
+                        offenders.append(f'{name}:{stmt.lineno} ({alias.name})')
+                    elif alias.name.startswith('vwa.ui.') and alias.name.split('.')[2] in qt_ui_mods:
+                        offenders.append(f'{name}:{stmt.lineno} ({alias.name})')
+            elif isinstance(stmt, ast.ImportFrom) and stmt.module:
+                top = stmt.module.split('.')[0]
+                if top in QT_MODULES:
+                    offenders.append(f'{name}:{stmt.lineno} (from {stmt.module})')
+                elif stmt.module == 'vwa.ui':
+                    for alias in stmt.names:
+                        if alias.name in qt_ui_mods:
+                            offenders.append(f'{name}:{stmt.lineno} (from vwa.ui import {alias.name})')
+                elif stmt.module.startswith('vwa.ui.') and stmt.module.split('.')[2] in qt_ui_mods:
+                    offenders.append(f'{name}:{stmt.lineno} (from {stmt.module})')
+    assert not offenders, (
+        'Pure-Python --ci-l0 tests must not import Qt / Qt-dependent vwa.ui modules at top level '
+        '(lazy-import inside test or classify in QT6_TESTS): ' + ', '.join(offenders)
+    )
+
+
 def main():
     test_core_domains_do_not_import_chorus()
     test_no_qt_in_domain_modules()
@@ -425,6 +534,10 @@ def main():
     test_no_raw_reparse_bitmask_outside_vwa_paths()
     test_no_raw_os_replace_outside_vwa_io()
     test_no_pedalboard_import_in_src()
+    test_project_format_ssot_consistency()
+    test_preset_schema_in_sync()
+    test_wave3c_controller_facade_line_bounds()
+    test_ci_l0_tests_have_no_top_level_qt_imports()
     print('PASS test_architecture_guards')
 
 

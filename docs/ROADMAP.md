@@ -1,6 +1,6 @@
 # VWA 路线图（Roadmap）
 
-> 最后更新：2026-12-21（已完成阶段一 v4.1 全部里程碑收口与本机实测校准）。本页记录 VWA 的产品定位、演进主线与取舍边界，不承诺固定发布日期。
+> 最后更新：2026-12-22（已完成阶段一 v4.1 收口及阶段二 v4.2 Checkpoint 2：无损稀疏编辑内核 Stage 1–3A、桌面体验升级 Stage 3B、Agent 发现层 Wave A 与同链路格式/门禁根治 Wave H）。本页记录 VWA 的产品定位、演进主线与取舍边界，不承诺固定发布日期。
 >
 > **产品定位**：VWA 定位为以 **「跨引擎白盒模仿原声（次世代开源 VocaListener）」** 为核心尖刀的术力口与翻唱 **「全歌曲制片中枢（Song Production Hub）与开放桥接底座」**——无论是扒原曲还是参考导唱，都将原声的音高、咬字时长、气口、强弱与唱腔起伏，按目标编辑器真实能力转译为可手修工程曲线；并贯通音频拆轨、外部调音软件联动、混音/PV 交付，以及让 AI 代理操作**显式、可编辑、可度量、可复现**的结构化参数与渲染管线。
 >
@@ -47,11 +47,14 @@
   - **M6A（已完成）**：建立引擎无关的表达提案层（`src/vwa/tuning/expression_proposal.py`）与宿主/声库能力协商层（`src/vwa/formats/host_capabilities.py`），动态探查 SVP `vocalModeParams` / USTX `expressions` & voice color / VPR 标准与 AI 轨（严禁硬编码全局 SynthV 声库模式名）；在 SVP 与非 SVP 参考表达及 `exports/report.json` 输出统一三态（`direct` / `approximated` / `unsupported`）协商回执，并为响度补偿补齐声库标定互斥开关；
   - **M6B（已完成）**：建立多语种白盒表达四轴消融工具链（`src/vwa/tuning/mimicry_ablation.py` + `tools/benchmark_vocal_mimicry.py`），完成 12 轨日/英/中/粤真实干声与分离主唱实测（见 [VocalMimicryM6BReport.zh-CN.md](VocalMimicryM6BReport.zh-CN.md)），落地气口 RMVPE 边缘容错与宽窗口峰突度、音素时长曲内中位锚定去饱和、假声 120ms 最小持续门控三项证据驱动改进；
   - **M6C（基线已完成）**：完成日英六段 [GTSinger 金标评测](AlignmentM6CReport.zh-CN.md)，实测 TiFA 1.0、GAME 1.0.3 与 HubertFA ONNX，保留默认链路。待补中粤人工音素和 SOFA 外部对照，ROSVOT 暂缓。
-- **M7：Song-Level MCP 2.0 与单写入者 GUI Command Bridge**
-  - **Wave 1 已完成**。[离线 MCP 2.0](AgentMCP.zh-CN.md) 保持十个工具入口，共享 Qt-free 歌曲命令、版本检查、幂等日志、检查点与撤销。支持按轨道和时间窗分页、调音回执、混音渲染对比与视频抽帧拼图。紧凑音乐 DSL 后置。
-  - **Wave 2 计划**。桌面复用歌曲下一步建议、M6A 回执卡片和撤销反馈。
-  - **Wave 3 计划**。接入默认关闭的本地文件邮箱 **GUI Command Bridge**。打开中的工程由 GUI 独占写入权，复用短提交锁和命令 ID，处理不确定状态恢复、工作台撤销及草稿冲突双份保留。
-- **M8：宿主活体桥接与有限步半自动渲染闭环**
+- **M7：无损稀疏编辑内核、桌面体验升级与 Song-Level MCP 2.0（Checkpoint 2 已落地）**
+  - **Wave 1 已完成**：[离线 MCP 2.0](AgentMCP.zh-CN.md) 保持十个工具入口，共享 Qt-free 歌曲命令、版本检查、幂等日志、检查点与撤销；支持按轨道和时间窗分页、调音回执、混音渲染对比与视频抽帧拼图。
+  - **Stage 1–3A 无损稀疏编辑内核已完成**：建立 Qt-free `EditIR` / `NativeBinding` 与目标宿主插值回评引擎；默认导出由 5 ms 密点切换为可手修稀疏控制点（`expression_density='editable'`，中位数 2–6 点/音符）；修复 SV2 `pitchControls` `type:"curve"` 拍平缺陷；补齐 `command_id` 摘要校验与版本化资产 Undo；以 `EditPolicy` + 12 条硬边界取代旧版一刀切保护锁，开放 ±1200c、跨音符画线、短音符、延音/换气与共享组 `detach`，建立完整 `NoteFieldSpec` 属性注册表。
+  - **Stage 3B（原 Wave 2 + 钢琴卷帘/Inspector 升级）已完成**：上线 M6A 参数协商回执卡片（直接写入 / 近似映射 / 不支持）、歌曲工作区 `next_steps` 引导与顶部可撤销轻提示、设置页「本地 AI 助手（MCP）」一键配置面板与 10 工具自检，以及接入 `ScoreEditEngine` 的稀疏钢琴卷帘与三态能力 Inspector。
+  - **Agent 发现层 Wave A 与同链路治理 Wave H 已完成**：新增根目录 `llms.txt`、`skills/vwa-tuning/SKILL.md` 与 `Setup-AgentMCP.ps1`；收敛全仓 16 种工程格式至 `conversion_registry` 单一真相源，隔离 `midi/*` 中间底稿与 `exports/` 成品，并补齐本地 CI-L0 架构守卫。
+  - **下一步：Stage 4 + Stage 4B（全宿主稀疏 Codec + MCP 2.0 细粒度编辑 + `vwa-mcp` 轻量分发）**：落地 `acep`/`ustx`/`vocaloid` 原生稀疏无损 Codec；在 `song_ops` 上线 `edit_notes`/`edit_curves`/`batch`/`preview_edits`；同步打包 <2 MB 跨平台 PyPI 瘦包 `vwa-mcp`（支持 `uvx vwa-mcp` 3 秒即用）并上架官方 MCP Registry。
+  - **Stage 5（原 Wave 3 · 桌面单写入者 GUI Command Bridge）**：激活设置页默认关闭的本地文件邮箱实时联动，由 GUI 独占打开中工程的写入权，实现实时刷新界面、单步 `QtUndoHistory` 与未保存手稿双份保留。
+- **M8（Stage 6）：宿主活体桥接与有限步半自动渲染闭环**
   - 鉴于 M5 实测证实 TuneLab 无声库干净沙箱无头渲染输出纯静音 WAV（No-Go），暂缓 TuneLab 无人值守渲染回流，仅保留只读工程状态探测；
   - 借鉴 `synthv-agent-bridge` 模式（Wrap）落地 **Synthesizer V Studio 2 Pro 活体桥**：先只读（版本/选区/NoteGroup vs NoteGroupReference/声库能力），后有限局部写入 + 单次 Undo；
   - 推出 **有限步半自动 VocaListener 闭环**：自动分析 → 宿主渲染（无自动 Bounce 接口时由用户触发）→ VWA 自动校验 WAV → 分句声学 Diff → 最多 2 轮受限小步修正 + 短片段盲听对照台。

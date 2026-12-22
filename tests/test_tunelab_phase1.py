@@ -96,6 +96,7 @@ class TuneLabPhase1Tests(unittest.TestCase):
                     self.assertNotIn((job / 'midi' / 'lead' / 'lead.ustx').resolve(), stages.get('tuning', []))
                     self.assertNotIn((job / 'midi' / 'lead' / 'lead.mid').resolve(), stages.get('tuning', []))
                 if quick_history is not None:
+                    self.assertIn(suffix, quick_history.SCORES)
                     groups = {group['title']: [Path(item['path']).resolve() for item in group['files']]
                               for group in quick_history._group_rows(job)}
                     self.assertEqual(groups.get('虚拟歌手工程与调音'), [exported.resolve()])
@@ -110,6 +111,41 @@ class TuneLabPhase1Tests(unittest.TestCase):
                 exported_row = next(row for row in rows if Path(row['path']).resolve() == exported.resolve())
                 self.assertEqual(exported_row['role'], 'editor_project')
                 self.assertTrue(quick_results._artifact(job, exported_row)['openable'])
+
+    def test_save_preparation_status_two_stage_and_legacy_410_purification(self):
+        with tempfile.TemporaryDirectory(prefix='vwa-two-stage-') as td:
+            job = Path(td) / 'two-stage-song'
+            (job / 'audio').mkdir(parents=True)
+            (job / 'midi' / 'lead').mkdir(parents=True)
+            (job / 'exports').mkdir(parents=True)
+            (job / 'audio' / 'lead.wav').write_bytes(b'RIFF')
+            (job / 'midi' / 'lead' / 'lead.ustx').write_text('name: lead\n', encoding='utf-8')
+            (job / 'midi' / 'lead' / 'lead.mid').write_bytes(b'MThd')
+            request = {'source_title': 'Two Stage', 'voice_mode': 'single', 'project_formats': ['svp']}
+            (job / 'request.json').write_text(json.dumps(request), encoding='utf-8')
+            task_contract.index_stage(job, 'audio', ['audio/lead.wav'])
+            task_contract.index_stage(job, 'midi', ['midi/lead/lead.ustx', 'midi/lead/lead.mid'])
+
+            # Stage 1: midi finishes before exports has run -> must NOT stick midi/* into preparation.projects
+            project_state.save_preparation_status(job, {'state': 'running', 'current_stage': 'midi'})
+            mid_state = project_state.read_project(job)
+            self.assertEqual(mid_state['preparation']['projects'], [])
+
+            # Stage 2: exports finishes -> preparation.projects records ONLY exports/voices.svp
+            (job / 'exports' / 'voices.svp').write_text('{}', encoding='utf-8')
+            task_contract.index_stage(job, 'exports', ['exports/voices.svp'])
+            project_state.save_preparation_status(job, {'state': 'done', 'current_stage': 'exports'})
+            done_state = project_state.read_project(job)
+            self.assertEqual(done_state['preparation']['projects'], ['exports/voices.svp'])
+
+            # Legacy 4.1.0 project.vwa.json with polluted midi/* alongside exports/voices.svp is purified
+            raw = json.loads((job / project_state.PROJECT_FILE).read_text(encoding='utf-8'))
+            raw['preparation']['projects'] = ['midi/lead/lead.ustx', 'midi/lead/lead.mid', 'exports/voices.svp']
+            (job / project_state.PROJECT_FILE).write_text(json.dumps(raw, ensure_ascii=False), encoding='utf-8')
+            self.assertEqual(project_state.read_project(job)['preparation']['projects'], ['exports/voices.svp'])
+            project_state.save_preparation_status(job, {'state': 'done', 'current_stage': 'exports'})
+            persisted = json.loads((job / project_state.PROJECT_FILE).read_text(encoding='utf-8'))
+            self.assertEqual(persisted['preparation']['projects'], ['exports/voices.svp'])
 
     def test_bridge_discover_and_open_project_modes(self):
         with tempfile.TemporaryDirectory(prefix='vwa-tl-bridge-') as td:

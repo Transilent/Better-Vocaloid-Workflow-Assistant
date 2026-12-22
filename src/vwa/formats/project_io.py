@@ -20,6 +20,7 @@ from threading import Lock
 from typing import Any
 
 from vwa.app.common import app_path, file_hash, load_config, native_path
+from vwa.formats.conversion_registry import PROJECT_FORMATS as PROJECT_FORMATS
 from vwa.formats.project_score_reader import read_score as read_score
 from vwa.tuning import style_catalog
 from vwa.formats import svp_adapter, ustx_adapter
@@ -53,7 +54,6 @@ class SourceSnapshot:
         return score_project(self.data, self.format, source_path=self.path)
 
 
-PROJECT_FORMATS = ('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'tlpx', 'tlp', 'musicxml')
 AUDIO_FORMATS = ('wav', 'flac', 'mp3', 'ogg')
 
 
