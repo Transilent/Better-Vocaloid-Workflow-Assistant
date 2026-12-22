@@ -96,7 +96,7 @@ class Package(unittest.TestCase):
                                                     version=project['version'], transport=dict(type='stdio'))])
 
     def test_detection(self):
-        from vwa.mcp import runtime_tier as tier
+        from vwa.state import mcp_runtime_tier as tier
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
                 patch.dict(os.environ, VWA_DESKTOP_ROOT=tmp):
             self.assertEqual(tier.detect_runtime_tier(), tier.LIGHT)
@@ -118,7 +118,8 @@ class Package(unittest.TestCase):
         self.assertEqual(config['env']['VWA_JOBS_DIR'], 'jobs')
 
     def test_required(self):
-        from vwa.mcp import server, runtime_tier as tier
+        from vwa.mcp import server
+        from vwa.state import mcp_runtime_tier as tier
         scope = server.Scope()
         scope.tier = tier.LIGHT
         with patch.object(tier, 'export_runtime', return_value=None):

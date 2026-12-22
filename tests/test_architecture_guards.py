@@ -463,7 +463,10 @@ def test_wave3c_controller_facade_line_bounds():
         lines = len((SRC / 'vwa' / 'ui' / name).read_text(encoding='utf-8').splitlines())
         if lines > ceiling:
             offenders.append(f'{name}: {lines} > {ceiling}')
-    assert not offenders, f'UI controller facade line ceiling exceeded: {offenders}'
+    mcp_lines = sum(len(p.read_text(encoding='utf-8').splitlines()) for p in (SRC / 'vwa' / 'mcp').glob('*.py'))
+    if mcp_lines > 500:
+        offenders.append(f'src/vwa/mcp/*.py total: {mcp_lines} > 500')
+    assert not offenders, f'UI controller / MCP facade line ceiling exceeded: {offenders}'
 
 
 def _qt_importing_ui_modules() -> frozenset[str]:

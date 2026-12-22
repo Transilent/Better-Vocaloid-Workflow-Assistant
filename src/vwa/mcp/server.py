@@ -12,8 +12,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from vwa.app import common
-from vwa.mcp import runtime_tier
-from vwa.state import song_commands
+from vwa.state import mcp_runtime_tier as runtime_tier, song_commands
 from vwa.state.project_state import read_project, resolve_paths, update_project
 
 
