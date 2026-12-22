@@ -145,6 +145,22 @@ class Package(unittest.TestCase):
             with self.assertRaises(ValueError):
                 builder.validate_wheel(wheel)
 
+    def test_oidc_publish_workflow(self):
+        import yaml
+
+        wf = ROOT / '.github/workflows/publish-vwa-mcp.yml'
+        text = wf.read_text(encoding='utf-8')
+        data = yaml.safe_load(text)
+        self.assertIn('publish-pypi', data['jobs'])
+        self.assertIn('publish-mcp-registry', data['jobs'])
+        self.assertEqual(data['jobs']['publish-pypi']['permissions'], {'id-token': 'write'})
+        self.assertEqual(data['jobs']['publish-mcp-registry']['permissions'], {'id-token': 'write', 'contents': 'read'})
+        self.assertIn('pypa/gh-action-pypi-publish@release/v1', text)
+        self.assertIn('mcp-publisher login github-oidc', text)
+        self.assertIn('sha256sum -c -', text)
+        self.assertNotIn('PYPI_API_TOKEN', text)
+        self.assertNotIn('MCP_TOKEN', text)
+
 
 if __name__ == '__main__':
     if INSTALLED:
