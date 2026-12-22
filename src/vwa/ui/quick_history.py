@@ -211,12 +211,19 @@ def _group_rows(job, check=None):
         return []
     verify()
     stage_files = {stage: [] for _, stages in GROUPS for stage in stages}
+    root_resolved = root.resolve()
     for group in stage_groups:
         verify()
         for row in group['files']:
             verify()
             stage = group['stage']
-            if stage == 'preparation' and Path(row['path']).suffix.lower() in SCORES:
+            row_path = Path(row['path'])
+            try:
+                rel_parts = row_path.resolve().relative_to(root_resolved).parts
+            except (OSError, ValueError):
+                rel_parts = ()
+            in_midi_internal = bool(rel_parts and rel_parts[0].casefold() == 'midi')
+            if stage == 'preparation' and row_path.suffix.lower() in SCORES and not in_midi_internal:
                 stage = 'tuning'
             stage_files[stage].append({**row, 'actions': _actions(row, stage)})
     return [{'title': tr(label), 'files': files}

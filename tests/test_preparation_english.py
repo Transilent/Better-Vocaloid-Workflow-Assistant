@@ -83,7 +83,7 @@ with (tempfile.TemporaryDirectory(dir=APP, prefix='english-preparation-', ignore
              .apply_lyrics('lead', from_file(text)))
     assert draft.view['lyrics'] == "Don't melody\nFlimzork"
     document = make_preset_document(draft, 'English fixture')
-    assert document['payload']['options']['project_formats'] == ['ustx', 'vsqx', 'svp']
+    assert document['payload']['options']['project_formats'] == ['svp']
     assert 'lyrics' not in document['payload']['options']
     with (patch('vwa.app.feature_components.status', return_value={'ready': False}),
           patch('vwa.preparation.preparation_commands.ROOT', root)):
@@ -101,10 +101,10 @@ with (tempfile.TemporaryDirectory(dir=APP, prefix='english-preparation-', ignore
     request['tools']['vocal2midi'] = str(V2)
     atomic_json(job / 'request.json', request)
     assert request['midi_backend'] == 'v2' and request['alignment_engine'] == 'tifa'
-    assert request['project_formats'] == ['ustx', 'vsqx', 'svp'] and request['lyrics'] == cleaned
+    assert request['project_formats'] == ['svp'] and request['lyrics'] == cleaned
     assert request['lyric_lines'] == ["Don't melody", 'Flimzork']
     assert draft.edit('language', 'ja').preferences()['midi_backend'] == 'v2'
-    assert draft.edit('language', 'ja').preferences()['project_formats'] == ['ustx', 'vsqx', 'svp']
+    assert draft.edit('language', 'ja').preferences()['project_formats'] == ['svp']
     assert {'tifa', 'chinese'} <= task_features(request, {'midi'})
     assert 'alignment' not in task_features(request, {'midi'})
     assert {'tifa', 'kashi-g2p', 'japanese'} <= task_features({**request, 'language': 'ja'}, {'midi'})

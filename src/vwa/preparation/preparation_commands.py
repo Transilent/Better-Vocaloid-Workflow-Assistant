@@ -415,7 +415,7 @@ def restore_draft_settings(draft):
     record = state.get('quick_preparation', {})
     if not isinstance(record, dict) or record.get('version') != 1:
         if not state.get('workflow') and not state.get('preparation_formats'):
-            return draft.edit('separator_model', default_separator_model()).edit('project_formats', ['svp', 'ustx'])
+            return draft.edit('separator_model', default_separator_model()).edit('project_formats', ['svp'])
         return draft
     saved = record.get('options', {})
     if not isinstance(saved, dict):

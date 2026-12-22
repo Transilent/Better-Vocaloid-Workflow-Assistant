@@ -386,12 +386,18 @@ def fail_stage(job, stage, state, error):
         _write(job, data)
 
 
+_EDITOR_PROJECT_SUFFIXES = frozenset((
+    '.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata',
+    '.ust', '.svip', '.ccs', '.ds', '.dspx', '.tlpx', '.tlp', '.musicxml',
+))
+
+
 def _role(name):
     if name in ('source-info.json', 'upstream-info.json'): return 'source_metadata'
     if name == '发布简介草稿.txt': return 'description_draft'
     suffix = Path(name).suffix.lower()
     if suffix in ('.mid', '.midi'): return 'midi'
-    if suffix in ('.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata'): return 'editor_project'
+    if suffix in _EDITOR_PROJECT_SUFFIXES: return 'editor_project'
     if name.endswith('.pitch.npz'): return 'absolute_pitch'
     if suffix in ('.wav', '.mp3', '.flac', '.ogg'): return 'audio'
     if suffix in ('.srt', '.ass', '.lrc'): return 'subtitles'

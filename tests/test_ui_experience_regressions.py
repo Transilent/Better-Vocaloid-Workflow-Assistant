@@ -716,6 +716,34 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertFalse(bool(glass_loader.property('visible')))
         self.assertFalse(bool(seg.property('glassLive')))
 
+    def test_preparation_selected_formats_summary_tracks_single_and_multi_select(self):
+        window, bridge = self.open_workspace(viewport=(1360, 860))
+        self.page_ready(window, 'processing')
+        bridge.resetPreparationOptions()
+        QTest.qWait(40)
+        summary = self.wait_until(lambda: find_item(window, 'preparationSelectedFormatsSummary'))
+        self.assertEqual(bridge.state.draft.view['project_formats'], ['svp'])
+        self.assertIn('SVP', str(summary.property('text')))
+        self.assertIn('1', str(summary.property('text')))
+
+        bridge.setPreparationExportFormat('project_formats', 'tlpx', True)
+        QTest.qWait(40)
+        text_two = str(summary.property('text'))
+        self.assertIn('2', text_two)
+        self.assertIn('SVP', text_two)
+        self.assertIn('TLPX', text_two)
+
+        bridge.setPreparationExportFormat('project_formats', 'svp', False)
+        QTest.qWait(40)
+        text_tlpx = str(summary.property('text'))
+        self.assertIn('1', text_tlpx)
+        self.assertIn('TLPX', text_tlpx)
+        self.assertNotIn('SVP', text_tlpx)
+
+        bridge.setPreparationExportFormat('project_formats', 'tlpx', False)
+        QTest.qWait(40)
+        self.assertEqual(str(summary.property('text')), '未选择工程格式')
+
 
 def history_module_sizes():
     from vwa.ui import quick_history

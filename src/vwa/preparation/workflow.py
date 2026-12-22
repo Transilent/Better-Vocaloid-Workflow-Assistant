@@ -55,7 +55,7 @@ DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 
                    'voice_mode': 'dual', 'midi_steps': 8, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
                    'analysis_dereverb': True, 'partition_policy': DEFAULT_PARTITION_POLICY, 'suppress_shared_notes': True,
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
-                   'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['ustx','vsqx','svp'],
+                   'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['svp'],
                    'svp_version': DEFAULT_SVP_VERSION,
                    'audio_formats':['wav'],'project_export_enabled':True,'audio_export_enabled':True,
                    'expression_tier':'pitch_only','export_pitch':True,'include_instrumental':True,'expression_density':'editable',

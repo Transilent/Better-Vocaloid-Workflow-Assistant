@@ -548,7 +548,7 @@ class QuickBridgePreparationMixin:
         defaults = PreparationDraft().with_options(workflow.DEFAULT_OPTIONS, workflow.default_graph())
         self._update_draft(lambda: self.state.set_draft(
             self.state.draft.with_options(defaults.preferences(), workflow.default_graph())
-            .edit('separator_model', default_separator_model()).edit('project_formats', ['svp', 'ustx'])), persist=True)
+            .edit('separator_model', default_separator_model()).edit('project_formats', ['svp'])), persist=True)
 
     @Slot(str)
     def installPreparationComponent(self, component):

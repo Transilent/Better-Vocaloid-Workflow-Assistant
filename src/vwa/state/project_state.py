@@ -43,7 +43,10 @@ STAGES = {
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
                 'last_export_paths', 'projects', 'stems', 'imported_stems'}
-PREPARATION_SCORE_SUFFIXES = frozenset({'.svp', '.vpr', '.vprx', '.vsqx', '.ustx', '.acep'})
+PREPARATION_SCORE_SUFFIXES = frozenset({
+    '.svp', '.vpr', '.vprx', '.vsqx', '.ustx', '.acep', '.ufdata',
+    '.mid', '.ust', '.svip', '.ccs', '.ds', '.dspx', '.tlpx', '.tlp', '.musicxml',
+})
 
 
 class SongWriteGuard:
@@ -169,16 +172,33 @@ def _upgrade(job, records):
     kind = 'stems' if request.get('imported_stems') else request.get('source_kind', 'local')
     entries = artifacts.get('entries')
     entries = entries if isinstance(entries, dict) else {}
-    paths = [art.get('location', {}) for art in entries.values() if isinstance(art, dict)]
-    projects = [row['path'] for row in paths if isinstance(row, dict)
-                and Path(str(row.get('path', ''))).suffix.lower() in PREPARATION_SCORE_SUFFIXES]
+    exported_projects = []
+    fallback_projects = []
+    for art in entries.values():
+        if not isinstance(art, dict) or art.get('active', True) is False:
+            continue
+        loc = art.get('location')
+        if not isinstance(loc, dict):
+            continue
+        rel = str(loc.get('path', '')).replace('\\', '/')
+        if not rel or Path(rel).suffix.lower() not in PREPARATION_SCORE_SUFFIXES:
+            continue
+        if art.get('producer') == 'exports' or rel.startswith('exports/'):
+            if rel not in exported_projects:
+                exported_projects.append(rel)
+        elif not rel.startswith('midi/'):
+            if rel not in exported_projects:
+                exported_projects.append(rel)
+        elif rel not in fallback_projects:
+            fallback_projects.append(rel)
     # Older completed jobs may have an exports directory and no artifact index.
     for path in sorted((job / 'exports').glob('*')):
         if (path.suffix.lower() in PREPARATION_SCORE_SUFFIXES and path.is_file()
                 and path.resolve().is_relative_to(job)):
             relative = path.relative_to(job).as_posix()
-            if relative not in projects:
-                projects.append(relative)
+            if relative not in exported_projects:
+                exported_projects.append(relative)
+    projects = exported_projects if exported_projects else fallback_projects
     stems = dict(request.get('imported_stems') or {})
     for voice in ('vocals', 'lead', 'backing', 'instrumental'):
         stem = f'audio/{voice}.wav'

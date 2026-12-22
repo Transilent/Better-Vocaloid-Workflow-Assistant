@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(dir=APP, prefix='prep-draft-', ignore_cleanup_e
     from vwa.preparation.preparation_commands import default_separator_model
     with patch('vwa.preparation.preparation_commands.workspace_state', return_value={}):
         defaults = restore_draft_settings(lead_only.draft)
-        assert defaults.separator_model == default_separator_model() and defaults.view['project_formats'] == ['ustx', 'svp']
+        assert defaults.separator_model == default_separator_model() and defaults.view['project_formats'] == ['svp']
     legacy_ui = {'quick_preparation': {'version': 1, 'options': {'export_pitch': False, 'target': 'midi'}}}
     with patch('vwa.preparation.preparation_commands.workspace_state', return_value=legacy_ui):
         migrated = restore_draft_settings(lead_only.draft)

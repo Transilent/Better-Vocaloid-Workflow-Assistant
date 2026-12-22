@@ -10,7 +10,10 @@ from unittest.mock import patch
 
 from vwa.delivery import pv_lyrics
 from vwa.formats import conversion_registry, project_exports, project_io, tunelab_bridge
-from vwa.ui import quick_results
+from vwa.preparation import preparation_commands
+from vwa.state import project_state, task_contract
+from vwa.tuning import preset_documents
+from vwa.ui import quick_history, quick_results, quick_song_workspace
 
 
 class TuneLabPhase1Tests(unittest.TestCase):
@@ -23,6 +26,87 @@ class TuneLabPhase1Tests(unittest.TestCase):
             self.assertIn(ext, quick_results.OPENABLE_SUFFIXES)
             self.assertIn(ext, pv_lyrics.ALL_LYRIC_SOURCE_EXTENSIONS)
         self.assertEqual(project_exports.project_output_options('tlpx', 'zh'), {'version_compatibility': 1})
+
+    def test_all_project_formats_unified_across_contract_state_presets_and_results(self):
+        for fmt in project_io.PROJECT_FORMATS:
+            suffix = conversion_registry.SPECS_BY_ID[fmt].extensions[0]
+            rel = f'exports/voices{suffix}'
+            role = task_contract._role(rel)
+            expected_role = 'midi' if suffix == '.mid' else 'editor_project'
+            self.assertEqual(role, expected_role, f'{fmt} ({rel}) role mismatch')
+            self.assertIn(suffix, project_state.PREPARATION_SCORE_SUFFIXES, f'{fmt} missing in PREPARATION_SCORE_SUFFIXES')
+            self.assertIn(suffix, quick_results.OPENABLE_SUFFIXES, f'{fmt} missing in OPENABLE_SUFFIXES')
+            draft = preparation_commands.PreparationDraft().edit('project_formats', [fmt])
+            doc = preparation_commands.make_preset_document(draft, f'Preset {fmt}')
+            preset_documents.validate_document(doc)
+            self.assertEqual(doc['payload']['options']['project_formats'], [fmt])
+
+    def test_tlpx_only_and_svp_only_exports_isolate_intermediate_midi_files(self):
+        for fmt, suffix in (('tlpx', '.tlpx'), ('svp', '.svp')):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory(prefix=f'vwa-export-{fmt}-') as td:
+                job = Path(td) / 'demo-song'
+                (job / 'audio').mkdir(parents=True)
+                (job / 'midi' / 'lead').mkdir(parents=True)
+                (job / 'exports').mkdir(parents=True)
+                (job / 'audio' / 'lead.wav').write_bytes(b'RIFF')
+                (job / 'midi' / 'lead' / 'lead.ustx').write_text('name: lead\n', encoding='utf-8')
+                (job / 'midi' / 'lead' / 'lead.mid').write_bytes(b'MThd')
+                exported = job / 'exports' / f'voices{suffix}'
+                exported.write_bytes(b'\xa0' if fmt == 'tlpx' else b'{}')
+
+                request = {
+                    'source_title': 'Demo Song',
+                    'voice_mode': 'single',
+                    'project_formats': [fmt],
+                    'prepare_only': False,
+                }
+                manifest = {
+                    'state': 'completed',
+                    'artifacts': [
+                        {'path': 'audio/lead.wav', 'state': 'active'},
+                        {'path': 'midi/lead/lead.ustx', 'state': 'active'},
+                        {'path': 'midi/lead/lead.mid', 'state': 'active'},
+                        {'path': f'exports/voices{suffix}', 'state': 'active'},
+                    ],
+                }
+                (job / 'request.json').write_text(json.dumps(request), encoding='utf-8')
+                (job / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+                (job / 'status.json').write_text(
+                    json.dumps({'state': 'done', 'current_stage': 'export'}),
+                    encoding='utf-8',
+                )
+                task_contract.index_stage(job, 'audio', ['audio/lead.wav'])
+                task_contract.index_stage(job, 'midi', ['midi/lead/lead.ustx', 'midi/lead/lead.mid'])
+                task_contract.index_stage(job, 'exports', [f'exports/voices{suffix}'])
+
+                # 1. project_state records ONLY the exported project, not midi/lead/lead.ustx
+                state = project_state.read_project(job)
+                self.assertEqual(state['preparation']['projects'], [f'exports/voices{suffix}'])
+
+                # 2. quick_song_workspace surfaces exported project in tuning stage and keeps midi/* out of tuning
+                resolved_state = project_state.resolve_paths(job, state)
+                stages = {section['stage']: [Path(item['path']).resolve() for item in section['files']]
+                          for section in quick_song_workspace._song_files(job, resolved_state)}
+                self.assertIn(exported.resolve(), stages.get('tuning', []))
+                self.assertNotIn((job / 'midi' / 'lead' / 'lead.ustx').resolve(), stages.get('tuning', []))
+                self.assertNotIn((job / 'midi' / 'lead' / 'lead.mid').resolve(), stages.get('tuning', []))
+
+                # 3. quick_history._group_rows puts ONLY exports/voices.<ext> in 「虚拟歌手工程与调音」
+                # and keeps midi/* intermediate files out of it (even when artifacts.json indexes midi/*).
+                groups = {group['title']: [Path(item['path']).resolve() for item in group['files']]
+                          for group in quick_history._group_rows(job)}
+                self.assertEqual(groups.get('虚拟歌手工程与调音'), [exported.resolve()])
+                self.assertIn((job / 'midi' / 'lead' / 'lead.ustx').resolve(), groups.get('素材与分轨', []))
+                self.assertIn((job / 'midi' / 'lead' / 'lead.mid').resolve(), groups.get('素材与分轨', []))
+
+                # 4. task_contract + quick_results._delivery expose exports/voices.<ext> as openable editor_project
+                rows = task_contract.inspect(job)
+                delivery, open_path = quick_results._delivery(job, 'awaiting_tuning', rows)
+                self.assertIn(exported.resolve(), [Path(item['path']).resolve() for item in delivery])
+                self.assertEqual(Path(open_path).resolve(), exported.resolve())
+                exported_row = next(row for row in rows if Path(row['path']).resolve() == exported.resolve())
+                self.assertEqual(exported_row['role'], 'editor_project')
+                self.assertTrue(quick_results._artifact(job, exported_row)['openable'])
 
     def test_bridge_discover_and_open_project_modes(self):
         with tempfile.TemporaryDirectory(prefix='vwa-tl-bridge-') as td:

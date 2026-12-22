@@ -76,6 +76,7 @@ def _file_handoff_actions(path: Path) -> list[dict[str, str]]:
 
 
 def _song_files(job, project):
+    job_root = Path(job).resolve()
     grouped = {key: [] for key, _label in STAGE_LABELS}
     seen = set()
 
@@ -93,9 +94,14 @@ def _song_files(job, project):
         suffix = path.suffix.casefold()
         glyph = ('waveform' if suffix in ('.wav', '.mp3', '.flac', '.m4a', '.ogg', '.aac')
                  else 'nav_video' if suffix in ('.mp4', '.mov', '.mkv', '.webm')
-                 else 'nav_tuning' if suffix in ('.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.vwachorus', '.mid', '.midi')
+                 else 'nav_tuning' if suffix in PREPARATION_SCORE_SUFFIXES or suffix in ('.vwachorus', '.midi')
                  else 'folder' if size is None else 'file')
-        if stage == 'preparation' and suffix in PREPARATION_SCORE_SUFFIXES:
+        try:
+            rel_parts = path.relative_to(job_root).parts
+        except ValueError:
+            rel_parts = ()
+        in_midi_internal = bool(rel_parts and rel_parts[0].casefold() == 'midi')
+        if stage == 'preparation' and suffix in PREPARATION_SCORE_SUFFIXES and not in_midi_internal:
             stage = 'tuning'
         grouped[stage].append({'path': str(path), 'name': path.name, 'url': url, 'removable': removable,
                                'glyph': glyph, 'sizeText': format_size(size) if size is not None else '',

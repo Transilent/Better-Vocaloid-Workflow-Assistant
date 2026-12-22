@@ -614,8 +614,20 @@ Rectangle {
                         Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: 8; spacing: 8
                         RowLayout {
                             Layout.fillWidth: true
+                            spacing: 8
                             Label { text: page.t("工程格式"); color: page.theme.text; font.pixelSize: 13; font.weight: Font.Medium }
-                            Item { Layout.fillWidth: true }
+                            Label {
+                                objectName: "preparationSelectedFormatsSummary"
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                font.pixelSize: 12
+                                color: page.selectedFormats.length > 0 ? page.theme.muted : page.theme.warningInk
+                                text: page.selectedFormats.length > 0
+                                    ? page.t("已选 {0} 项（可多选）：{1}")
+                                        .replace("{0}", page.selectedFormats.length)
+                                        .replace("{1}", page.selectedFormats.map(id => page.formatShortName(id)).join(" · "))
+                                    : page.t("未选择工程格式")
+                            }
                             Toggle {
                                 theme: page.theme; enabled: !page.locked; text: page.t("附带 LRC/SRT 歌词")
                                 helpText: page.t("同时生成可在播放器和剪辑软件中使用的歌词文件。")

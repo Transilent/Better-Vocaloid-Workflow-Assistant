@@ -126,7 +126,7 @@ _PREPARATION_OPTIONS = _object({
     'zh_lyric_mode': _enum('hanzi', 'pinyin'), 'voice_mode': _enum('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
     'midi_steps': _enum(8, 16, 32), 'midi_backend': _enum('v1', 'v2'),
     'alignment_engine': _enum('hfa', 'tifa'),
-    'project_formats': _array(_enum('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml'), 0, 14, unique=True),
+    'project_formats': _array(_enum('ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'tlpx', 'tlp', 'musicxml'), 0, 16, unique=True),
     'audio_formats': _array(_enum('wav', 'flac', 'mp3', 'ogg'), 0, 4, unique=True),
     'project_export_enabled': _BOOL, 'audio_export_enabled': _BOOL,
     'export_pitch': _BOOL, 'include_instrumental': _BOOL,
