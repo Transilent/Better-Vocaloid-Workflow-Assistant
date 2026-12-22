@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vwa-mcp"
+version = "4.2.0"
+description = "Local stdio MCP server for inspecting and editing singing voice scores"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["numpy", "mido", "PyYAML", "lxml"]
+
+[project.scripts]
+vwa-mcp = "vwa.mcp.server:main"
+
+[project.urls]
+Repository = "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant"
+
+[tool.setuptools.packages.find]
+include = ["vwa*"]

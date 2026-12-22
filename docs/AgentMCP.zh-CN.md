@@ -1,5 +1,10 @@
 # VWA 4.x 本地 MCP
 
+## 选择运行环境
+
+- `lightweight_score`（Windows、macOS、Linux，Python 3.11+）可用 `uvx vwa-mcp --jobs-dir /path/to/jobs --exchange-root /path/to/exchange` 启动。缓存就绪后目标约 3 秒，首次下载耗时取决于网络。每首歌放在 jobs 的独立子目录，包含 `project.vwa.json` 或 `request.json`。交换目录须已存在。可用 `VWA_JOBS_DIR` 指定工程根目录，命令行优先。用 `song_ops` 检查、预览、编辑乐谱及撤销。
+- `desktop_full`（Windows）使用下方本机命令，支持音频、AI 和交付。转换需 LibreSVIP 导出组件。可用 `VWA_DESKTOP_ROOT` 指定安装位置供只读检测。轻量进程不会自动切换或下载组件。用 `get_diagnostics` 查看可用工具和操作，遇到 `RUNTIME_REQUIRED` 时按提示手动配置。
+
 > **Song-Level MCP 2.0** 提供十个工具。离线歌曲命令和真人修音各自维护历史。桌面联动仍在规划中，见[路线图](ROADMAP.md)与[贡献指南](../CONTRIBUTING.zh-CN.md)。
 
 从 VWA 安装目录执行以下命令，生成客户端配置。VWA 使用现有 Python 和音频运行库。

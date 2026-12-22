@@ -22,17 +22,23 @@ def runtime():
                 candidates[0])
 
 
-def entry(exchange_dir='', live_bridge=False):
+def entry(exchange_dir='', live_bridge=False, *, runtime_tier='desktop_full', jobs_dir=None):
     directory = strip_extended_prefix(str(exchange_dir or DEFAULT_DIR))
     env = {'VWA_MCP_EXCHANGE_DIR': directory}
+    if jobs_dir:
+        env['VWA_JOBS_DIR'] = strip_extended_prefix(str(jobs_dir))
+    if runtime_tier == 'lightweight_score':
+        return dict(command='uvx', args=['vwa-mcp', '--exchange-root', directory], env=env)
+    if runtime_tier != 'desktop_full':
+        raise ValueError('Unknown MCP runtime tier')
     if live_bridge:
         env['VWA_MCP_LIVE_BRIDGE'] = '1'
     return dict(command=strip_extended_prefix(str(runtime())),
                 args=['-B', strip_extended_prefix(str(SERVER)), '--exchange-root', directory], env=env)
 
 
-def config_snippet(client, exchange_dir='', live_bridge=False):
-    config = entry(exchange_dir, live_bridge)
+def config_snippet(client, exchange_dir='', live_bridge=False, *, runtime_tier='desktop_full', jobs_dir=None):
+    config = entry(exchange_dir, live_bridge, runtime_tier=runtime_tier, jobs_dir=jobs_dir)
     name = client.lower().replace(' ', '-')
     if name in ('codex', 'codex-cli'):
         return '\n'.join(['[mcp_servers.vwa]', *(f'{k} = {json.dumps(config[k], ensure_ascii=False)}'

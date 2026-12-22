@@ -1,6 +1,6 @@
 ---
 name: vwa-tuning
-description: Use VWA (Vocaloid Workflow Assistant) local MCP server on Windows to separate vocals, transcribe singing-voice projects, convert across 16+ formats (SVP, USTX, VPR, VPRX, VSQX, ACEP, UFData, TLPX, UST, SVIP, MIDI, LRC/SRT), inspect and apply tuning/expression curves, repair vocal stems, mix down tracks, and preview PV delivery with checkpoints and undo. Trigger when the user asks to tune, convert, transcribe, separate, lyric-check, repair, or mix Synthesizer V, VOCALOID, OpenUtau, ACE Studio, or TuneLab projects.
+description: Use VWA (Vocaloid Workflow Assistant) local MCP server for cross-platform score editing and the Windows desktop to separate vocals, transcribe singing-voice projects, convert across 16+ formats (SVP, USTX, VPR, VPRX, VSQX, ACEP, UFData, TLPX, UST, SVIP, MIDI, LRC/SRT), inspect and apply tuning/expression curves, repair vocal stems, mix down tracks, and preview PV delivery with checkpoints and undo. Trigger when the user asks to tune, convert, transcribe, separate, lyric-check, repair, or mix Synthesizer V, VOCALOID, OpenUtau, ACE Studio, or TuneLab projects.
 ---
 
 # VWA Singing-Voice & Vocal Workflow Skill
@@ -9,7 +9,8 @@ This skill guides an AI agent to safely check, connect, and operate **VWA (Vocal
 
 ## Scope & Honest Boundaries
 
-- **Platform**: Windows 10 / 11 x64 (uses VWA's bundled portable Python and native audio/DSP runtimes).
+- **Cross-platform scores** (`lightweight_score`) — with permission, run `uvx vwa-mcp --jobs-dir /path/to/jobs` on Windows, macOS or Linux with Python 3.11+. Cached setup target is 3s. Initial package downloads can take longer. Use `song_ops` to inspect, preview, edit and undo.
+- **Desktop** (`desktop_full`): Windows 10 / 11 x64 (uses VWA's bundled portable Python and native audio/DSP runtimes).
 - **What VWA handles**:
   - Vocal separation (lead / backing / instrumental, 4 harmony-repair policies), BPM & note transcription, reference pitch/expression extraction, multilingual lyric ASR/alignment (`zh`, `yue`, `ja`, `en`).
   - Lossless/compatibility-aware conversion across 16+ singing-voice formats (`SVP` SV1/SV2, `USTX`, `VPR`, `VPRX`, `VSQX`, `ACEP`, `UFData`, `TLPX`/`TLP`, `UST`, `SVIP`, `CCS`, `DS`, `DSPX`, `MusicXML`, `MIDI`, `LRC`/`SRT`).
@@ -25,7 +26,9 @@ This skill guides an AI agent to safely check, connect, and operate **VWA (Vocal
 
 ## Step 2: Detect, Install, or Connect VWA (Ask Before Changing User Machine)
 
-If VWA MCP tools are not yet connected:
+For score work, use the uvx command above. Check `get_diagnostics` for available tools and song actions. On `RUNTIME_REQUIRED`, explain the missing component and request permission before any installation.
+
+For desktop work, connect the local Windows server:
 
 1. **Check for an existing local VWA installation** (read-only):
    - Common locations: `%LOCALAPPDATA%\VWA`, `C:\VWA`, `D:\VWA`, or a user-specified folder containing `src/vwa/mcp/server.py` and `dependencies/vocal2midi/python/python.exe` (or `runtime/python/python.exe`).

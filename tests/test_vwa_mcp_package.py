@@ -1,0 +1,154 @@
+"""Run with --installed to smoke-test the console script from a clean venv."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALLED = '--installed' in sys.argv
+
+
+class Smoke(unittest.TestCase):
+    def test_stdio(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            job = root / 'jobs/song'
+            job.mkdir(parents=True)
+            (job / 'request.json').write_text('{}', encoding='utf-8')
+            score = job / 'test.svp'
+            note = dict(onset=0, duration=705600000, pitch=60, lyrics='la')
+            score.write_text(json.dumps(dict(version='1.0.0', time=dict(tempo=[dict(position=0, bpm=120)]),
+                                             tracks=[dict(name='Lead', mainRef={}, mainGroup=dict(
+                                                 uuid='lead', notes=[note]))])), encoding='utf-8')
+            original = score.read_bytes()
+            if INSTALLED:
+                cmd = [str(Path(sys.executable).with_name('vwa-mcp.exe' if os.name == 'nt' else 'vwa-mcp'))]
+            else:
+                from tools import build_vwa_mcp_wheel as builder
+                builder.stage(root)
+                cmd = [sys.executable, '-B', '-c',
+                       f'import sys; sys.path.insert(0, {tmp!r}); from vwa.mcp.server import main; main()']
+            cmd.extend(['--jobs-dir', str(root / 'jobs'), '--exchange-root', tmp])
+            env = dict(os.environ, VWA_DESKTOP_ROOT=str(root / 'absent'))
+            env.pop('PYTHONPATH', None)
+
+            def rpc(*requests):
+                payload = ''.join(json.dumps(dict(jsonrpc='2.0', id=i, method=m, params=p)) + '\n'
+                                  for i, (m, p) in enumerate(requests))
+                proc = subprocess.run(cmd, input=payload.encode(), capture_output=True, env=env, cwd=root,
+                                      timeout=40)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                rows = [json.loads(line) for line in proc.stdout.splitlines()]
+                self.assertEqual([row['id'] for row in rows], list(range(len(requests))), proc.stderr)
+                return [row['result'] for row in rows]
+
+            def call(name, **args):
+                return 'tools/call', dict(name=name, arguments=args)
+
+            def song(action, **args):
+                return call('song_ops', project='song', action=action, args=args)
+
+            init = ('initialize', dict(protocolVersion='2025-06-18', capabilities={},
+                                       clientInfo=dict(name='smoke', version='1')))
+            hello, listing, info, caps, inspected = rpc(init, ('tools/list', {}), call('get_diagnostics'),
+                                                       song('describe_capabilities'), song('inspect_tuning', source='test.svp'))
+            self.assertEqual(hello['serverInfo']['name'], 'VWA')
+            self.assertEqual(len(listing['tools']), 10)
+            for row in (info, caps):
+                data = row['structuredContent']
+                self.assertEqual(data['runtime_tier'], 'lightweight_score')
+                self.assertIn('run_preparation', data['desktop_required_tools'])
+                self.assertIn('song_ops', data['available_tools'])
+            self.assertFalse(inspected['isError'], inspected)
+            target = inspected['structuredContent']['notes'][0]['note_id']
+            edit = dict(source='test.svp', ops=[dict(op='transpose', note_id=target, semitones=1)])
+            _, preview, changed, after, undo, heavy = rpc(
+                init, song('preview_edits', **edit), song('edit_notes', **edit),
+                song('inspect_tuning', source='test.svp'), song('undo_last'), call('run_preparation'))
+            for row in (preview, changed, after, undo):
+                self.assertFalse(row['isError'], row)
+            self.assertTrue(preview['structuredContent']['dry_run'])
+            self.assertEqual(after['structuredContent']['notes'][0]['pitch'], 61)
+            self.assertEqual(score.read_bytes(), original)
+            self.assertTrue(heavy['isError'])
+            self.assertEqual(heavy['structuredContent']['code'], 'RUNTIME_REQUIRED')
+
+
+class Package(unittest.TestCase):
+    def test_metadata(self):
+        registry = json.loads((ROOT / 'server.json').read_text(encoding='utf-8'))
+        folder = ROOT / 'packaging/vwa-mcp'
+        project = tomllib.loads((folder / 'pyproject.toml').read_text(encoding='utf-8'))['project']
+        self.assertEqual(project['scripts']['vwa-mcp'], 'vwa.mcp.server:main')
+        self.assertEqual(project['requires-python'], '>=3.11')
+        self.assertEqual(set(project['dependencies']), {'numpy', 'mido', 'PyYAML', 'lxml'})
+        self.assertEqual(registry['name'], 'io.github.transilent/vwa-mcp')
+        self.assertIn('mcp-name: ' + registry['name'], (folder / 'README.md').read_text(encoding='utf-8'))
+        self.assertEqual(registry['version'], project['version'])
+        self.assertEqual(registry['packages'], [dict(registryType='pypi', identifier=project['name'],
+                                                    version=project['version'], transport=dict(type='stdio'))])
+
+    def test_detection(self):
+        from vwa.mcp import runtime_tier as tier
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+                patch.dict(os.environ, VWA_DESKTOP_ROOT=tmp):
+            self.assertEqual(tier.detect_runtime_tier(), tier.LIGHT)
+            root = Path(tmp).resolve()
+            python = root / tier.PYTHONS[0]
+            for marker in (python, root / 'src/vwa/mcp/server.py'):
+                marker.parent.mkdir(parents=True)
+                marker.touch()
+            self.assertEqual(tier.desktop_root(), root)
+            with patch.object(tier, 'APP_ROOT', root), patch.object(sys, 'executable', str(python)):
+                self.assertEqual(tier.detect_runtime_tier(), tier.FULL)
+
+    def test_config(self):
+        from vwa.state.mcp_setup_helper import config_snippet
+        text = config_snippet('Cursor', 'exchange', runtime_tier='lightweight_score', jobs_dir='jobs')
+        config = json.loads(text)['mcpServers']['vwa']
+        self.assertEqual(config['command'], 'uvx')
+        self.assertEqual(config['args'], ['vwa-mcp', '--exchange-root', 'exchange'])
+        self.assertEqual(config['env']['VWA_JOBS_DIR'], 'jobs')
+
+    def test_required(self):
+        from vwa.mcp import server, runtime_tier as tier
+        scope = server.Scope()
+        scope.tier = tier.LIGHT
+        with patch.object(tier, 'export_runtime', return_value=None):
+            for name, args in [('convert_score_project', dict(source='a', target_format='svp')),
+                               ('package_delivery', dict(project='song')),
+                               *(('song_ops', dict(project='song', action=a)) for a in tier.DESKTOP_ACTIONS)]:
+                reply = server.invoke(scope, dict(name=name, arguments=args))
+                self.assertTrue(reply['isError'])
+                data = reply['structuredContent']
+                self.assertEqual(data['error_code'], 'RUNTIME_REQUIRED')
+                self.assertTrue(data['never_auto_download'])
+                self.assertTrue(data['release_url'].endswith('/releases/latest'))
+                self.assertEqual(data['recommended_installer'], 'VWA-Setup-x64.exe')
+
+    def test_wheel(self):
+        from tools import build_vwa_mcp_wheel as builder
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            if not all(importlib.util.find_spec(x) for x in ('setuptools', 'wheel')):
+                self.skipTest('Build backend unavailable')
+            wheel = builder.build(Path(tmp))
+            self.assertLess(wheel.stat().st_size, 2**21)
+            with ZipFile(wheel, 'a') as archive:
+                archive.writestr('vwa/ui/test.dll', b'')
+            with self.assertRaises(ValueError):
+                builder.validate_wheel(wheel)
+
+
+if __name__ == '__main__':
+    if INSTALLED:
+        unittest.main(argv=[sys.argv[0], 'Smoke'])
+    else:
+        sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
+        unittest.main()

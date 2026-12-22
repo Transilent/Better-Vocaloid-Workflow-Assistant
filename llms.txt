@@ -21,6 +21,8 @@ VWA does **not** bundle commercial voicebanks or synthesis engines; final vocal 
 - **Official Windows Release**: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest
   - Recommended installer: `VWA-Setup-<version>-x64.exe` (choose **Core** ~512 MB or **Full** ~4.67 GB; SHA-256 verified).
   - Portable option: `VWA-Windows-x64-Core.zip` (extract and run `VWA.exe`).
+- **Cross-platform score editing** (`lightweight_score`, Python 3.11+, Windows/macOS/Linux) — `uvx vwa-mcp --jobs-dir /path/to/jobs --exchange-root /path/to/exchange`. Allow about 3s for cached setup. First downloads vary. Use `get_diagnostics` for available tools and song actions.
+- **Windows desktop** (`desktop_full`) — use the bundled server for audio, AI and delivery. Conversion needs LibreSVIP. `RUNTIME_REQUIRED` includes manual installation guidance.
 - **Configure Local MCP (stdio)**:
   From a VWA installation directory on Windows PowerShell:
   ```powershell

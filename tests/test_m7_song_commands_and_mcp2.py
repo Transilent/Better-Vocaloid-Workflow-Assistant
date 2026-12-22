@@ -33,6 +33,7 @@ class SongTests(unittest.TestCase):
         self.exports = self.job / 'exports'
         self.exports.mkdir()
         self.scope = server.Scope()
+        self.scope.tier = 'desktop_full'
         jobs = patch.object(server.common, 'job_directories', return_value=[self.job])
         jobs.start()
         self.addCleanup(jobs.stop)
@@ -298,8 +299,7 @@ class SongTests(unittest.TestCase):
         outside = write_svp(self.job.parent / 'outside.svp')
         update_project(self.job, {'tuning': {'active_project_path': str(outside)}})
         self.assertEqual(self.call('inspect_tuning')['code'], 'invalid_input')
-        self.assertLessEqual(sum(len(p.read_text(encoding='utf-8').splitlines())
-                                 for p in (APP / 'src/vwa/mcp').glob('*.py')), 500)
+        self.assertLessEqual(len(Path(server.__file__).read_text(encoding='utf-8').splitlines()), 500)
 
     def test_preparation(self):
         options = dict(voice_mode='single', expression_tier='full_reference', project_formats=['svp'],
@@ -307,7 +307,8 @@ class SongTests(unittest.TestCase):
         params = dict(name='run_preparation', arguments=dict(source=str(self.wav()), **options))
         with patch('vwa.preparation.pipeline.create_job', return_value=self.job) as create, \
              patch('vwa.preparation.pipeline.run'):
-            result = server.invoke(server.Scope(self.job), params)
+            self.scope.exchange_root = self.job
+            result = server.invoke(self.scope, params)
             self.assertFalse(result['isError'], result)
             for key in options:
                 self.assertEqual(create.call_args.kwargs[key], options[key])

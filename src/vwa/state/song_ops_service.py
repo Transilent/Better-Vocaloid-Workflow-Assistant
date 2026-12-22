@@ -7,7 +7,6 @@ from uuid import uuid4
 
 from vwa.formats import project_io
 from vwa.formats.host_capabilities import inspect_project_capabilities, requested_expression
-from vwa.mixdown.mixdown_export import publish_without_overwrite
 from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, job_state_lock, read_project, resolve_paths
 from vwa.state.song_commands import commit_song_mutation, prepare_mutation, read_journal
 from vwa.tuning.tuning_pitch_math import simplify
@@ -341,6 +340,7 @@ def apply_tuning(job, *, source=None, output=None, mode='reference', strength=.6
                  loudness_compensation='auto', calibration_applied=False, actor='agent',
                  if_revision=None, command_id=None, note='', _asset=Path):
     payload = _request(locals())
+    from vwa.mixdown.mixdown_export import publish_without_overwrite
     from vwa.tuning import tuning_workflow
     from vwa.tuning.preset_documents import freeze_recipe
     from vwa.tuning.style_patch import recipe_has_pitch
@@ -455,7 +455,7 @@ def update_mixdown_and_render(job, *, request=None, track_updates=None, master_u
                               render=True, output_path=None, keep_audition=False, actor='agent',
                               if_revision=None, command_id=None, note='', _asset=Path):
     payload = _request(locals())
-    from vwa.mixdown.mixdown_export import render_wav
+    from vwa.mixdown.mixdown_export import publish_without_overwrite, render_wav
     from vwa.mixdown.mixdown_metrics_diff import analyze_audio_metrics, diff_audio_metrics
     from vwa.mixdown.mixdown_request import export_guard_warnings
 

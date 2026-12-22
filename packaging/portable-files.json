@@ -1118,6 +1118,10 @@
       "source": "src/vwa/mcp/__init__.py"
     },
     {
+      "file": "src/vwa/mcp/runtime_tier.py",
+      "source": "src/vwa/mcp/runtime_tier.py"
+    },
+    {
       "file": "src/vwa/mcp/server.py",
       "source": "src/vwa/mcp/server.py"
     },

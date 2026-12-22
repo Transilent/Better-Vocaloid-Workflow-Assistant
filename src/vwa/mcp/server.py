@@ -12,6 +12,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from vwa.app import common
+from vwa.mcp import runtime_tier
 from vwa.state import song_commands
 from vwa.state.project_state import read_project, resolve_paths, update_project
 
@@ -22,14 +23,20 @@ MAX_REQUEST_BYTES = 1024 * 1024
 
 
 class Scope:
-    def __init__(self, exchange_root=None):
+    def __init__(self, exchange_root=None, jobs_dir=None):
+        self.tier = runtime_tier.detect_runtime_tier()
+        jobs_dir = jobs_dir or os.getenv('VWA_JOBS_DIR')
+        self.jobs_dir = Path(jobs_dir).expanduser().resolve() if jobs_dir else None
         self.exchange_root = Path(exchange_root).resolve(strict=True) if exchange_root else None
         if self.exchange_root is not None and not self.exchange_root.is_dir():
             raise ValueError('交换目录须为文件夹。')
 
-    @staticmethod
-    def jobs():
-        return [path.resolve() for path in common.job_directories()
+    def capabilities(self):
+        return runtime_tier.capabilities(self.tier, [item[0].__name__ for item in TOOLS], SONG_ACTIONS)
+
+    def jobs(self):
+        paths = common._scan_job_root(self.jobs_dir) if self.jobs_dir else common.job_directories()
+        return [path.resolve() for path in paths
                 if any((path / name).is_file() for name in ('project.vwa.json', 'request.json'))]
 
     def job(self, project):
@@ -113,11 +120,12 @@ def run_preparation(scope, *, source=None, project=None, language='zh', lyrics='
 
 
 def convert_score_project(scope, *, source, target_format, output_dir=None, project=None):
-    from vwa.formats.project_convert_service import convert_project_file
-
     job = scope.job(project) if project else None
     src = scope.asset(source, job)
     directory = scope.asset(output_dir, job) if output_dir else src.parent
+    if scope.tier == runtime_tier.FULL:
+        runtime_tier.require(scope.tier, 'convert_score_project')
+    from vwa.formats.project_convert_service import convert_project_file
     return convert_project_file(src, target_format, directory)
 
 
@@ -231,12 +239,14 @@ def package_delivery(scope, *, project):
     return {'directory': str(path)}
 
 
-def get_diagnostics(_scope):
+def get_diagnostics(scope):
+    if scope.tier == runtime_tier.LIGHT:
+        return dict(scope.capabilities(), version=SERVER_INFO['version'], operations=[])
     from vwa.app.operation_diagnostics import journal_for, support_lines
     from vwa.app.updater import current_version
 
     journal = journal_for()
-    return {'version': current_version(), 'operations': list(support_lines(journal.history()))}
+    return {**scope.capabilities(), 'version': current_version(), 'operations': list(support_lines(journal.history()))}
 
 
 EDIT_ACTIONS = ['edit_notes', 'edit_curves', 'batch', 'preview_edits']
@@ -247,8 +257,8 @@ SONG_ACTIONS = [*EDIT_ACTIONS, 'describe_capabilities', 'inspect_song', 'inspect
 
 def song_ops(scope, *, project, action, args=None):
     from vwa.state import song_ops_service as songs
-    from vwa.delivery.contact_sheet import build_contact_sheet
-    from vwa.mixdown.mixdown_metrics_diff import diff_audio_metrics
+    if action == 'describe_capabilities':
+        return {**scope.capabilities(), 'actions': SONG_ACTIONS, 'actors': ['agent', 'human'], 'version': '2.0'}
 
     job = scope.job(project)
 
@@ -268,11 +278,11 @@ def song_ops(scope, *, project, action, args=None):
         return value
 
     payload = scoped(args or {})
-    if action == 'describe_capabilities':
-        return {'actions': SONG_ACTIONS, 'actors': ['agent', 'human'], 'version': '2.0'}
     if action == 'diff_mixdown':
+        from vwa.mixdown.mixdown_metrics_diff import diff_audio_metrics
         return diff_audio_metrics(**payload)
     if action == 'preview_contact_sheet':
+        from vwa.delivery.contact_sheet import build_contact_sheet
         return build_contact_sheet(**payload)
     if action == 'list_checkpoints':
         return {'checkpoints': song_commands.list_checkpoints(job, **payload)}
@@ -368,8 +378,13 @@ def invoke(scope, params):
     args = params.get('arguments', {})
     try:
         validate(args, fields, required)
+        # Desktop conversion validates its scoped paths before probing LibreSVIP.
+        if scope.tier == runtime_tier.LIGHT:
+            runtime_tier.require(scope.tier, name, args.get('action'))
         result = action(scope, **args)
         return tool_result(result)
+    except runtime_tier.RuntimeRequiredError as error:
+        return tool_result(dict(message=str(error), **vars(error)), failed=True)
     except HardBoundaryError as error:
         return tool_result(dict(code=error.code, error_code=error.code, message=str(error),
                                 recovery_suggestions=error.conflict.recovery_suggestions), failed=True)
@@ -438,8 +453,13 @@ def serve(scope, reader, writer):
 def main():
     cli = argparse.ArgumentParser(description='VWA local MCP service')
     cli.add_argument('--exchange-root', help='Directory for standalone input and output files')
+    cli.add_argument('--jobs-dir', help='Parent directory of VWA song projects (VWA_JOBS_DIR)')
     options = cli.parse_args()
-    scope = Scope(options.exchange_root)
+    if options.jobs_dir:
+        os.environ['VWA_JOBS_DIR'] = str(Path(options.jobs_dir).expanduser().resolve())
+    if not os.getenv('VWA_JOBS_DIR') and runtime_tier.detect_runtime_tier() == runtime_tier.LIGHT:
+        options.jobs_dir = Path.home() / 'Documents/VWA/jobs'
+    scope = Scope(options.exchange_root, options.jobs_dir)
     with os.fdopen(os.dup(sys.stdout.fileno()), 'w', encoding='utf-8', newline='\n') as messages:
         # Existing media services and their child processes may log to descriptor 1.
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())

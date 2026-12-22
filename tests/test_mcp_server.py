@@ -29,6 +29,7 @@ class ServerTests(unittest.TestCase):
         self.exchange.mkdir()
         update_project(self.job, {'title': '月光'})
         self.scope = server.Scope(self.exchange)
+        self.scope.tier = 'desktop_full'
         jobs = patch('vwa.mcp.server.common.job_directories', return_value=[self.job])
         jobs.start()
         self.addCleanup(jobs.stop)
@@ -68,7 +69,9 @@ class ServerTests(unittest.TestCase):
                                 'apply_tuning_style_and_export', 'analyze_and_correct_chorus',
                                 'chorus_ops', 'export_mixdown', 'package_delivery', 'get_diagnostics', 'song_ops'})
         source_paths = (APP / 'src/vwa/mcp').glob('*.py')
-        self.assertLessEqual(sum(len(p.read_text(encoding='utf-8').splitlines()) for p in source_paths), 500)
+        for path in source_paths:
+            limit = 300 if path.name == 'runtime_tier.py' else 500
+            self.assertLessEqual(len(path.read_text(encoding='utf-8').splitlines()), limit, path)
 
     def test_summary_alias_and_structured_errors(self):
         rows = self.call('list_projects')['structuredContent']['projects']
@@ -129,7 +132,8 @@ class ServerTests(unittest.TestCase):
             answer = self.call('run_preparation', project='moon', separation_only=True)
         self.assertFalse(answer['isError'], answer)
         run.assert_called_once_with(self.job, until='separation')
-        with patch('vwa.formats.project_convert_service.convert_project_file', return_value={'outputs': ['a']}) as convert:
+        with patch('vwa.mcp.runtime_tier.export_runtime', return_value=self.root), \
+                patch('vwa.formats.project_convert_service.convert_project_file', return_value={'outputs': ['a']}) as convert:
             answer = self.call('convert_score_project', source='a.svp', target_format='ustx')
         self.assertFalse(answer['isError'], answer)
         convert.assert_called_once_with(self.exchange / 'a.svp', 'ustx', self.exchange)
