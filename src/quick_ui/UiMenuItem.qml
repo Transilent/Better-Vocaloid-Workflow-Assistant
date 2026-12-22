@@ -17,7 +17,7 @@ MenuItem {
         text: item.text
     }
 
-    implicitWidth: visible ? Math.max(Math.round(188 * s), Math.ceil(labelMetrics.advanceWidth) + leftPadding + rightPadding + (checkable ? Math.round(22 * s) : 0)) : 0
+    implicitWidth: Math.max(Math.round(188 * s), Math.ceil(labelMetrics.advanceWidth) + leftPadding + rightPadding + (checkable ? Math.round(22 * s) : 0))
     implicitHeight: visible ? Math.round(32 * s) : 0
     height: visible ? implicitHeight : 0
     leftPadding: Math.round(12 * s)

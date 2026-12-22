@@ -167,10 +167,16 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertIn('segments.glassWarmupFrames = 2', seg)
         self.assertIn('running: segments.glassLive && segments.glassWarmupFrames > 0', seg)
         self.assertIn('segments.finishGlassWarmup()', seg)
-        self.assertIn('function onFrameSwapped()', seg)
+        self.assertNotIn('function onFrameSwapped()', seg)
+        self.assertIn('readonly property bool liquidGlassMounted:', seg)
+        self.assertIn('active: segments.liquidGlassMounted', seg)
+        self.assertIn('visible: segments.liquidGlassActive', seg)
         self.assertIn('function onFontChanged()', seg)
         self.assertIn('glassSource.scheduleUpdate()', seg)
         self.assertIn('onTextChanged:', seg)
+
+        menu_item = (SRC / 'quick_ui/UiMenuItem.qml').read_text(encoding='utf-8')
+        self.assertNotIn('implicitWidth: visible ?', menu_item)
 
         main = (SRC / 'quick_ui/Main.qml').read_text(encoding='utf-8')
         # Sidebar look is restored to the 1d3699f baseline: lens sits above the full
@@ -191,7 +197,9 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertIn('running: sidebar.navGlassLive && sidebar.navGlassWarmupFrames > 0', main)
         self.assertIn('sidebar.navGlassWarmupFrames -= 1', main)
         self.assertIn('sidebar.finishNavGlassWarmup()', main)
-        self.assertIn('function onFrameSwapped()', main)
+        self.assertNotIn('function onFrameSwapped()', main)
+        self.assertIn('function hasLoadingPage(excludeRoute)', main)
+        self.assertIn('function drainPendingPageLoad()', main)
         self.assertIn('function onFontChanged()', main)
         self.assertIn('navGlassSource.scheduleUpdate()', main)
         self.assertIn('onTextChanged:', main)
@@ -675,6 +683,38 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertTrue(_descendant(track, choices))
         self.wait_until(lambda: int(seg.property('glassWarmupFrames')) == 0,
                         message='settingsTabs liquid glass warmup did not settle at 150% scale')
+
+    def test_rapid_page_switches_serialize_loading_and_keep_segmented_glass_mounted(self):
+        window, bridge = self.open_workspace(viewport=(1360, 860))
+        self.page_ready(window, 'processing')
+
+        # Load results first so we have a UiSegmentedControl to track.
+        bridge.navigate('results', skip_song_apply=True)
+        self.page_ready(window, 'results')
+        seg = self.wait_until(lambda: find_item(window, 'taskStateFilter'))
+        glass_loader = self.wait_until(lambda: find_item(seg, 'segmentLiquidGlassLoader'))
+        mounted_when_visible = bool(seg.property('liquidGlassMounted'))
+        initial_overlay = glass_loader.property('item') if mounted_when_visible else None
+
+        # Rapid burst of page switches without waiting between clicks.
+        burst = ['tuning', 'chorus', 'audio_mixdown', 'updates', 'components', 'results']
+        for route in burst:
+            bridge.navigate(route, skip_song_apply=True)
+            QTest.qWait(15)
+
+        self.page_ready(window, 'results', timeout=10.0)
+        # Switching away and back must NOT toggle liquidGlassMounted or destroy/recreate its overlay.
+        self.assertEqual(bool(glass_loader.property('active')), mounted_when_visible)
+        if mounted_when_visible:
+            self.assertIsNotNone(initial_overlay)
+            self.assertIs(glass_loader.property('item'), initial_overlay)
+
+        # When navigated away, glass keeps the same mounted state while staying hidden & non-live.
+        bridge.navigate('updates', skip_song_apply=True)
+        self.page_ready(window, 'updates', timeout=10.0)
+        self.assertEqual(bool(glass_loader.property('active')), mounted_when_visible)
+        self.assertFalse(bool(glass_loader.property('visible')))
+        self.assertFalse(bool(seg.property('glassLive')))
 
 
 def history_module_sizes():

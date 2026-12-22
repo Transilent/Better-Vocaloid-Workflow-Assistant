@@ -357,9 +357,10 @@ class SessionTests(unittest.TestCase):
         output.snapshot = snapshot
         session = RealtimeAuditionSession(renderer, output, block_frames=64)
         self.addCleanup(session.close)
-        # 10 ms device period at 48k is 80 source frames at 8k. Three
-        # periods round up to four 64-frame DSP blocks, not 3*480 frames.
-        self.assertEqual(session.target_queue_frames,256)
+        # 10 ms device period at 48k is 80 source frames at 8k. Four periods
+        # (320) and the 6-block floor (384) round to six 64-frame DSP blocks,
+        # not 4*480 device-rate frames.
+        self.assertEqual(session.target_queue_frames, 384)
 
     def test_end_of_song_is_stable_and_does_not_render_forever(self):
         session, renderer, output = self.make()
@@ -429,6 +430,48 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((renderer.closed, output.closed), (1, 1))
         with self.assertRaises(RealtimeSessionError): session.play()
         with self.assertRaises(RealtimeSessionError): session.start()
+
+    def test_wasapi_capacity_target_and_idle_publish_throttling(self):
+        class WideOutput(Output):
+            def snapshot(self):
+                value = super().snapshot()
+                value.update(sample_rate=48000, capacity_frames=16384, period_frames=512)
+                return value
+
+            def write(self, data, *, epoch, start_frame):
+                with self.lock:
+                    assert epoch == self.epoch
+                    assert start_frame == self.tail, (start_frame, self.tail)
+                    count = min(len(data), 16384 - len(self.queue))
+                    self.queue.extend(data[:count].copy())
+                    self.accepted.append((epoch, start_frame, data[:count].copy()))
+                    self.tail += count
+                    return count
+
+        renderer = Renderer()
+        renderer.sample_rate = 48000
+        output = WideOutput()
+        session = RealtimeAuditionSession(renderer, output, block_frames=512)
+        self.addCleanup(session.close)
+        # 16384-frame ring with 512-frame blocks keeps at least 6 blocks (~64 ms)
+        # buffered so WASAPI does not underrun on transient GC/UI jitter.
+        self.assertEqual(session.target_queue_frames, 3072)
+
+        publish_count = 0
+        original_publish = session._publish
+        def counting_publish(state):
+            nonlocal publish_count
+            publish_count += 1
+            return original_publish(state)
+        session._publish = counting_publish
+
+        session.start()
+        wait(session, lambda s: s['native']['queued_frames'] >= 3072)
+        settled_count = publish_count
+        time.sleep(0.12)
+        delta = publish_count - settled_count
+        # Throttled to ~50 Hz when idle/full instead of spinning 250-500 Hz.
+        self.assertLessEqual(delta, 12, f'idle publish rate too high: {delta} publishes in 120ms')
 
 
 if __name__ == '__main__':

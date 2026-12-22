@@ -176,6 +176,86 @@ class CoreTests(unittest.TestCase):
         self.wait(lambda: any(row[0] == 'seek' and row[2][0] == 1000
                               for row in self.service.commands))
 
+    def test_rapid_open_release_and_pause_without_open_session_never_fail(self):
+        import threading
+
+        started = threading.Event()
+        allow_start = threading.Event()
+
+        class StrictService(Service):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self._opened = False
+
+            def start(self):
+                super().start()
+                started.set()
+                allow_start.wait(timeout=2.0)
+
+            def open(self, request, **kwargs):
+                super().open(request, **kwargs)
+                self._opened = True
+
+            def _require_open(self, kind, value=None):
+                if not self._opened:
+                    raise RuntimeError('实时试听当前没有打开的会话。')
+                return self._control(kind, value)
+
+            def pause(self):
+                return self._require_open('pause')
+
+            def play(self):
+                return self._require_open('play')
+
+            def set_volume(self, value):
+                return self._require_open('volume', value)
+
+            def release(self):
+                result = self._require_open('release')
+                self._opened = False
+                return result
+
+        events = []
+        core = RealtimePreviewPlayerCore(
+            'fixture.dll', cache_dir='unused', service_factory=StrictService,
+            event_sink=lambda name, *args: events.append((name, args)))
+        self.addCleanup(core.close)
+
+        # Rapid enter -> leave while the worker is still in start():
+        # release + stale pause/volume must never hit StrictService or mark core failed.
+        self.assertTrue(core.open({'gain': 1.0}, position_ms=0, autoplay=True))
+        self.assertTrue(started.wait(timeout=2.0))
+        core.pause()
+        core.release()
+        core.pause()
+        core.set_volume(50)
+        allow_start.set()
+        deadline = time.perf_counter() + 0.25
+        while time.perf_counter() < deadline:
+            core.poll()
+            time.sleep(0.005)
+
+        self.assertFalse(core.failed)
+        self.assertEqual([row for row in events if row[0] == 'errorOccurred'], [])
+        self.assertEqual([row[0] for row in core._service.commands], ['start'])
+
+        # Subsequent open -> release on an opened session still releases cleanly.
+        self.assertTrue(core.open({'gain': 1.0}, position_ms=0, autoplay=False))
+        gen = core.generation
+        deadline = time.perf_counter() + 2.0
+        while not any(row[0] == 'open' and row[1] == gen for row in core._service.commands) and time.perf_counter() < deadline:
+            core.poll()
+            time.sleep(0.002)
+        self.assertTrue(any(row[0] == 'open' and row[1] == gen for row in core._service.commands))
+        core.release()
+        deadline = time.perf_counter() + 2.0
+        while not any(row[0] == 'release' for row in core._service.commands) and time.perf_counter() < deadline:
+            core.poll()
+            time.sleep(0.002)
+        core.poll()
+        self.assertFalse(core.failed)
+        self.assertEqual([row for row in events if row[0] == 'errorOccurred'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

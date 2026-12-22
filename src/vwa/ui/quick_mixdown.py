@@ -320,12 +320,16 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._preview_timer.stop()
         changed = False
         if self._preview is not None:
-            if self._preview.play_intent:
-                self._preview.set_playing(False)
-                changed = True
-            if self._view.get('loading') or (self._player is not None and getattr(self._player, 'loading', False)):
+            should_release = bool(
+                self._view.get('loading')
+                or (self._player is not None and getattr(self._player, 'loading', False))
+            )
+            if should_release:
                 self._preview.release()
                 self._preview.dirty = True
+                changed = True
+            elif self._preview.play_intent:
+                self._preview.set_playing(False)
                 changed = True
         self._poll_timer.stop()
         self._freshness_timer.stop()

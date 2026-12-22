@@ -120,7 +120,7 @@ class RealtimeAuditionSession:
                                 initial.get('period_frames') or self.block_frames)
             period = int(math.ceil(actual_period * int(renderer.sample_rate) / actual_rate))
             target = min(capacity // self.block_frames * self.block_frames,
-                         max(self.block_frames * 3, period * 3))
+                         max(self.block_frames * 6, period * 4))
         else:
             target = int(self._requested_queue_frames)
         target = ((target + self.block_frames - 1) // self.block_frames) * self.block_frames
@@ -410,6 +410,9 @@ class RealtimeAuditionSession:
             self._output.set_playing(False)
             self._output.seek(frame=initial_frame, epoch=epoch)
             state.update(state='paused', epoch=epoch)
+            last_publish_at = 0.0
+            last_published_state = None
+            last_published_seek_phase = None
             while not self._closing.is_set():
                 self._wake.clear()
                 with self._lock:
@@ -571,24 +574,40 @@ class RealtimeAuditionSession:
                     if last['phase'] != 'submitted':
                         last.update(phase='submitted', submitted_at=time.perf_counter())
                         last['request_to_submit_ms'] = (last['submitted_at'] - last['requested_at']) * 1000
-                state['telemetry'] = self._telemetry_snapshot(
-                    state, epoch, native.get('media_frame')
+                seek_phase = last.get('phase') if isinstance(last, dict) else None
+                now = time.perf_counter()
+                should_publish = (
+                    last_publish_at == 0.0
+                    or bool(commands)
+                    or state['state'] != last_published_state
+                    or seek_phase != last_published_seek_phase
+                    or (now - last_publish_at) >= 0.020
                 )
-                state.update(native=native, play_intent=intent,
-                             max_queue_frames=max(state['max_queue_frames'], queued),
-                             renderer_frame=int(self._renderer.position_frame),
-                             render_ms=tuple(render_times))
-                self._publish(state)
+                if should_publish:
+                    state['telemetry'] = self._telemetry_snapshot(
+                        state, epoch, native.get('media_frame')
+                    )
+                    state.update(native=native, play_intent=intent,
+                                 max_queue_frames=max(state['max_queue_frames'], queued),
+                                 renderer_frame=int(self._renderer.position_frame),
+                                 render_ms=tuple(render_times))
+                    self._publish(state)
+                    last_publish_at = now
+                    last_published_state = state['state']
+                    last_published_seek_phase = seek_phase
+                else:
+                    state['max_queue_frames'] = max(state['max_queue_frames'], queued)
                 if not wrote or queued >= self.target_queue_frames:
+                    sleep_s = 0.004 if queued >= self.target_queue_frames else 0.002
                     if os.name == 'nt':
                         # Event.wait(2ms) rounds to ~15.6ms on the supported
                         # Windows runtime. Its native time.sleep uses a finer
                         # timer; keep the bounded queue supplied without a
                         # persistent system timer-resolution change.
                         if not self._wake.is_set():
-                            time.sleep(0.002)
+                            time.sleep(sleep_s)
                     else:
-                        self._wake.wait(0.002)
+                        self._wake.wait(sleep_s)
         except Exception as error:
             state.update(state='failed', error='%s: %s' % (type(error).__name__, error))
         finally:

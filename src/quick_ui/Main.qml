@@ -1370,7 +1370,6 @@ ApplicationWindow {
         // this is non-zero the ShaderEffectSource stays live, then it flushes
         // one final cached snapshot before returning to zero-idle capture.
         property int navGlassWarmupFrames: 0
-        property bool navGlassWindowFrameSeen: false
         readonly property bool navLiquidActive: Boolean(
             theme.backdropBlurEnabled
             && activeNavItem !== null
@@ -1506,13 +1505,6 @@ ApplicationWindow {
         Connections {
             target: window
             ignoreUnknownSignals: true
-            function onFrameSwapped() {
-                if (sidebar.navGlassWindowFrameSeen)
-                    return
-                sidebar.navGlassWindowFrameSeen = true
-                if (sidebar.navLiquidActive)
-                    sidebar.scheduleNavGlassSnapshot()
-            }
             function onFontChanged() {
                 if (sidebar.navLiquidActive)
                     sidebar.scheduleNavGlassSnapshot()
@@ -1766,7 +1758,7 @@ ApplicationWindow {
 
                 function flushSnapshot() {
                     Qt.callLater(function() {
-                        if (navGlassSource)
+                        if (navGlassSource && sidebar.navLiquidActive)
                             navGlassSource.scheduleUpdate()
                     })
                 }
@@ -2108,12 +2100,14 @@ ApplicationWindow {
                     property int cursor: 0
                     // Only the two heaviest cold pages are pre-instantiated; never all pages.
                     readonly property var prefetchRoutes: ["results", "updates"]
-                    interval: first ? 1400 : 550
+                    interval: first ? 3000 : 1200
                     repeat: true
                     running: window.showWindow
                     onTriggered: {
                         first = false
-                        if (Date.now() - lastActivityMs < 1000)
+                        if (Date.now() - lastActivityMs < 2000)
+                            return
+                        if (pages.hasLoadingPage(""))
                             return
                         const c = window.controller
                         if (c.loading || c.workBusy || c.componentBusy || c.taskLoading
@@ -2155,6 +2149,25 @@ ApplicationWindow {
                             return child
                     }
                     return null
+                }
+                function hasLoadingPage(excludeRoute) {
+                    const children = pages.children
+                    for (let i = 0; i < children.length; ++i) {
+                        const child = children[i]
+                        if (child && typeof child.route === "string"
+                                && String(child.objectName || "").indexOf("shellLoader_") === 0
+                                && child.route !== excludeRoute
+                                && child.status === Loader.Loading)
+                            return true
+                    }
+                    return false
+                }
+                function drainPendingPageLoad() {
+                    if (pages.hasLoadingPage(""))
+                        return
+                    const target = pages.loaderFor(pages.displayed)
+                    if (target && target.completed && !target.visited)
+                        target.preload()
                 }
                 function scheduleReveal(route, seq) {
                     Qt.callLater(function() { pages.tryReveal(route, seq) })
@@ -2213,6 +2226,8 @@ ApplicationWindow {
                         && oldLoader && oldLoader.status === Loader.Ready && oldLoader.item)
                         ? old : ""
                     pages.visibleRoute = pages.retainedRoute
+                    if (targetLoader && !targetLoader.visited)
+                        targetLoader.loadWhenVisible()
                 }
                 function notePageReady(route) {
                     if (route !== pages.displayed)
@@ -2479,16 +2494,17 @@ ApplicationWindow {
         function preload() {
             if (!completed || visited)
                 return
+            visited = true
             if (!source.toString()) {
                 const properties = { theme: window.theme, controller: panel ? window.controller[panel] : window.controller }
                 if (["tuning", "chorus", "audio_mixdown"].includes(route))
                     properties.pageActive = Qt.binding(() => pageLoader.pageActive)
                 setSource(Qt.resolvedUrl(file), properties)
             }
-            visited = true
         }
         function loadWhenVisible() {
-            if (!completed || !selected) return
+            if (!completed || !selected || visited) return
+            if (pages.hasLoadingPage(route)) return
             preload()
         }
         onLoaded: {
@@ -2498,6 +2514,8 @@ ApplicationWindow {
         onStatusChanged: {
             if (status === Loader.Ready && item)
                 pages.notePageReady(route)
+            if (status !== Loader.Loading)
+                Qt.callLater(pages.drainPendingPageLoad)
         }
         onSelectedChanged: {
             if (selected) {

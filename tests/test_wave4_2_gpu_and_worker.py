@@ -431,10 +431,11 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         self.assertNotIn('model: lane.roll.beatMarks', param_lane)
 
         main_qml = (SRC / 'quick_ui/Main.qml').read_text(encoding='utf-8')
-        # Wave 4.1.0 UX: idle prefetch starts at ~1.4s (not the old 8s timer),
-        # pre-instantiates only the two heavy cold pages, and keeps an async loader.
-        self.assertIn('interval: first ? 1400 : 550', main_qml)
-        self.assertIn('Date.now() - lastActivityMs < 1000', main_qml)
+        # Wave 4.1.0 UX: idle prefetch waits for startup & user activity to settle,
+        # skips while any page loader is actively incubating, and keeps an async loader.
+        self.assertIn('interval: first ? 3000 : 1200', main_qml)
+        self.assertIn('Date.now() - lastActivityMs < 2000', main_qml)
+        self.assertIn('pages.hasLoadingPage("")', main_qml)
         self.assertIn('prefetchRoutes: ["results", "updates"]', main_qml)
         self.assertIn('objectName: "shellPagePlaceholder"', main_qml)
         self.assertNotIn('interval: first ? 8000 : 650', main_qml)

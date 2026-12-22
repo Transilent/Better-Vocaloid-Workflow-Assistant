@@ -28,15 +28,19 @@ Item {
     readonly property real pillRadius: Math.max(4, trackRadius - 3)
     property real segmentWidth: Math.max(0, width - 6) / Math.max(1, labels.length)
 
-    // Liquid Glass optical pilot: active only when visible + hardware effects + glass are enabled.
-    readonly property bool liquidGlassActive: Boolean(
-        segments.visible
-        && segments.theme
+    // Keep the ShaderEffectSource mounted once initialized so hiding/showing a
+    // hibernated page never tears down and recreates D3D11 FBO textures mid-switch.
+    readonly property bool liquidGlassMounted: Boolean(
+        segments.theme
         && segments.theme.backdropBlurEnabled
         && segments.labels.length > 0
         && segments.currentIndex >= 0
         && segments.width > 8
         && segments.height > 8
+    )
+    // Liquid Glass optical pilot: active only when visible + hardware effects + glass are enabled.
+    readonly property bool liquidGlassActive: Boolean(
+        segments.visible && segments.liquidGlassMounted
     )
 
     readonly property int clampedIndex: segments.labels.length > 0
@@ -66,7 +70,6 @@ Item {
     // Two-frame warmup for the Liquid Glass lens so glyphs on cold-start or
     // offscreen-prefetched pages are guaranteed rasterized before idle caching.
     property int glassWarmupFrames: 0
-    property bool glassWindowFrameSeen: false
     readonly property bool glassLive: Boolean(
         liquidGlassActive && (motionActive || pointerPressed || hoveredIndex >= 0 || glassWarmupFrames > 0)
     )
@@ -176,13 +179,6 @@ Item {
     Connections {
         target: segments.Window.window
         ignoreUnknownSignals: true
-        function onFrameSwapped() {
-            if (segments.glassWindowFrameSeen)
-                return
-            segments.glassWindowFrameSeen = true
-            if (segments.liquidGlassActive)
-                segments.scheduleGlassSnapshot()
-        }
         function onFontChanged() {
             if (segments.liquidGlassActive)
                 segments.scheduleGlassSnapshot()
@@ -357,11 +353,14 @@ Item {
         }
     }
 
-    // Real-time Liquid Glass ShaderEffect lens overlay (instantiated ONLY when liquidGlassActive).
+    // Real-time Liquid Glass ShaderEffect lens overlay: mounted once ready so
+    // page visibility flips never tear down/recreate D3D11 FBO textures; hidden
+    // and non-live whenever the control is off-screen.
     Loader {
         id: liquidGlassLoader
         objectName: "segmentLiquidGlassLoader"
-        active: segments.liquidGlassActive
+        active: segments.liquidGlassMounted
+        visible: segments.liquidGlassActive
         z: 10
         x: -segments.glassPad
         y: -segments.glassPad
@@ -383,7 +382,7 @@ Item {
 
             function flushSnapshot() {
                 Qt.callLater(function() {
-                    if (glassSource)
+                    if (glassSource && segments.visible && segments.liquidGlassActive)
                         glassSource.scheduleUpdate()
                 })
             }

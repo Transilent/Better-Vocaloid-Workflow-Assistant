@@ -951,7 +951,7 @@ class _RealtimeWorkerServer:
                 device_index = -1
             extra = {"device_index": device_index} if device_index >= 0 else {}
             return native_output(spec.dll_path, sample_rate=sample_rate, channels=channels,
-                                 capacity_frames=4096, period_frames=256, mode="wasapi", **extra)
+                                 capacity_frames=16384, period_frames=512, mode="wasapi", **extra)
 
         return create_output
 

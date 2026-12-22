@@ -159,6 +159,7 @@ class RealtimePreviewPlayerCore:
 
     def _run(self):
         started = False
+        opened_generation = None
         try:
             while True:
                 with self._condition:
@@ -174,11 +175,17 @@ class RealtimePreviewPlayerCore:
                         started = True
                         if generation != self._current_generation():
                             continue
+                        opened_generation = None
                         self._service.open(value['request'], dll_path=self.dll_path,
                                            position_ms=value['position'],
                                            autoplay=value['autoplay'], volume=self._volume,
                                            request_id=generation)
-                    elif started:
+                        opened_generation = generation
+                    elif kind == 'release':
+                        if started and opened_generation is not None:
+                            self._service.release()
+                            opened_generation = None
+                    elif started and generation is not None and generation == opened_generation:
                         if kind == 'seek':
                             identifier = self._service.seek(value[0], autoplay=value[1])
                             self._messages.put(('seek_sent', generation, (token, identifier)))
@@ -303,7 +310,8 @@ class RealtimePreviewPlayerCore:
                 kind, generation, data = self._messages.get_nowait()
             except queue.Empty:
                 break
-            if generation != self._current_generation():
+            current_gen = self._current_generation()
+            if current_gen is None or generation != current_gen:
                 continue
             if kind == 'error':
                 self._fail(data)
@@ -316,7 +324,7 @@ class RealtimePreviewPlayerCore:
                 self._fail(event.get('message') or event.get('stderr_tail') or '连续试听服务已退出')
                 continue
             current_gen = self._current_generation()
-            if event.get('request_id') != current_gen or self.failed:
+            if current_gen is None or event.get('request_id') != current_gen or self.failed:
                 continue
             kind = event.get('type')
             if kind == 'error':
