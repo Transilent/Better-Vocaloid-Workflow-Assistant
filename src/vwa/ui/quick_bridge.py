@@ -591,7 +591,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         return any(lane.kind for lane in self._activities if lane not in self._quiet_lanes)
 
     def _refresh_activity(self):
-        busy = any(lane.kind for lane in self._activities)
+        # Quiet reads (task scan/detail, catalog, log, discovery) must not keep the
+        # 1s taskbar pulse alive; still emit so UI bindings always see the change.
+        busy = any(lane.kind for lane in self._activities if lane not in self._quiet_lanes)
         if busy and not self._operation_timer.isActive():
             self._operation_timer.start()
         elif not busy:
@@ -645,9 +647,20 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Property('QVariantList', notify=operationActivityChanged)
     def activeOperations(self):
+        return self._operation_rows()
+
+    @Property('QVariantList', notify=operationActivityChanged)
+    def taskbarOperations(self):
+        """User-facing operations only: quiet background lanes are excluded."""
+        return self._operation_rows(user_facing_only=True)
+
+    def _operation_rows(self, *, user_facing_only=False):
         from vwa.state.task_store import format_size
         active = []
         for lane in self._activities:
+            user_facing = lane not in self._quiet_lanes
+            if user_facing_only and not user_facing:
+                continue
             row = lane.activity
             if not row:
                 continue
@@ -681,6 +694,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                 row['timing'] = tr('正在等外部编辑器导出 · 已等待 {0}', clock_text(row['elapsed']))
             elif row['quiet'] >= 15:
                 row['timing'] = tr('等待下一次进度 · 已等待 {0}', clock_text(row['elapsed']))
+            row['userFacing'] = user_facing
             if row.get('total'):
                 row['fraction'] = row['done'] / row['total']
                 unit = row['unit']
