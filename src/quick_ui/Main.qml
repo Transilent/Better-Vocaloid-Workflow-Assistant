@@ -87,6 +87,29 @@ ApplicationWindow {
     ]
     property string workPage: controller.isStageTool(controller.route) ? "processing" : controller.route
     readonly property string stageTool: controller.isStageTool(controller.route) ? controller.route : ""
+    // Local, optimistic navigation state. `requestedRoute` follows the user's last
+    // click in the same input frame; `controller.navigate` is committed on the next
+    // event-loop turn so rapid clicks coalesce to the last route.
+    property string requestedRoute: ""
+    readonly property string pendingRoute: window.navCommitQueued ? window.navQueuedRoute : ""
+    readonly property string targetRoute: window.requestedRoute !== ""
+        ? window.requestedRoute
+        : (window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage))
+    readonly property string activeWorkPage: {
+        const route = window.requestedRoute !== "" ? window.requestedRoute : window.workPage
+        // Stage tools (e.g. components) overlay the page the user came from;
+        // keep its sidebar entry highlighted immediately instead of flashing processing.
+        if (window.controller.isStageTool(route))
+            return window.workPage === "publishing" ? "video_mixdown" : window.workPage
+        return route === "publishing" ? "video_mixdown" : route
+    }
+    property int navRequestId: 0
+    property int navQueuedId: 0
+    property string navQueuedRoute: ""
+    property bool navCommitQueued: false
+    property bool navCalling: false
+    property bool navSignalDuringCall: false
+    property var pageReadyActions: []
     readonly property bool drawerDocked: drawerRequested && !stageTool
     property bool drawerRequested: false
     property bool closingAfterTask: false
@@ -210,11 +233,83 @@ ApplicationWindow {
         if (b === "publishing") b = "video_mixdown"
         return a === b
     }
+    function normalizeRoute(route) {
+        const value = String(route || "")
+        if (value === "tuning_workshop") return "tuning"
+        if (value === "publishing") return "video_mixdown"
+        return value
+    }
     function go(route) {
         songPopover.close()
         spotlight.close()
         stagePeekPopover.close()
-        controller.navigate(route)
+        if (!route)
+            return
+        const raw = String(route)
+        window.navRequestId += 1
+        window.requestedRoute = window.normalizeRoute(raw)
+        window.navQueuedId = window.navRequestId
+        window.navQueuedRoute = raw
+        // Coalesce rapid clicks: a single deferred commit always uses the last click.
+        if (!window.navCommitQueued) {
+            window.navCommitQueued = true
+            Qt.callLater(function() { window.commitNavigation() })
+        }
+    }
+    function commitNavigation() {
+        if (!window.navCommitQueued)
+            return
+        window.navCommitQueued = false
+        const raw = window.navQueuedRoute
+        const seq = window.navQueuedId
+        window.navQueuedRoute = ""
+        if (!raw)
+            return
+        window.navCalling = true
+        window.navSignalDuringCall = false
+        try {
+            window.controller.navigate(raw)
+        } finally {
+            window.navCalling = false
+        }
+        // If the controller rejected or normalized the route without emitting,
+        // fall back to the backend route after the event loop has settled.
+        if (window.navRequestId === seq && !window.navSignalDuringCall) {
+            Qt.callLater(function() {
+                if (window.navCommitQueued || window.navRequestId !== seq)
+                    return
+                window.reconcileNavigation()
+            })
+        }
+    }
+    function reconcileNavigation() {
+        // A newer local click waiting for the next event-loop turn always wins;
+        // otherwise follow backend truth (including direct state.navigate + emit).
+        if (window.navCommitQueued)
+            return
+        const route = window.normalizeRoute(window.controller.route)
+        if (window.requestedRoute !== route)
+            window.requestedRoute = route
+    }
+    function afterPageReady(route, action) {
+        if (typeof action !== "function")
+            return
+        const loader = pages.loaderFor(route)
+        if (loader && loader.selected && loader.item && loader.status === Loader.Ready) {
+            action()
+            return
+        }
+        window.pageReadyActions = window.pageReadyActions.concat([{ route: route, action: action }])
+    }
+    function flushPageReadyActions(route) {
+        if (!window.pageReadyActions.length)
+            return
+        const pending = []
+        for (const entry of window.pageReadyActions) {
+            if (entry.route === route) entry.action()
+            else pending.push(entry)
+        }
+        window.pageReadyActions = pending
     }
     function setTool(route) {
         if (stageTool === route)
@@ -274,6 +369,9 @@ ApplicationWindow {
             const route = window.controller.route
             if (!window.controller.isStageTool(route))
                 window.workPage = route
+            if (window.navCalling)
+                window.navSignalDuringCall = true
+            window.reconcileNavigation()
         }
     }
 
@@ -1076,12 +1174,21 @@ ApplicationWindow {
                     window.controller.support.checkForUpdates()
                 }},
                 {group: window.t("快捷命令"), label: window.t("切换混音 A/B"), icon: "nav_mixdown",
-                    run: () => { window.go("audio_mixdown"); window.controller.mixdown.toggleStudioBypass() }},
+                    run: () => {
+                        window.go("audio_mixdown")
+                        // Wait until the mixdown page is ready & settled before toggling A/B.
+                        window.afterPageReady("audio_mixdown", () => {
+                            Qt.callLater(() => window.controller.mixdown.toggleStudioBypass())
+                        })
+                    }},
                 {group: window.t("快捷命令"), label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: window.keyLabel("chorus_review"),
                     run: () => {
                         window.go("chorus")
-                        const item = chorusLoader.item
-                        if (item) item.nextIssue()
+                        // The page is created asynchronously now; run the command once it is ready.
+                        window.afterPageReady("chorus", () => {
+                            const item = chorusLoader.item
+                            if (item) item.nextIssue()
+                        })
                     }},
                 {group: window.t("快捷命令"), label: window.t("安全保存当前全部进度"), icon: "save", key: "Ctrl+Shift+S",
                     run: () => window.controller.saveAllAndFlush()},
@@ -1244,6 +1351,7 @@ ApplicationWindow {
 
         // Vertical Liquid Glass sliding navigation capsule state (declarative rest lock, zero idle GPU)
         property Item activeNavItem: null
+        property Item selectedNavItem: null
         property real navTargetX: 0
         property real navTargetY: 0
         property real navTargetW: 0
@@ -1256,6 +1364,13 @@ ApplicationWindow {
         property real navPillPress: 0.0
         property real navPillScaleX: 1.0
         property real navPillScaleY: 1.0
+        property bool navSyncScheduled: false
+        property bool navSyncAnimate: false
+        // First-frame / content-change warmup for the Liquid Glass lens.  While
+        // this is non-zero the ShaderEffectSource stays live, then it flushes
+        // one final cached snapshot before returning to zero-idle capture.
+        property int navGlassWarmupFrames: 0
+        property bool navGlassWindowFrameSeen: false
         readonly property bool navLiquidActive: Boolean(
             theme.backdropBlurEnabled
             && activeNavItem !== null
@@ -1263,6 +1378,10 @@ ApplicationWindow {
             && navTargetH > 12
             && sidebar.width > 20
             && sidebar.height > 100
+        )
+        readonly property bool navGlassLive: Boolean(
+            navLiquidActive && (navMotionActive || navGlassWarmupFrames > 0
+                || (activeNavItem !== null && activeNavItem.down))
         )
 
         function syncNavTarget(animate) {
@@ -1276,7 +1395,10 @@ ApplicationWindow {
             navTargetY = pt.y
             navTargetW = activeNavItem.width
             navTargetH = activeNavItem.height
-            if (!animate || !navLiquidActive || !_navInitialized || Math.abs(prevY - pt.y) < 0.5) {
+            const pressedNow = Boolean(activeNavItem && activeNavItem.down)
+            const inFlight = navMotionActive || pressedNow || navPillPress > 0.001
+                || Math.abs(_animNavY - pt.y) >= 0.5
+            if (!animate || !navLiquidActive || !_navInitialized) {
                 LiquidSpring.snapPillMotion(_navMotion, pt.y)
                 _animNavY = pt.y
                 navPillPress = 0.0
@@ -1284,6 +1406,14 @@ ApplicationWindow {
                 navPillScaleY = 1.0
                 navMotionActive = false
                 _navInitialized = true
+                scheduleNavGlassSnapshot()
+            } else if (Math.abs(prevY - pt.y) < 0.5 && !inFlight) {
+                LiquidSpring.snapPillMotion(_navMotion, pt.y)
+                _animNavY = pt.y
+                navPillPress = 0.0
+                navPillScaleX = 1.0
+                navPillScaleY = 1.0
+                navMotionActive = false
                 scheduleNavGlassSnapshot()
             } else {
                 if (!navMotionActive) {
@@ -1295,22 +1425,98 @@ ApplicationWindow {
             }
         }
 
-        function scheduleNavGlassSnapshot() {
-            if (sidebarNavGlassLoader.item && typeof sidebarNavGlassLoader.item.refreshSnapshot === "function") {
-                sidebarNavGlassLoader.item.refreshSnapshot()
+        // Coalesce layout/selection syncs so rapid clicks never snap the spring mid-flight.
+        function scheduleNavSync(animate) {
+            navSyncAnimate = navSyncAnimate || !!animate
+            if (navSyncScheduled)
+                return
+            navSyncScheduled = true
+            Qt.callLater(function() {
+                const animateNow = sidebar.navSyncAnimate
+                sidebar.navSyncScheduled = false
+                sidebar.navSyncAnimate = false
+                sidebar.syncNavTarget(animateNow)
+            })
+        }
+
+        // A newly selected item becomes the pill target in the same input frame.
+        function noteNavSelected(item, animate) {
+            if (!item)
+                return
+            sidebar.selectedNavItem = item
+            sidebar.activeNavItem = item
+            sidebar.scheduleNavSync(animate !== false)
+        }
+
+        // Press feedback: any nav item (not only the selected one) claims the pill and wakes the spring.
+        function noteNavPressed(item) {
+            if (!item || !item.down)
+                return
+            sidebar.activeNavItem = item
+            sidebar.syncNavTarget(true)
+            if (sidebar.navLiquidActive)
+                sidebar.navMotionActive = true
+        }
+
+        // If press/release does not commit a selection change, settle back on the selected item.
+        function releaseNavPress(item) {
+            if (item && item.down)
+                return
+            const selected = sidebar.selectedNavItem
+            if (!selected)
+                return
+            if (sidebar.activeNavItem !== selected) {
+                sidebar.activeNavItem = selected
+                sidebar.syncNavTarget(true)
+            } else if (sidebar.navLiquidActive && (sidebar.navMotionActive || sidebar.navPillPress > 0.001)) {
+                sidebar.navMotionActive = true
             }
         }
 
-        onWidthChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
-        onHeightChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
-        onNavLiquidActiveChanged: Qt.callLater(function() { sidebar.syncNavTarget(false) })
+        function scheduleNavGlassSnapshot() {
+            if (!sidebar.navLiquidActive)
+                return
+            // Keep live capture across two rendered frames so glyphs from a
+            // just-created/relaid-out row are present in the texture.
+            sidebar.navGlassWarmupFrames = 2
+        }
+
+        function finishNavGlassWarmup() {
+            sidebar.navGlassWarmupFrames = 0
+            if (sidebarNavGlassLoader.item && typeof sidebarNavGlassLoader.item.flushSnapshot === "function")
+                sidebarNavGlassLoader.item.flushSnapshot()
+        }
+
+        onWidthChanged: sidebar.scheduleNavSync(false)
+        onHeightChanged: sidebar.scheduleNavSync(false)
+        onNavLiquidActiveChanged: {
+            if (!sidebar.navLiquidActive)
+                sidebar.navGlassWarmupFrames = 0
+            sidebar.scheduleNavSync(false)
+        }
 
         Connections {
             target: theme
             ignoreUnknownSignals: true
             function onDarkChanged() { sidebar.scheduleNavGlassSnapshot() }
             function onMaterialModeChanged() { sidebar.scheduleNavGlassSnapshot() }
-            function onScaleChanged() { Qt.callLater(function() { sidebar.syncNavTarget(false) }) }
+            function onScaleChanged() { sidebar.scheduleNavSync(false) }
+        }
+
+        Connections {
+            target: window
+            ignoreUnknownSignals: true
+            function onFrameSwapped() {
+                if (sidebar.navGlassWindowFrameSeen)
+                    return
+                sidebar.navGlassWindowFrameSeen = true
+                if (sidebar.navLiquidActive)
+                    sidebar.scheduleNavGlassSnapshot()
+            }
+            function onFontChanged() {
+                if (sidebar.navLiquidActive)
+                    sidebar.scheduleNavGlassSnapshot()
+            }
         }
 
         FrameAnimation {
@@ -1337,6 +1543,20 @@ ApplicationWindow {
                     sidebar.navMotionActive = false
                     sidebar.scheduleNavGlassSnapshot()
                 }
+            }
+        }
+
+        FrameAnimation {
+            id: sidebarNavGlassWarmup
+            running: sidebar.navGlassLive && sidebar.navGlassWarmupFrames > 0
+            onTriggered: {
+                if (!sidebar.navLiquidActive || sidebar.navGlassWarmupFrames <= 0) {
+                    sidebar.navGlassWarmupFrames = 0
+                    return
+                }
+                sidebar.navGlassWarmupFrames -= 1
+                if (sidebar.navGlassWarmupFrames === 0)
+                    sidebar.finishNavGlassWarmup()
             }
         }
 
@@ -1520,29 +1740,36 @@ ApplicationWindow {
             }
         }
 
-        // Real-time Liquid Glass lens overlay for active sidebar navigation item (sibling of sidebarNavContent)
+        // Real-time Liquid Glass lens overlay for the active navigation item.
+        // The captured source is the full sidebar content (including labels/icons),
+        // so the lens refracts text and icons exactly like the 4.1.0 baseline.
+        // `live` runs only while the spring moves, a pointer is pressed, or the
+        // two-frame warmup is active; at rest the cached texture is reused.
         Loader {
             id: sidebarNavGlassLoader
             objectName: "sidebarNavLiquidGlassLoader"
             active: sidebar.navLiquidActive
             anchors.fill: parent
             z: 5
+            onLoaded: {
+                sidebar.scheduleNavGlassSnapshot()
+                Qt.callLater(function() {
+                    if (sidebar.navLiquidActive)
+                        sidebar.scheduleNavGlassSnapshot()
+                })
+            }
             sourceComponent: Item {
                 id: navGlassOverlay
                 anchors.fill: parent
                 readonly property real dpr: (Screen.devicePixelRatio > 0 && isFinite(Screen.devicePixelRatio))
                     ? Math.max(1.0, Screen.devicePixelRatio) : 1.0
 
-                function refreshSnapshot() {
-                    if (navGlassSource.visible) {
-                        Qt.callLater(function() {
-                            if (navGlassSource)
-                                navGlassSource.scheduleUpdate()
-                        })
-                    }
+                function flushSnapshot() {
+                    Qt.callLater(function() {
+                        if (navGlassSource)
+                            navGlassSource.scheduleUpdate()
+                    })
                 }
-
-                Component.onCompleted: refreshSnapshot()
 
                 ShaderEffectSource {
                     id: navGlassSource
@@ -1555,7 +1782,9 @@ ApplicationWindow {
                     hideSource: false
                     smooth: true
                     mipmap: false
-                    live: sidebar.navLiquidActive && sidebar.navMotionActive
+                    // Live only during spring motion, pointer press, or the 2-frame
+                    // warmup; otherwise reuse the cached texture (zero idle capture).
+                    live: sidebar.navGlassLive
                 }
 
                 ShaderEffect {
@@ -1595,6 +1824,7 @@ ApplicationWindow {
                 }
             }
         }
+
     }
 
     component NavGroup: ColumnLayout {
@@ -1638,27 +1868,34 @@ ApplicationWindow {
                 Accessible.name: modelData.label
                 helpText: window.withKey(Accessible.name, ({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[modelData.route]
                                         || "nav_" + modelData.route)
-                selected: window.sameSection(window.workPage, modelData.route)
+                // Selection follows the optimistic requested route first, so the
+                // capsule and highlight respond in the same input frame as the click.
+                selected: window.sameSection(window.activeWorkPage, modelData.route)
                 onSelectedChanged: {
-                    if (selected) {
-                        sidebar.activeNavItem = nav
-                        Qt.callLater(function() { sidebar.syncNavTarget(true) })
-                    }
+                    if (selected)
+                        sidebar.noteNavSelected(nav, true)
                 }
                 onYChanged: {
-                    if (selected) Qt.callLater(function() { sidebar.syncNavTarget(false) })
+                    if (selected) sidebar.scheduleNavSync(false)
                 }
-                onDownChanged: {
-                    if (selected && sidebar.navLiquidActive) sidebar.navMotionActive = true
+                onTextChanged: {
+                    if (selected && sidebar.navLiquidActive) sidebar.scheduleNavGlassSnapshot()
                 }
                 onPlayingChanged: if (selected && sidebar.navLiquidActive) sidebar.scheduleNavGlassSnapshot()
                 onReviewCountChanged: if (selected && sidebar.navLiquidActive) sidebar.scheduleNavGlassSnapshot()
                 onActivityChanged: if (selected && sidebar.navLiquidActive) sidebar.scheduleNavGlassSnapshot()
-                Component.onCompleted: {
-                    if (selected) {
-                        sidebar.activeNavItem = nav
-                        Qt.callLater(function() { sidebar.syncNavTarget(false) })
+                onDownChanged: {
+                    if (down) {
+                        sidebar.noteNavPressed(nav)
+                    } else {
+                        // Let a pending click/selection commit first; otherwise restore
+                        // the highlight to the actually selected item on the next tick.
+                        Qt.callLater(function() { sidebar.releaseNavPress(nav) })
                     }
+                }
+                Component.onCompleted: {
+                    if (selected)
+                        sidebar.noteNavSelected(nav, false)
                 }
                 Layout.fillWidth: true
                 Layout.preferredHeight: 38
@@ -1843,30 +2080,60 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                readonly property string displayed: window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage)
+                // Target page follows the optimistic route first, then backend truth.
+                readonly property string displayed: window.targetRoute
+                // Page transitions are driven by a local generation counter. A target page
+                // is only revealed while its generation is still the newest request.
+                property string currentRoute: ""
+                property string retainedRoute: ""
+                property string revealingRoute: ""
+                // The one page actually on screen. It changes atomically with the
+                // visibility decision (before any target reveal/animation starts).
+                property string visibleRoute: ""
+                property string revealTarget: ""
+                property int transitionSeq: 0
+                property int revealSeq: 0
+                property bool targetReady: false
+                // Keep the stable shell visible under the very first reveal as well,
+                // so a cold page sliding into place never exposes an empty stage.
+                // Only while the very first target is loading and no page is visible.
+                // Once the target becomes visible (or an old page is retained), the
+                // shared window background (or that page) is the only backdrop.
+                readonly property bool placeholderVisible: visibleRoute === ""
+                    && retainedRoute === "" && !targetReady
                 Timer {
                     id: pagePreloader
                     property bool first: true
                     property double lastActivityMs: Date.now()
-                    interval: first ? 8000 : 650
+                    property int cursor: 0
+                    // Only the two heaviest cold pages are pre-instantiated; never all pages.
+                    readonly property var prefetchRoutes: ["results", "updates"]
+                    interval: first ? 1400 : 550
                     repeat: true
                     running: window.showWindow
                     onTriggered: {
-                        if (first) {
-                            first = false
-                            // Continue to check idle gate before prefetching the first page.
-                        }
-                        if (Date.now() - lastActivityMs < 2000)
+                        first = false
+                        if (Date.now() - lastActivityMs < 1000)
                             return
-                        if (window.controller.loading || window.controller.workBusy
-                                || window.controller.componentBusy
-                                || (window.controller.operationActivities || []).length > 0)
+                        const c = window.controller
+                        if (c.loading || c.workBusy || c.componentBusy || c.taskLoading
+                                || (c.activeOperations || []).length > 0)
                             return
-                        for (const loader of Array.from(pages.children)) {
-                            if (loader && typeof loader.prefetch === "function" && !loader.prefetched) {
+                        // results first, then updates; wait for the previous prefetch to
+                        // finish so both never compete for the UI thread at once.
+                        while (cursor < prefetchRoutes.length) {
+                            const loader = pages.loaderFor(prefetchRoutes[cursor])
+                            if (!loader) {
+                                cursor += 1
+                                continue
+                            }
+                            if (!loader.prefetched) {
                                 loader.prefetch()
                                 return
                             }
+                            if (loader.status === Loader.Loading)
+                                return
+                            cursor += 1
                         }
                         running = false
                     }
@@ -1875,7 +2142,189 @@ ApplicationWindow {
                     target: window
                     function onWorkPageChanged() { pagePreloader.lastActivityMs = Date.now() }
                     function onStageToolChanged() { pagePreloader.lastActivityMs = Date.now() }
+                    function onRequestedRouteChanged() { pagePreloader.lastActivityMs = Date.now() }
                     function onActiveFocusItemChanged() { pagePreloader.lastActivityMs = Date.now() }
+                }
+
+                function loaderFor(route) {
+                    const children = pages.children
+                    for (let i = 0; i < children.length; ++i) {
+                        const child = children[i]
+                        if (child && typeof child.route === "string" && child.route === route
+                                && String(child.objectName || "").indexOf("shellLoader_") === 0)
+                            return child
+                    }
+                    return null
+                }
+                function scheduleReveal(route, seq) {
+                    Qt.callLater(function() { pages.tryReveal(route, seq) })
+                }
+                function beginTransition(route) {
+                    if (!route)
+                        return
+                    pages.transitionSeq += 1
+                    const seq = pages.transitionSeq
+                    revealTimer.stop()
+                    // The page actually on screen may be an in-flight target before
+                    // currentRoute advances, or a prefetched target whose deferred
+                    // reveal has not started yet. visibleRoute tracks that page
+                    // synchronously, so it is the authoritative old page.
+                    const old = pages.visibleRoute || pages.revealingRoute || pages.currentRoute
+                    pages.revealTarget = ""
+                    pages.revealSeq = 0
+                    pages.revealingRoute = ""
+                    // Stop stale transforms on every non-target page and restore a
+                    // clean resting state before deciding what may remain visible.
+                    for (const child of pages.children) {
+                        if (child && typeof child.finishRevealVisual === "function" && child.route !== route)
+                            child.finishRevealVisual()
+                    }
+                    const targetLoader = pages.loaderFor(route)
+                    const targetLoaded = !!targetLoader && targetLoader.status === Loader.Ready && !!targetLoader.item
+                    if (route === pages.currentRoute && targetLoaded) {
+                        // Returning to the already settled page: restore it directly;
+                        // no other page may stay retained or mid-reveal.
+                        if (targetLoader && typeof targetLoader.finishRevealVisual === "function")
+                            targetLoader.finishRevealVisual()
+                        pages.retainedRoute = ""
+                        pages.visibleRoute = route
+                        pages.targetReady = true
+                        return
+                    }
+                    pages.targetReady = false
+                    if (targetLoaded) {
+                        // The target is ready: hide the old page now. Never keep both
+                        // visible; the target reveals over the shared window background.
+                        pages.retainedRoute = ""
+                        pages.visibleRoute = route
+                        pages.targetReady = true
+                        if (window.theme.reduceMotion) {
+                            pages.settleDirect(route, seq)
+                        } else {
+                            targetLoader.prepareReveal()
+                            pages.scheduleReveal(route, seq)
+                        }
+                        return
+                    }
+                    // Target still loading: retain only the page that was actually
+                    // visible, so a stale/never-displayed route cannot leak through.
+                    const oldLoader = old !== "" ? pages.loaderFor(old) : null
+                    pages.retainedRoute = (old !== "" && old !== route
+                        && oldLoader && oldLoader.status === Loader.Ready && oldLoader.item)
+                        ? old : ""
+                    pages.visibleRoute = pages.retainedRoute
+                }
+                function notePageReady(route) {
+                    if (route !== pages.displayed)
+                        return
+                    const loader = pages.loaderFor(route)
+                    if (!loader || loader.status !== Loader.Ready || !loader.item)
+                        return
+                    pages.targetReady = true
+                    pages.tryReveal(route, pages.transitionSeq)
+                }
+                function tryReveal(route, seq) {
+                    if (!route || seq !== pages.transitionSeq || route !== pages.displayed)
+                        return
+                    const loader = pages.loaderFor(route)
+                    if (!loader || loader.status !== Loader.Ready || !loader.item)
+                        return
+                    if (!loader.selected) {
+                        pages.scheduleReveal(route, seq)
+                        return
+                    }
+                    // Single-page invariant: old page leaves before the target reveal.
+                    pages.retainedRoute = ""
+                    pages.visibleRoute = route
+                    pages.targetReady = true
+                    window.flushPageReadyActions(route)
+                    if (pages.revealingRoute === route)
+                        return
+                    if (window.theme.reduceMotion) {
+                        pages.settleDirect(route, seq)
+                        return
+                    }
+                    pages.revealingRoute = route
+                    pages.revealTarget = route
+                    pages.revealSeq = seq
+                    loader.startReveal()
+                    revealTimer.restart()
+                }
+                function settleDirect(route, seq) {
+                    if (seq !== pages.transitionSeq || route !== pages.displayed)
+                        return
+                    const loader = pages.loaderFor(route)
+                    if (loader)
+                        loader.finishRevealVisual()
+                    pages.currentRoute = route
+                    pages.retainedRoute = ""
+                    pages.visibleRoute = route
+                    pages.revealingRoute = ""
+                    pages.revealTarget = ""
+                    pages.revealSeq = 0
+                    pages.targetReady = true
+                    window.flushPageReadyActions(route)
+                }
+                function finishReveal(route, seq) {
+                    if (!route || seq !== pages.revealSeq || seq !== pages.transitionSeq || route !== pages.displayed)
+                        return
+                    const loader = pages.loaderFor(route)
+                    if (loader)
+                        loader.finishRevealVisual()
+                    pages.currentRoute = route
+                    pages.retainedRoute = ""
+                    pages.visibleRoute = route
+                    pages.revealingRoute = ""
+                    pages.revealTarget = ""
+                    pages.revealSeq = 0
+                    pages.targetReady = true
+                }
+                Timer {
+                    id: revealTimer
+                    interval: 150
+                    repeat: false
+                    onTriggered: pages.finishReveal(pages.revealTarget, pages.revealSeq)
+                }
+                onDisplayedChanged: pages.beginTransition(pages.displayed)
+                Component.onCompleted: pages.beginTransition(pages.displayed)
+
+                // Stable cold-start shell: shown only while no page (target or retained
+                // old page) can be painted yet, so navigation never flashes an empty area.
+                Rectangle {
+                    id: pagePlaceholder
+                    objectName: "shellPagePlaceholder"
+                    anchors.fill: parent
+                    z: 0
+                    visible: pages.placeholderVisible
+                    // Shared window background, not a forced opaque page colour:
+                    // keep showArtwork's transparent artwork visible behind the shell.
+                    color: theme.pageBackground
+                    Column {
+                        x: Math.round(26 * theme.scale)
+                        y: Math.round(24 * theme.scale)
+                        width: Math.max(0, parent.width - Math.round(52 * theme.scale))
+                        spacing: Math.round(12 * theme.scale)
+                        Rectangle {
+                            width: Math.min(Math.round(240 * theme.scale), Math.max(80, parent.width * 0.32))
+                            height: Math.round(22 * theme.scale)
+                            radius: Math.round(7 * theme.scale)
+                            color: theme.dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0.08, 0.1, 0.16, 0.055)
+                        }
+                        Rectangle {
+                            width: Math.min(Math.round(420 * theme.scale), Math.max(120, parent.width * 0.52))
+                            height: Math.round(12 * theme.scale)
+                            radius: Math.round(6 * theme.scale)
+                            color: theme.dark ? Qt.rgba(1, 1, 1, 0.045) : Qt.rgba(0.08, 0.1, 0.16, 0.038)
+                        }
+                        Rectangle {
+                            width: parent.width
+                            height: Math.max(120, parent.height * 0.38)
+                            radius: Math.round(14 * theme.scale)
+                            color: theme.dark ? Qt.rgba(1, 1, 1, 0.032) : Qt.rgba(0.08, 0.1, 0.16, 0.025)
+                            border.width: 1
+                            border.color: theme.lineSubtle
+                        }
+                    }
                 }
                 PageLoader { route: "processing"; file: "PreparationPage.qml" }
                 PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
@@ -1973,28 +2422,59 @@ ApplicationWindow {
         objectName: "shellLoader_" + route
         width: parent.width
         height: parent.height
+        // Target page always paints above the retained old page during a transition.
+        z: selected ? 2 : 1
         readonly property bool selected: pages.displayed === route
         readonly property bool pageActive: selected
         property bool completed: false
         property bool visited: false
         property bool prefetched: false
+        property real revealShift: Math.max(4, Math.min(6, 5 * theme.scale))
         // Pages hibernate via pageActive=false instead of being unloaded, preserving user state across tabs.
+        asynchronous: true
         active: visited
-        visible: selected && status === Loader.Ready
+        enabled: selected
+        // Only pages.visibleRoute may paint, and it is set atomically before any
+        // reveal starts. The target and retained branches are mutually exclusive
+        // by `selected`, so two pages can never be visible at once.
+        visible: (selected && status === Loader.Ready && pages.visibleRoute === route)
+            || (!selected && route === pages.retainedRoute && pages.visibleRoute === route
+                && status === Loader.Ready && route !== pages.displayed)
+        // Subtle vertical content settle only; no whole-page opacity over the old
+        // page. Target is always opaque when it first becomes visible.
         NumberAnimation {
-            id: pageFadeIn
+            id: pageReveal
             target: pageLoader
-            property: "opacity"
-            from: 0.86
-            to: 1.0
-            duration: 95
+            property: "y"
+            from: pageLoader.revealShift
+            to: 0
+            duration: 140
             easing.type: Easing.OutCubic
         }
-        onVisibleChanged: if (visible && !theme.reduceMotion) pageFadeIn.restart()
+        function prepareReveal() {
+            pageReveal.stop()
+            opacity = 1
+            y = revealShift
+        }
+        function startReveal() {
+            pageReveal.stop()
+            opacity = 1
+            y = revealShift
+            pageReveal.start()
+        }
+        function finishRevealVisual() {
+            pageReveal.stop()
+            opacity = 1
+            y = 0
+        }
         function prefetch() {
+            if (prefetched || !completed)
+                return
             prefetched = true
-            if (!source.toString())
-                Qt.createComponent(Qt.resolvedUrl(file), Component.Asynchronous)
+            // Genuinely pre-instantiate the page: visited=true makes it active (hidden,
+            // because selected=false) so the first click only has to reveal a ready item.
+            if (!visited && !source.toString())
+                preload()
         }
         function preload() {
             if (!completed || visited)
@@ -2011,8 +2491,24 @@ ApplicationWindow {
             if (!completed || !selected) return
             preload()
         }
-        onLoaded: if (item && "keyboard" in item) item.keyboard = window.keyboard
-        onSelectedChanged: loadWhenVisible()
+        onLoaded: {
+            if (item && "keyboard" in item) item.keyboard = window.keyboard
+            pages.notePageReady(route)
+        }
+        onStatusChanged: {
+            if (status === Loader.Ready && item)
+                pages.notePageReady(route)
+        }
+        onSelectedChanged: {
+            if (selected) {
+                loadWhenVisible()
+            } else {
+                // A stale target must not keep a half-finished reveal transform.
+                pageReveal.stop()
+                opacity = 1
+                y = 0
+            }
+        }
         Component.onCompleted: {
             completed = true
             loadWhenVisible()
@@ -2467,6 +2963,8 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        if (window.requestedRoute === "")
+            window.requestedRoute = window.normalizeRoute(window.controller.route)
         if (window.showWindow && !VwaTheme.reduceMotion) {
             window.contentItem.transformOrigin = Item.Center
             window.contentItem.opacity = 0

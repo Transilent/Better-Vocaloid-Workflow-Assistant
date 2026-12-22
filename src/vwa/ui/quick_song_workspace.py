@@ -392,10 +392,16 @@ class QuickSongWorkspace(QObject):
             self.refreshFiles()
         return True
 
-    def apply_to_page(self, route, *, tuning_source=None, preparation_draft=None):
+    def apply_to_page(self, route, *, tuning_source=None, preparation_draft=None, generation=None):
+        bridge = self.bridge
+
+        def current():
+            return generation is None or (generation == bridge.navigationGeneration and bridge.route == route)
+
+        if not current():
+            return False
         if route in self._applied and tuning_source is None:
             return
-        bridge = self.bridge
         project = self._project
         if route == 'processing':
             bridge.restore_song_preparation(project, base_draft=preparation_draft)
@@ -418,7 +424,8 @@ class QuickSongWorkspace(QObject):
                 dlv._reload()
         elif route == 'results' and self._job:
             bridge.focus_song_task(str(self._job))
-        self._applied.add(route)
+        if current():
+            self._applied.add(route)
 
     @Slot('QVariantList', result=bool)
     def linkFiles(self, urls):

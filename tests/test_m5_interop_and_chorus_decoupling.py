@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -164,7 +165,13 @@ class InteropTests(unittest.TestCase):
                 for route, item in [('updates', 'settingsShowChorusWorkspace'), ('tuning', 'tuningReferenceTransportButton'),
                                     ('audio_mixdown', 'mixdownExportReaperButton')]:
                     bridge.navigate(route, skip_song_apply=True)
-                    QTest.qWait(350)
+                    # PageLoader is asynchronous: poll for the page item instead of
+                    # assuming the old synchronous setSource completion time.
+                    deadline = time.monotonic() + 8
+                    while time.monotonic() < deadline:
+                        if window.findChild(QObject, item) is not None:
+                            break
+                        QTest.qWait(20)
                     self.assertIsNotNone(window.findChild(QObject, item), item)
                 import soundfile as sf
 

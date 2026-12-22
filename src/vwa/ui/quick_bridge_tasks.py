@@ -13,6 +13,14 @@ from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
 from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_settings import component_source_preferences, save_component_source_preferences
 from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_extended_prefix
+from vwa.state.workspace_routes import resolve_route
+
+try:  # Optional worker-side index precompute added by the task-store slice.
+    from vwa.state.workspace_controller import build_task_indexes as _build_task_indexes
+except ImportError:  # Older controllers build the indexes inside set_task_rows.
+    _build_task_indexes = None
+
+_LOG = logging.getLogger(__name__)
 _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
 _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'interrupted'))
@@ -170,6 +178,8 @@ class QuickBridgeTasksMixin:
         if changed:
             self.selectionChanged.emit()
         if component_id and self.state.selected_id == component_id:
+            self._component_inspection_revision = int(
+                getattr(self, '_component_inspection_revision', 0)) + 1
             self.componentInspectionRequested.emit()
 
     @Slot(str)
@@ -416,20 +426,36 @@ class QuickBridgeTasksMixin:
         self.taskListChanged.emit()
 
     @Slot()
-    def refreshTasks(self):
+    @Slot(bool)
+    def refreshTasks(self, force=True):
+        """Refresh the task library on the read lane.
+
+        ``force=True`` (mutations, explicit refresh) queues at most one follow-up
+        scan when a scan is already running. ``force=False`` is the soft route
+        refresh: an in-flight scan already has fresh results, so it is neither
+        restarted nor queued a second time.
+        """
         if self._closed:
             return
         if self._read.kind:
-            self._rescan = True
+            if force:
+                self._rescan = True
             return
+        self._rescan = False
 
-        def finish(rows, error):
+        def finish(value, error):
             rescan, self._rescan = self._rescan, False
+            rows, indexes = value if isinstance(value, tuple) and len(value) == 2 else (value, None)
             if error is not None:
                 if not isinstance(error, InterruptedError):
                     self._error(error)
+                if rescan and not self._closed and self.state.route == 'results':
+                    self.refreshTasks(force=True)
                 return
-            self.state.set_task_rows(rows)
+            if indexes is not None:
+                self.state.set_task_rows(rows, indexes=indexes)
+            else:
+                self.state.set_task_rows(rows)
             visible_ids = {row['jobId'] for row in rows}
             if self.state.handoff and self.state.handoff['jobId'] not in visible_ids:
                 self.state.handoff = {}
@@ -439,15 +465,16 @@ class QuickBridgeTasksMixin:
             self.taskChanged.emit()
             if self.state.selected_task_id:
                 self._request_detail(self.state.selected_task_id)
-            if rescan:
-                self.refreshTasks()
+            if rescan and not self._closed and self.state.route == 'results':
+                self.refreshTasks(force=True)
 
         initial = not self.state.task_rows
 
         def work(stop, send):
             if initial:
                 send(quick_results.cached_scan())
-            return quick_results.scan(stop.is_set)
+            rows = quick_results.scan(stop.is_set)
+            return rows, (_build_task_indexes(rows) if _build_task_indexes is not None else None)
 
         def cached(rows):
             if rows and not self.state.task_rows:
@@ -495,13 +522,16 @@ class QuickBridgeTasksMixin:
 
         def finish(value, error):
             self._detail_job_id = ''
+            on_results = self.state.route == 'results'
             if error is None:
-                self.state.set_task_detail(job_id, value)
-            elif not isinstance(error, InterruptedError) and self.state.selected_task_id == job_id:
+                if on_results:
+                    self.state.set_task_detail(job_id, value)
+            elif (not isinstance(error, InterruptedError) and self.state.selected_task_id == job_id
+                  and on_results):
                 self.state.set_task_detail(job_id, {})
                 self._error(error)
             next_job, self._next_detail = self._next_detail, None
-            if next_job is not None:
+            if next_job is not None and on_results:
                 self._request_detail(next_job)
 
         self._detail_job_id = job_id
@@ -510,6 +540,176 @@ class QuickBridgeTasksMixin:
 
         if not self._details.start('detail', work, finish):
             self._detail_job_id = ''
+
+    # --- Two-phase navigation: accept immediately, settle/hydrate on the next tick ---
+
+    def _cancel_results_reads(self):
+        """Drop scan/detail work for the results page we are leaving."""
+        self._next_detail = None
+        if self._read.kind:
+            self._rescan = True
+            self._read.cancel()
+        if self._details.kind:
+            self._details.cancel()
+
+    def _stop_previous_route(self, previous):
+        """Stop fast preview/audio work synchronously before the navigation signal."""
+        if previous == 'audio_mixdown':
+            if (mix := self.loaded_panel('mixdown')) is not None:
+                mix.leave()
+        elif previous == 'chorus':
+            if (ch := self.loaded_panel('chorus')) is not None:
+                ch.leave()
+        elif previous == 'tuning':
+            if (tn := self.loaded_panel('tuning')) is not None:
+                tn.stopReviewAudio()
+        elif previous == 'results':
+            self._cancel_results_reads()
+
+    @Slot(str, result=int)
+    def begin_navigation(self, destination, *, tuning_source=None, skip_song_apply=False):
+        """Phase 1: validate/accept the route, stop fast previews and notify QML now.
+
+        Returns the new monotonic navigation generation (0 when the request is
+        ignored or is a plain same-route click). Disk flushes, page hydration and
+        task refreshes never run here; they run from :meth:`settle_navigation` on
+        the next event-loop tick so the click frame stays free.
+        """
+        if self._closed:
+            return 0
+        if destination == 'tuning_workshop':
+            self.setTuningTab(1)
+            destination = 'tuning'
+        previous = self.state.route
+        if destination == 'project_convert' and previous != destination:
+            self._convert_return = self.state.return_route if previous == 'components' else previous
+        changed = self.state.navigate(destination)
+        route = self.state.route
+        same_route_reload = False
+        if not changed:
+            # Only an explicit tuning_source on the current tuning route re-applies.
+            resolved = resolve_route(destination)
+            if (resolved is None or resolved.canonical_id != previous or previous != 'tuning'
+                    or tuning_source is None):
+                return 0
+            same_route_reload = True
+        self._navigation_generation += 1
+        generation = self._navigation_generation
+        if changed:
+            self._stop_previous_route(previous)
+            if skip_song_apply and not same_route_reload:
+                self.songs.mark_applied(route)
+        self.navigationChanged.emit()
+        skip_apply = skip_song_apply and not same_route_reload
+        QTimer.singleShot(0, lambda: self._settle_scheduled(
+            previous, route, generation, tuning_source, skip_apply))
+        return generation
+
+    def _settle_scheduled(self, previous, route, generation, tuning_source, skip_song_apply):
+        try:
+            self.settle_navigation(previous, route, generation,
+                                   tuning_source=tuning_source, skip_song_apply=skip_song_apply)
+        except Exception as error:
+            _LOG.exception('Navigation settle failed for %s (generation %s)', route, generation)
+            if not self._closed:
+                self._error(error)
+
+    def _flush_previous_route(self, previous):
+        """Move the left page's pending disk writes onto the flush lane.
+
+        Returns True while that lane still has work; hydration must wait for it.
+        """
+        if previous in ('video_mixdown', 'publishing'):
+            if (dlv := self.loaded_panel('delivery')) is not None:
+                dlv.flush_async(self._navigation_work)
+        elif previous == 'tuning':
+            if (tn := self.loaded_panel('tuning')) is not None:
+                tn.flush_draft_async(self._navigation_work)
+        return bool(self._navigation_work.kind)
+
+    def settle_navigation(self, previous, route, generation, *, tuning_source=None, skip_song_apply=False):
+        """Phase 2 (next event-loop tick): flush the page left, then hydrate if current.
+
+        The background draft flush must finish before hydration reads the project
+        (a same-route tuning_source reload, results file groups, ...). When the
+        flush lane is busy a continuation from ``_navigation_work.changed``
+        completes the settle after re-checking generation and route.
+        """
+        if self._closed or generation != self._navigation_generation or self.state.route != route:
+            return False
+        if generation <= self._settled_navigation_generation:
+            return False
+        self._settled_navigation_generation = generation
+        context = {'previous': previous, 'route': route, 'generation': generation,
+                   'tuning_source': tuning_source, 'skip_song_apply': skip_song_apply}
+        self._pending_navigation = context
+        if self._flush_previous_route(previous):
+            return True
+        self._pending_navigation = None
+        return self._complete_navigation_settle(context)
+
+    def _navigation_flush_done(self):
+        """Continue a settle that was waiting for the background draft flush."""
+        context = self._pending_navigation
+        if context is None or self._closed or self._navigation_work.kind:
+            return
+        if (context['generation'] != self._navigation_generation
+                or self.state.route != context['route']):
+            self._pending_navigation = None
+            return
+        # A flush that could not start while the lane was busy is retried once
+        # the earlier job finished; otherwise this is a no-op and settle completes.
+        if self._flush_previous_route(context['previous']):
+            return
+        self._pending_navigation = None
+        try:
+            self._complete_navigation_settle(context)
+        except Exception as error:
+            _LOG.exception('Navigation settle continuation failed for %s', context['route'])
+            if not self._closed:
+                self._error(error)
+
+    def _complete_navigation_settle(self, context):
+        """Hydrate and enter the route; caller has already verified generation."""
+        route, generation = context['route'], context['generation']
+        if self._closed or generation != self._navigation_generation or self.state.route != route:
+            return False
+        if context['skip_song_apply']:
+            self.songs.mark_applied(route)
+        else:
+            self.hydrate_route(route, generation, tuning_source=context['tuning_source'])
+        if self._closed or generation != self._navigation_generation or self.state.route != route:
+            return False
+        if route == 'audio_mixdown':
+            self._mixdown.enter()
+        elif route == 'results':
+            self._invalidate_task_safety(emit=False)
+            self._schedule_task_safety()
+        self._route_refresh_timer.start()
+        return True
+
+    def hydrate_route(self, route, generation, *, tuning_source=None):
+        """Apply route data to its page only while the generation/route is still current."""
+        if self._closed or generation != self._navigation_generation or self.state.route != route:
+            return False
+        self.songs.apply_to_page(route, tuning_source=tuning_source, generation=generation)
+        return True
+
+    def _refresh_visible_route(self):
+        """Debounced route refresh. Results scans are soft: never queue a blind rescan."""
+        route = self.state.route
+        if route == 'results':
+            self.refreshTasks(False)
+        elif route == 'components' and not self._catalog_has_disk_usage:
+            self.refresh()
+        elif route == 'tuning':
+            self._tuning.refresh_presets()
+        elif route == 'audio_mixdown':
+            self._mixdown.refresh_presets()
+        elif route == 'processing':
+            self._refresh_preparation_presets()
+        elif route == 'updates' and self._support.presetLibrary['loaded']:
+            self._support.refreshPresetLibrary()
 
     @Slot(str)
     def selectTaskArtifact(self, artifact_id):

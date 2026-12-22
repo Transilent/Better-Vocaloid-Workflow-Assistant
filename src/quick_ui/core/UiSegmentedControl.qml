@@ -63,6 +63,13 @@ Item {
     property real pillPress: 0.0
     property real pillScaleX: 1.0
     property real pillScaleY: 1.0
+    // Two-frame warmup for the Liquid Glass lens so glyphs on cold-start or
+    // offscreen-prefetched pages are guaranteed rasterized before idle caching.
+    property int glassWarmupFrames: 0
+    property bool glassWindowFrameSeen: false
+    readonly property bool glassLive: Boolean(
+        liquidGlassActive && (motionActive || pointerPressed || hoveredIndex >= 0 || glassWarmupFrames > 0)
+    )
 
     readonly property string hoveredTooltip: {
         if (hoveredIndex < 0 || hoveredIndex >= tooltips.length)
@@ -121,8 +128,15 @@ Item {
     }
 
     function scheduleGlassSnapshot() {
-        if (liquidGlassLoader.item && typeof liquidGlassLoader.item.refreshSnapshot === "function") {
-            liquidGlassLoader.item.refreshSnapshot()
+        if (!segments.liquidGlassActive)
+            return
+        segments.glassWarmupFrames = 2
+    }
+
+    function finishGlassWarmup() {
+        segments.glassWarmupFrames = 0
+        if (liquidGlassLoader.item && typeof liquidGlassLoader.item.flushSnapshot === "function") {
+            liquidGlassLoader.item.flushSnapshot()
         }
     }
 
@@ -137,12 +151,19 @@ Item {
         }
     }
     onVisibleChanged: {
-        if (visible && !isDragging) {
+        if (!visible) {
+            glassWarmupFrames = 0
+        } else if (!isDragging) {
             snapMotionToTarget()
         }
     }
+    onWidthChanged: scheduleGlassSnapshot()
     onHeightChanged: scheduleGlassSnapshot()
-    onLiquidGlassActiveChanged: snapMotionToTarget()
+    onLiquidGlassActiveChanged: {
+        if (!liquidGlassActive)
+            glassWarmupFrames = 0
+        snapMotionToTarget()
+    }
 
     Connections {
         target: segments.theme
@@ -150,6 +171,22 @@ Item {
         function onDarkChanged() { segments.scheduleGlassSnapshot() }
         function onMaterialModeChanged() { segments.scheduleGlassSnapshot() }
         function onScaleChanged() { segments.scheduleGlassSnapshot() }
+    }
+
+    Connections {
+        target: segments.Window.window
+        ignoreUnknownSignals: true
+        function onFrameSwapped() {
+            if (segments.glassWindowFrameSeen)
+                return
+            segments.glassWindowFrameSeen = true
+            if (segments.liquidGlassActive)
+                segments.scheduleGlassSnapshot()
+        }
+        function onFontChanged() {
+            if (segments.liquidGlassActive)
+                segments.scheduleGlassSnapshot()
+        }
     }
 
     FontMetrics {
@@ -189,8 +226,28 @@ Item {
         }
     }
 
+    FrameAnimation {
+        id: glassWarmupDriver
+        running: segments.glassLive && segments.glassWarmupFrames > 0
+        onTriggered: {
+            if (!segments.liquidGlassActive || segments.glassWarmupFrames <= 0) {
+                segments.glassWarmupFrames = 0
+                return
+            }
+            segments.glassWarmupFrames -= 1
+            if (segments.glassWarmupFrames === 0)
+                segments.finishGlassWarmup()
+        }
+    }
+
+    // Layer order (bottom -> top, matching CNDY1390/liquid-glass-surfaces optical model):
+    //   z: 0   trackLayer        - track background + choices (labels); sampled by ShaderEffectSource
+    //   z: 10  liquidGlassLoader - convex lens overlay refracting/dispersing track + labels beneath it
+    //   z: 20  pointerArea       - unified hover/click/drag input
     Item {
         id: trackLayer
+        objectName: "segmentTrackLayer"
+        z: 0
         anchors.fill: parent
 
         Rectangle {
@@ -267,6 +324,7 @@ Item {
 
         RowLayout {
             id: choices
+            objectName: "segmentChoices"
             anchors.fill: parent
             anchors.margins: 3
             spacing: 0
@@ -292,6 +350,7 @@ Item {
                     opacity: index === segments.currentIndex ? 1.0
                         : (index === segments.hoveredIndex ? 0.94 : 0.74)
                     Accessible.selected: index === segments.currentIndex
+                    onTextChanged: if (segments.liquidGlassActive) segments.scheduleGlassSnapshot()
                     onClicked: segments.activated(index)
                 }
             }
@@ -308,6 +367,13 @@ Item {
         y: -segments.glassPad
         width: segments.width + segments.glassPad * 2
         height: segments.height + segments.glassPad * 2
+        onLoaded: {
+            segments.scheduleGlassSnapshot()
+            Qt.callLater(function() {
+                if (segments.liquidGlassActive)
+                    segments.scheduleGlassSnapshot()
+            })
+        }
         sourceComponent: Item {
             id: glassOverlay
             anchors.fill: parent
@@ -315,16 +381,12 @@ Item {
             readonly property real dpr: (Screen.devicePixelRatio > 0 && isFinite(Screen.devicePixelRatio))
                 ? Math.max(1.0, Screen.devicePixelRatio) : 1.0
 
-            function refreshSnapshot() {
-                if (glassSource.visible) {
-                    Qt.callLater(function() {
-                        if (glassSource)
-                            glassSource.scheduleUpdate()
-                    })
-                }
+            function flushSnapshot() {
+                Qt.callLater(function() {
+                    if (glassSource)
+                        glassSource.scheduleUpdate()
+                })
             }
-
-            Component.onCompleted: refreshSnapshot()
 
             ShaderEffectSource {
                 id: glassSource
@@ -343,8 +405,8 @@ Item {
                 hideSource: false
                 smooth: true
                 mipmap: false
-                // Zero idle GPU work: live capture runs ONLY while springs animate, pointer presses, or hovers.
-                live: segments.liquidGlassActive && (segments.motionActive || segments.pointerPressed || segments.hoveredIndex >= 0)
+                // Zero idle GPU work: live capture runs ONLY during spring motion, pointer press/hover, or 2-frame warmup.
+                live: segments.glassLive
             }
 
             ShaderEffect {
