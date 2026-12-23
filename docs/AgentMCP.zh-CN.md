@@ -37,8 +37,13 @@
 
 | action | args 和结果 |
 | --- | --- |
-| describe_capabilities | 列出可用操作。 |
+| describe_capabilities | 列出可用操作与当前运行分层（`lightweight_score` / `desktop_full`）。 |
 | inspect_song | 查看分轨、乐谱、准备阶段 M6A 表现力提案和宿主协商回执、版本、最近五次操作与 next_steps。 |
+| inspect_phrases | 按权威分句查看乐句列表，同时返回 `lyric_display`（带标点汉字）与 `score_lyrics`（带空格拼音）、音域与核对预警；支持传 `attach_reference_lyrics` 挂钩汉字对照并重分句且 **100% 不改工程拼音**（跨平台轻量版可用）。 |
+| arrange_phrase_styles | 声明式乐句级多风格编排与稀疏编译：支持 `default_style` + `assignments`（每段传 `phrase_indices`、`source`=`style`/`reference`/`blend`、`card`、强度与 `transition_ms`）与 `expression_density`（默认 `editable`），导出新工程副本并返回宿主能力协商回执（跨平台轻量版可用）。 |
+| distill_style_card | 从选定 `phrase_indices` / `spans` 与可选原唱干声批量蒸馏白盒风格卡片 JSON（返回 8 项白盒手感特征与 `card_id`，并可保存至用户风格库供 `arrange_phrase_styles` 复用，需 `desktop_full`）。 |
+| inject_reference_to_score | 对已有干净工程无损注入原唱白盒参数（100% 保留原音符与歌词不动，三级自动对齐），导出新工程副本与 `injection_receipt.json`（需 `desktop_full`）。 |
+| diff_rendered_vocal | 成品质检（原唱 vs 外部编辑器渲染干声）：自动完成全局偏移校准与响度匹配，逐句/逐音符诊断音准、颤音、抢拖拍、响度与气声偏差，返回带目标宿主通道名与具体音节的拟人可实操修复建议并保存 `render_diff_report.json`（需 `desktop_full`）。 |
 | inspect_tuning | 默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves，返回 `note_id`、`placement_id`、`editable_fields`、分页稀疏锚点与 `source_sha256`。 |
 | edit_notes / edit_curves / batch / preview_edits | 通过无损 `ScoreEditEngine` 预览或提交稀疏音符/曲线编辑（覆盖 `svp`/`acep`/`ustx`/`vpr`/`vprx`/`vsqx` 原生稀疏 Codec；写操作须传 `if_revision` 与 `command_id`）。 |
 | apply_tuning | mode 选 reference、style 或 preserve。参考音频 source_audio 默认主唱或人声，双轨另需和声。风格需 style_path。可传 output、strength（0–1）及下列开关。 |

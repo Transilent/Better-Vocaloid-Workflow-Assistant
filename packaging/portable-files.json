@@ -1438,6 +1438,10 @@
       "source": "src/vwa/state/song_ops_service.py"
     },
     {
+      "file": "src/vwa/state/song_whitebox_ops.py",
+      "source": "src/vwa/state/song_whitebox_ops.py"
+    },
+    {
       "file": "src/vwa/state/storage.py",
       "source": "src/vwa/state/storage.py"
     },

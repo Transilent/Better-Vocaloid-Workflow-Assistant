@@ -14,10 +14,15 @@ The jobs directory contains one folder per song with `project.vwa.json` or
 override it. The optional exchange directory must already exist.
 
 The wheel runs in `lightweight_score` mode. Use `get_diagnostics` to check availability,
-then `song_ops` to inspect a score, preview edits, edit notes or curves and undo.
-Edits change files in the song directory. Close the editor first and keep backups.
+then `song_ops` to inspect authoritative phrases (`inspect_phrases`, including spaced
+pinyin + Hanzi reference attachment without mutating note pinyin), compile multi-style
+phrase arrangements (`arrange_phrase_styles`), preview edits, edit notes or curves, and undo.
+Edits write safely in the song directory with optimistic concurrency (`if_revision`) and
+checkpoints. Close the desktop editor first and keep backups.
 
-Audio processing, AI preparation, chorus work and delivery require the
+Audio processing, AI preparation, style-card distillation from reference vocals
+(`distill_style_card`), reference-to-score injection (`inject_reference_to_score`),
+Render QA acoustic diff (`diff_rendered_vocal`), chorus work, and delivery require the
 [Windows desktop](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)
 server (`desktop_full`). Conversion needs the LibreSVIP export runtime.
 Set `VWA_DESKTOP_ROOT` for read-only discovery of a custom installation.

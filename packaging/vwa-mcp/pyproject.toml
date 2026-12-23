@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vwa-mcp"
-version = "4.2.1"
-description = "Local stdio MCP server for inspecting and editing singing voice scores"
+version = "4.3.0"
+description = "Local stdio MCP server for white-box singing-voice phrases, multi-style sparse compilation, and score editing"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["numpy", "mido", "PyYAML", "lxml"]

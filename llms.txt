@@ -50,7 +50,7 @@ VWA's local stdio MCP server exposes 10 tools (`get_project_summary` is also sup
 - `export_mixdown`: Render a WAV mixdown via VWA's native audio chain.
 - `package_delivery`: Build a local creator delivery package from saved project assets.
 - `get_diagnostics`: Read VWA version and recent operation summary.
-- `song_ops`: Song-level command gateway (`describe_capabilities`, `inspect_song`, `inspect_tuning`, `compare_lyrics`, `apply_tuning`, `inspect_mixdown`, `diff_mixdown`, `update_mixdown_and_render`, `preview_contact_sheet`, `get_journal`, `checkpoint`, `list_checkpoints`, `restore_checkpoint`, `undo_last`).
+- `song_ops`: Song-level white-box & score command gateway (`describe_capabilities`, `inspect_song`, `inspect_phrases`, `arrange_phrase_styles`, `distill_style_card`, `inject_reference_to_score`, `diff_rendered_vocal`, `inspect_tuning`, `edit_notes`, `edit_curves`, `batch`, `preview_edits`, `compare_lyrics`, `apply_tuning`, `inspect_mixdown`, `diff_mixdown`, `update_mixdown_and_render`, `preview_contact_sheet`, `get_journal`, `checkpoint`, `list_checkpoints`, `restore_checkpoint`, `undo_last`).
 
 ## Documentation Map
 

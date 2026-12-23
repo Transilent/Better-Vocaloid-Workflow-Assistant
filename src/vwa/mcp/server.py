@@ -17,7 +17,7 @@ from vwa.state.project_state import read_project, resolve_paths, update_project
 
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
-SERVER_INFO = {'name': 'VWA', 'version': '4.2.0'}
+SERVER_INFO = {'name': 'VWA', 'version': '4.3.0'}
 MAX_REQUEST_BYTES = 1024 * 1024
 
 
@@ -249,15 +249,18 @@ def get_diagnostics(scope):
 
 
 EDIT_ACTIONS = ['edit_notes', 'edit_curves', 'batch', 'preview_edits']
-SONG_ACTIONS = [*EDIT_ACTIONS, 'describe_capabilities', 'inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning',
-                'inspect_mixdown', 'diff_mixdown', 'update_mixdown_and_render', 'preview_contact_sheet',
-                'get_journal', 'checkpoint', 'list_checkpoints', 'restore_checkpoint', 'undo_last']
+WHITEBOX_ACTIONS = ['inspect_phrases', 'arrange_phrase_styles', 'distill_style_card',
+                    'inject_reference_to_score', 'diff_rendered_vocal']
+SONG_ACTIONS = [*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'describe_capabilities', 'inspect_song', 'inspect_tuning',
+                'compare_lyrics', 'apply_tuning', 'inspect_mixdown', 'diff_mixdown',
+                'update_mixdown_and_render', 'preview_contact_sheet', 'get_journal',
+                'checkpoint', 'list_checkpoints', 'restore_checkpoint', 'undo_last']
 
 
 def song_ops(scope, *, project, action, args=None):
-    from vwa.state import song_ops_service as songs
+    from vwa.state import song_ops_service as songs, song_whitebox_ops as whitebox
     if action == 'describe_capabilities':
-        return {**scope.capabilities(), 'actions': SONG_ACTIONS, 'actors': ['agent', 'human'], 'version': '2.0'}
+        return {**scope.capabilities(), 'actions': SONG_ACTIONS, 'actors': ['agent', 'human'], 'version': '2.1'}
 
     job = scope.job(project)
 
@@ -268,7 +271,14 @@ def song_ops(scope, *, project, action, args=None):
             if not isinstance(value, list):
                 raise ValueError('人声路径必须是数组。')
             return [scoped(item, 'path') for item in value]
-        if key.endswith('_path') or key in ('source', 'output', 'path', 'source_audio'):
+        if key == 'voice_sources' and isinstance(value, dict):
+            return {k: scoped(v, 'path') for k, v in value.items()}
+        if key.endswith('_path') or key in ('output', 'path', 'source_audio',
+                                            'reference_audio', 'rendered_audio', 'output_json'):
+            return str(scope.asset(value, job)) if value is not None else None
+        if key == 'source':
+            if value in ('style', 'reference', 'blend'):
+                return value
             return str(scope.asset(value, job)) if value is not None else None
         if isinstance(value, list):
             return [scoped(item) for item in value]
@@ -285,13 +295,16 @@ def song_ops(scope, *, project, action, args=None):
         return build_contact_sheet(**payload)
     if action == 'list_checkpoints':
         return {'checkpoints': song_commands.list_checkpoints(job, **payload)}
-    if action in (*EDIT_ACTIONS, 'inspect_song', 'inspect_tuning', 'compare_lyrics', 'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
+    if action in (*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'inspect_song', 'inspect_tuning', 'compare_lyrics',
+                  'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
         for folder in ('exports', 'mixdown', 'audio', 'exports/report.json'):
             scope.asset(folder, job)
         if action != 'inspect_song':
             payload['_asset'] = lambda path: scope.asset(path, job)
     if action in EDIT_ACTIONS:
         return getattr(songs, action)(job, **payload)
+    if action in WHITEBOX_ACTIONS:
+        return getattr(whitebox, action)(job, **payload)
     handlers = dict(inspect_song=songs.inspect_song, inspect_tuning=songs.inspect_tuning,
                     compare_lyrics=songs.compare_lyrics, apply_tuning=songs.apply_tuning,
                     inspect_mixdown=songs.inspect_mixdown,

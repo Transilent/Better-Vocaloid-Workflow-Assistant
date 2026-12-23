@@ -79,6 +79,18 @@ class Smoke(unittest.TestCase):
             self.assertEqual(score.read_bytes(), original)
             self.assertTrue(heavy['isError'])
             self.assertEqual(heavy['structuredContent']['code'], 'RUNTIME_REQUIRED')
+            # Phase C2 lightweight_score white-box actions: inspect_phrases + arrange_phrase_styles
+            _, phrases_res, arranged_res = rpc(
+                init,
+                song('inspect_phrases', source='test.svp', attach_reference_lyrics='你好。'),
+                song('arrange_phrase_styles', source='test.svp',
+                     assignments=[dict(phrase_indices=[0], source='style', card='gentle', strength=0.6)]),
+            )
+            self.assertFalse(phrases_res['isError'], phrases_res)
+            self.assertEqual(phrases_res['structuredContent']['phrases'][0]['lyric_display'], '你好。')
+            self.assertEqual(phrases_res['structuredContent']['phrases'][0]['score_lyrics'], 'la')
+            self.assertFalse(arranged_res['isError'], arranged_res)
+            self.assertTrue(Path(arranged_res['structuredContent']['file']).is_file())
 
 
 class Package(unittest.TestCase):

@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Transilent/vwa-mcp",
-  "description": "Inspect and edit singing voice scores in local VWA projects with preview and undo.",
+  "description": "White-box singing-voice phrase inspection, multi-style sparse compilation, and lossless score editing for local VWA projects.",
   "repository": {
     "url": "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant",
     "source": "github"
   },
-  "version": "4.2.1",
+  "version": "4.3.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "vwa-mcp",
-      "version": "4.2.1",
+      "version": "4.3.0",
       "transport": {"type": "stdio"}
     }
   ]

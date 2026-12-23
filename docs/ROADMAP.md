@@ -77,9 +77,9 @@
     - 蒸馏与卡片管理全部收拢为「风格与导出」下方原地覆盖的内嵌双栏卡片（`TuningInlineDistillCard.qml`，支持复制/微调/导出 JSON/删除，不再跳转旧全屏页），并修复 VSQX 蒸馏触发 VOCALOID 弯音灵敏度超界问题；
     - 修复 GPU 曲线缓存陈旧命中，补齐应用卡片/切通道/切入 Tab 2 后的 0ms 即时曲线预览刷新、±200¢ 只读自动纵向放大与实时刷新状态指示。
 
-- **Phase C（听觉质检闭环与白盒声学 MCP 升级 · C1 已完成，推进 C2）**
-  - **C1「原唱干声 vs 编辑器渲染干声」逐字声学 Diff 质检（已完成）**：将 `chorus_precision.py` 的 `ordered_phone_matches` 共享原语下沉至 `src/vwa/analysis/vocal_render_diff.py`，落地全局时间偏移校准、响度自动匹配、八度/移调检测、逐句与逐音发音准/颤音/抢拖拍/响度/气声诊断及宿主能力过滤建议；并在「校对与快速调教 → 风格与导出」上线原地内嵌抽屉 `TuningRenderDiffCard.qml`（支持汉字+拼音双层展示、响度匹配时间对齐 A/B 对比试听与 JSON 报告导出）；
-  - **C2 白盒声学 MCP 升级与 `vwa-mcp` 发版**：在严守 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行前提下，通过 `song_ops` 暴露 `inspect_phrases`、`inject_reference_to_score`、`distill_style_card` / `arrange_phrase_styles` 与 `diff_rendered_vocal`，形成「白盒编排 → 编辑器渲染 → 声学 Diff → 精准微调」闭环，并通过 OIDC workflow 推送新版 `vwa-mcp` 至 PyPI 与官方 MCP Registry；
+- **Phase C（已完成 · 成品质检闭环与白盒声学 MCP 升级）**
+  - **C1「原唱干声 vs 编辑器渲染干声」成品质检（已完成）**：将 `chorus_precision.py` 的 `ordered_phone_matches` 共享原语下沉至 `src/vwa/analysis/vocal_render_diff.py`，落地全局时间偏移校准、响度自动匹配、八度/移调检测、逐句与逐音发音准/颤音/抢拖拍/响度/气声诊断及带宿主通道名与具体字眼的拟人实操建议；并在「校对与快速调教」顶部第 3 个一级 Tab **`成品质检`** 上线（支持汉字+拼音双层展示、响度匹配时间对齐 A/B 对比试听与 JSON 报告导出）；
+  - **C2 白盒声学 MCP 升级（已完成）**：严守 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行红线，在 `song_ops`（`src/vwa/state/song_whitebox_ops.py`）上线 `inspect_phrases`（含拼音空格化与挂汉字不改拼音）、`arrange_phrase_styles`（跨句多风格稀疏编译）、`distill_style_card`（批量蒸馏白盒风格卡）、`inject_reference_to_score`（100% 保音符注入原唱）与 `diff_rendered_vocal`（成品质检）；同步将轻量瘦包 `vwa-mcp` 升级至 `4.3.0`（跨平台 `lightweight_score` 原生支持 `inspect_phrases` 与 `arrange_phrase_styles`），贯通「白盒编排 → 编辑器渲染 → 成品质检 → 精准微调」Agent 闭环；
   - **轻量外部编辑器接力（按需）**：保留 `commonnote`、REAPER `.rpp`、TuneLab 只读探针与外部宿主启动/文件回流监听。
 
 - **Phase D（v4.2.0-beta → v4.2.0 稳定版收口）**

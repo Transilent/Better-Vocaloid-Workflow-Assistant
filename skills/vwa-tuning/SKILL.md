@@ -67,15 +67,20 @@ Follow this deterministic sequence for any song job:
 2. **Create a safety checkpoint before editing**:
    - `song_ops(project, action="checkpoint", args={"label": "before-agent-edit"})`
 3. **Inspect before modifying**:
+   - Authoritative phrases & dual Hanzi/pinyin view: `song_ops(project, action="inspect_phrases", args={"track_index": 0})` (optionally pass `attach_reference_lyrics` to attach punctuated Hanzi references & re-segment without mutating note pinyin!).
    - Tuning/notes/curves: `song_ops(project, action="inspect_tuning", args={"track_index": 0, "start_s": 0, "end_s": 60, "limit": 50, "include_curves": true})`
    - Lyrics: `song_ops(project, action="compare_lyrics", args={...})`
    - Mixdown: `song_ops(project, action="inspect_mixdown")`
-4. **Apply edits with optimistic concurrency & idempotency**:
+4. **Apply white-box edits with optimistic concurrency & idempotency**:
    - Pass `if_revision` (from `inspect_song`) and a unique `command_id` (reuse the same `command_id` on retry for safe idempotent replay).
-   - Reference/style tuning: `song_ops(project, action="apply_tuning", args={"mode": "reference", "strength": 0.5, "if_revision": <rev>, "command_id": "<unique-id>"})`
+   - Multi-style phrase arrangement (works in both `lightweight_score` and `desktop_full`): `song_ops(project, action="arrange_phrase_styles", args={"default_style": "gentle", "assignments": [{"phrase_indices": [1, 2], "source": "style", "card": "bold", "strength": 0.7}], "expression_density": "editable", "if_revision": <rev>, "command_id": "<unique-id>"})`
+   - Inject reference vocal into an existing clean score (100% note/lyric preservation, `desktop_full`): `song_ops(project, action="inject_reference_to_score", args={"source": "...", "audio_path": "...", "expression_density": "editable", "if_revision": <rev>, "command_id": "<unique-id>"})`
+   - Batch-distill reusable white-box Style Card JSON (`desktop_full`): `song_ops(project, action="distill_style_card", args={"name": "Chorus Style", "phrase_indices": [1, 2]})`
+   - Legacy track-level tuning: `song_ops(project, action="apply_tuning", args={"mode": "reference", "strength": 0.5, "if_revision": <rev>, "command_id": "<unique-id>"})`
    - Check the returned `capability_negotiation` field to report which parameters were written natively vs. degraded/unsupported by the target format.
    - Mixdown update: `song_ops(project, action="update_mixdown_and_render", args={"track_updates": {...}, "if_revision": <rev>, "command_id": "<unique-id>"})`
-5. **Verify objectively & support instant rollback**:
+5. **Verify objectively (Render QA loop) & support instant rollback**:
+   - After the user renders a dry vocal WAV in SynthV / ACE / OpenUtau / TuneLab, run Render QA (`desktop_full`): `song_ops(project, action="diff_rendered_vocal", args={"rendered_audio": "..."})` to get phrase/note-level pitch/timing/loudness/breathiness diffs and host-specific actionable fixes.
    - Compare audio before/after mixdown with `song_ops(project, action="diff_mixdown", args={"before_path": "...", "after_path": "..."})`.
    - Inspect rendered PV frames with `song_ops(project, action="preview_contact_sheet", args={"video_path": "...", "output_path": "..."})`.
    - If the user wants to revert: `song_ops(project, action="undo_last", args={"if_revision": <rev>, "command_id": "<unique-id>"})` or `restore_checkpoint`.

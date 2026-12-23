@@ -15,6 +15,7 @@ DESKTOP_TOOLS = frozenset({
 DESKTOP_ACTIONS = frozenset({
     'inspect_mixdown', 'diff_mixdown', 'update_mixdown_and_render',
     'preview_contact_sheet', 'apply_tuning',
+    'distill_style_card', 'inject_reference_to_score', 'diff_rendered_vocal',
 })
 PYTHONS = ('dependencies/vocal2midi/python/python.exe', 'runtime/python/python.exe')
 
