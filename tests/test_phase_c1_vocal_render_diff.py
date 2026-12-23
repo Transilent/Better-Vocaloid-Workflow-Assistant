@@ -171,9 +171,7 @@ class VocalRenderDiffTests(unittest.TestCase):
                 t.load_song_project(str(source), str(job))
                 wait(lambda: t.project is not None and not t.worker.kind and window.findChild(QObject, 'tuningTabs'))
                 wait(lambda: window.findChild(QObject, 'tuningPage').isVisible())
-                window.findChild(QObject, 'tuningTabs').activated.emit(1)
-                QTest.qWait(80)
-                window.findChild(QObject, 'tuningOpenRenderDiff').clicked.emit()
+                window.findChild(QObject, 'tuningTabs').activated.emit(2)
                 wait(lambda: window.findChild(QObject, 'tuningRenderDiffCard').isVisible())
 
                 diff_ctrl = t._phrases.renderDiff

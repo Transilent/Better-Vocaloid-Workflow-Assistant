@@ -392,6 +392,39 @@ def _normalize_phrases(phrases: Sequence | None, notes: Sequence[dict] | None,
     return out
 
 
+_HOST_DISPLAY = {
+    'svp': 'SynthV',
+    'ustx': 'OpenUtau',
+    'acep': 'ACE Studio',
+    'acep2': 'ACE Studio',
+    'vpr': 'VOCALOID',
+    'vprx': 'VOCALOID',
+    'vsqx': 'VOCALOID',
+    'tlpx': 'TuneLab',
+}
+_CHANNEL_DISPLAY = {
+    'pitchDelta': '音高偏移 (Pitch)',
+    'loudness': '响度 (Loudness)',
+    'dynamics': '力度 (Dynamics)',
+    'dyn': '力度 (DYN)',
+    'energy': '能量 (Energy)',
+    'breathiness': '气声 (Breathiness)',
+    'brec': '气声 (BRE)',
+    'tension': '张力 (Tension)',
+    'tenc': '张力 (TENC)',
+    'voicing': '实声 (Voicing)',
+}
+
+
+def _host_name(host_capabilities: Any) -> str:
+    fmt = str(getattr(host_capabilities, 'format', '') or '').lower()
+    return _HOST_DISPLAY.get(fmt, '编辑器')
+
+
+def _channel_label(channel: str) -> str:
+    return _CHANNEL_DISPLAY.get(channel, channel)
+
+
 def _channel_support(host_capabilities: Any, feature: str) -> tuple[bool, str]:
     if host_capabilities is None:
         return True, feature
@@ -553,83 +586,7 @@ def analyze_vocal_render_diff(
             loud_diff, dyn_diff, breath_diff = 0.0, 0.0, 0.0
         timing_abs.append(abs(timing_ms))
 
-        # 4) Build structured issues & host-aware suggestions.
-        issues: list[dict[str, Any]] = []
-        suggestions: list[dict[str, Any]] = []
-
-        def _add_issue(category: str, sev: str, summary_zh: str, metric: float, unit: str, feature_key: str,
-                       action_zh: str):
-            supported, ch = _channel_support(host_capabilities, feature_key)
-            item = {
-                'phrase_id': spec['phrase_id'],
-                'phrase_number': spec['number'],
-                'lyric_display': spec['lyric_display'],
-                'score_lyrics': spec['score_lyrics'],
-                'category': category,
-                'severity': sev,
-                'summary_zh': summary_zh,
-                'metric_value': metric,
-                'unit': unit,
-                'suggested_channel': ch or feature_key,
-                'host_supported': supported,
-            }
-            issues.append(item)
-            all_issues.append(item)
-            suggestions.append({
-                'category': category,
-                'feature': feature_key,
-                'target_channel': ch or feature_key,
-                'host_supported': supported,
-                'action_zh': action_zh if supported else f'{action_zh}（当前工程格式不支持直接写该通道）',
-            })
-
-        if abs(pitch_bias) >= 22.0 or pitch_mae >= 35.0:
-            sev = 'high' if (abs(pitch_bias) >= 45.0 or pitch_mae >= 65.0) else 'medium'
-            direction = '偏高' if pitch_bias > 0 else '偏低'
-            _add_issue(
-                'pitch', sev,
-                f'音准{direction} {pitch_bias:+.0f}¢（均差 {pitch_mae:.0f}¢）',
-                pitch_bias, 'cents', 'pitch',
-                f'将本句音高线整体微调 {-pitch_bias:+.0f}¢ 并核对起音/句尾滑音。',
-            )
-        if abs(vibrato_diff) >= 14.0:
-            sev = 'medium' if abs(vibrato_diff) >= 25.0 else 'low'
-            label = '颤音过重' if vibrato_diff > 0 else '颤音偏弱'
-            _add_issue(
-                'vibrato', sev,
-                f'{label} ({vibrato_diff:+.0f}¢)',
-                vibrato_diff, 'cents', 'pitch',
-                '调小长音颤音深度。' if vibrato_diff > 0 else '适当增强长音中后段颤音深度。',
-            )
-        if abs(timing_ms) >= 35.0:
-            sev = 'high' if abs(timing_ms) >= 75.0 else 'medium'
-            label = '整体拖拍' if timing_ms > 0 else '整体抢拍'
-            _add_issue(
-                'timing', sev,
-                f'{label} {timing_ms:+.0f} ms',
-                timing_ms, 'ms', 'phoneme_timing',
-                f'将本句音符或起音微调 {-timing_ms:+.0f} ms 对齐原唱拍点。',
-            )
-        if abs(loud_diff) >= 2.8:
-            sev = 'high' if abs(loud_diff) >= 5.0 else 'medium'
-            label = '响度偏冲' if loud_diff > 0 else '响度塌陷'
-            _add_issue(
-                'loudness', sev,
-                f'{label} {loud_diff:+.1f} dB',
-                loud_diff, 'dB', 'loudness',
-                f'调整本句响度/力度包络约 {-loud_diff:+.1f} dB 以贴合原唱动态。',
-            )
-        if abs(breath_diff) >= 0.08:
-            sev = 'medium' if abs(breath_diff) >= 0.16 else 'low'
-            label = '气声偏重' if breath_diff > 0 else '气声偏干'
-            _add_issue(
-                'breathiness', sev,
-                f'{label} ({breath_diff:+.2f})',
-                breath_diff, 'ratio', 'breathiness',
-                '适当降低气声并提升实声比例。' if breath_diff > 0 else '适当增加气声/弱化张力让听感更松弛。',
-            )
-
-        # 5) Per-note diff breakdown.
+        # 4) Per-note diff breakdown first so suggestions can call out exact syllables.
         note_diffs: list[dict[str, Any]] = []
         for note in spec['notes']:
             ns = float(note.get('start', 0.0))
@@ -657,6 +614,104 @@ def analyze_vocal_render_diff(
                 'loudness_diff_db': n_loud,
                 'flag': flag,
             })
+
+        # 5) Build structured issues & natural, actionable host-aware suggestions.
+        issues: list[dict[str, Any]] = []
+        suggestions: list[dict[str, Any]] = []
+        host = _host_name(host_capabilities)
+        offending_pitch_words = [
+            f"{n['lyric']}({n['pitch_diff_cents']:+.0f}¢)"
+            for n in sorted(note_diffs, key=lambda x: -abs(x['pitch_diff_cents']))
+            if abs(n['pitch_diff_cents']) >= 35.0 and n['lyric']
+        ][:3]
+        offending_loud_words = [
+            f"{n['lyric']}({n['loudness_diff_db']:+.1f}dB)"
+            for n in sorted(note_diffs, key=lambda x: -abs(x['loudness_diff_db']))
+            if abs(n['loudness_diff_db']) >= 3.5 and n['lyric']
+        ][:3]
+
+        def _add_issue(category: str, sev: str, summary_zh: str, metric: float, unit: str, feature_key: str,
+                       action_zh: str):
+            supported, ch = _channel_support(host_capabilities, feature_key)
+            item = {
+                'phrase_id': spec['phrase_id'],
+                'phrase_number': spec['number'],
+                'lyric_display': spec['lyric_display'],
+                'score_lyrics': spec['score_lyrics'],
+                'category': category,
+                'severity': sev,
+                'summary_zh': summary_zh,
+                'metric_value': metric,
+                'unit': unit,
+                'suggested_channel': ch or feature_key,
+                'host_supported': supported,
+            }
+            issues.append(item)
+            all_issues.append(item)
+            suffix = '' if supported else '（当前格式不支持直接写该参数，建议导到 SynthV / ACE / OpenUtau 后再修）'
+            suggestions.append({
+                'category': category,
+                'feature': feature_key,
+                'target_channel': ch or feature_key,
+                'host_supported': supported,
+                'action_zh': action_zh + suffix,
+            })
+
+        if abs(pitch_bias) >= 22.0 or pitch_mae >= 35.0:
+            sev = 'high' if (abs(pitch_bias) >= 45.0 or pitch_mae >= 65.0) else 'medium'
+            direction = '偏高' if pitch_bias > 0 else '偏低'
+            semi_hint = '约半个半音' if 38.0 <= abs(pitch_bias) <= 68.0 else f'约 {abs(pitch_bias):.0f} 音分'
+            words_hint = f"重点照顾「{'、'.join(offending_pitch_words)}」这几个字，" if offending_pitch_words else ''
+            if pitch_bias > 0:
+                advice = f'这句整体唱得有点偏高（{pitch_bias:+.0f}¢，容易听着发紧）。建议在 {host} 里把本句音高线往下压{semi_hint}，{words_hint}起音滑音顺自然一点。'
+            elif pitch_bias < 0:
+                advice = f'这句整体略偏低（{pitch_bias:+.0f}¢，容易显得发虚/掉气）。建议在 {host} 里把音高线托高{semi_hint}，{words_hint}尤其稳住句尾别往下坠。'
+            else:
+                advice = f'这句局部音准起伏偏差较大（均差 {pitch_mae:.0f}¢）。{words_hint}建议对照原唱 A 在 {host} 里把拐弯和滑音拉回中心音高。'
+            _add_issue('pitch', sev, f'音准{direction} {pitch_bias:+.0f}¢（均差 {pitch_mae:.0f}¢）',
+                       pitch_bias, 'cents', 'pitch', advice)
+        if abs(vibrato_diff) >= 14.0:
+            sev = 'medium' if abs(vibrato_diff) >= 25.0 else 'low'
+            label = '颤音偏重' if vibrato_diff > 0 else '颤音偏弱'
+            advice = (
+                f'长音颤音晃得比原唱重（{vibrato_diff:+.0f}¢），建议在 {host} 里把长音后半段的颤音幅度收小一点，让收腔更稳。'
+                if vibrato_diff > 0 else
+                f'长音尾段听起来偏直、少了原唱的波动感（弱 {abs(vibrato_diff):.0f}¢），建议在 {host} 里给长音中后段加一点柔和颤音。'
+            )
+            _add_issue('vibrato', sev, f'{label} ({vibrato_diff:+.0f}¢)', vibrato_diff, 'cents', 'pitch', advice)
+        if abs(timing_ms) >= 35.0:
+            sev = 'high' if abs(timing_ms) >= 75.0 else 'medium'
+            label = '整体拖拍' if timing_ms > 0 else '整体抢拍'
+            grid_hint = '约 1/32 拍' if abs(timing_ms) >= 60.0 else '一小格'
+            advice = (
+                f'这句进拍慢了约 {abs(timing_ms):.0f} ms（听感拖拍发懒）。建议在 {host} 里把本句音符整体往前挪 {grid_hint}，或把句首辅音提前一点，立刻会利落很多。'
+                if timing_ms > 0 else
+                f'这句抢拍了约 {abs(timing_ms):.0f} ms（听起来有点赶）。建议在 {host} 里把本句音符整体往后松 {grid_hint}，留出换气和起音的呼吸感。'
+            )
+            _add_issue('timing', sev, f'{label} {timing_ms:+.0f} ms', timing_ms, 'ms', 'phoneme_timing', advice)
+        if abs(loud_diff) >= 2.8:
+            sev = 'high' if abs(loud_diff) >= 5.0 else 'medium'
+            label = '响度偏冲' if loud_diff > 0 else '响度塌陷'
+            _, l_ch = _channel_support(host_capabilities, 'loudness')
+            ch_txt = _channel_label(l_ch or 'loudness')
+            lw_hint = f"尤其是「{'、'.join(offending_loud_words)}」，" if offending_loud_words else ''
+            advice = (
+                f'这句唱得有点太冲（比原唱响 {loud_diff:+.1f} dB），{lw_hint}建议在 {host} 的{ch_txt}通道稍微压低约 {abs(loud_diff):.1f} dB，留出强弱层次。'
+                if loud_diff > 0 else
+                f'这句情绪明显塌下去了（比原唱轻 {abs(loud_diff):.1f} dB），{lw_hint}建议在 {host} 的{ch_txt}通道整体推高约 +{abs(loud_diff):.1f} dB，把重音字顶起来。'
+            )
+            _add_issue('loudness', sev, f'{label} {loud_diff:+.1f} dB', loud_diff, 'dB', 'loudness', advice)
+        if abs(breath_diff) >= 0.08:
+            sev = 'medium' if abs(breath_diff) >= 0.16 else 'low'
+            label = '气声偏重' if breath_diff > 0 else '气声偏干'
+            _, b_ch = _channel_support(host_capabilities, 'breathiness')
+            ch_txt = _channel_label(b_ch or 'breathiness')
+            advice = (
+                f'这句气声偏多、吐字有点发虚。建议在 {host} 的{ch_txt}通道收一点气声，适当补强张力/实声让字头更清楚。'
+                if breath_diff > 0 else
+                f'这句听感偏干偏实，少了原唱松弛的气息感。建议在 {host} 的{ch_txt}通道加一点气声，同时把张力稍微放柔。'
+            )
+            _add_issue('breathiness', sev, f'{label} ({breath_diff:+.2f})', breath_diff, 'ratio', 'breathiness', advice)
 
         sev_score = min(
             100.0,

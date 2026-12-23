@@ -156,12 +156,12 @@ class QuickRenderDiff(QObject):
         def finish(result, error):
             if error is not None:
                 if not isinstance(error, InterruptedError):
-                    self._notice = tr('声学质检未能完成：') + str(error)[:120]
+                    self._notice = tr('成品质检未能完成：') + str(error)[:120]
             else:
                 self._report = result or {}
                 flagged = (self._report.get('summary') or {}).get('flagged_phrases', 0)
                 score = self._report.get('overall_similarity_score', 0.0)
-                self._notice = f"{tr('声学质检完成')} · {tr('相似度')} {score:.0f}/100 · {flagged} {tr('句存在偏差')}"
+                self._notice = f"{tr('成品质检完成')} · {tr('相似度')} {score:.0f}/100 · {flagged} {tr('句存在偏差')}"
             self.changed.emit()
 
         return self.worker.start('render-diff', work, finish)
@@ -213,7 +213,7 @@ class QuickRenderDiff(QObject):
             return
         try:
             atomic_json(url.toLocalFile(), self._report)
-            self._notice = tr('已导出听觉质检报告 JSON。')
+            self._notice = tr('已导出成品质检报告 JSON。')
         except (OSError, ValueError) as exc:
             self._notice = tr('导出报告失败：') + str(exc)[:80]
         self.changed.emit()

@@ -49,7 +49,7 @@ ScrollView {
     }
     VwaFileDialog {
         id: exportReportDialog
-        title: card.t("导出听觉质检报告 JSON")
+        title: card.t("导出成品质检报告 JSON")
         fileMode: FileDialog.SaveFile
         nameFilters: ["JSON (*.json)"]
         onChosen: url => card.diff.exportReportJson(url)
@@ -87,7 +87,7 @@ ScrollView {
                     }
                     SectionTitle {
                         Layout.fillWidth: true
-                        text: card.t("原唱 vs 渲染干声 · 听觉质检")
+                        text: card.t("原唱 vs 渲染干声 · 成品质检")
                     }
                     UiBadge {
                         visible: card.hasReport
@@ -167,7 +167,7 @@ ScrollView {
                         objectName: "renderDiffRun"
                         primary: true
                         leadingGlyph: "search"
-                        text: card.diff.busy ? card.t("质检分析中…") : card.t("开始声学质检")
+                        text: card.diff.busy ? card.t("质检分析中…") : card.t("开始成品质检")
                         enabled: !card.diff.busy && !!card.diff.referencePath && !!card.diff.renderedPath
                         onClicked: card.diff.runDiff()
                     }

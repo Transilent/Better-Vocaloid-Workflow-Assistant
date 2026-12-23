@@ -377,7 +377,7 @@ Rectangle {
                     objectName: "tuningTabs"
                     visible: page.tab === 0 && page.hasProject
                     theme: page.theme
-                    labels: [page.t("核对与灌词"), page.t("风格与导出")]
+                    labels: [page.t("核对与灌词"), page.t("风格与导出"), page.t("成品质检")]
                     currentIndex: page.tab === 1 ? -1 : page.workspaceTab
                     onActivated: index => { page.studio.setTuningTab(0); page.workspaceTab = index }
                 }
@@ -554,11 +554,13 @@ Rectangle {
             UiDivider { visible: page.hasProject; theme: page.theme; vertical: true; Layout.fillHeight: true }
             TuningArrangement {
                 Layout.fillWidth: true; Layout.fillHeight: true
-                visible: page.workspaceTab === 1 && page.hasProject
+                visible: (page.workspaceTab === 1 || page.workspaceTab === 2) && page.hasProject
+                renderDiffMode: page.workspaceTab === 2
                 controller: page.controller; theme: page.theme; rows: page.phraseRows
                 roll: roll; view: page.view; pageActive: page.pageActive
                 onReferenceRequested: referencePicker.open()
                 onAuditionRequested: playAction.trigger()
+                onRenderDiffCloseRequested: page.workspaceTab = 1
             }
             ColumnLayout {
                 visible: page.workspaceTab === 0 || !page.hasProject
