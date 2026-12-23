@@ -102,6 +102,7 @@ class Package(unittest.TestCase):
         self.assertEqual(project['requires-python'], '>=3.11')
         self.assertEqual(set(project['dependencies']), {'numpy', 'mido', 'PyYAML', 'lxml'})
         self.assertEqual(registry['name'], 'io.github.Transilent/vwa-mcp')
+        self.assertLessEqual(len(registry['description']), 100)
         self.assertIn('mcp-name: ' + registry['name'], (folder / 'README.md').read_text(encoding='utf-8'))
         self.assertEqual(registry['version'], project['version'])
         self.assertEqual(registry['packages'], [dict(registryType='pypi', identifier=project['name'],
