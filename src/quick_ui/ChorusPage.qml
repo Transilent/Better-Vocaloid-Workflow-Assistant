@@ -339,7 +339,7 @@ Rectangle {
                     width: parent.width - 28
                     theme: page.theme; glyph: "nav_chorus"
                     title: page.t("先放入一条真人人声干声")
-                    detail: page.t("可一次放入多条干声 WAV，或从当前歌曲带入分离好的分轨。若要编辑 SynthV / VOCALOID 工程，请前往左侧「虚拟歌手调教」。")
+                    detail: page.t("可一次放入多条干声 WAV，或从当前歌曲带入分离好的分轨。若要编辑 SynthV / VOCALOID 工程，请前往左侧「校对与快速调教」。")
                     actionText: page.t("导入人声干声 WAV…")
                     onTriggered: page.pick("vocal")
                 }

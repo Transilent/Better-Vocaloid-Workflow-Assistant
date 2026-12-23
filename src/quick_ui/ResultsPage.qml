@@ -483,7 +483,7 @@ Item {
                             warning: (page.diagnostics.reviewHighCount || 0) > 0
                             leadingGlyph: "issues"
                             text: (page.diagnostics.reviewHighCount || 0) > 0
-                                ? qsTr("去调音页核对并修正（%1）").arg(page.diagnostics.reviewHighCount || 0)
+                                ? qsTr("前往校对与快速调教（%1）").arg(page.diagnostics.reviewHighCount || 0)
                                 : qsTr("查看次要核对提示（%1）").arg(page.diagnostics.reviewSecondaryCount || 0)
                             onClicked: page.controller.reviewTaskNotes(page.selected)
                         }

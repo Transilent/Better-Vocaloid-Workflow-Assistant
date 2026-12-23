@@ -102,7 +102,7 @@ def _warp(phrase, notes, midi, step, vocals, offset, lanes, lane):
     return warp, report
 
 
-def _measure(path, notes, strength, options, analyzer):
+def _measure(path, notes, strength, options, analyzer, fmt):
     from vwa.tuning import vocal_expression, vocal_timbre
     intervals = [(a, b) for a, b, _ in notes]
     if analyzer:
@@ -112,6 +112,12 @@ def _measure(path, notes, strength, options, analyzer):
         if 'points' in result:
             return {'dynamics': result}
         return result.get('parameters', result)
+    if fmt == 'acep' and options.get('reference_falsetto'):
+        # ACE reports falsetto separately from the ordinary timbre parameters.
+        from vwa.tuning.tuning_sources import _analyze_reference
+        return _analyze_reference({'path': path}, [(*note, {}) for note in notes],
+                                  dict(options, dynamics_strength=strength), fmt, None,
+                                  cancel=lambda: None, cache=None)
     measured = {}
     if options['reference_dynamics']:
         measured['dynamics'] = vocal_expression.analyze(path, intervals, strength, preserve_samples=True)
@@ -200,7 +206,8 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
         midi, step = _pitch(Path(path), pitch_provider)
         available = [lane for lane in lanes if lane.id not in used]
         if not available:
-            raise ValueError('More reference vocals than singing tracks')
+            from vwa.app.i18n import tr
+            raise ValueError(tr('工程中没有第二条演唱轨，请关闭和声注入。'))
         preferred = [lane for lane in available if matching._part_bucket(lane.name) in
                      (('lead',) if voice in ('vocals', 'lead') else ('high', 'low', 'harmony'))]
         candidates = [(lane, _alignment(midi, step, lane)) for lane in preferred or available]
@@ -224,7 +231,7 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
                     continue
                 intervals.append((float(warp(a)), float(warp(b)), note.pitch-fit['transpose_semitones']+fit['octave_shift']))
                 regions.append((i, a, b, warp))
-        measured = _measure(path, intervals, strength, options, expression_analyzer)
+        measured = _measure(path, intervals, strength, options, expression_analyzer, fmt)
         proposal = build_track_expression_proposal(int(lane.id), lane.name, path, strength, measured)
         grid = np.arange(len(midi)) * step
         for i, a, b, warp in regions:
@@ -236,21 +243,24 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
             valid = np.isfinite(delta) & (np.abs(delta) <= 250)
             if not valid.any():
                 continue
-            controls = {'pitchDelta': (times[valid], delta[valid]*strength)}
+            controls = {}
+            if options.get('export_pitch', True):
+                controls['pitchDelta'] = times[valid], delta[valid]*strength, 'pitch'
             for name, curve in proposal.curves.items():
                 feature = caps.features.get(name)
                 if (not wanted.get(name) or not feature or feature.status != 'direct' or not curve.times):
                     continue
                 values = np.interp(sample, curve.times, curve.values, left=np.nan, right=np.nan)
                 if np.any(np.isfinite(values)):
-                    controls[feature.target_channel] = times, values
-                    written.add(name)
-            for channel, (t, values) in controls.items():
+                    controls[feature.target_channel] = times, values, name
+            for channel, (t, values, feature_name) in controls.items():
                 op = _compile(fmt, clock, score.metadata['ppq'], place, binding, t, channel, values, expression_density)
                 if op:
                     ops.append(op)
+                    written.add(feature_name)
     if not ops:
-        raise ValueError('No aligned voiced frames')
+        from vwa.app.i18n import tr
+        raise ValueError(tr('未找到可写入的曲线，请检查干声与工程是否匹配。'))
     if fmt == 'svp':
         # Fit each cubic lane once. Separate note patches would change the
         # neighbouring tangents of the previously fitted note.
@@ -283,9 +293,29 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
             raise ValueError('Score verification failed')
         report = {**alignments[0], 'tracks': alignments, 'phrase_alignments': reports,
                   'capability_negotiation': negotiate_expression(wanted, caps, written=written),
-                  'notes_preserved_exact': True, 'source_score_sha256': snapshot.sha256,
+                  'pitch_written': 'pitch' in written, 'notes_preserved_exact': True, 'source_score_sha256': snapshot.sha256,
                   'output_score_sha256': checked.sha256, 'curve_operations': len(ops)}
         if not publish_without_overwrite(pending, output):
             raise FileExistsError(output)
         atomic_json(receipt, report)
     return report
+
+
+def inject_prepared_vocals(job, request, *, cancel, progress):
+    from vwa.app.i18n import tr
+    from vwa.state.task_contract import requirements
+
+    spec = request['injection']
+    source = Path(spec['score_path'])
+    if file_hash(source) != spec['source_sha256']:
+        raise ValueError(tr('原工程已更改，请重新选择工程。'))
+    output, receipt = (job / name for name in requirements('exports', request))
+    voice = 'vocals' if request['voice_mode'] == 'single' else 'lead'
+    sources = {'lead': job / 'audio' / (voice + '.wav')}
+    if spec['backing']:
+        sources['backing'] = job / 'audio/backing.wav'
+    cancel()
+    inject_reference_vocal_to_score(
+        source, output_path=output, receipt_path=receipt, voice_sources=sources,
+        strength=spec['strength'], expression_options=spec['options'], expression_density=spec['density'],
+        pitch_provider=lambda path: infer_pitch(path, cancel, progress))

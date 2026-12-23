@@ -48,7 +48,7 @@
   "参考谱偏移": "Score offset",
   "参考谱对齐与对谱修音": "Score alignment & guided tuning",
   "参考音符": "Reference note",
-  "可一次放入多条干声 WAV，或从当前歌曲带入分离好的分轨。若要编辑 SynthV / VOCALOID 工程，请前往左侧「虚拟歌手调教」。": "Drop one or more dry vocal WAVs, or import prepared stems from this song. To edit SynthV / VOCALOID projects, open Singing Synth Tuning on the left.",
+  "可一次放入多条干声 WAV，或从当前歌曲带入分离好的分轨。若要编辑 SynthV / VOCALOID 工程，请前往左侧「校对与快速调教」。": "Drop one or more dry vocal WAVs, or import prepared stems from this song. To edit SynthV / VOCALOID projects, open Review & Quick Tune on the left.",
   "可用的音高帧不足，请试听并手动定音。": "Too few usable pitch frames. Listen and choose the pitch manually.",
   "可逐个试听和调整音节。": "You can now preview and adjust individual syllables.",
   "合唱": "Chorus",

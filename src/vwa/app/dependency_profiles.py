@@ -162,6 +162,8 @@ def task_features(request, stages):
                 or request.get('midi_backend') == 'v2'
                 or request.get('project_formats') and request.get('export_pitch')):
             features.add('pitch')
+    if 'exports' in stages and request.get('injection'):
+        features.update(('pitch', 'projects'))
     if 'exports' in stages and request.get('project_formats'):
         features.add('projects')
     return features

@@ -27,12 +27,12 @@ _SHORTCUTS = {
         'focus_mode': ('专注画布模式', 'F11'),
         'help': ('查看快捷键', 'F1', 'Ctrl+/'),
         'nav_processing': ('去准备', 'Alt+1'),
-        'nav_tuning': ('去虚拟歌手调音', 'Alt+2'),
+        'nav_tuning': ('前往校对与快速调教', 'Alt+2'),
         'nav_chorus': ('去人声修音', 'Alt+3'),
         'nav_mixdown': ('去混音', 'Alt+4'),
         'nav_delivery': ('去交付', 'Alt+5'),
     },
-    '虚拟歌手调音': {
+    '校对与快速调教': {
         'tuning_open': ('打开虚拟歌手工程', 'Ctrl+O'),
         'tuning_export': ('导出虚拟歌手工程', 'Ctrl+E'),
         'tuning_lyrics': ('批量贴词', 'Ctrl+L'),

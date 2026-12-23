@@ -62,7 +62,7 @@ class QuickPreparationSources(QObject):
         if self._local_lrc is None:
             return {}
         _, _, reference = self._local_lrc
-        return {'text': reference.text, 'name': reference.origin['name']}
+        return {'text': reference.display_text, 'name': reference.origin['name']}
 
     def _local_lrc_song_changed(self):
         if self._local_lrc is not None and self._local_lrc[1] != self.owner.songs.current.get('id'):
@@ -82,7 +82,7 @@ class QuickPreparationSources(QObject):
                 raise ValueError('请选择一个本地 .lrc 文件。')
             reference = lyrics_sources.preparation_lrc(url.toLocalFile())
             # Validate against the actual preparation field before displaying a candidate.
-            self.draft.edit('lyrics', reference.text)
+            self.draft.edit('lyrics', reference.display_text)
         except ValueError as error:
             self.owner.pushToast(tr(str(error)), 'warning')
             return False
@@ -422,7 +422,7 @@ class QuickPreparationSources(QObject):
                        'unchecked' if not current_check else 'error' if self._check_error else
                        'issues' if issues else 'passed')
         return {'busy': bool(self.worker.kind), 'songs': self._songs, 'downloads': self._downloads,
-                'preview': '\n'.join(cue.text for cue in reference.cues) if reference else '',
+                'preview': reference.display_text if reference else '',
                 'previewId': reference.origin.get('song_id', '') if reference else '',
                 'canApply': bool(reference and self._reference_revision == self._lyric_revision()),
                 'selectedDownload': Path(self.reusable_job()).name if self.reusable_job() else '',

@@ -20,6 +20,8 @@ from vwa.preparation.preparation_languages import (
 
 _STEMS = ('lead', 'backing', 'instrumental')
 _CHOICES = {
+    'preparation_mode': ('transcribe', 'inject'),
+    'injection_density': ('editable', 'original'),
     'partition_policy': workflow.PARTITION_POLICIES,
     'expression_tier': workflow.EXPRESSION_TIERS,
     'svp_version': workflow.SVP_VERSIONS,
@@ -33,12 +35,18 @@ _CHOICES = {
     'midi_steps': (8, 16, 32),
     'reference_mode': ('local', 'netease'),
 }
-_TEXT = {'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
+_TEXT = {'score_path': 4096, 'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
          'lyrics_lookup': 4096}
-_BOOL = {'suppress_shared_notes', 'recognize_lyrics', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
+_BOOL = {'injection_pitch', 'injection_backing', 'injection_standard_vpr',
+         *('injection_' + key for key in workflow.REFERENCE_FLAGS),
+         'suppress_shared_notes', 'recognize_lyrics', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
          *workflow.REFERENCE_FLAGS, *workflow.REFERENCE_DETAIL_DEFAULTS}
 _FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
-_FIELDS = {'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
+_FIELDS = {'preparation_mode': 'transcribe', 'score_path': '', 'injection_density': 'editable',
+           'injection_pitch': True, 'injection_backing': False, 'injection_standard_vpr': False,
+           'injection_strength': .6,
+           **{'injection_' + key: key == 'reference_dynamics' for key in workflow.REFERENCE_FLAGS},
+           'source': '', 'lyrics': '', 'backing_lyrics': '', 'target': 'midi', 'input_mode': 'local',
            'output_directory': '', 'bpm': '', 'reference_mode': 'local',
            'lyrics_lookup': '', 'advanced_expanded': False}
 _PERSIST_OPTION_KEYS = (
@@ -221,8 +229,26 @@ class PreparationDraft:
     backing_reference: dict | None = None
 
     @property
+    def injecting(self):
+        return self.fields['preparation_mode'] == 'inject'
+
+    @property
+    def injection_controls(self):
+        if not self.injecting:
+            return ()
+        from vwa.tuning.tuning_sources import reference_controls
+        fmt = Path(self.fields['score_path']).suffix.lower()[1:]
+        return reference_controls(fmt, vpr_standard=self.fields['injection_standard_vpr'])
+
+    @property
+    def injection_timbre(self):
+        return any(key != 'dynamics' and self.fields['injection_reference_' + key]
+                   for key in self.injection_controls)
+
+    @property
     def view(self):
-        return {**deepcopy(self.fields), 'music_path': self.music_path, 'music_name': Path(self.music_path).name,
+        return {**deepcopy(self.fields), 'injection_controls': list(self.injection_controls),
+                'music_path': self.music_path, 'music_name': Path(self.music_path).name,
                 'voice_mode': self.voice_mode, 'separator_model': self.separator_model,
                 'roformer_device': self.roformer_device, 'revision': self.revision,
                 'reference_title': (self.lyric_reference or {}).get('title', '')}
@@ -256,7 +282,7 @@ class PreparationDraft:
             if not isinstance(value, list) or any(item not in _FORMATS[name] for item in value):
                 raise ValueError('导出格式无效。')
             value = [item for item in _FORMATS[name] if item in value]
-        elif name == 'dynamics_strength':
+        elif name in ('dynamics_strength', 'injection_strength'):
             value = workflow.expression_options({'dynamics_strength': value})['dynamics_strength']
         elif name == 'dml_adapter':
             if value != 'auto' and (type(value) is not int or value < 0):
@@ -271,6 +297,8 @@ class PreparationDraft:
         if self.fields[name] == value:
             return self
         fields = {**self.fields, name: value}
+        if name == 'score_path':
+            fields['injection_standard_vpr'] = False
         if name == 'export_pitch':
             fields['expression_tier'] = 'pitch_only' if value else 'notes_only'
         if name in workflow.REFERENCE_FLAGS:
@@ -515,11 +543,12 @@ def selected_component_issues(draft):
             issues.append('Mel-Band RoFormer 三轨尚未就绪。请在模型与组件中安装，或改用内置分离。')
         if not roformer_onnx_component.status()['ready']:
             issues.append('双段精修和声还需要 BS-RoFormer ONNX 组件，请在模型与组件中安装。')
-    if workflow.requires_world(data):
+    needs_world = draft.injection_timbre if draft.injecting else workflow.requires_world(data)
+    if needs_world:
         from vwa.analysis.expression_component import REPAIR_GUIDANCE, status
         if not status()['ready']:
             issues.append(REPAIR_GUIDANCE)
-    if data['target'] == 'separation' or not data['recognize_lyrics']:
+    if draft.injecting or data['target'] == 'separation' or not data['recognize_lyrics']:
         return issues
     if PROFILES[data['language']].asr_feature == QWEN_FEATURE:
         from vwa.preparation.check_dependencies import QWEN_MISSING_GUIDANCE
@@ -569,8 +598,53 @@ def configured_hardware(draft, hardware):
     return draft
 
 
+def inspect_injection_score(path):
+    from vwa.formats.host_capabilities import inspect_project_capabilities
+    from vwa.formats.project_io import read_source
+    from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY
+    from vwa.app.i18n import tr
+
+    score = Path(path)
+    fmt = score.suffix.lower()[1:]
+    if not path:
+        raise ValueError(tr('请先选择要注入原唱的工程。'))
+    if fmt not in DEFAULT_REGISTRY.list():
+        raise ValueError(tr('无损写入曲线需要 SVP、USTX、ACEP、VPR、VPRX 或 VSQX。MIDI 不含原生曲线，ACEP2 仅支持读取。'))
+    if not score.is_file():
+        raise ValueError(tr('找不到工程文件，请重新选择。'))
+    if fmt == 'acep':
+        with score.open('rb') as stream:
+            if stream.read(5) == b'ACEP2':
+                raise ValueError(tr('此 ACEP2 工程只读，请另存为可写的 ACEP 工程。'))
+    snapshot = read_source(score)
+    caps = inspect_project_capabilities(snapshot.data, fmt)
+    if caps.writable_container is False:
+        raise ValueError(tr('此 ACE 工程只读，请另存为可写的 ACEP 工程。'))
+    return snapshot, caps.host_variant == 'standard'
+
+
+def _injection_arguments(draft):
+    from vwa.app.i18n import tr
+    data = draft.fields
+    snapshot, standard = inspect_injection_score(data['score_path'])
+    controls = draft.edit('injection_standard_vpr', standard).injection_controls
+    options = {key: key.removeprefix('reference_') in controls and data['injection_' + key]
+               for key in workflow.REFERENCE_FLAGS}
+    options['export_pitch'] = data['injection_pitch']
+    if not any(options.values()) or not data['injection_strength']:
+        raise ValueError(tr('请选择至少一条曲线并将强度设为大于零。'))
+    return dict(score_path=data['score_path'], source_sha256=snapshot.sha256,
+                options=options, strength=data['injection_strength'], density=data['injection_density'],
+                backing=data['injection_backing'] and draft.voice_mode != 'single'
+                and (draft.voice_mode != 'import' or bool(data['imported_stems'].get('backing'))))
+
+
 def _job_arguments(draft):
     data = draft.view
+    injection = _injection_arguments(draft) if draft.injecting else None
+    if injection:
+        draft = draft.edit('target', 'separation').edit('bpm', '').edit('recognize_lyrics', False)
+        data = draft.view
     options = draft.preferences()
     graph = graph_for(data['target'])
     issues = selected_component_issues(draft)
@@ -580,14 +654,19 @@ def _job_arguments(draft):
             and options['recognize_lyrics'] and
             (not (draft.lyric_reference or {}).get('origin', {}).get('provider') == 'netease' or not data['lyrics'].strip())):
         raise ValueError('请先获取网易云歌词，或切换为本地填写。')
+    execution = workflow.execution_options(options, midi_enabled=data['target'] != 'separation')
+    if injection:
+        execution.update(injection=injection, audio_formats=['wav'], audio_export_enabled=True,
+                         expression_tier='pitch_only', reference_mode='local', analysis_dereverb=False)
     return dict(
-        lyrics=data['lyrics'], backing_lyrics=data['backing_lyrics'],
+        lyrics='' if injection else data['lyrics'], backing_lyrics='' if injection else data['backing_lyrics'],
         **({'single_separator': draft.separator_model}
            if draft.voice_mode == 'single' and draft.separator_model != 'dual' else {}),
-        imported_stems=data['imported_stems'], parent=data['output_directory'] or None,
+        imported_stems=data['imported_stems'] if not injection or draft.voice_mode == 'import' else {},
+        parent=data['output_directory'] or None,
         workflow_graph=graph, export_preferences=workflow.export_preferences(options),
-        lyric_reference=draft.lyric_reference, backing_reference=draft.backing_reference,
-        **workflow.execution_options(options, midi_enabled=data['target'] != 'separation'),
+        lyric_reference=None if injection else draft.lyric_reference,
+        backing_reference=None if injection else draft.backing_reference, **execution,
     )
 
 
@@ -640,9 +719,25 @@ def progress_view(job):
                     if isinstance(alignment, dict) and alignment.get('state') in ('unavailable', 'partial'):
                         lyric_notices.append({'voice': voice, 'state': alignment['state'],
                                               'chunks': alignment.get('pitch_only_chunks', 0)})
+    injection_receipt = {}
     pronunciation_reviews = 0
     reference_notice = ''
     if steps.get('exports', {}).get('state') == 'done':
+        receipt_path = Path(job) / 'injection_receipt.json'
+        if receipt_path.is_file():
+            try:
+                report = json.loads(receipt_path.read_bytes())
+                injection_receipt = {
+                    'available': report['notes_preserved_exact'] is True,
+                    'offset_ms': round(report['global_offset_s'] * 1000),
+                    'transpose': report['transpose_semitones'],
+                    'octaves': report['octave_shift'] / 12,
+                    'phrases': len(report['phrase_alignments']),
+                    'pitch_written': report.get('pitch_written', False),
+                    **report['capability_negotiation']['summary'],
+                }
+            except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+                injection_receipt = {}
         from vwa.formats.project_exports import read_receipts
         vsqx = read_receipts(Path(job)).get('exports/voices.vsqx', {})
         pronunciation_reviews = vsqx.get('english_pronunciation', {}).get('review_count', 0)
@@ -654,6 +749,7 @@ def progress_view(job):
     return {'state': state, 'job': str(job), 'current': data['current'] or '', 'message': message,
             'completed': data['completed'], 'total': len(stages), 'elapsed': data['elapsed'],
             'stage_progress': stage_progress, 'stages': stages, 'lyric_notices': lyric_notices,
+            'injection_receipt': injection_receipt,
             'vsqx_pronunciation_reviews': pronunciation_reviews, 'reference_notice': reference_notice}
 
 

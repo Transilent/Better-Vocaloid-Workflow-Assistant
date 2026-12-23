@@ -287,6 +287,27 @@ class QuickBridgePreparationMixin:
     def clearMusic(self):
         self.chooseMusic(QUrl())
 
+    @Slot(QUrl)
+    def chooseInjectionScore(self, url):
+        if self.workBusy or self.handoffBusy or not url.isLocalFile():
+            return
+        path = url.toLocalFile()
+        self.setPreparationField('score_path', '')
+
+        def work(stop, _send):
+            return preparation.inspect_injection_score(path)[1]
+
+        def finish(standard, error):
+            if self._closed or not self.state.draft.injecting:
+                return
+            if error:
+                self.pushToast(str(error), 'warning')
+                return
+            self._update_draft(lambda: self.state.set_draft(
+                self.state.draft.edit('score_path', path).edit('injection_standard_vpr', standard)))
+
+        self._handoff_work.start('injection-score', work, finish)
+
     @Slot(str, QUrl)
     def chooseStem(self, key, url):
         if url.isEmpty() or url.isLocalFile():
@@ -400,7 +421,12 @@ class QuickBridgePreparationMixin:
 
     @Slot(str, 'QVariant')
     def setPreparationField(self, name, value):
-        self._update_draft(lambda: self.state.set_preparation_field(name, value), persist=True)
+        session_field = name in ('preparation_mode', 'score_path') or name.startswith('injection_')
+        if session_field and not self.preparationBusy and self.state.preparation_task.get('state') != 'idle':
+            self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
+                                               injection_receipt={}, styleProfile={}, diagnostics={})
+            self.preparationTaskChanged.emit()
+        self._update_draft(lambda: self.state.set_preparation_field(name, value), persist=not session_field)
 
     @Slot(str, str, bool)
     def setPreparationExportFormat(self, field, format_id, selected):
@@ -520,6 +546,9 @@ class QuickBridgePreparationMixin:
                                   and Path(path).suffix.casefold() in allowed and Path(path).is_file()))
         if not paths or self.workBusy:
             return
+        if self.state.draft.injecting and len(paths) > 1:
+            self.pushToast(tr('选择与工程对应的一首歌曲，或粘贴 B 站链接。'), 'warning')
+            return
         self.setPreparationField('input_mode', 'local')
         if self.state.draft.voice_mode == 'import':
             self.setPreparationField('voice_mode', 'dual')
@@ -574,7 +603,8 @@ class QuickBridgePreparationMixin:
     def openPreparationFolder(self):
         job = self.state.preparation_task.get('job', '')
         if job and Path(job).is_dir():
-            self._open_local(Path(job))
+            folder = Path(job)
+            self._open_local(folder / 'exports' if self.state.preparation_task.get('injection_receipt') else folder)
 
     @Slot(str)
     def openPreparedIn(self, route):
@@ -703,7 +733,7 @@ class QuickBridgePreparationMixin:
         task = self.state.preparation_task
         task.update(id=key, state='running', job=existing or '', message='正在准备任务…',
                     completed=0, total=0, current='', elapsed=0, can_retry=False,
-                    stages=[], stage_progress={}, styleProfile={}, diagnostics={}, log_tail='', recovery_title='', recovery_action='',
+                    stages=[], stage_progress={}, injection_receipt={}, styleProfile={}, diagnostics={}, log_tail='', recovery_title='', recovery_action='',
                     recovery_message='')
         self.state.handoff = {}
         self._notice = ''
@@ -748,6 +778,12 @@ class QuickBridgePreparationMixin:
                 state = 'paused' if isinstance(error, PausedError) else ('cancelled' if isinstance(error, InterruptedError) else 'failed')
                 value = {'state': state, 'message': str(error)[:1600]}
             task.update(value)
+            if task.get('state') == 'done' and task.get('injection_receipt', {}).get('available'):
+                self.songs.record_stage_output('preparation', {
+                    'mode': 'inject', 'injection_receipt_path': 'injection_receipt.json',
+                }, job=task['job'])
+            if error is not None and draft.injecting:
+                self.pushToast(str(error), 'warning')
             task['can_retry'] = bool(task['job'] and task['state'] in ('failed', 'cancelled', 'paused', 'partial', 'interrupted'))
             register_job()
             self.preparationTaskChanged.emit()

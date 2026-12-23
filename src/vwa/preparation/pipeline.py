@@ -78,7 +78,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
                reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True,
-               partition_policy=None, suppress_shared_notes=None, backing_reference=None):
+               partition_policy=None, suppress_shared_notes=None, backing_reference=None, injection=None):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     if type(analysis_dereverb) is not bool:
@@ -247,6 +247,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     lyrics = lyrics or lyrics_raw
     backing_lyrics = backing_lyrics or backing_raw
     atomic_json(job / "request.json", {
+        **({'injection': injection} if injection else {}),
         'lyrics_raw': lyrics_raw, 'backing_lyrics_raw': backing_raw,
         "version": 3, "bv": bv, "url": f"https://www.bilibili.com/video/{bv}/" if bv else None,
         "source_kind": "local" if local is not None else "bilibili",
@@ -1567,6 +1568,11 @@ def subtitles(job, request):
 
 
 def exports(job, request):
+    if request.get('injection'):
+        from vwa.preparation.score_vocal_injection import inject_prepared_vocals
+        from vwa.state.progress_state import publish
+        return inject_prepared_vocals(job, request, cancel=lambda: cancelled(job),
+                                       progress=lambda message: publish(job, 'exports', message))
     run_process(
         [resolve_tools(request['tools'])['python'], '-B', '-u', str(ROOT / 'src/vwa/formats/project_exports.py'), '--job', str(job)],
         job, 'exports', cooperative=True,
@@ -1697,6 +1703,9 @@ def planned_steps(request, until=None):
         enabled.add('midi')
     if target=='subtitles' or until=='subtitles':
         enabled.add('subtitles')
+    if request.get('injection'):
+        enabled.difference_update(('midi', 'subtitles'))
+        wants_exports = True
     if wants_exports:
         enabled.add('exports')
     steps=[item for item in STEPS if item[0] in enabled]
@@ -1766,10 +1775,14 @@ def _run(job, until):
             intact = all((job / x).is_file() and (job / x).stat().st_size > 0 for x in requirements(key, request, job=job))
             from vwa.preparation.artifact_cache import valid_receipt, receipt
             cached_stages = {'metadata', 'download', 'audio', 'separation', 'subtitles'}
+            if request.get('injection'):
+                cached_stages.add('exports')
+                if key == 'exports':
+                    title = '注入原唱曲线'
             if key in cached_stages and intact:
                 intact = valid_receipt(job, request, key, requirements(key, request, job=job),
                                        status['steps'].get(key, {}).get('receipt'))
-            if key=='exports' and intact:
+            if key == 'exports' and intact and not request.get('injection'):
                 from vwa.formats.project_exports import outputs_intact
                 intact=outputs_intact(job, request)
             if key == 'subtitles' and intact:

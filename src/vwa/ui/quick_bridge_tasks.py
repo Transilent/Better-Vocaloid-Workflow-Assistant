@@ -150,7 +150,8 @@ class QuickBridgeTasksMixin:
         draft = self.state.draft
         fields = draft.fields
         return (draft.voice_mode, draft.separator_model, draft.roformer_device, fields['target'],
-                fields['recognize_lyrics'], fields['language'], bool(fields['project_formats']))
+                fields['recognize_lyrics'], fields['language'], bool(fields['project_formats']),
+                draft.injecting, draft.injection_timbre)
 
     def _component_draft_changed(self):
         key = self._component_draft_key()

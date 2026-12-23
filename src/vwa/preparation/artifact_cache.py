@@ -81,6 +81,12 @@ def stage_signature(job, request, key):
                 data['partition_policy'] = request.get('partition_policy')
             if request.get('suppress_shared_notes') is not None:
                 data['suppress_shared_notes'] = bool(request.get('suppress_shared_notes'))
+    elif key == 'exports' and request.get('injection'):
+        data['injection'] = request['injection']
+        voice = 'vocals' if request['voice_mode'] == 'single' else 'lead'
+        data['lead'] = file_hash(job / 'audio' / (voice + '.wav'))
+        if request['injection']['backing']:
+            data['backing'] = file_hash(job / 'audio/backing.wav')
     elif key == 'subtitles':
         data['reference_lines'] = [request.get('lyric_lines', []), request.get('backing_lyric_lines', [])]
         voices = ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')

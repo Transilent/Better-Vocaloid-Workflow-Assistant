@@ -276,7 +276,7 @@ def _actions(row, stage):
     if (fmt := EXTENSION_TO_FORMAT.get(ext)) is not None and SPECS_BY_ID[fmt].can_read:
         actions = [('project_convert', '格式互转')]
         if ext in TUNING_SUFFIXES:
-            actions.insert(0, ('tuning', '去虚拟歌手调音'))
+            actions.insert(0, ('tuning', '前往校对与快速调教'))
         if ext in SCORES:
             actions.append(('chorus', '去人声修音'))
     elif ext in AUDIO:

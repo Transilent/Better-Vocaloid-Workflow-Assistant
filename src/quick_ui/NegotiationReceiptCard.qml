@@ -7,6 +7,7 @@ UiCard {
     id: card
     required property var receipt
     property bool expanded: false
+    property bool showCounts: false
     visible: !!receipt.available
     implicitHeight: content.implicitHeight + 16
     ColumnLayout {
@@ -16,7 +17,8 @@ UiCard {
             Layout.fillWidth: true
             theme: card.theme
             quiet: true
-            text: (card.expanded ? "▾ " : "▸ ") + qsTr("表现力回执")
+            disclosure: card.expanded ? 1 : 0
+            text: qsTr("表现力回执")
             onClicked: card.expanded = !card.expanded
         }
         Label {
@@ -38,15 +40,17 @@ UiCard {
         Repeater {
             model: [[qsTr("直接写入"), card.receipt.direct || []],
                     [qsTr("近似映射"), card.receipt.approximated || []],
-                    [qsTr("当前软件不支持"), card.receipt.unsupported || []]]
+                    [qsTr("当前软件不支持"), card.receipt.unsupported || []],
+                    [qsTr("未写入"), card.receipt.skipped || []]]
             delegate: ColumnLayout {
+                required property int index
                 required property var modelData
                 Layout.fillWidth: true
-                visible: modelData[1].length > 0
+                visible: modelData[1].length > 0 || (card.showCounts && index < 3)
                 UiBadge { theme: card.theme; text: modelData[0] + " · " + modelData[1].length }
                 Label {
                     Layout.fillWidth: true
-                    visible: card.expanded
+                    visible: card.expanded && !!text
                     color: card.theme.text
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap

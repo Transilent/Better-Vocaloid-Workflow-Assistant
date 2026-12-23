@@ -297,13 +297,14 @@ class WorkspaceController:
         else:
             separators = ['builtin']
         required = list(separators)
-        if (draft.fields['target'] != 'separation' and draft.fields['recognize_lyrics']
+        if (not draft.injecting and draft.fields['target'] != 'separation' and draft.fields['recognize_lyrics']
                 and PROFILES[draft.fields['language']].asr_feature == QWEN_FEATURE):
             required.append(QWEN_FEATURE)
 
         known = self.rows_runtime == self.runtime and bool(self.rows)
         by_id = {row['id']: row for row in self.rows} if known else {}
-        if requires_world(draft.fields) and (not known or 'expression' in by_id):
+        world = draft.injection_timbre if draft.injecting else requires_world(draft.fields)
+        if world and (not known or 'expression' in by_id):
             required.append('expression')
         ready = {key for key, row in by_id.items() if row['status'] == 'ready'}
         if by_id.get('builtin', {}).get('can_use') is False:

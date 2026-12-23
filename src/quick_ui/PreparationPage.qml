@@ -20,9 +20,15 @@ Rectangle {
     readonly property var source: sources.view
     readonly property var engine: controller.preparationEngine
     readonly property var dereverb: controller.preparationDereverb
-    readonly property var queue: controller.ux.prepQueue
+    readonly property var queue: injecting ? [] : controller.ux.prepQueue
+    readonly property bool injecting: draft.preparation_mode === "inject"
+    readonly property var receipt: task.injection_receipt || ({})
+    readonly property bool injected: done && !!receipt.available
+    readonly property bool injectionReady: !!draft.score_path && (draft.injection_pitch
+        || (draft.injection_controls || []).some(key => draft["injection_reference_" + key]))
+    onInjectedChanged: if (injected) Qt.callLater(() => scroll.contentY = 0)
     readonly property bool importing: draft.voice_mode === "import"
-    readonly property bool projectMode: draft.target !== "separation"
+    readonly property bool projectMode: !injecting && draft.target !== "separation"
     readonly property bool busy: controller.preparationBusy
     readonly property bool done: !busy && task.state === "done" && !!task.job
     readonly property bool locked: controller.workBusy
@@ -57,7 +63,9 @@ Rectangle {
         {id: "dspx", label: "DSPX · OpenVPI", shortName: "DSPX", tip: "OpenVPI / DiffScope 工程"},
         {id: "musicxml", label: "MusicXML", shortName: "MusicXML", tip: "通用五线谱格式"}
     ]
-    readonly property var selectedFormats: draft.project_formats || []
+    readonly property var selectedFormats: injecting
+        ? (draft.score_path ? [draft.score_path.split(".").pop().toLowerCase()] : [])
+        : draft.project_formats || []
     readonly property int extraSelectedCount: extraProjectFormats.filter(f => selectedFormats.includes(f.id)).length
     onExtraSelectedCountChanged: {
         if (extraSelectedCount > _lastExtraSelectedCount) showMoreFormats = true
@@ -150,7 +158,11 @@ Rectangle {
     function useCoreOptions() {
         if (missingSeparator) set("separator_model", "dual")
         if (skipLyrics) set("recognize_lyrics", false)
-        if (missingWorld && fullReference) set("expression_tier", "pitch_only")
+        if (missingWorld && injecting) {
+            set("injection_pitch", true)
+            for (const key of draft.injection_controls || [])
+                if (key !== "dynamics") set("injection_reference_" + key, false)
+        } else if (missingWorld && fullReference) set("expression_tier", "pitch_only")
     }
     function begin() {
         if (projectMode && !(draft.project_formats || []).length) {
@@ -238,9 +250,10 @@ Rectangle {
                 width: Math.min(820, parent.width - 32)
                 spacing: 10
                 Label { text: page.t("分离与扒谱"); font.pixelSize: 18; font.bold: true; color: page.theme.text }
-                Caption { text: page.t("分离人声伴奏，或扒谱生成虚拟歌手工程") }
+                Caption { text: page.injecting ? page.t("另存新工程，原文件不变") : page.t("分离人声伴奏，或扒谱生成虚拟歌手工程") }
                 Action {
                     id: presetButton
+                    visible: !page.injecting
                     objectName: "preparationPresetButton"
                     leadingGlyph: "sparkles"
                     enabled: !page.locked
@@ -269,6 +282,82 @@ Rectangle {
                 y: 18
                 spacing: 14
 
+                UiSegmentedControl {
+                    objectName: "preparationMode"
+                    theme: page.theme
+                    Layout.fillWidth: true
+                    enabled: !page.locked
+                    labels: [page.t("从音频扒谱"), page.t("已有工程注入原唱")]
+                    currentIndex: page.injecting ? 1 : 0
+                    onActivated: index => {
+                        if (currentIndex !== index)
+                            page.set("preparation_mode", index ? "inject" : "transcribe")
+                    }
+                }
+                ColumnLayout {
+                    visible: page.injected
+                    Layout.fillWidth: true
+                    UiBadge { theme: page.theme; text: page.t("100% 原音符完整保留") }
+                    Label {
+                        Layout.fillWidth: true
+                        color: page.theme.text
+                        wrapMode: Text.Wrap
+                        text: page.t("全局偏移 {0} ms · 移调 {1} 半音 · 八度偏移 {2} · 对齐 {3} 句")
+                            .replace("{0}", page.receipt.offset_ms ?? 0).replace("{1}", page.receipt.transpose ?? 0)
+                            .replace("{2}", page.receipt.octaves ?? 0).replace("{3}", page.receipt.phrases ?? 0)
+                    }
+                    NegotiationReceiptCard {
+                        objectName: "preparationInjectionReceipt"
+                        theme: page.theme
+                        Layout.fillWidth: true
+                        showCounts: true
+                        receipt: {
+                            const result = page.receipt
+                            const names = {pitch: page.t("音高线"), loudness: page.t("响度/力度"),
+                                tension: page.t("张力"), breathiness: page.t("气声"),
+                                voicing: page.t("实声比例"), falsetto: page.t("真假声")}
+                            const label = key => names[key] || key
+                            const direct = result.pitch_written ? ["pitch"] : []
+                            return {available: !!result.available, direct: direct.concat(result.direct || []).map(label),
+                                approximated: (result.approximated || []).map(label),
+                                unsupported: (result.unsupported || []).map(label),
+                                skipped: (result.skipped || []).map(label)}
+                        }
+                    }
+                }
+                Group {
+                    visible: page.injecting
+                    title: page.t("已有工程")
+                    Setting {
+                        objectName: "preparationScoreSlot"
+                        title: page.name(page.draft.score_path) || page.t("拖入工程或选择文件")
+                        detail: "SVP · USTX · ACEP · VPR · VPRX · VSQX"
+                        helpText: page.draft.score_path || ""
+                        action: Action {
+                            text: page.t("选择工程…")
+                            leadingGlyph: "folder"
+                            enabled: !page.locked && !page.controller.handoffBusy
+                            onClicked: scoreDialog.open()
+                        }
+                        DropArea {
+                            anchors.fill: parent
+                            enabled: !page.locked && !page.controller.handoffBusy
+                            onDropped: drop => {
+                                if (drop.hasUrls && drop.urls.length === 1) {
+                                    page.controller.chooseInjectionScore(drop.urls[0])
+                                    drop.acceptProposedAction()
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.margins: 12
+                        wrapMode: Text.Wrap
+                        color: page.theme.muted
+                        text: page.t("100% 保留你的原音符与歌词，仅自动对齐偏移与移调并写入原唱白盒参数")
+                    }
+                }
                 Group {
                     title: page.t("放入歌曲")
                     ColumnLayout {
@@ -316,7 +405,10 @@ Rectangle {
                                             : page.draft.input_mode === "local" && page.draft.music_name
                                                 ? page.draft.music_name : page.t("拖入音频或视频")
                                     }
-                                    Caption { text: page.t("可一次放入多首歌曲，也可粘贴 B 站链接。") }
+                                    Caption {
+                                        text: page.injecting ? page.t("选择与工程对应的一首歌曲，或粘贴 B 站链接。")
+                                                             : page.t("可一次放入多首歌曲，也可粘贴 B 站链接。")
+                                    }
                                 }
                                 Action {
                                     visible: page.draft.input_mode === "local" && !!page.draft.music_name
@@ -474,6 +566,7 @@ Rectangle {
                                 spacing: 8
                                 Action {
                                     objectName: "addExtraVocalStem"
+                                    visible: !page.injecting
                                     enabled: !page.locked && !!parent.parent.nextExtraVocalKey()
                                     quiet: true
                                     leadingGlyph: "plus"
@@ -595,8 +688,9 @@ Rectangle {
                     }
                 }
                 Group {
-                    title: page.t("目标与输出")
+                    title: page.injecting ? page.t("原唱曲线与分离") : page.t("目标与输出")
                     Setting {
+                        visible: !page.injecting
                         title: page.t("任务目标")
                         action: UiSegmentedControl {
                             objectName: "preparationTarget"
@@ -689,7 +783,7 @@ Rectangle {
                         }
                     }
                     ColumnLayout {
-                        visible: page.projectMode
+                        visible: page.projectMode || (page.injecting && page.hasParamFormat)
                         Layout.fillWidth: true
                         spacing: 0
                         Label {
@@ -700,7 +794,7 @@ Rectangle {
                         }
                         Setting {
                             objectName: "preparationStyleHint"
-                            visible: page.hasPitchFormat
+                            visible: !page.injecting && page.hasPitchFormat
                             Layout.fillWidth: true
                             title: page.t("音高与参数写入")
                             detail: page.t("控制导出的工程是否带原唱音高线，以及是否自动填入响度、气声等参数。")
@@ -719,7 +813,7 @@ Rectangle {
                             }
                         }
                         Rectangle {
-                            visible: page.hasPitchFormat && page.fullReference
+                            visible: page.hasPitchFormat && (page.injecting || page.fullReference)
                             Layout.fillWidth: true
                             Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 10
                             implicitHeight: paramCardCol.implicitHeight + 20
@@ -744,14 +838,23 @@ Rectangle {
                                     Layout.fillWidth: true
                                     theme: page.theme; compact: true; enabled: !page.locked
                                     fieldLabel: page.t("参数强度")
-                                    from: 0; to: 1; stepSize: .01; resetValue: .6
-                                    value: page.draft.dynamics_strength ?? .6
+                                    from: page.injecting ? .01 : 0; to: 1; stepSize: .01; resetValue: .6
+                                    value: (page.injecting ? page.draft.injection_strength : page.draft.dynamics_strength) ?? .6
                                     valueText: Math.round(value * 100) + "%"
-                                    onMoved: page.set("dynamics_strength", value)
+                                    onMoved: page.set(page.injecting ? "injection_strength" : "dynamics_strength", value)
                                 }
                                 Flow {
                                     visible: page.hasParamFormat
                                     Layout.fillWidth: true; spacing: 12
+                                    Toggle {
+                                        objectName: "preparationInjectionPitch"
+                                        visible: page.injecting
+                                        theme: page.theme
+                                        enabled: !page.locked
+                                        text: page.t("音高线")
+                                        checked: !!page.draft.injection_pitch
+                                        onToggled: page.set("injection_pitch", checked)
+                                    }
                                     Repeater {
                                         model: [
                                             {key: "reference_dynamics", name: "preparationRefDynamics", label: "响度/力度",
@@ -773,23 +876,43 @@ Rectangle {
                                         delegate: Toggle {
                                             required property var modelData
                                             objectName: modelData.name
-                                            visible: page.paramMatches(modelData.formats).length > 0
+                                            readonly property string field: (page.injecting ? "injection_" : "") + modelData.key
+                                            visible: page.injecting
+                                                ? (page.draft.injection_controls || []).includes(modelData.key.slice(10))
+                                                : page.paramMatches(modelData.formats).length > 0
                                             theme: page.theme
                                             enabled: !page.locked
                                             text: page.t(modelData.label) + page.paramScopeSuffix(modelData.formats)
                                             helpText: page.t(modelData.tip)
-                                            checked: !!page.draft[modelData.key]
-                                            onToggled: page.set(modelData.key, checked)
+                                            checked: !!page.draft[field]
+                                            onToggled: page.set(field, checked)
                                         }
                                     }
                                 }
+                                Toggle {
+                                    visible: page.injecting
+                                    theme: page.theme
+                                    enabled: !page.locked
+                                    text: page.t("稀疏控制点，便于手动编辑")
+                                    checked: page.draft.injection_density === "editable"
+                                    onToggled: page.set("injection_density", checked ? "editable" : "original")
+                                }
+                                Toggle {
+                                    visible: page.injecting && page.draft.voice_mode !== "single"
+                                        && (!page.importing || !!(page.draft.imported_stems || {}).backing)
+                                    theme: page.theme
+                                    enabled: !page.locked
+                                    text: page.t("同时注入和声（工程需有第二条演唱轨）")
+                                    checked: !!page.draft.injection_backing
+                                    onToggled: page.set("injection_backing", checked)
+                                }
                                 Rectangle {
-                                    visible: page.hasParamFormat && (page.selectedFormats.includes("svp") || page.selectedFormats.includes("ustx"))
+                                    visible: !page.injecting && page.hasParamFormat && (page.selectedFormats.includes("svp") || page.selectedFormats.includes("ustx"))
                                     Layout.fillWidth: true; implicitHeight: 1
                                     color: page.theme.line; opacity: 0.35
                                 }
                                 Flow {
-                                    visible: page.hasParamFormat && (page.selectedFormats.includes("svp") || page.selectedFormats.includes("ustx"))
+                                    visible: !page.injecting && page.hasParamFormat && (page.selectedFormats.includes("svp") || page.selectedFormats.includes("ustx"))
                                     Layout.fillWidth: true; spacing: 12
                                     Toggle {
                                         objectName: "preparationPhonemeTiming"
@@ -834,7 +957,7 @@ Rectangle {
                         }
                     }
                     Setting {
-                        visible: page.projectMode && page.missingWorld
+                        visible: (page.projectMode || page.injecting) && page.missingWorld
                         title: page.t("唱腔分析组件尚未就绪")
                         action: Action {
                             enabled: !page.locked
@@ -961,7 +1084,7 @@ Rectangle {
                         }
                     }
                     Setting {
-                        visible: page.missingChineseAsr
+                        visible: !page.injecting && page.missingChineseAsr
                         title: page.t("中文歌词识别模型尚未安装")
                         detail: page.t("可立即安装，或先关闭“写入歌词”用内置模型直接生成纯音高工程。")
                         action: RowLayout {
@@ -1031,6 +1154,7 @@ Rectangle {
                             onClicked: { localLyrics.voice = "lead"; localLyrics.open() }
                         }
                         Caption { text: page.t("在此处拖入一个 .lrc 文件，填入主唱歌词。") }
+                        Caption { text: page.t("保留标点和换行，有助于校对和调整唱腔时自动分句。") }
                         ScrollView {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 122
@@ -1042,6 +1166,7 @@ Rectangle {
                                 wrapMode: TextEdit.Wrap
                                 placeholderText: page.t("粘贴主唱参考歌词…")
                                 enabled: !page.locked
+                                textFormat: TextEdit.PlainText
                                 text: page.draft.lyrics || ""
                                 onTextChanged: if (text !== (page.draft.lyrics || "")) page.sources.cancelLocalLrc()
                                 onActiveFocusChanged: if (!activeFocus && text !== page.draft.lyrics) page.set("lyrics", text)
@@ -1102,8 +1227,10 @@ Rectangle {
                                 theme: page.theme
                                 color: page.theme.text
                                 wrapMode: TextEdit.Wrap
+                                objectName: "preparationBackingLyrics"
                                 placeholderText: page.t("粘贴和声参考歌词…")
                                 enabled: !page.locked
+                                textFormat: TextEdit.PlainText
                                 text: page.draft.backing_lyrics || ""
                                 onActiveFocusChanged: if (!activeFocus && text !== page.draft.backing_lyrics) page.set("backing_lyrics", text)
                             }
@@ -1130,6 +1257,7 @@ Rectangle {
                             }
                         }
                         Setting {
+                            visible: !page.injecting
                             title: page.t("手动指定 BPM")
                             detail: page.t("留空自动测速。")
                             action: UiTextField {
@@ -1166,7 +1294,7 @@ Rectangle {
                             }
                         }
                         Setting {
-                            visible: !page.importing && page.draft.voice_mode !== "single"
+                            visible: !page.injecting && !page.importing && page.draft.voice_mode !== "single"
                             title: page.t("扒谱时过滤与和声重叠音符")
                             detail: page.t("只影响 MIDI 扒谱，不改变导出的音频分轨。")
                             action: UiCheckBox {
@@ -1263,6 +1391,7 @@ Rectangle {
                             }
                         }
                         Setting {
+                            visible: !page.injecting
                             title: page.t("分轨导出格式")
                             action: RowLayout {
                                 implicitWidth: 155
@@ -1340,6 +1469,8 @@ Rectangle {
                         : page.task.state === "failed" ? (page.task.recovery_message
                             || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
                         : page.needsComponents ? page.t("当前方案缺少 {0}。").replace("{0}", page.componentSummary)
+                        : page.injecting && !page.draft.score_path ? page.t("请先选择要注入原唱的工程。")
+                        : page.injecting && !page.injectionReady ? page.t("请选择至少一条曲线并将强度设为大于零。")
                         : !page.hasInput ? page.t("请先放入歌曲或粘贴 B 站链接")
                         : page.t("就绪") + " · " + page.controller.shellStatus.accelerator
                 }
@@ -1391,14 +1522,14 @@ Rectangle {
                         onClicked: preparedStyleDialog.showProfile(page.preparedStyle)
                     }
                     Action {
-                        visible: page.projectMode
+                        visible: page.projectMode || page.injected
                         primary: !(page.preparedHasReviewTarget && page.preparedReviewHighCount > 0)
                         leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
-                        text: page.t("去虚拟歌手调教"); enabled: !page.locked
+                        text: page.t("前往校对与快速调教"); enabled: !page.locked
                         onClicked: page.controller.openPreparedIn("tuning")
                     }
                     Action {
-                        visible: !page.projectMode
+                        visible: !page.projectMode && !page.injected
                         primary: true
                         leadingGlyph: "nav_chorus"; trailingGlyph: "arrow_right"
                         text: page.t("去真人人声修音"); enabled: !page.locked
@@ -1408,7 +1539,7 @@ Rectangle {
                         objectName: "preparationOpenFolder"
                         quiet: true
                         leadingGlyph: "folder"
-                        text: page.t("直接打开目录")
+                        text: page.injected ? page.t("打开输出目录") : page.t("直接打开目录")
                         helpText: page.t("工程已生成，无需等待核对即可直接打开输出目录使用。")
                         onClicked: page.controller.openPreparationFolder()
                     }
@@ -1417,7 +1548,7 @@ Rectangle {
                         quiet: true
                         trailingGlyph: "chevron_down"
                         enabled: !page.locked
-                        text: page.t("更多操作")
+                        text: page.injected ? page.t("发送到外部编辑器") : page.t("更多操作")
                         onClicked: doneActionsMenu.open()
                         UiMenu {
                             id: doneActionsMenu
@@ -1425,19 +1556,19 @@ Rectangle {
                             y: -implicitHeight - 4
                             UiMenuItem {
                                 objectName: "preparationSendAce"
-                                visible: page.projectMode
+                                visible: page.projectMode || page.injected
                                 height: visible ? implicitHeight : 0
                                 text: page.t("发送到 ACE Studio")
                                 onTriggered: page.controller.openPreparedIn("ace")
                             }
                             UiMenuItem {
                                 objectName: "preparationSendTuneLab"
-                                visible: page.projectMode
+                                visible: page.projectMode || page.injected
                                 height: visible ? implicitHeight : 0
                                 text: page.t("发送到 TuneLab")
                                 onTriggered: page.controller.openPreparedIn("tunelab")
                             }
-                            UiMenuSeparator { visible: page.projectMode; height: visible ? implicitHeight : 0 }
+                            UiMenuSeparator { visible: page.projectMode && !page.injected; height: visible ? implicitHeight : 0 }
                             UiMenuItem {
                                 visible: page.projectMode
                                 height: visible ? implicitHeight : 0
@@ -1445,6 +1576,8 @@ Rectangle {
                                 onTriggered: page.controller.openPreparedIn("chorus")
                             }
                             UiMenuItem {
+                                visible: !page.injected
+                                height: visible ? implicitHeight : 0
                                 text: page.t("去混音")
                                 onTriggered: page.controller.openPreparedIn("audio_mixdown")
                             }
@@ -1494,10 +1627,11 @@ Rectangle {
                     objectName: "startPreparation"
                     visible: !page.busy && !page.done
                     primary: true
-                    enabled: !page.locked && (page.task.can_retry || page.hasInput || page.queue.length > 0)
+                    enabled: !page.locked && (page.task.can_retry || (page.hasInput && (!page.injecting || page.injectionReady)) || page.queue.length > 0)
                     leadingGlyph: "play"
                     text: page.task.can_retry
                         ? (["paused", "partial", "cancelled"].includes(page.task.state) ? page.t("继续处理") : page.t("重新准备"))
+                        : page.injecting ? page.t("注入原唱曲线")
                         : page.queue.length ? page.t("开始排队处理（{0} 首）").replace("{0}", page.queue.length) : page.t("开始准备")
                     onClicked: if (page.task.can_retry) page.controller.retryPreparation(false); else page.begin()
                 }
@@ -1517,7 +1651,15 @@ Rectangle {
         onChosen: f => { if (!chosenContext.offered) page.controller.importLyrics(chosenContext.voice, f) }
     }
     VwaFileDialog {
-        id: mediaDialog; title: page.t("选择本地歌曲或视频"); fileMode: FileDialog.OpenFiles
+        id: scoreDialog
+        title: page.t("已有工程")
+        nameFilters: ["SVP / USTX / ACEP / VPR / VPRX / VSQX (*.svp *.ustx *.acep *.vpr *.vprx *.vsqx)", "* (*)"]
+        onChosen: f => page.controller.chooseInjectionScore(f)
+    }
+    VwaFileDialog {
+        id: mediaDialog; title: page.t("选择本地歌曲或视频")
+        fileMode: page.injecting ? FileDialog.OpenFile : FileDialog.OpenFiles
+        onChosen: file => page.controller.acceptPreparationFiles([file])
         nameFilters: [page.t("音频与视频") + " (*.wav *.mp3 *.flac *.m4a *.mp4 *.mkv *.mov *.aac *.ogg *.webm)"]
         onChosenFiles: files => page.controller.acceptPreparationFiles(files)
     }

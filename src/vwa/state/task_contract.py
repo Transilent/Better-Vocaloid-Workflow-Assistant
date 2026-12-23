@@ -46,6 +46,11 @@ def requirements(key, request, *, job=None):
     if key == 'audio' and job is not None and request.get('source_kind') == 'bilibili':
         if _json(Path(job) / 'audio-info.json').get('cover_kind') == 'deferred':
             return ['audio/source.wav', 'audio-info.json']
+    if key == 'exports' and request.get('injection'):
+        suffix = Path(request['injection']['score_path']).suffix.lower()
+        if suffix not in _EDITOR_PROJECT_SUFFIXES:
+            raise ContractError('Invalid injection score suffix')
+        return ['exports/voices' + suffix, 'injection_receipt.json']
     if key == 'subtitles':
         return REQUIRED[key]
     if request.get('source_kind') == 'local':
@@ -873,6 +878,10 @@ def handoff(job, *, verify=False, rows=None):
     if state == 'partial': return 'continue'
     if state == 'done':
         request = _json(Path(job) / 'request.json')
+        if request.get('injection'):
+            ready = any(row.get('role') == 'editor_project' and row.get('producer') == 'exports'
+                        and row.get('state') in ('verified', 'unchecked') for row in rows)
+            return 'awaiting_tuning' if ready else 'needs_review'
         if (any(row.get('role') == 'midi' and row.get('state') in ('verified', 'unchecked') for row in rows)
                 and _midi_artifacts_complete(job, request, rows)):
             return 'awaiting_tuning'

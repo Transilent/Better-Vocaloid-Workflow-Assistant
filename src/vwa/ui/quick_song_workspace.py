@@ -22,7 +22,7 @@ from vwa.ui.quick_work import WorkerLane
 
 
 STAGE_LABELS = (
-    ('source', '原曲'), ('preparation', '准备'), ('tuning', '虚拟歌手调音'),
+    ('source', '原曲'), ('preparation', '准备'), ('tuning', '校对与快速调教'),
     ('chorus', '人声修音'), ('mixdown', '混音'), ('delivery', '交付'),
     ('external', '关联文件'),
 )
@@ -61,7 +61,7 @@ def _file_handoff_actions(path: Path) -> list[dict[str, str]]:
     suffix = path.suffix.casefold()
     actions: list[dict[str, str]] = []
     if suffix in TUNING_SUFFIXES:
-        actions.append({'id': 'tuning', 'label': tr('送入虚拟歌手调音')})
+        actions.append({'id': 'tuning', 'label': tr('前往校对与快速调教')})
     if suffix in _HANDOFF_SCORES:
         actions.append({'id': 'chorus', 'label': tr('作人声修音参考谱')})
     if (fmt := EXTENSION_TO_FORMAT.get(suffix)) is not None and SPECS_BY_ID[fmt].can_read:

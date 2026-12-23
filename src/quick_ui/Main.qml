@@ -64,7 +64,7 @@ ApplicationWindow {
     })
     readonly property var pipeline: [
         {stage: "preparation", route: "processing", label: window.t("分离/扒谱")},
-        {stage: "tuning", route: "tuning", label: window.t("调教")},
+        {stage: "tuning", route: "tuning", label: window.t("校对")},
         {stage: "chorus", route: "chorus", label: window.t("修音")},
         {stage: "mixdown", route: "audio_mixdown", label: window.t("混音")},
         {stage: "delivery", route: "video_mixdown", label: window.t("导出")}
@@ -72,7 +72,7 @@ ApplicationWindow {
     readonly property var navGroups: [
         {label: window.t("前期与人声"), pages: [
             {route: "processing", label: window.t("分离与扒谱"), short: window.t("扒谱"), icon: "nav_processing"},
-            {route: "tuning", label: window.t("虚拟歌手调教"), short: window.t("调教"), icon: "nav_tuning"},
+            {route: "tuning", label: window.t("校对与快速调教"), short: window.t("校对"), icon: "nav_tuning"},
             {route: "chorus", label: window.t("真人人声修音"), short: window.t("修音"), icon: "nav_chorus"}
         ].filter(item => window.showChorus || item.route !== "chorus")},
         {label: window.t("混音与导出"), pages: [
