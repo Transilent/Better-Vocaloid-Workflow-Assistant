@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from vwa.analysis.vocal_render_diff import ordered_phone_matches
 from vwa.chorus.chorus_project import Edit, LYRIC_LANGUAGES, Lyric, Phrase
 from vwa.chorus.chorus_speech import SpeechClip, alignment_source, same_text, speech_batch
 
@@ -109,49 +110,6 @@ def phoneme_cache(pairs, known, cache, check, progress, selection):
 
 AMBIGUOUS_PHONES = 'ambiguous_phones'
 PHONE_AMBIGUITY_NOTICE = '重复或漏唱的音节有多个可能对应，请试听并手动定位。'
-
-
-def ordered_phone_matches(left, right, radius):
-    """Find maximum-coverage monotonic matches and detect competing clock assignments."""
-    if not left or not right:
-        return (), False
-    shifts = np.subtract.outer([row[1] for row in left], [row[1] for row in right])
-    allowed = (np.equal.outer([row[0] for row in left], [row[0] for row in right]) & (abs(shifts) <= radius))
-    width, length = allowed.shape
-
-    def coverage(mask):
-        counts = np.zeros((width + 1, length + 1), dtype=np.int32)
-        for i, row in enumerate(mask, 1):
-            previous = counts[i - 1]
-            counts[i, 1:] = np.maximum.accumulate(np.maximum(previous[1:], previous[:-1] + row))
-        return counts
-
-    before = coverage(allowed)
-    count = before[-1, -1]
-    if not count:
-        return (), False
-    after = coverage(allowed[::-1, ::-1])[::-1, ::-1]
-    # Edges that can participate in an optimal path. Compare competing positions
-    # at each match rank, not the residual after committing to a single path.
-    optimal = allowed & (before[:-1, :-1] + 1 + after[1:, 1:] == count)
-    ranks = before[:-1, :-1][optimal]
-    deltas = shifts[optimal]
-    low, high = np.full(count, np.inf), np.full(count, -np.inf)
-    np.minimum.at(low, ranks, deltas)
-    np.maximum.at(high, ranks, deltas)
-    ambiguous = bool(np.any(high - low >= .060))
-    matches = []
-    i, j = width, length
-    while i and j and before[i, j]:
-        if allowed[i - 1, j - 1] and before[i, j] == before[i - 1, j - 1] + 1:
-            matches.append((left[i - 1], right[j - 1]))
-            i -= 1
-            j -= 1
-        elif before[i - 1, j] >= before[i, j - 1]:
-            i -= 1
-        else:
-            j -= 1
-    return tuple(reversed(matches)), ambiguous
 
 
 def phone_anchors(clips, results, *, radius=.60):

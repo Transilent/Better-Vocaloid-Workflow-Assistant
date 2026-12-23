@@ -25,13 +25,19 @@ Item {
     property int laneChannel: 0
     property bool manualDraw: false
     property bool distillOpen: false
+    property bool renderDiffOpen: false
     property bool _pickAfterSave: false
     signal referenceRequested()
     signal auditionRequested()
 
     function openDistillCard() {
         if (controller.styleBoard) controller.styleBoard.refreshBoardLibrary()
+        renderDiffOpen = false
         distillOpen = true
+    }
+    function openRenderDiffCard() {
+        distillOpen = false
+        renderDiffOpen = true
     }
 
     function syncSettings() {
@@ -177,6 +183,15 @@ Item {
                                     : panel.t("只读预览当前乐句曲线；应用下方风格卡片或参数后立即刷新对照。")
                     }
                     UiButton {
+                        objectName: "tuningOpenRenderDiff"
+                        theme: panel.theme
+                        quiet: !panel.renderDiffOpen
+                        selected: panel.renderDiffOpen
+                        leadingGlyph: "search"
+                        text: panel.t("听觉质检")
+                        onClicked: panel.renderDiffOpen ? (panel.renderDiffOpen = false) : panel.openRenderDiffCard()
+                    }
+                    UiButton {
                         objectName: "tuningManualDrawToggle"
                         theme: panel.theme
                         quiet: !panel.manualDraw
@@ -238,9 +253,19 @@ Item {
         }
         UiDivider { theme: panel.theme; Layout.fillWidth: true }
 
+        // 下半区：听觉质检内嵌卡片（原唱 vs 编辑器渲染干声逐句声学 Diff 与 A/B 试听）
+        TuningRenderDiffCard {
+            visible: panel.renderDiffOpen
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            controller: panel.controller
+            theme: panel.theme
+            onCloseRequested: panel.renderDiffOpen = false
+        }
+
         // 下半区：白盒风格蒸馏内嵌卡片（点击蒸馏/管理风格卡时原地覆盖，不跳转旧全屏页）
         TuningInlineDistillCard {
-            visible: panel.distillOpen
+            visible: panel.distillOpen && !panel.renderDiffOpen
             Layout.fillWidth: true
             Layout.fillHeight: true
             controller: panel.controller
@@ -255,7 +280,7 @@ Item {
 
         // 下半区：左右双栏紧凑卡片（左：表达来源与白盒参数 / 风格卡片；右：多风格总览与常驻宿主能力清单）
         ScrollView {
-            visible: !panel.distillOpen
+            visible: !panel.distillOpen && !panel.renderDiffOpen
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

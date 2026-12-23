@@ -47,7 +47,7 @@ def resolve_review_audio_sources(job_path, voice='lead'):
 
 
 def extract_audition_slice_wav(audio_path, start_sec, end_sec, *, pad_sec=1.5, out_dir=None,
-                               mode='vocal', notes=(), balance=.25):
+                               mode='vocal', notes=(), balance=.25, gain_db=0.0):
     import numpy as np
     import soundfile as sf
 
@@ -80,6 +80,8 @@ def extract_audition_slice_wav(audio_path, start_sec, end_sec, *, pad_sec=1.5, o
             b = min(len(samples), round(note['end'] * rate) - first)
             if b > a:
                 samples[a:b] += gain * piano_samples(note['pitch'], b - a, rate)[:, None]
+    if gain_db and math.isfinite(gain_db):
+        samples = samples * float(10.0 ** (max(-18.0, min(18.0, float(gain_db))) / 20.0))
     if not len(samples) or not np.isfinite(samples).all():
         raise ValueError('Invalid audition audio')
     np.clip(samples, -.98, .98, out=samples)

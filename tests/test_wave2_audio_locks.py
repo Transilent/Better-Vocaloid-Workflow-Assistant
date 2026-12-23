@@ -339,18 +339,29 @@ class Wave2AudioLocksTests(unittest.TestCase):
         session.close()
 
     def test_piano_tone_strong_ref_and_review_audio_preview_lock_free_unlink(self):
+        import ctypes
+        from vwa.ui import quick_piano_tone
+
         played_buffers = []
+        stopped = []
         fake_winsound = SimpleNamespace(
             SND_MEMORY=1, SND_ASYNC=2, SND_NODEFAULT=4, SND_PURGE=8, SND_FILENAME=16,
-            PlaySound=lambda buf, flags: played_buffers.append((buf, flags)),
+            PlaySound=lambda buf, flags: stopped.append((buf, flags)),
         )
-        with patch.dict(sys.modules, {'winsound': fake_winsound}):
+        fake_winmm = SimpleNamespace(
+            PlaySoundW=lambda buf, _hmod, flags: (played_buffers.append((buf, flags)), 1)[1],
+        )
+        fake_windll = SimpleNamespace(winmm=fake_winmm)
+        with patch.dict(sys.modules, {'winsound': fake_winsound}), patch.object(ctypes, 'windll', fake_windll, create=True):
             tone = PianoTonePreview(hardware_playback=True)
             self.assertTrue(tone.play(69))
             self.assertIsNotNone(tone._active_wav)
-            self.assertIs(tone._active_wav, played_buffers[-1][0])
+            self.assertEqual(len(played_buffers), 1)
+            self.assertIs(quick_piano_tone._playing_buffer, played_buffers[-1][0])
+            self.assertEqual(played_buffers[-1][0].raw[:len(tone._active_wav)], tone._active_wav)
             tone.stop()
             self.assertIsNone(tone._active_wav)
+            self.assertEqual(stopped, [(None, 0)])
 
         with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='w2-rev-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)

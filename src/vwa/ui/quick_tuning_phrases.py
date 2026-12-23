@@ -63,6 +63,8 @@ class PhraseDirectory(QObject):
         self.lookup = None
         self._lookup_notice = ''
         self.clipboard = None
+        from vwa.ui.quick_render_diff import QuickRenderDiff
+        self._render_diff = QuickRenderDiff(self)
         tuning.reviewChanged.connect(self.refresh)
         tuning.reviewAudioChanged.connect(self.changed)
         tuning.regionsChanged.connect(self.changed)
@@ -167,6 +169,10 @@ class PhraseDirectory(QObject):
         return dict(card=self._card(recipe), source=recipe.get('source', 'style'), strength=recipe['strength'],
                     pitch=recipe.get('pitch_amount', float(recipe['pitch'])), dynamics=recipe.get('dynamics', 1.),
                     adherence=recipe.get('adherence', 1.), transition=recipe.get('transition_ms', 100))
+
+    @Property(QObject, constant=True)
+    def renderDiff(self):
+        return self._render_diff
 
     @Property(int, notify=changed)
     def activeIndex(self):

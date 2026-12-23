@@ -414,6 +414,10 @@
       "source": "src/quick_ui/TuningArrangement.qml"
     },
     {
+      "file": "src/quick_ui/TuningEmptyLauncher.qml",
+      "source": "src/quick_ui/TuningEmptyLauncher.qml"
+    },
+    {
       "file": "src/quick_ui/TuningInlineDistillCard.qml",
       "source": "src/quick_ui/TuningInlineDistillCard.qml"
     },
@@ -432,6 +436,10 @@
     {
       "file": "src/quick_ui/TuningPhraseDirectory.qml",
       "source": "src/quick_ui/TuningPhraseDirectory.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningRenderDiffCard.qml",
+      "source": "src/quick_ui/TuningRenderDiffCard.qml"
     },
     {
       "file": "src/quick_ui/TuningTimeline.qml",
@@ -696,6 +704,10 @@
     {
       "file": "src/vwa/analysis/vocal_analyzer.py",
       "source": "src/vwa/analysis/vocal_analyzer.py"
+    },
+    {
+      "file": "src/vwa/analysis/vocal_render_diff.py",
+      "source": "src/vwa/analysis/vocal_render_diff.py"
     },
     {
       "file": "src/vwa/analysis/vocal_structure.py",
@@ -1736,6 +1748,10 @@
     {
       "file": "src/vwa/ui/quick_recovery.py",
       "source": "src/vwa/ui/quick_recovery.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_render_diff.py",
+      "source": "src/vwa/ui/quick_render_diff.py"
     },
     {
       "file": "src/vwa/ui/quick_results.py",

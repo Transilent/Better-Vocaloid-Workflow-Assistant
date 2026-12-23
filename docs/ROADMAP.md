@@ -77,8 +77,8 @@
     - 蒸馏与卡片管理全部收拢为「风格与导出」下方原地覆盖的内嵌双栏卡片（`TuningInlineDistillCard.qml`，支持复制/微调/导出 JSON/删除，不再跳转旧全屏页），并修复 VSQX 蒸馏触发 VOCALOID 弯音灵敏度超界问题；
     - 修复 GPU 曲线缓存陈旧命中，补齐应用卡片/切通道/切入 Tab 2 后的 0ms 即时曲线预览刷新、±200¢ 只读自动纵向放大与实时刷新状态指示。
 
-- **Phase C（下一步核心 · 听觉质检闭环与白盒声学 MCP 升级）**
-  - **C1「原唱干声 vs 编辑器渲染干声」逐字声学 Diff 质检**：将 `chorus_precision.py` 双轨逐音素对齐原语下沉至 `src/vwa/analysis/vocal_render_diff.py`，精确诊断外部编辑器渲染干声与原唱在音准、抢拖拍、响度、气声、真假声上的逐句/逐字偏差（同时携带汉字对照与工程拼音），并在桌面端提供轻量入口与响度匹配 A/B 对比试听；
+- **Phase C（听觉质检闭环与白盒声学 MCP 升级 · C1 已完成，推进 C2）**
+  - **C1「原唱干声 vs 编辑器渲染干声」逐字声学 Diff 质检（已完成）**：将 `chorus_precision.py` 的 `ordered_phone_matches` 共享原语下沉至 `src/vwa/analysis/vocal_render_diff.py`，落地全局时间偏移校准、响度自动匹配、八度/移调检测、逐句与逐音发音准/颤音/抢拖拍/响度/气声诊断及宿主能力过滤建议；并在「校对与快速调教 → 风格与导出」上线原地内嵌抽屉 `TuningRenderDiffCard.qml`（支持汉字+拼音双层展示、响度匹配时间对齐 A/B 对比试听与 JSON 报告导出）；
   - **C2 白盒声学 MCP 升级与 `vwa-mcp` 发版**：在严守 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行前提下，通过 `song_ops` 暴露 `inspect_phrases`、`inject_reference_to_score`、`distill_style_card` / `arrange_phrase_styles` 与 `diff_rendered_vocal`，形成「白盒编排 → 编辑器渲染 → 声学 Diff → 精准微调」闭环，并通过 OIDC workflow 推送新版 `vwa-mcp` 至 PyPI 与官方 MCP Registry；
   - **轻量外部编辑器接力（按需）**：保留 `commonnote`、REAPER `.rpp`、TuneLab 只读探针与外部宿主启动/文件回流监听。
 

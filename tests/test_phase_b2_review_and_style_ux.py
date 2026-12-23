@@ -154,7 +154,8 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 prev_rev = t.gpuCurveRevision
                 window.findChild(QObject, 'applyPhraseStyle').clicked.emit()
                 self.assertEqual(len(t.regions), 2, t.reviewNotice)
-                wait(lambda: not t._curve_worker.kind and t.gpuCurveRevision > prev_rev)
+                wait(lambda: not t._curve_worker.kind and directory.curvePreviewStatus['hasStylePitch'])
+                self.assertGreater(t.gpuCurveRevision, prev_rev)
                 self.assertTrue(directory.curvePreviewStatus['hasStylePitch'])
                 # Batch distill non-contiguous/multi-phrase selection stays inline in Tab 2 (no tuningTab=1 jump)
                 board = t.styleBoard
@@ -167,9 +168,12 @@ class PhraseWorkspaceTests(unittest.TestCase):
                     self.assertEqual(bridge.tuningTab, 0)
                     self.assertTrue(window.findChild(QObject, 'tuningInlineDistillCard').isVisible())
             finally:
+                QTest.qWait(50)
                 bridge.close()
+                window.hide()
                 window.close()
                 engine.deleteLater()
+                QTest.qWait(50)
                 app.processEvents()
 
     def test_workspace(self):
@@ -248,7 +252,8 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 prev_rev = t.gpuCurveRevision
                 window.findChild(QObject, 'applyPhraseStyle').clicked.emit()
                 self.assertEqual(len(t.regions), 2, t.reviewNotice)
-                wait(lambda: not t._curve_worker.kind and t.gpuCurveRevision > prev_rev)
+                wait(lambda: not t._curve_worker.kind and directory.curvePreviewStatus['hasStylePitch'])
+                self.assertGreater(t.gpuCurveRevision, prev_rev)
                 self.assertTrue(directory.curvePreviewStatus['hasStylePitch'])
                 directory.apply('copy', {})
                 directory.select(2, False, False)
@@ -321,9 +326,12 @@ class PhraseWorkspaceTests(unittest.TestCase):
                     self.assertTrue(handoff.call_args.args[1].is_file())
                 self.assertFalse(warnings, warnings[:5])
             finally:
+                QTest.qWait(50)
                 bridge.close()
+                window.hide()
                 window.close()
                 engine.deleteLater()
+                QTest.qWait(50)
                 app.processEvents()
 
 
