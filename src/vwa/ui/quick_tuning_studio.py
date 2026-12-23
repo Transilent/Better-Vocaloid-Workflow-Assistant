@@ -538,8 +538,7 @@ class QuickTuningStudioMixin:
 
     def _bump_gpu_curves(self):
         self._gpu_curve_revision += 1
-        if len(self._gpu_segment_cache) > 24:
-            self._gpu_segment_cache.clear()
+        self._gpu_segment_cache.clear()
         self.gpuCurveRevisionChanged.emit()
 
     def _cached_gpu_segments(self, cache_key, builder):
@@ -635,7 +634,7 @@ class QuickTuningStudioMixin:
             if style.get('showOriginal', True) and plot.get('original'):
                 rows = plot['original']
                 segs = self._cached_gpu_segments(
-                    ('param_orig', id(rows)),
+                    ('param_orig', id(rows), self._gpu_curve_revision),
                     lambda: [s for r in rows for s in split_curve_points(r.get('points'))],
                 )
                 if segs:
@@ -648,7 +647,7 @@ class QuickTuningStudioMixin:
             if style.get('showStyle', True) and plot.get('style'):
                 rows = plot['style']
                 segs = self._cached_gpu_segments(
-                    ('param_style', id(rows)),
+                    ('param_style', id(rows), self._gpu_curve_revision),
                     lambda: [s for r in rows for s in split_curve_points(r.get('points'))],
                 )
                 if segs:
@@ -700,7 +699,7 @@ class QuickTuningStudioMixin:
             }]
             if curves:
                 segs = self._cached_gpu_segments(
-                    ('expr', expr_key, id(curves)),
+                    ('expr', expr_key, id(curves), self._gpu_curve_revision),
                     lambda: [s for c in curves for s in split_curve_points(c)],
                 )
                 if segs:
@@ -731,6 +730,23 @@ class QuickTuningStudioMixin:
             self._studio_plot_window = None
             self._studio_stamp += 1
             self._curve_timer.start()
+
+    @Slot()
+    def refreshCurvePreviewNow(self):
+        """Immediately rebuild studio pitch & expression preview curves with zero debounce."""
+        if not self.project:
+            return
+        self._studio_active = True
+        self._studio_content_stamp += 1
+        self._studio_prepared = None
+        self._studio_plot_window = None
+        self._studio_stamp += 1
+        self._curve_interaction_end = 0.0
+        self._curve_timer.stop()
+        if self._curve_worker.kind:
+            self._curve_worker.cancel()
+        else:
+            self._render_studio_curves()
 
     def _render_studio_curves(self):
         if self._curve_worker.kind or not self.project:
@@ -854,7 +870,7 @@ class QuickTuningStudioMixin:
             if error is None and content_stamp == self._studio_content_stamp:
                 self._studio_prepared = result[0]
             if stamp != self._studio_stamp:
-                self._curve_timer.start()
+                QTimer.singleShot(0, self._render_studio_curves)
             elif error is None:
                 self._studio_plot, self._parameter_style, self._studio_expression = result[1:]
                 self.studioCurvesChanged.emit()

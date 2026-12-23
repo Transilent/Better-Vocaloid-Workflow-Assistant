@@ -151,8 +151,11 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 directory.selectIndices([0, 1])
                 self.assertEqual(directory.selected, {0, 1})
                 window.findChild(QObject, 'phraseSource').activated.emit(1)
+                prev_rev = t.gpuCurveRevision
                 window.findChild(QObject, 'applyPhraseStyle').clicked.emit()
                 self.assertEqual(len(t.regions), 2, t.reviewNotice)
+                wait(lambda: not t._curve_worker.kind and t.gpuCurveRevision > prev_rev)
+                self.assertTrue(directory.curvePreviewStatus['hasStylePitch'])
                 # Batch distill non-contiguous/multi-phrase selection stays inline in Tab 2 (no tuningTab=1 jump)
                 board = t.styleBoard
                 with patch.object(board, 'learn_phrases') as learn:
@@ -242,8 +245,11 @@ class PhraseWorkspaceTests(unittest.TestCase):
                     t.undoRegions()
                     self.assertFalse(t.regions)
                 window.findChild(QObject, 'phraseSource').activated.emit(1)
+                prev_rev = t.gpuCurveRevision
                 window.findChild(QObject, 'applyPhraseStyle').clicked.emit()
                 self.assertEqual(len(t.regions), 2, t.reviewNotice)
+                wait(lambda: not t._curve_worker.kind and t.gpuCurveRevision > prev_rev)
+                self.assertTrue(directory.curvePreviewStatus['hasStylePitch'])
                 directory.apply('copy', {})
                 directory.select(2, False, False)
                 directory.apply('paste', {})

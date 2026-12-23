@@ -66,6 +66,8 @@ class PhraseDirectory(QObject):
         tuning.reviewChanged.connect(self.refresh)
         tuning.reviewAudioChanged.connect(self.changed)
         tuning.regionsChanged.connect(self.changed)
+        tuning.studioCurvesChanged.connect(self.changed)
+        tuning._curve_worker.changed.connect(self.changed)
         tuning.selectionChanged.connect(self.follow)
         tuning.changed.connect(self.track_changed)
         tuning.changed.connect(self.changed)
@@ -283,6 +285,20 @@ class PhraseDirectory(QObject):
             })
         return rows
 
+    @Property('QVariantMap', notify=changed)
+    def curvePreviewStatus(self):
+        owner = self.tuning
+        plot = owner._studio_plot or {}
+        expr = owner._studio_expression or {}
+        return {
+            'busy': bool(owner._curve_worker.kind),
+            'hasStylePitch': bool(plot.get('style')),
+            'hasOriginalPitch': bool(plot.get('original')),
+            'hasLoudness': bool(expr.get('loudness')),
+            'hasTension': bool(expr.get('tension')),
+            'hasBreathiness': bool(expr.get('breathiness')),
+        }
+
     @Property(str, notify=changed)
     def expressionDensity(self):
         return str(self.tuning._options.get('expression_density', 'editable'))
@@ -296,12 +312,14 @@ class PhraseDirectory(QObject):
             owner.setStylePitch(bool(enabled))
         else:
             owner.setTuningOption(key, bool(enabled))
+        owner.refreshCurvePreviewNow()
         self.changed.emit()
 
     @Slot(str)
     def setExpressionDensity(self, density):
         if density in ('editable', 'dense') and self.tuning.project and not self.tuning._editing_blocked:
             self.tuning.setTuningOption('expression_density', density)
+            self.tuning.refreshCurvePreviewNow()
             self.changed.emit()
 
     @Property('QVariantList', notify=changed)
@@ -586,6 +604,7 @@ class PhraseDirectory(QObject):
             kept.append(r)
         if len(kept) != len(owner._regions):
             owner._commit_regions(kept, '已恢复选中乐句继承底色，可撤销。')
+            owner.refreshCurvePreviewNow()
 
     @Slot(str)
     def lookupLyrics(self, query):
@@ -806,6 +825,7 @@ class PhraseDirectory(QObject):
             if brush.get('source') != 'style' and owner._studio_reference and not owner._studio_reference_reason():
                 owner.setStudioModeKey('reference')
             owner._commit_regions(rows, '已更新片段唱腔风格，可撤销。')
+            owner.refreshCurvePreviewNow()
             owner._review_notice = ''
             owner.reviewFocusChanged.emit()
         except (ValueError, KeyError, TypeError) as error:

@@ -17,6 +17,7 @@ Item {
     readonly property var hostCaps: phrases.hostCapabilities || ({})
     readonly property var channelStates: phrases.referenceChannelStates || []
     readonly property var customSummary: phrases.customRegionsSummary || []
+    readonly property var curveStatus: phrases.curvePreviewStatus || ({})
     readonly property var sources: [t("紧贴当前原唱"), t("套用风格卡片"), t("原唱 + 风格染色")]
     property int mode: 0
     property string selectedCard: "gentle"
@@ -42,6 +43,12 @@ Item {
         amounts = settings
     }
     Component.onCompleted: syncSettings()
+    onVisibleChanged: {
+        if (visible && panel.view && panel.view.source) {
+            phrases.frame()
+            controller.refreshCurvePreviewNow()
+        }
+    }
     Connections {
         target: panel.phrases
         function onChanged() { panel.syncSettings() }
@@ -153,13 +160,21 @@ Item {
                         text: panel.controller.reviewAudioPlayingId ? panel.t("停止试听") : panel.t("播本句 (Space)")
                         onClicked: panel.auditionRequested()
                     }
+                    UiStatusDot {
+                        theme: panel.theme
+                        state: panel.curveStatus.busy ? "running" : (panel.curveStatus.hasStylePitch ? "ready" : "idle")
+                    }
                     Hint {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         maximumLineCount: 1
-                        text: panel.manualDraw
-                            ? panel.t("手绘微调已开启，可在下方曲线区手动修正局部走向。")
-                            : panel.t("只读预览当前乐句曲线；修改下方参数或风格卡片可直观对照变化。")
+                        text: panel.curveStatus.busy
+                            ? panel.t("正在刷新当前乐句曲线预览…")
+                            : panel.manualDraw
+                                ? panel.t("手绘微调已开启，可在下方曲线区手动修正局部走向。")
+                                : panel.curveStatus.hasStylePitch
+                                    ? panel.t("已刷新风格曲线预览（紫线为风格效果，灰线为原工程）。")
+                                    : panel.t("只读预览当前乐句曲线；应用下方风格卡片或参数后立即刷新对照。")
                     }
                     UiButton {
                         objectName: "tuningManualDrawToggle"
@@ -195,6 +210,9 @@ Item {
                     border.color: panel.theme.line
                     clip: true
                     readonly property string channel: ["", "loudness", "tension", "breathiness"][panel.laneChannel]
+                    readonly property bool hasChannelCurve: panel.laneChannel === 1 ? !!panel.curveStatus.hasLoudness
+                        : panel.laneChannel === 2 ? !!panel.curveStatus.hasTension
+                        : panel.laneChannel === 3 ? !!panel.curveStatus.hasBreathiness : false
                     TuningCurvePaintItem {
                         objectName: "tuningExpressionGpuCurve"
                         anchors.fill: parent
@@ -209,6 +227,11 @@ Item {
                         })
                         projection: [panel.roll.visibleStart, panel.roll.visibleSpan, 12, Math.max(40, width - 24),
                             height * 0.5, -height * 0.40]
+                    }
+                    Hint {
+                        anchors.centerIn: parent
+                        visible: !previewExprLane.hasChannelCurve && !panel.curveStatus.busy
+                        text: panel.t("当前通道暂无曲线变化，应用风格卡或勾选白盒参数后自动刷新。")
                     }
                 }
             }

@@ -368,6 +368,13 @@ ScrollView {
                             UiButton {
                                 theme: card.theme; quiet: true
                                 implicitWidth: 26; implicitHeight: 24
+                                glyph: "copy"
+                                helpText: card.t("复制风格卡")
+                                onClicked: card.boardCtrl.manageBoardStyle("copy", libRow.modelData.id, libRow.modelData.version)
+                            }
+                            UiButton {
+                                theme: card.theme; quiet: true
+                                implicitWidth: 26; implicitHeight: 24
                                 glyph: "export_file"
                                 helpText: card.t("导出风格卡 JSON")
                                 onClicked: {

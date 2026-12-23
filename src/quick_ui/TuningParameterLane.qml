@@ -18,8 +18,11 @@ Rectangle {
     readonly property color originalColor: theme.muted
     readonly property color styleColor: theme.accent
     readonly property color manualColor: roll.handColor
-    readonly property real leftInset: roll.x + roll.plotLeft
-    readonly property real rightInset: roll.x + roll.plotRight
+    readonly property bool standaloneLane: studioMode && !roll.visible
+    readonly property real leftInset: standaloneLane ? Math.round(44 * uiScale) : (roll.x + roll.plotLeft)
+    readonly property real rightInset: standaloneLane
+        ? Math.max(leftInset + 40, lane.width - Math.round(12 * uiScale))
+        : (roll.x + roll.plotRight)
     readonly property bool canEdit: manualDrawEnabled && !view.busy && !String(view.pitchEditReason || "")
     readonly property bool hasStrokes: Number(controller.editStatus.pitchStrokeCount || 0) > 0
     readonly property bool rangeTool: tool === "freehand" || tool === "erase"
@@ -60,7 +63,7 @@ Rectangle {
     function label(text) { return roll.vwaTr(text) }
 
     function plotExtent() {
-        let peak = pitchLimit
+        let peak = lane.manualDrawEnabled ? pitchLimit : 200
         if (tool !== "inspect" && canEdit)
             return peak
         const layers = [showOriginal ? plot.original || [] : [], showStyle ? plot.style || [] : []]
@@ -71,8 +74,18 @@ Rectangle {
         return Math.ceil(peak / 100) * 100
     }
 
-    function xForTime(seconds) { return roll.x + roll.xForTime(seconds) }
+    function xForTime(seconds) {
+        if (standaloneLane) {
+            const span = Math.max(0.001, roll.visibleSpan)
+            return leftInset + (seconds - roll.visibleStart) / span * Math.max(1, rightInset - leftInset)
+        }
+        return roll.x + roll.xForTime(seconds)
+    }
     function timeForX(x) {
+        if (standaloneLane) {
+            const w = Math.max(1, rightInset - leftInset)
+            return roll.visibleStart + ((x - leftInset) / w) * Math.max(0.001, roll.visibleSpan)
+        }
         return roll.timeForPlotX(x - leftInset)
     }
 
