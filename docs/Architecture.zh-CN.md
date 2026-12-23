@@ -8,7 +8,7 @@ VWA 4.x 采用按业务域分包的单一源码树（直接从 `src/` 加载，�
 
 - **零循环依赖**：`src/vwa/` 全图 Tarjan 强连通分量 `SCC == 0`。
 - **界面严格隔离**：除 `src/vwa/ui/` 外，所有领域模块严禁导入 `PySide6` / `PyQt*`。
-- **Chorus 同仓解耦**：核心域（`app`、`analysis`、`preparation`、`tuning`、`mixdown`、`delivery`、`formats`、`state`）严禁反向导入 `vwa.chorus`（公共子进程底座 `model_batch` 位于 `src/vwa/app/model_batch.py`，共享参考谱后缀契约 `SCORE_SUFFIXES` 位于 `src/vwa/formats/score_contract.py`）。
+- **Chorus 同仓解耦与共享下沉**：核心域（`app`、`analysis`、`preparation`、`tuning`、`mixdown`、`delivery`、`formats`、`state`）严禁反向导入 `vwa.chorus`（公共子进程底座 `model_batch` 位于 `src/vwa/app/model_batch.py`，共享参考谱后缀契约 `SCORE_SUFFIXES` 位于 `src/vwa/formats/score_contract.py`；按 [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)，通用声学/谱面匹配/乐理内核复用于主线时应下沉至 `src/vwa/analysis/`，由 Chorus 保留薄壳调用）。
 - **许可证边界**：生产主线禁止引入 GPL `pedalboard` 与 `CC BY-NC-SA` 权重；生产分离严守隔离 ONNX Runtime Worker（不强制引入 PyTorch / CUDA，见 [ADR-0006](adr/0006-production-hub-anti-nih-and-declarative-backends.md)）。
 
 ## 2. 端到端数据流与关键子系统
@@ -41,7 +41,7 @@ B站 BV/链接 或 本地音视频 ──▶ 不可变输入快照 ──▶ 声
 | `src/vwa/formats/` | `conversion_registry.py`、`project_io.py`、`score_ir.py`、`score_contract.py`、`commonnote.py`、`tunelab_bridge.py`、`acep_adapter.py` | 16+ 工程格式读写互转（复用 LibreSVIP 与格式保真清洗）、`commonnote` 剪贴板协议与 TuneLab 隔离探针/发送桥 |
 | `src/vwa/state/` | `project_state.py`、`workspace_settings.py`、`preset_library.py`、`draft_recovery.py`、`task_contract.py`、`task_index.py` | 便携歌曲工程 `project.vwa.json`、设置持久化、预设库、15 秒防抖崩溃草稿恢复与可重建 SQLite 任务索引 |
 | `src/vwa/ui/` & `src/quick_ui/` | `quick_app.py`、`quick_bridge.py`、`quick_work.py`、`quick_*.py`、`Main.qml` 与各页面 QML | Qt 6 Quick 桌面壳、8 域 `WorkerLane` 隔离、4 页 LRU 保活、可选隐藏修音导航（`show_chorus_workspace`）；详见 [前端架构](Frontend.zh-CN.md) |
-| `src/vwa/mcp/` | `server.py` | 本地 stdio MCP 服务（当前深度支持 `chorus_ops` 与基础工程工具；M7 将演进为基于 Qt-free 共享命令层的 Song-Level MCP 2.0） |
+| `src/vwa/mcp/` | `server.py` | 本地 stdio MCP 服务（Song-Level MCP 2.0 稳定 10 工具，支持 `chorus_ops`、离线 `song_ops` 无损稀疏编辑与回退；另以轻量包 `vwa-mcp` 发布至 PyPI 与官方 MCP Registry，见 [AgentMCP.zh-CN.md](AgentMCP.zh-CN.md) 与 [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)） |
 | `src/native/` | `vwa_native_output.c`、`vwa_mixdown_core.cpp`、`vwa_chorus_pitch.cpp` | MIT 许可 C/C++ 原生音频 DLL（CMake + CTest 构建验证） |
 
 ## 3. 存储、更新与安全边界

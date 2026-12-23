@@ -12,7 +12,7 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 - [Interface Languages (EN)](InterfaceLanguages.en.md) · [界面语言 (ZH)](InterfaceLanguages.zh-CN.md) · [Startup Experience (ZH)](StartupExperience.zh-CN.md)
 
 ## 2. Contributors & What to Build Next
-- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — Stage 1 (v4.1) complete; Stage 2 (v4.2: M6 White-Box Vocal Mimicry, M7 Song-Level MCP 2.0, M8 SynthV 2 Pro Live Bridge)
+- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — Stage 1 (v4.1) & Stage 1–4B (`vwa-mcp` on PyPI / Official MCP Registry) complete; next: White-Box Vocal Pivot Phase A (Shared Chorus Core, Authoritative Phrases, Review Fix, Score Vocal Injection) → Phase B (Phrase Review & Multi-Style UI) → Phase C (Acoustic Render Diff & White-Box MCP)
 - [Contributing & Next Tracks (EN)](../CONTRIBUTING.md) · [贡献规范与推荐方向 (ZH)](../CONTRIBUTING.zh-CN.md)
 - [Developer Quickstart Guide (ZH)](DeveloperGuide.zh-CN.md)
 - [Agent & Contributor Constitution (`AGENTS.md`)](../AGENTS.md) · [Claude Code Entry (`CLAUDE.md`)](../CLAUDE.md) · [Scout-Before-Build Skill](../.agents/skills/vwa-tech-scout/SKILL.md)
@@ -20,7 +20,7 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 
 ## 3. Architecture, Invariants & ADRs (Start Here for Code Changes)
 - [Canonical Domain Invariants (`invariants.json`)](invariants.json) — machine-verified in CI via `tools/verify_invariants.py`
-- [Architecture Decision Records (`adr/`)](adr/README.md) — concise 1-page "why we built it this way" records (incl. [ADR-0006](adr/0006-production-hub-anti-nih-and-declarative-backends.md))
+- [Architecture Decision Records (`adr/`)](adr/README.md) — concise 1-page "why we built it this way" records (incl. [ADR-0006](adr/0006-production-hub-anti-nih-and-declarative-backends.md) & [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md))
 - [Architecture Overview (EN)](Architecture.en.md) · [架构说明 (ZH)](Architecture.zh-CN.md)
 - [Frontend Architecture (EN)](Frontend.en.md) · [前端架构 (ZH)](Frontend.zh-CN.md)
 - [Task Contracts (EN)](TaskContracts.en.md) · [任务契约 (ZH)](TaskContracts.zh-CN.md)

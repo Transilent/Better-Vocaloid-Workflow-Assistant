@@ -26,7 +26,7 @@
 │   │   ├── formats/            # 16+ 格式互转保真、commonnote 剪贴板、TuneLab 桥接/探针、score_contract 共享契约
 │   │   ├── state/              # 便携歌曲工程 project.vwa.json、draft_recovery、预设库与 workspace_settings
 │   │   ├── ui/                 # Qt 6 Quick 控制器 (quick_*.py)、8 域 WorkerLane 隔离与状态总线
-│   │   └── mcp/                # 本地 stdio MCP 服务（当前覆盖 chorus_ops 与基础工程工具，M7 将升级 Song-Level MCP 2.0）
+│   │   └── mcp/                # 本地 stdio MCP 服务（Song-Level MCP 2.0 稳定 10 工具，另已发布轻量 PyPI 包 vwa-mcp）
 │   ├── quick_ui/               # Qt 6 QML 界面（Main.qml、各工作区页面与 core/ 公共控件）
 │   └── native/                 # C/C++ 原生音频 DLL 源码（CMakeLists.txt + CTest）
 ├── packaging/                  # 构建清单与打包元数据（package-rules.json、portable-files.json、version.json、VWA-Setup）
@@ -84,16 +84,16 @@ ctest --test-dir build/native --output-on-failure
 
 ---
 
-## 4. 接下来最值得做的方向（M6–M8 贡献路线速查）
+## 4. 接下来最值得做的方向（v4.2+ 白盒人声中枢贡献路线速查）
 
-想直接切入高价值新特性，建议优先从以下已规划好的里程碑认领子任务（完整计划见 [ROADMAP.md](ROADMAP.md) 与 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)）：
+VWA 4.2 已完成 M6 白盒能力协商基线、全 6 宿主稀疏无损 Codec 与 `vwa-mcp` 轻量包上架（PyPI / 官方 MCP Registry），并按 [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md) 取消原 Stage 5 桌面 GUI 邮箱桥。想直接切入高价值新特性，建议优先从以下 Phase A–C 赛道认领子任务（完整计划见 [ROADMAP.md](ROADMAP.md) 与 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)）：
 
-| 里程碑 | 核心目标 | 关键代码触点 | 适合贡献的任务 |
+| 阶段 | 核心目标 | 关键代码触点 | 适合贡献的任务 |
 | :--- | :--- | :--- | :--- |
-| **M6** 白盒模仿原声 | 打造 VWA 核心差异化竞争力 | `src/vwa/analysis/`、`src/vwa/tuning/`、`src/vwa/formats/` | 多语种真唱金标、`TiFA` vs `SOFA` 对齐实测、响度/假声消融、引擎无关表现力协商（SV2 `vocalModeParams`/OU 音色） |
-| **M7** Song-Level MCP 2.0 | 让 AI 安全操控整首歌结构化管线 | `src/vwa/mcp/`、`src/vwa/state/`、`src/vwa/ui/` | 抽离 Qt-free `song_commands` + `song_revision` + `command_journal`、8–10 个全曲稳定工具、单写入者 GUI Command Bridge |
-| **M8** 宿主活体桥与闭环 | 打通 SynthV 2 Pro 实时联动 | `src/vwa/formats/`、`src/vwa/analysis/` | 借鉴 `synthv-agent-bridge` 实现 SV2 Pro Lua 活体桥（只读→局部写+单次 Undo）与 2 步声学 Diff 修正闭环 |
-| **横向专项** 质量与硬件 | 持续稳固跨平台与格式体验 | `src/vwa/formats/`、`src/vwa/preparation/separation_onnx.py` | 16+ 格式真宿主回开测试、AMD/Intel WebGPU/DirectML 实测基准、三语翻译完善 |
+| **Phase A** 共享声学底座与核对根治 | 下沉复用 Chorus 核心算法、权威分句、核对稳健与已有工程注入 | `src/vwa/analysis/`、`src/vwa/preparation/`、`src/vwa/chorus/`、`src/vwa/ui/quick_tuning_review.py` | 下沉 `chorus_score_match`/`chorus_analysis` 纯内核至 `src/vwa/analysis/`；保留网易云 YRC 逐字时间与填词标点；三档权威分句器；核对切入 `ScoreEditEngine` 消除静默失败；已有干净工程注入原唱参数 |
+| **Phase B** 交互瘦身与乐句多风格 | 放弃伪 DAW 卷帘，打造顺手校对台与白盒风格卡片编排 | `src/quick_ui/`、`src/vwa/ui/`、`src/vwa/tuning/` | 准备页双 Tab（自动扒谱 / 已有工程注入原唱）；调音页重构为乐句聚焦校对台（原唱+轻钢琴对照，不做变调试听，保留二次灌词）；风格工坊重构为乐句胶囊多风格编排与白盒风格卡蒸馏 |
+| **Phase C** 听觉闭环与白盒 MCP | 补齐渲染干声声学 Diff 与无音频多模态 Agent 能力 | `src/vwa/analysis/`、`src/vwa/state/`、`src/vwa/mcp/` | 复用 `chorus_precision` 实现原唱 vs 编辑器渲染干声逐字声学 Diff；在 `song_ops` 暴露乐句分析、风格蒸馏/多风格编排、已有工程注入与渲染 Diff（严守 `TOOLS==10` 与 `src/vwa/mcp/*.py <= 500`） |
+| **横向专项** 质量与硬件 | 持续稳固跨平台与格式体验 | `src/vwa/formats/`、`src/vwa/preparation/separation_onnx.py` | 16+ 格式真宿主回开测试、AMD/Intel WebGPU/DirectML 实测基准、中粤人工音素金标与三语翻译完善 |
 
 ---
 

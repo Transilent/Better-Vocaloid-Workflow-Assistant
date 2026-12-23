@@ -6,28 +6,29 @@ Chinese, English, and Japanese are welcome in issues and pull requests.
 
 ---
 
-## High-Impact Contribution Tracks (What to Build Next)
+## High-Impact Contribution Tracks (White-Box Vocal Pivot · v4.2+)
 
-VWA 4.1 completed Stage 1 (immutable separation checkpoints, 4 non-destructive harmony policies, 15s loudness-matched audition, declarative ONNX separation, `commonnote` clipboard, REAPER `.rpp` export, Chorus same-repo decoupling, and post-update health check + rollback). The highest-value next tracks for contributors are (full context in [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)):
+VWA 4.1–4.2 completed Stage 1 separation reliability, declarative ONNX separation, 15s audition, full 6-host lossless sparse codecs, offline Song-Level MCP 2.0, and the lightweight `vwa-mcp` package on PyPI and the Official MCP Registry. Per [ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md), the Stage 5 GUI mailbox bridge has been **retired** so VWA stays focused on white-box vocal capabilities that external editors and text-only LLMs cannot do alone (full context in [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)):
 
-1. **M6 · White-Box Vocal Mimicry (Top Differentiator)**
-   - Build a small multi-language sung-vocal gold benchmark comparing `TiFA 1.0 + GAME 1.0.3` vs `SOFA` alignment/timing;
-   - Run real-material ablations on loudness compensation, phoneme micro-timing, and falsetto candidates;
-   - Implement an engine-agnostic expression proposal layer with host capability negotiation (SynthV 2.1.1+ `vocalModeParams`, OpenUtau voice colors, ACEP, VPR/VSQX) and explicit partial-mapping receipts.
-2. **M7 · Song-Level MCP 2.0 & Single-Writer GUI Bridge**
-   - Extract a **Qt-free shared song command layer** (`song_commands`, `song_revision`, `command_journal`) exposing 8–10 stable song-level MCP tools (windowed reads, mixdown metric diffs, JIZURA contact-sheet validation);
-   - Build an opt-in local mailbox GUI Command Bridge (sole write ownership while GUI has a song open, idempotent `command_id`, single-step Undo, dual-copy draft conflict safety).
-3. **M8 · Live Host Bridge & Semi-Auto VocaListener Loop**
-   - Wrap a **Synthesizer V Studio 2 Pro Lua live bridge** (inspired by `synthv-agent-bridge`: read-only first, then bounded local edits with single-step Undo);
-   - Implement a bounded 2-step acoustic-diff refinement loop after user-triggered host rendering (note: TuneLab headless blank-sandbox rendering was probed **No-Go** in M5; see [TuneLabCapabilityMatrix.zh-CN.md](docs/TuneLabCapabilityMatrix.zh-CN.md)).
+1. **Phase A · Shared Chorus Acoustic Core, Authoritative Phrases, Review Fixes & Score Vocal Injection (Top Priority)**
+   - Extract pure-NumPy score matching and music-theory/structure kernels from `chorus_score_match.py` and `chorus_analysis.py` down into `src/vwa/analysis/` (preserving zero core-to-Chorus imports) to upgrade transcription pitch stability, local-scale awareness, harmony phrase protection, and score anomaly checks;
+   - Preserve NetEase `YRC` word/line timestamps, `LRC` cues, and punctuation/newlines in Preparation lyric inputs to drive authoritative-first phrase segmentation;
+   - Route review fixes through lossless `ScoreEditEngine` to eliminate silent click/edit failures, and ship the **"Inject Reference Vocal into Existing Score"** backend (keeping original notes/lyrics 100% untouched).
+2. **Phase B · Dual-Mode Preparation, Phrase-Focused Review & White-Box Multi-Style Arrangement**
+   - Add dual top-level Preparation tabs (`Auto-Transcribe from Audio` / `Inject Reference Vocal into Existing Score`) with punctuation-preserving lyric input;
+   - Consolidate the tuning workspace into a **phrase-focused review workbench** (left phrase/issue list + right 4–8s focused mini-roll + Reference / Reference+Soft-Piano / Piano audition without pitch-shifted vocals + re-lyric alignment + one-click external editor handoff);
+   - Upgrade StyleWorkshop into **distillable white-box Style Cards + phrase-capsule multi-style arrangement** readable and editable by both humans and text-only LLMs.
+3. **Phase C · Rendered-vs-Reference Acoustic Diff & White-Box Vocal MCP Upgrade**
+   - Reuse `chorus_precision.py` dual-audio phoneme alignment for word/phrase-level acoustic diff diagnostics between reference vocals and editor-rendered stems;
+   - Evolve `vwa-mcp` (`song_ops`) toward white-box vocal analysis, existing-score reference injection, style distillation/phrase arrangement, and render-diff critique rather than generic editor CRUD.
 4. **Format Fidelity & Ecosystem Interop**
    - Real-host round-trip verification and edge-case fixes across VWA's 16+ project formats (`SVP`, `USTX`, `VPR`/`VPRX`, `VSQX`, `ACEP`, `TLPX`, etc.), `commonnote` companion scripts, and REAPER `.rpp` workflows.
 5. **Cross-Vendor GPU (AMD / Intel) & ONNX Model Qualification**
    - Real-hardware RDNA2/3/4 or Intel Arc WebGPU/DirectML benchmarks, `llama.cpp` Vulkan checks for Qwen3-ASR, or license-clean (no `CC BY-NC-SA` / GPL) ONNX separation candidates verified under `separation_onnx.py` (see [AMD/Intel GPU Guide](docs/AmdGpuAdaptation.zh-CN.md) & [M4 Report](docs/SeparationM4QualificationReport.zh-CN.md)).
 6. **Localization (EN / JA), Docs & Walkthrough Videos**
-   - Improve English/Japanese UI catalogs (`assets/i18n/{en,ja}/*.json`) and user docs, or contribute short end-to-end tutorials.
+   - Improve English/Japanese UI catalogs (`assets/i18n/{en,ja}/*.json`) and user docs, contribute Mandarin/Cantonese phoneme gold samples, or create short end-to-end tutorials.
 
-> **Mandatory Scout-Before-Build Gate (`ADR-0006`)**: Before building a new feature, algorithm/model, format parser, or editor bridge, follow [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) (15-minute upstream & license check) and record an explicit **Adopt / Wrap / Port Algorithm / Build** decision. Check the **Won't-Do** boundaries in [ROADMAP.md](docs/ROADMAP.md) (no black-box voice cloning, no PyTorch/CUDA in production separation, no full synthesis engine/DAW/NLE).
+> **Mandatory Scout-Before-Build Gate (`ADR-0006` & `ADR-0007`)**: Before building a new feature, algorithm/model, format parser, or editor bridge, follow [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) (15-minute upstream & license check) and record an explicit **Adopt / Wrap / Port Algorithm / Build** decision. Check the **Won't-Do** boundaries in [ROADMAP.md](docs/ROADMAP.md) (no black-box voice cloning, no silent full-featured DAW piano roll, no middleman editor-CRUD proxy, no PyTorch/CUDA in production separation).
 
 ---
 

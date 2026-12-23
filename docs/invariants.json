@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-18",
+  "updated_at": "2026-12-23",
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
@@ -142,6 +142,20 @@
       "severity": "must",
       "rule": "export_diagnostic_bundle() MUST attach strictly redacted last-failed-job status.json and failure-trace.txt (full tracebacks without song titles or lyric text) so one-round user support resolves crashes without chasing raw logs.",
       "anchor": "src/vwa/app/operation_diagnostics.py"
+    },
+    {
+      "id": "architecture.chorus_reuse_via_shared_analysis_layer",
+      "area": ["architecture", "analysis", "chorus"],
+      "severity": "must",
+      "rule": "Core domains MUST NEVER import vwa.chorus directly. Shared acoustic, music-theory, phrase-segmentation, and score-matching algorithms reused across preparation, tuning, and chorus MUST live under src/vwa/analysis/ with thin re-exports in src/vwa/chorus/ (ADR-0007).",
+      "anchor": "docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md"
+    },
+    {
+      "id": "mcp.thin_surface_and_whitebox_scope",
+      "area": ["mcp", "architecture"],
+      "severity": "must",
+      "rule": "src/vwa/mcp/ MUST stay at exactly 10 tools and <= 500 total lines across src/vwa/mcp/*.py; keep domain services under src/vwa/state/ or src/vwa/analysis/ and do not reintroduce the retired Stage 5 desktop GUI mailbox bridge (ADR-0007).",
+      "anchor": "tests/test_architecture_guards.py"
     }
   ]
 }

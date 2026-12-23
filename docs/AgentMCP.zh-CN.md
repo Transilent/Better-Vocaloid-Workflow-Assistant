@@ -5,7 +5,7 @@
 - `lightweight_score`（Windows、macOS、Linux，Python 3.11+）可用 `uvx vwa-mcp --jobs-dir /path/to/jobs --exchange-root /path/to/exchange` 启动。缓存就绪后目标约 3 秒，首次下载耗时取决于网络。每首歌放在 jobs 的独立子目录，包含 `project.vwa.json` 或 `request.json`。交换目录须已存在。可用 `VWA_JOBS_DIR` 指定工程根目录，命令行优先。用 `song_ops` 检查、预览、编辑乐谱及撤销。
 - `desktop_full`（Windows）使用下方本机命令，支持音频、AI 和交付。转换需 LibreSVIP 导出组件。可用 `VWA_DESKTOP_ROOT` 指定安装位置供只读检测。轻量进程不会自动切换或下载组件。用 `get_diagnostics` 查看可用工具和操作，遇到 `RUNTIME_REQUIRED` 时按提示手动配置。
 
-> **Song-Level MCP 2.0** 提供十个工具。离线歌曲命令和真人修音各自维护历史。桌面联动仍在规划中，见[路线图](ROADMAP.md)与[贡献指南](../CONTRIBUTING.zh-CN.md)。
+> **Song-Level MCP 2.0** 固定暴露十个工具（源码约束 `src/vwa/mcp/*.py <= 500` 行）。离线歌曲命令与真人修音各自维护历史。按 [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)，VWA 已取消桌面 GUI 邮箱遥控桥，演进重心聚焦外部编辑器与纯文本大模型无法单独完成的**白盒人声声学处理、已有工程注入原唱、白盒风格卡片与渲染干声声学 Diff 质检**，详见[路线图](ROADMAP.md)与[贡献指南](../CONTRIBUTING.zh-CN.md)。
 
 从 VWA 安装目录执行以下命令，生成客户端配置。VWA 使用现有 Python 和音频运行库。
 
@@ -39,7 +39,8 @@
 | --- | --- |
 | describe_capabilities | 列出可用操作。 |
 | inspect_song | 查看分轨、乐谱、准备阶段 M6A 表现力提案和宿主协商回执、版本、最近五次操作与 next_steps。 |
-| inspect_tuning | 默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves。每条曲线最多 32 个预览点。 |
+| inspect_tuning | 默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves，返回 `note_id`、`placement_id`、`editable_fields`、分页稀疏锚点与 `source_sha256`。 |
+| edit_notes / edit_curves / batch / preview_edits | 通过无损 `ScoreEditEngine` 预览或提交稀疏音符/曲线编辑（覆盖 `svp`/`acep`/`ustx`/`vpr`/`vprx`/`vsqx` 原生稀疏 Codec；写操作须传 `if_revision` 与 `command_id`）。 |
 | apply_tuning | mode 选 reference、style 或 preserve。参考音频 source_audio 默认主唱或人声，双轨另需和声。风格需 style_path。可传 output、strength（0–1）及下列开关。 |
 | inspect_mixdown | 查看混音参数、分轨、上次导出及实测指标。 |
 | update_mixdown_and_render | 接受原生 request 或按轨道 ID 提交 track_updates，支持 gain_db、pan、offset_ms、mute、solo、deess。master_updates.target_lufs 用作目标记录。render 为 false 时只存设置。独奏或旁通导出须确认 keep_audition。可传 output_path。 |

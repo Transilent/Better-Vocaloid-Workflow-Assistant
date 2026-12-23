@@ -1,6 +1,6 @@
 # ADR-0006: Song Production Hub Positioning, Scout-Before-Build Gate & Evidence-Gated Backends
 
-- **Status**: Accepted (Audited & Revised 2026-12-20)
+- **Status**: Accepted (Audited & Revised 2026-12-20; Decision 5 partially superseded by [ADR-0007](0007-whitebox-vocal-pivot-and-phrase-centric-editing.md) on 2026-12-23)
 - **Date**: 2026-12-20
 - **Anchor**: `AGENTS.md`, `docs/ROADMAP.md`, `.agents/skills/vwa-tech-scout/SKILL.md`, `docs/invariants.json`
 
@@ -18,7 +18,7 @@ During VWA 4.0's rapid expansion, several structural pains emerged:
    - Separation stages (`pass1`, `pass2`, `partition`) persist immutable stage outputs with full weight/adapter SHA-256 signatures before atomic publication to `job/audio/`, with optional leakage correction decoupled from MIDI shared-note suppression.
    - Model recommendations are strictly gated by exact weight contract, output semantics, real-device qualification (`inference_verified` + `device_qualified`), license audit, and matched-level blind listening.
 4. **Host Capability Negotiation**: Cross-engine expression mapping and editor bridges (`commonnote`, REAPER `.rpp`, TuneLab CLI, SynthV 2 Pro Lua bridge) negotiate actual host/voicebank capabilities and emit explicit partial-mapping or degradation receipts instead of assuming universal parameter schemas or unverified auto-bounce APIs.
-5. **Single-Writer GUI & Shared Command Layer**: Song-Level MCP 2.0 and desktop editing share a Qt-free domain command layer (`song_commands`, `song_revision`, `command_journal`). Active desktop sessions hold sole write ownership; locks wrap short commit windows only (`job_state_lock`); every write carries idempotency keys, revision checks, and explicit `indeterminate` recovery.
+5. **Qt-Free Shared Command Layer** *(partially superseded by [ADR-0007](0007-whitebox-vocal-pivot-and-phrase-centric-editing.md))*: Song-Level MCP 2.0 and desktop editing share a Qt-free domain command layer (`song_commands`, `song_revision`, `command_journal`), with idempotency keys (`command_id`) and optimistic revision checks (`if_revision`). The originally planned Stage 5 local-mailbox live GUI bridge has been **retired** in ADR-0007 in favor of focusing VWA on white-box vocal acoustics, phrase-centric review/styling, and external editor handoff.
 
 ## Alternatives Rejected
 - Pulling `pymss` / PyTorch back into default production separation (reintroduces multi-GB runtime bloat and cross-vendor deployment failures).

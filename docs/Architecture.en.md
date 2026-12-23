@@ -8,7 +8,7 @@ VWA 4.x runs directly from a single canonical source tree under `src/` (never ge
 
 - **Zero circular imports**: Tarjan strongly-connected component count `SCC == 0` across `src/vwa/`.
 - **Strict UI isolation**: `PySide6` / `PyQt*` imports are forbidden outside `src/vwa/ui/`.
-- **Chorus same-repo decoupling**: Core domains (`app`, `analysis`, `preparation`, `tuning`, `mixdown`, `delivery`, `formats`, `state`) must never import `vwa.chorus` (shared worker batching lives in `src/vwa/app/model_batch.py`; shared score extensions `SCORE_SUFFIXES` live in `src/vwa/formats/score_contract.py`).
+- **Chorus same-repo decoupling & shared extraction**: Core domains (`app`, `analysis`, `preparation`, `tuning`, `mixdown`, `delivery`, `formats`, `state`) must never import `vwa.chorus` (shared worker batching lives in `src/vwa/app/model_batch.py`; shared score extensions `SCORE_SUFFIXES` live in `src/vwa/formats/score_contract.py`; per [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md), reusable acoustic, music-theory, and score-matching kernels are extracted down into `src/vwa/analysis/` with thin Chorus re-exports).
 - **License & runtime guardrails**: Zero GPL `pedalboard` or `CC BY-NC-SA` model weights in default bundles; production separation runs strictly in isolated ONNX Runtime workers (no PyTorch / CUDA dependency required; see [ADR-0006](adr/0006-production-hub-anti-nih-and-declarative-backends.md)).
 
 ## 2. End-to-End Pipeline & Subsystems
@@ -41,7 +41,7 @@ Bilibili BV/URL or Local Media ─▶ Immutable Input Snapshot ─▶ Declarativ
 | `src/vwa/formats/` | `conversion_registry.py`, `project_io.py`, `score_ir.py`, `score_contract.py`, `commonnote.py`, `tunelab_bridge.py`, `acep_adapter.py` | 16+ format read/write/conversion (wrapping LibreSVIP with fidelity cleanup), `commonnote` clipboard JSON, and isolated TuneLab probe/launcher bridge |
 | `src/vwa/state/` | `project_state.py`, `workspace_settings.py`, `preset_library.py`, `draft_recovery.py`, `task_contract.py`, `task_index.py` | Portable `project.vwa.json`, settings persistence, preset library, 15s debounced crash draft recovery, and rebuildable SQLite task index |
 | `src/vwa/ui/` & `src/quick_ui/` | `quick_app.py`, `quick_bridge.py`, `quick_work.py`, `quick_*.py`, `Main.qml` & workspace pages | Qt 6 Quick desktop shell, 8-domain `WorkerLane` isolation, 4-page LRU retention, optional `show_chorus_workspace` toggle; see [Frontend Architecture](Frontend.en.md) |
-| `src/vwa/mcp/` | `server.py` | Local stdio MCP server (deep `chorus_ops` + basic song tools; M7 upgrades this to Song-Level MCP 2.0 over a Qt-free shared command layer) |
+| `src/vwa/mcp/` | `server.py` | Local stdio MCP server (Song-Level MCP 2.0 with 10 stable tools covering `chorus_ops` and offline Qt-free `song_ops` lossless sparse edits; also published as lightweight `vwa-mcp` on PyPI and the Official MCP Registry; see [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)) |
 | `src/native/` | `vwa_native_output.c`, `vwa_mixdown_core.cpp`, `vwa_chorus_pitch.cpp` | MIT-licensed C/C++ native audio DLLs (built & tested via CMake + CTest) |
 
 ## 3. State, Updates & Safety Boundaries

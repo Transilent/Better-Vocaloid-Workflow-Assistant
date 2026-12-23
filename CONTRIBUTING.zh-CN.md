@@ -6,29 +6,30 @@
 
 ---
 
-## 最值得参与的贡献方向（v4.2+ 推荐赛道）
+## 最值得参与的贡献方向（v4.2+ 白盒人声中枢赛道）
 
-VWA 4.1 已收口「分离可靠性、声明式 ONNX 架构、15s 对比试听、P0 跨软件互通（`commonnote`/REAPER `.rpp`）、Chorus 同仓解耦与更新器自动健康回滚」。如果你打算为 VWA 写代码或贡献测试素材，以下方向收益最高、最容易落地为干净 PR（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
+VWA 4.1–4.2 已收口分离可靠性、声明式 ONNX 架构、15s 对比试听、全 6 宿主无损稀疏 Codec、Song-Level MCP 2.0 离线工具以及 `vwa-mcp` 轻量包（PyPI / 官方 MCP Registry）。按 [ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)，我们已**取消原 Stage 5 桌面 GUI 邮箱桥**，聚焦外部专业编辑器与纯文本大模型做不到的白盒人声核心。如果你打算为 VWA 写代码或贡献测试素材，以下赛道收益最高（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
 
-1. **M6 · 白盒模仿原声深化（核心差异化尖刀 · 最高优先级）**
-   - 建立小型多语种真唱标注金标集，实测对照现有 `TiFA 1.0 + GAME 1.0.3` 与 `SOFA` 音素/时长对齐精度；
-   - 消融验证响度补偿、咬字微时序与假声候选在真实歌曲上的听感收益；
-   - 设计引擎无关的中间表达建议层，按目标宿主真实能力（SynthV 2.1.1+ `vocalModeParams`、OpenUtau voice color、ACEP、VPR/VSQX）做能力协商与显式降级回执。
-2. **M7 · Song-Level MCP 2.0 与桌面单写入者桥**
-   - 抽离 **Qt-free 共享歌曲命令层**（`song_commands` + `song_revision` + `command_journal`），让 AI 代理安全读写整首歌的准备/调教/混音/PV 管线（8–10 个稳定工具入口、按时间窗分页读取、混音客观 Diff、JIZURA Contact Sheet 校验）；
-   - 实现默认关闭的本地邮箱 GUI Command Bridge（打开中工程由 GUI 独占写入权、`command_id` 幂等、单次 Undo 与草稿冲突双份保留）。
-3. **M8 · 宿主活体桥接与半自动 VocaListener 闭环**
-   - 借鉴 `synthv-agent-bridge` 模式（Wrap）落地 **Synthesizer V Studio 2 Pro Lua 活体桥**（先只读版本/选区/声库能力，后受限局部写入 + 单次 Undo）；
-   - 构建「宿主渲染 → VWA 自动校验 WAV → 分句声学 Diff → 最多 2 轮小步修正」半自动闭环（注：TuneLab 无声库干净沙箱无头渲染已在 M5 实测判定 No-Go，详见 [TuneLabCapabilityMatrix.zh-CN.md](docs/TuneLabCapabilityMatrix.zh-CN.md)）。
+1. **Phase A · 共享声学底座、权威分句、核对根治与已有工程注入（最高优先级）**
+   - 将 `chorus_score_match.py` 与 `chorus_analysis.py` 的纯声学/乐理/谱面匹配算法下沉至 `src/vwa/analysis/`（严守核心域零反向导入 `vwa.chorus`），用局部调式、稳态主体定音与和声乐句保护升级扒谱和核对准确率；
+   - 保留网易云 `YRC` 逐行/逐字时间戳、本地 `LRC` 时间戳与准备页填词标点符号，落地“权威源优先、算法作辅助”的分句器；
+   - 将核对修正统一切入无损 `ScoreEditEngine` 根治静默吞点击，并落地**「已有干净工程 + 原唱音频 → 对齐注入白盒参数（原音符与歌词 100% 不动）」**引擎。
+2. **Phase B · 准备页双模式、乐句聚焦校对台与白盒多风格编排**
+   - 准备页新增顶部双模式 Tab（`从音频自动扒谱` / `已有工程注入原唱`）并保留填词标点；
+   - 将臃肿的旧调音页瘦身为**乐句聚焦校对台**（左侧乐句与问题对照 + 右侧 4–8s 聚焦微卷帘 + 原唱/轻钢琴对照不做变调试听 + 二次灌词重对齐 + 一键交棒外部编辑器）；
+   - 将风格工坊升级为**白盒风格卡片蒸馏 + 按乐句贴风格胶囊**（支持一首歌多风格编排与纯文本 LLM 语义读写）。
+3. **Phase C · 渲染干声声学 Diff 质检与白盒声学 MCP 升级**
+   - 复用 `chorus_precision.py` 逐音素双轨对齐，打造「原唱干声 vs 编辑器渲染干声」逐字声学 Diff 质检台；
+   - 升级 `vwa-mcp` 聚焦白盒声学分析、已有工程注入、风格蒸馏/乐句编排与听觉质检（远离通用 CRUD 二道贩子）。
 4. **格式保真与跨软件生态互通**
    - 16+ 工程格式边界案例修复与真实宿主回开验证（`SVP`、`USTX`、`VPR`/`VPRX`、`VSQX`、`ACEP`、`TLPX` 等）；
    - 扩展 `commonnote` 配套宿主脚本指南与 REAPER `.rpp` 导出选项。
 5. **跨厂商 GPU（AMD / Intel）与新 ONNX 分离模型评测**
    - 在已有 `separation_onnx.py` 声明式架构下提供真实 RDNA2/3/4 或 Intel Arc 的 WebGPU / DirectML 实机基准、Qwen3-ASR `llama.cpp` Vulkan 验证，或经许可证审查（拒 `CC BY-NC-SA`/GPL）与无 NaN 检验的高质 ONNX 候选模型（见 [AMD/Intel GPU 指南](docs/AmdGpuAdaptation.zh-CN.md) 与 [M4 实测报告](docs/SeparationM4QualificationReport.zh-CN.md)）。
 6. **三语翻译、教程与真实评测素材**
-   - 完善 `en` / `ja` 界面文案与文档、制作 3–4 分钟闭环演示视频、补充脱敏多语种测试案例。
+   - 完善 `en` / `ja` 界面文案与文档、补充中粤人工音素金标、制作 3–4 分钟闭环演示视频与脱敏多语种测试案例。
 
-> **立项前必读（防反复造轮子门禁）**：新增功能、算法/模型、格式解析器或编辑器桥接前，请先按 [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) 完成 15 分钟上游调研，并在 Issue / PR 中写明 **Adopt / Wrap / Port Algorithm / Build** 决策。明确不做的边界（不做黑盒真人声纹克隆、不把 PyTorch/CUDA 引入生产分离主线、不自研合成引擎/DAW/通用剪辑器）见 [ROADMAP.md](docs/ROADMAP.md#明确不做wont)。
+> **立项前必读（防反复造轮子门禁）**：新增功能、算法/模型、格式解析器或编辑器桥接前，请先按 [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) 完成 15 分钟上游调研，并在 Issue / PR 中写明 **Adopt / Wrap / Port Algorithm / Build** 决策。明确不做的边界（不做黑盒真人声纹克隆、不自研无发声闭环的重型内置钢琴卷帘/DAW、不做二道贩子 CRUD 代理、不把 PyTorch/CUDA 引入生产分离主线）见 [ROADMAP.md](docs/ROADMAP.md#明确不做wont)。
 
 ---
 
