@@ -95,6 +95,7 @@ def _resume_project(session, edits, stop):
 
 
 from vwa.ui.quick_tuning_studio import QuickTuningStudioMixin
+from vwa.ui.quick_tuning_phrases import PhraseDirectory, load_phrase_data
 from vwa.ui.quick_tuning_review import QuickTuningReviewMixin
 from vwa.ui.quick_tuning_edits import QuickTuningEditsMixin
 from vwa.ui.quick_tuning_presets import QuickTuningPresetsMixin
@@ -134,6 +135,8 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     @Property(QObject, constant=True)
     def timeline(self):
         return self._timeline_controller
+
+    phrases = Property(QObject, lambda self: self._phrases, constant=True)
 
     def __init__(self, parent, worker, *, root=DATA_ROOT):
         super().__init__(parent)
@@ -271,6 +274,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self.changed.connect(self.lyricBatchChanged)
         self.changed.connect(self.editStatusChanged)
         self.reviewChanged.connect(self.editingIssuesChanged)
+        self._phrases = PhraseDirectory(self)
         self._gpu_curve_revision = 0
         self._gpu_segment_cache = {}
         self.studioCurvesChanged.connect(self._bump_gpu_curves)
@@ -285,7 +289,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
 
     @staticmethod
     def _defaults():
-        return engine.settings({'performance_style': style_catalog.DEFAULT_NEW_STYLE_ID, 'style_pitch': False,
+        return engine.settings({'performance_style': style_catalog.DEFAULT_STYLE_ID, 'style_pitch': False,
                                 'expression_density': 'original'})
 
     def _new_project_defaults(self):
@@ -1206,8 +1210,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         if not self._selected:
             self._selected = list(project.editable[:1])
         self._active = next(iter(self._selected), next(iter(project.tracks)))
-        # Keep studio editing accessible immediately even on multi-track projects;
-        # users can explicitly switch to multi-track lane mode from the toolbar.
         self._mode = 'single' if self._studio_active else ('multi' if len(self._selected) > 1 else 'single')
         self._score_tool = 'note'
         self._selected_region, self._selected_notes = '', ()
@@ -1298,7 +1300,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                     legacy = validate_job_root(output_directory()) / 'tuning-sessions'
                 except (OSError, ValueError):
                     pass
-            review = self._read_review(job)
+            review = (*self._read_review(job), load_phrase_data(job))
             value = _load_project(path, job, artifact, self._drafts, sessions, stop,
                                   legacy_sessions=legacy, review_score=bool(review[0].get('review_items')))
             from vwa.state.negotiation_summary import load_receipt
@@ -1412,7 +1414,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         elif project.project.get('format_notice'):
             self.message = tr(project.project['format_notice'])
         else:
-            self.message = tr('点击歌词或拖出时间范围，再为选中的轨道添加风格。')
+            self.message = tr('请先选择乐句。')
         self.tracksChanged.emit()
         self.matchesChanged.emit()
         self.regionsChanged.emit()
@@ -1442,7 +1444,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             project.negotiation_receipt = load_receipt(value[7], value[4])
             indices = [project.tracks[key]['index'] for key in project.editable]
             return (value, workflow.prepared_reference_handoff(value[7], value[6], indices),
-                    load_prepared_style(value[7]), self._read_review(value[7]))
+                    load_prepared_style(value[7]), (*self._read_review(value[7]), load_phrase_data(value[7])))
 
         def finish(result):
             value, handoff, profile, review = result
@@ -1874,7 +1876,8 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                 'extra': extra[:32], 'extraCount': len(extra),
                 'reason': tr(reason), 'blocked': blocked, 'changes': changes,
                 'pending': bool(review.get('pending')),
-                'track': review['track'], 'canApply': bool(changes and not (reason or blocked)
+                'track': review['track'], 'canApply': bool((changes or self.phrases.can_realign(review))
+                                                          and not (reason or blocked)
                                                           and not self._editing_blocked)}
 
 

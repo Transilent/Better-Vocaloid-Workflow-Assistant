@@ -2,9 +2,7 @@
 
 Shared between Tuning and Chorus piano-roll gutters (click/glissando) and
 optional soft semitone audition during note dragging. Uses Windows built-in
-winsound SND_MEMORY|SND_ASYNC so playback has <10 ms latency, writes zero
-temporary files, requires zero extra packages, and mixes concurrently with
-Chorus/Mixdown WASAPI audio without device contention.
+WinMM with a retained buffer for asynchronous playback.
 """
 from __future__ import annotations
 
@@ -13,43 +11,17 @@ import os
 import struct
 import sys
 
+from vwa.tuning.review_audio_preview import midi_frequency_hz as midi_frequency_hz, piano_samples
+
 SAMPLE_RATE = 44100
-
-
-def midi_frequency_hz(midi: int, *, a4_hz: float = 440.0) -> float:
-    note = max(0, min(127, int(midi)))
-    return float(a4_hz) * (2.0 ** ((note - 69) / 12.0))
+_playing_buffer = None
 
 
 @lru_cache(maxsize=256)
 def synthesize_piano_wav(midi: int, *, soft: bool = False) -> bytes:
     """Synthesize a clean, warm equal-temperament reference tone as in-memory PCM WAV bytes."""
-    import numpy as np
-
-    note = max(0, min(127, int(midi)))
-    freq = midi_frequency_hz(note)
-    duration = 0.22 if soft else 0.50
-    n = max(1, int(SAMPLE_RATE * duration))
-    t = np.arange(n, dtype=np.float64) / SAMPLE_RATE
-
-    # Warm electric-piano harmonic blend with gentle high-note rolloff to avoid harshness.
-    nyquist = SAMPLE_RATE * 0.45
-    wave = np.sin(2.0 * np.pi * freq * t)
-    for harmonic, amp, decay in ((2, 0.34, 4.5), (3, 0.14, 7.0), (4, 0.05, 10.0)):
-        if freq * harmonic < nyquist:
-            wave += (amp * np.exp(-decay * t)) * np.sin(2.0 * np.pi * freq * harmonic * t)
-
-    # Smooth 6ms raised-cosine attack + natural exponential decay + 20ms click-free release tail.
-    attack_n = min(n, max(1, int(SAMPLE_RATE * 0.006)))
-    env = np.exp((-7.5 if soft else -4.6) * t)
-    env[:attack_n] *= 0.5 * (1.0 - np.cos(np.pi * np.arange(attack_n, dtype=np.float64) / attack_n))
-    tail_n = min(n, max(1, int(SAMPLE_RATE * 0.020)))
-    env[-tail_n:] *= 0.5 * (1.0 + np.cos(np.pi * np.arange(tail_n, dtype=np.float64) / tail_n))
-
-    wave *= env
-    peak = float(np.max(np.abs(wave))) or 1.0
-    gain = 0.20 if soft else 0.32
-    pcm = np.clip(wave / peak * gain, -0.98, 0.98)
+    n = int(SAMPLE_RATE * (.22 if soft else .50))
+    pcm = piano_samples(midi, n, SAMPLE_RATE, soft=soft)
     samples = (pcm * 32767.0).astype('<i2').tobytes()
 
     data_size = len(samples)
@@ -105,11 +77,18 @@ class PianoTonePreview:
         if not self._hardware:
             self._active_wav = wav
             return True
-        self._active_wav = wav
+        global _playing_buffer
         try:
+            import ctypes
             import winsound
 
-            winsound.PlaySound(wav, winsound.SND_MEMORY | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            # Python winsound disallows async memory playback. WinMM needs a
+            # live buffer until the next call replaces the process-wide sound.
+            buffer = ctypes.create_string_buffer(wav)
+            if not ctypes.windll.winmm.PlaySoundW(buffer, None, winsound.SND_MEMORY | winsound.SND_ASYNC | winsound.SND_NODEFAULT):
+                return False
+            _playing_buffer = buffer
+            self._active_wav = wav
             return True
         except (OSError, RuntimeError, ImportError):
             self._active_wav = None
@@ -122,7 +101,7 @@ class PianoTonePreview:
             try:
                 import winsound
 
-                winsound.PlaySound(None, winsound.SND_PURGE)
+                winsound.PlaySound(None, 0)
             except (OSError, RuntimeError, ImportError):
                 pass
         finally:

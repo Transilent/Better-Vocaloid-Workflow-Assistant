@@ -410,6 +410,10 @@
       "source": "src/quick_ui/StyleWorkshop.qml"
     },
     {
+      "file": "src/quick_ui/TuningArrangement.qml",
+      "source": "src/quick_ui/TuningArrangement.qml"
+    },
+    {
       "file": "src/quick_ui/TuningLyricBatchDialog.qml",
       "source": "src/quick_ui/TuningLyricBatchDialog.qml"
     },
@@ -420,6 +424,10 @@
     {
       "file": "src/quick_ui/TuningParameterLane.qml",
       "source": "src/quick_ui/TuningParameterLane.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningPhraseDirectory.qml",
+      "source": "src/quick_ui/TuningPhraseDirectory.qml"
     },
     {
       "file": "src/quick_ui/TuningTimeline.qml",
@@ -1756,6 +1764,10 @@
     {
       "file": "src/vwa/ui/quick_tuning_edits.py",
       "source": "src/vwa/ui/quick_tuning_edits.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_phrases.py",
+      "source": "src/vwa/ui/quick_tuning_phrases.py"
     },
     {
       "file": "src/vwa/ui/quick_tuning_presets.py",

@@ -690,6 +690,14 @@ class ProjectNotes:
             track, recipe = row['track_id'], row['recipe']
             members = {note['id'] for note in previous.visible([track], recipe['start'], recipe['end'], limit=None)
                        if not note.get('readOnlyReason')}
+            if 'source' in recipe:
+                # Deleted notes cease to own a capsule. New notes within its
+                # boundaries (including split tails) inherit the phrase style.
+                members.intersection_update(self.notes)
+                members.update(n['id'] for n in self.visible([track], recipe['start'], recipe['end'], limit=None)
+                               if n['id'] not in previous.notes and not n.get('readOnlyReason'))
+                if not members:
+                    continue
             start = min(self.notes[key]['start'] for key in members)
             end = max(self.notes[key]['end'] for key in members)
             brush = {key: value for key, value in recipe.items() if key not in ('start', 'end', 'track_index')}

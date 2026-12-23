@@ -108,12 +108,14 @@ def _note_spans(track, clock, offset):
     return accepted, skipped
 
 
-def _range_gate(times, time_range):
+def _range_gate(times, time_range, edges=None):
     import numpy as np
 
     if time_range is None:
         return np.ones(len(times))
     a, b = time_range
     edge = min(.02, (b - a) * .2)
-    u = np.minimum(np.clip((times - a) / edge, 0., 1.), np.clip((b - times) / edge, 0., 1.))
+    left, right = edges or (edge, edge)
+    u = np.minimum(np.clip((times - a) / max(left, 1e-8), 0., 1.),
+                   np.clip((b - times) / max(right, 1e-8), 0., 1.))
     return u * u * (3. - 2. * u)

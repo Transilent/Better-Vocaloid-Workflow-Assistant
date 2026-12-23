@@ -15,6 +15,7 @@ Item {
     property real leadingInset: Math.min(width * .30, Math.round(118 * theme.scale))
     property real trailingInset: 0
     // A caller without playback leaves this unset.
+    property var markers: []
     property real playheadPosition: NaN
     signal viewportRequested(real start, real span)
 
@@ -131,6 +132,22 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 2
                 color: strip.theme.line
+            }
+        }
+
+        Repeater {
+            model: strip.markers
+            Rectangle {
+                required property var modelData
+                readonly property bool issue: modelData.kind === "issue"
+                readonly property bool active: modelData.kind === "active_phrase"
+                x: strip.bound((modelData.start - strip.timelineStart) / strip.total * rail.width, 0, Math.max(0, rail.width - width))
+                width: issue ? 5 : Math.min(rail.width, Math.max(1, (modelData.end - modelData.start) / strip.total * rail.width - 1))
+                height: issue ? 5 : active ? 12 : 6
+                y: issue ? 3 : (rail.height - height) / 2
+                radius: issue ? 3 : 1
+                color: issue ? "#e59738" : strip.theme.accent
+                opacity: issue ? 1 : active ? .6 : .18
             }
         }
 

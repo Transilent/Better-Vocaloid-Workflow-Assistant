@@ -146,7 +146,8 @@ def region_settings(value=None):
     scope = None
     for row in value:
         if (not isinstance(row, dict) or set(row)-{'start','end','preset','strength','detail','pitch',
-                'technique','technique_strength','technique_pitch','track_index','style_recipe'}):
+                'technique','technique_strength','technique_pitch','track_index','style_recipe',
+                'source','base','adherence','pitch_amount','dynamics','transition_ms'}):
             raise ValueError('风格时间片段格式无效。')
         scoped = 'track_index' in row
         if scope is not None and scope != scoped:
@@ -156,10 +157,23 @@ def region_settings(value=None):
             raise ValueError('风格片段的轨道索引无效。')
         technique=technique_settings({'style_technique':row.get('technique',style_registry.DEFAULT_TECHNIQUE_ID),
             'technique_strength':row.get('technique_strength',.6),'technique_pitch':row.get('technique_pitch',True)})
+        phrase = {}
+        if 'source' in row:
+            if row['source'] not in ('reference', 'style', 'blend') or type(row.get('base', False)) is not bool:
+                raise ValueError('Invalid phrase source')
+            phrase.update(source=row['source'], base=row.get('base', False))
+            for key in ('adherence', 'pitch_amount', 'dynamics', 'transition_ms'):
+                value = row.get(key, 100 if key == 'transition_ms' else 1.)
+                if type(value) not in (int, float) or not 0 <= value <= (500 if key == 'transition_ms' else 1):
+                    raise ValueError('Invalid phrase parameter')
+                phrase[key] = value
+        elif row.keys() & {'base','adherence','pitch_amount','dynamics','transition_ms'}:
+            raise ValueError('Missing phrase source')
         recipe = row.get('style_recipe')
         if not style_registry.is_visible_style(row.get('preset')) or (
                 row.get('preset')==style_registry.DEFAULT_STYLE_ID
-                and technique['style_technique']==style_registry.DEFAULT_TECHNIQUE_ID and recipe is None):
+                and technique['style_technique']==style_registry.DEFAULT_TECHNIQUE_ID and recipe is None
+                and phrase.get('source') != 'reference'):
             raise ValueError('风格时间片段格式无效。')
         start, end = time_range_settings((row.get('start'), row.get('end')))
         preset = row['preset']
@@ -175,6 +189,7 @@ def region_settings(value=None):
         if technique['style_technique']!=style_registry.DEFAULT_TECHNIQUE_ID:
             item.update(technique=technique['style_technique'],technique_strength=technique['technique_strength'],
                         technique_pitch=technique['technique_pitch'])
+        item.update(phrase)
         regions.append(item)
     regions.sort(key=lambda r:(r.get('track_index', -1),r['start'],r['end']))
     for a, b in zip(regions, regions[1:]):
@@ -339,7 +354,7 @@ def structure_definition(timing, controls):
     }
 
 
-def apply_style(project, preset, *, strength=.6, track_indices=None, density_mode='editable', pitch_enabled=None, detail=None, time_range=None, cancel=lambda:None, finalize=True, controls_allowed=None, recipe=None):
+def apply_style(project, preset, *, strength=.6, track_indices=None, density_mode='editable', pitch_enabled=None, detail=None, time_range=None, cancel=lambda:None, finalize=True, controls_allowed=None, recipe=None, arrangement=None):
     """Return an independent candidate and a receipt; no synthesis or I/O.
 
     Baseline linear knots are never removed. Changes are additive smooth
@@ -352,6 +367,7 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
     if pitch_enabled is None:
         pitch_enabled = pitch_default(preset)
     preset,strength,_=settings({'performance_style':preset,'style_strength':strength,'style_pitch':pitch_enabled})
+    arrangement = arrangement or {}
     definition = PRESETS[preset]
     authored = structured_pitch = None
     if recipe is not None:
@@ -364,6 +380,9 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
             structured_pitch = {key: value for key, value in payload['pitch'].items() if key != 'enabled'}
         else:
             authored = {row['channel']: row['points'] for row in payload['controls']}
+    reference_only = arrangement.get('source') == 'reference'
+    if reference_only:
+        definition = {'controls': {name: (0., 0., 0.) for name in CONTROLS}}
     note_recipe = definition.get('note_envelope')
     phrase_recipe = definition.get('phrase_envelope')
     detail = detail_settings(detail)
@@ -391,7 +410,7 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
                        description=recipe['document']['metadata'].get('description', ''),
                        recipe_origin='external_phrase_structure' if structured_pitch is not None else 'external_note_envelope',
                        style_recipe=recipe_reference(recipe))
-    if ((preset==style_registry.DEFAULT_STYLE_ID and recipe is None) or strength==0
+    if ((preset==style_registry.DEFAULT_STYLE_ID and recipe is None and not reference_only) or strength==0
             or (not any(detail[k] for k in ('onset','sustain','release'))
                                         and (not pitch_enabled or not detail['connection']))):
         return out,receipt
@@ -446,7 +465,11 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
         # and all original piecewise-linear spans outside selected phrases.
         positions=[clock.to_position(float(t))-offset for t in sample_seconds]
         positions.extend(p for a,b in edit_segments for p in (clock.to_position(a)-offset-1,clock.to_position(b)-offset+1))
-        for name,values in (authored if authored is not None else definition['controls']).items():
+        channels = dict(authored if authored is not None else definition['controls'])
+        if (arrangement and pitch_enabled and (parameters.get('pitchDelta') or {}).get('points')
+                and not track['mainGroup'].get('pitchControls') and not track.get('mainRef', {}).get('systemPitchDelta')):
+            channels['pitchDelta'] = ()
+        for name,values in channels.items():
             cancel();original=parameters.get(name)
             state={'status':'skipped'}
             if authored is not None:
@@ -467,9 +490,12 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
             grid=np.unique(np.asarray(xs+positions,dtype=np.float64))
             remaining-=len(grid)
             if remaining<0:raise ValueError('风格工程超过参数采样容量。')
-            base=np.interp(grid,np.asarray(xs,dtype=np.float64),np.asarray(ys,dtype=np.float64)) if xs else np.full(len(grid),CONTROLS[name][2])
+            low, high, neutral = (-1200., 1200., 0.) if name == 'pitchDelta' else CONTROLS[name]
+            base=np.interp(grid,np.asarray(xs,dtype=np.float64),np.asarray(ys,dtype=np.float64)) if xs else np.full(len(grid),neutral)
             times=np.asarray([clock.to_seconds(float(x)+offset) for x in grid])
-            if authored is not None:
+            if name == 'pitchDelta':
+                delta = np.zeros_like(base)
+            elif authored is not None:
                 delta = _recipe_weights(times, segments, values, detail)
             elif note_recipe:
                 delta = _note_weights(times,segments,phrases,values,note_recipe,phrase_recipe,detail,name)
@@ -478,10 +504,23 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
                 anchors = [values[0]*detail['onset'],values[1]*detail['sustain'],
                            values[1]*detail['sustain'],values[2]*detail['release']]
                 delta = _weights(times,phrases,anchors)
-            delta *= strength * _range_gate(times,time_range)
+            delta *= strength * arrangement.get('dynamics', 1.)
+            if arrangement and xs:
+                # A card replaces the reference contribution on its own channels.
+                amount = 0. if arrangement['source'] == 'style' else arrangement['adherence']
+                if name == 'pitchDelta':
+                    amount *= arrangement['pitch_amount']
+                elif reference_only:
+                    amount *= arrangement['dynamics']
+                # Both sides of a crossfade refer to the same original curve.
+                # Never attenuate a delta already contributed by the left card.
+                source = arrangement['baseline']['tracks'][index]['mainGroup'].get('parameters', {}).get(name)
+                sx, sy = _curve(source, track_index=index, channel=name)
+                if sx:
+                    delta += (neutral - np.interp(grid, sx, sy)) * (1. - amount)
+            delta *= _range_gate(times, time_range, arrangement.get('edges'))
             active=np.abs(delta)>1e-12
             if not active.any():state['reason']='no_effective_delta';continue
-            low,high,_=CONTROLS[name]
             if np.any((base[active]<low)|(base[active]>high)):
                 state['reason']='source_outside_nominal_range_preserved';continue
             positive=delta>1e-12;negative=delta<-1e-12
@@ -510,14 +549,15 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
             state.update(status='applied',headroom_scale=scale,original_points=len(xs),
                 points_before_density=len(grid),original_positions_retained=True,
                 original_values_intentionally_changed=True,
-                source_range=[min(ys),max(ys)] if ys else [CONTROLS[name][2]]*2,
+                source_range=[min(ys),max(ys)] if ys else [neutral]*2,
                 output_range=[float(min(points[1::2])),float(max(points[1::2]))],
                 maximum_applied_delta=float(np.max(np.abs(delta*scale))),
                 changed_samples=int(np.count_nonzero(np.abs(delta*scale)>1e-12)))
-    if pitch_enabled:
+    if pitch_enabled and not reference_only:
         from vwa.tuning.style_pitch import apply_pitch
         gestures = recipe['document']['payload']['pitch']['gestures'] if authored is not None else None
-        receipt['pitch'],pitch_changed=apply_pitch(out,preset,strength=strength,detail=detail,time_range=time_range,
+        receipt['pitch'],pitch_changed=apply_pitch(out,preset,strength=strength * arrangement.get('pitch_amount', 1.),
+                                                  edges=arrangement.get('edges'),detail=detail,time_range=time_range,
                                                   track_indices=selected,cancel=cancel,external=gestures,
                                                   structure=structured_pitch)
         changed.update(pitch_changed)
@@ -532,7 +572,7 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
     applied=sum(s['status']=='applied' for r in rows for s in r['controls'].values())
     skipped=sum(s['status']=='skipped' for r in rows for s in r['controls'].values())
     protected_notes = sum(len(r['skipped_notes']) for r in rows)
-    if pitch_enabled:
+    if pitch_enabled and not reference_only:
         applied+=receipt['pitch']['applied_tracks'];skipped+=receipt['pitch']['skipped_tracks']+receipt['pitch']['partial_tracks']
     receipt.update(status='partial' if applied and (skipped or protected_notes) else 'applied' if applied else 'skipped',
         applied_controls=applied,skipped_controls=skipped,protected_notes=protected_notes,expression_density=density,

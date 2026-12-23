@@ -571,7 +571,7 @@ class QuickTuningEditsMixin:
         previous = self.project
         normalized = normalize_edits(edits)
         strokes = self._rebase_pitch_strokes(previous, normalized)
-        project = previous.with_edits(normalized, strokes)
+        project = self._review_project(previous, normalized, strokes=strokes)
         rows = project.rebase_regions(previous, self._regions)
         self._record_edit()
         if selected is None:
@@ -633,7 +633,7 @@ class QuickTuningEditsMixin:
                 (note['start'] + note['end']) * 0.5
             )
             onset = round((editor.clock.to_position(split_sec) - target.offset) / target.step)
-            edits = editor.update(self.project.note_edits, identity, {'split': {'onset': onset, 'pitch': note['pitch']}})
+            edits = editor.update(self.project.note_edits, identity, {'split': {'onset': onset, 'pitch': self.phrases.target_pitch(split_sec, note['end'], note['pitch'])}})
             return self._commit_structural_edits(edits, '已拆分音符，可撤销。', selected=(identity,))
         except (ValueError, KeyError, TypeError) as error:
             self._remember_edit_issue(identity, error)
@@ -694,6 +694,9 @@ class QuickTuningEditsMixin:
                               if n['trackId'] == self._active and n['start'] >= float(start_sec)),
                              default=(place.offset + maximum * step) // step)
             duration = min(duration, next_start - onset)
+            if duration <= 0:
+                raise ValueError(tr('这里没有足够的空隙。'))
+            pitch = self.phrases.target_pitch(start_sec, min(end_sec, editor.clock.to_seconds((onset + duration) * step)), pitch)
             insert_id = 'ins_' + uuid4().hex[:16]
             row = {
                 'op': 'insert',
@@ -790,7 +793,7 @@ class QuickTuningEditsMixin:
         if tuple(edits) == previous.note_edits:
             return True
         strokes = self._rebase_pitch_strokes(previous, edits)
-        project = previous.with_edits(edits, strokes)
+        project = self._review_project(previous, edits, strokes=strokes)
         timing = any((previous.notes[key]['start'], previous.notes[key]['end'])
                      != (project.notes[key]['start'], project.notes[key]['end']) for key in changes)
         rows = project.rebase_regions(previous, self._regions) if timing else self._regions

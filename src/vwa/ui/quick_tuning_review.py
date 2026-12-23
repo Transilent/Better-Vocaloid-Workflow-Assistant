@@ -86,6 +86,7 @@ class QuickTuningReviewMixin:
     def previewLyricBatch(self, text, mode='auto', repeat=False, split_by_char=True,
                           batch_kind='replace', overflow='truncate', tail='keep'):
         review = self._lyric_batch_request()
+        review['rawText'] = text
         review['batchKind'] = batch_kind
         review['compareStats'] = {}
         if not review['reason'] and not self._editing_blocked:
@@ -104,6 +105,7 @@ class QuickTuningReviewMixin:
         if self._editing_blocked:
             return False
         review = self._lyric_batch_request()
+        review['rawText'] = text
         review['batchKind'] = batch_kind
         review['compareStats'] = {}
         self._lyric_batch = review
@@ -170,8 +172,13 @@ class QuickTuningReviewMixin:
 
     @Slot(result=bool)
     def applyLyricBatch(self):
-        if not self.lyricBatch.get('canApply'):
+        status = self.lyricBatch
+        if not status.get('canApply'):
             return False
+        if not status['changes']:
+            self.phrases.realign(self._lyric_batch['rawText'])
+            self.dismissLyricBatch()
+            return True
         try:
             edits = self.project.score_editor.update_many(self.project.note_edits, {
                 row['id']: {'lyric': row['after'].strip()} for row in self._lyric_batch['rows'] if row['changed']})
@@ -181,9 +188,14 @@ class QuickTuningReviewMixin:
             self.changed.emit()
             return False
         self._record_edit()
+        batch = self._lyric_batch
         self._lyric_batch = None
         self._edit_issue = None
         self._replace_edits(project, self._regions, '整句歌词已更新，可一次撤销。')
+        self._review_resolved |= self._review_draft_resolutions()
+        if batch['scopeMode'] == 'track' and batch['batchKind'] == 'replace':
+            self.phrases.realign(batch['rawText'])
+        self.reviewChanged.emit()
         return True
 
     @Slot()
@@ -227,7 +239,7 @@ class QuickTuningReviewMixin:
         return min(eligible, key=lambda note: (abs(note['start'] - start),
                    abs(note['pitch'] - pitch) if pitch is not None else 0, note['id']), default={}).get('id', '')
 
-    def _install_review(self, report, sources):
+    def _install_review(self, report, sources, phrase_data=None):
         self.stopReviewAudio()
         self._review_sources, self._review_items = sources, {}
         self._review_panel_open = False
@@ -286,6 +298,7 @@ class QuickTuningReviewMixin:
         self._review_end = max((row['end'] + .15 for row in self._review_items.values()
                                 if row['category'] == 'missed_syllable' and row['trackId']), default=0.)
         self._review_resolved = self._review_draft_resolutions()
+        self.phrases.install(phrase_data)
         self.reviewChanged.emit()
         self.reviewFocusChanged.emit()
         self.reviewAudioChanged.emit()
@@ -394,7 +407,8 @@ class QuickTuningReviewMixin:
             return writable.with_edits(project.note_edits, project.pitch_strokes)
         return project
 
-    def _review_project(self, project, edits):
+    def _review_project(self, project, edits, *, strokes=None):
+        strokes = project.pitch_strokes if strokes is None else strokes
         from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY
         from vwa.tuning.desktop_score import apply_native
         from vwa.tuning.edit_policy import HardBoundaryError
@@ -405,11 +419,11 @@ class QuickTuningReviewMixin:
                 native = apply_native(project.score_editor, project.snapshot.data, edits, review=True)
             except HardBoundaryError as error:
                 raise ValueError(tr('工程受保护或修正无法无损写入。')) from error
-            projected = project.with_note_edits(edits)
+            projected = project.with_edits(edits, strokes)
             if projected is not project:
                 projected.native_preview = native
             return projected
-        return project.with_note_edits(edits)
+        return project.with_edits(edits, strokes)
 
     def _review_ready(self):
         if self._editing_blocked or not self.project:
@@ -486,12 +500,35 @@ class QuickTuningReviewMixin:
             self.reviewFocusChanged.emit()
         self._start_review_audio()
 
+    @Slot(str, float, bool)
+    def auditionPhrase(self, mode='both', balance=.25, loop=False):
+        previous = self._review_audio_request
+        self.stopReviewAudio()
+        if previous and previous[0] == '__phrase__':
+            return
+        phrase = self.phrases.current
+        if not phrase:
+            return self._review_blocked(tr('请先选择乐句。'))
+        path = self._review_sources.get(self.phrases.voice, {}).get(self._review_audio_mode)
+        if self._review_audio_mode == 'dry':
+            path = self._studio_reference or path
+        if not path and mode != 'piano':
+            return self._review_blocked(tr('该声部没有可试听的音频。'))
+        notes = [self.project.notes[key] for key in phrase.note_ids if key in self.project.notes]
+        self._review_audio_request = ('__phrase__', path, dict(start=phrase.start, end=phrase.end),
+                                      dict(mode=mode, notes=notes, balance=balance, loop=loop, pad_sec=0.))
+        self._review_notice = ''
+        self.reviewFocusChanged.emit()
+        self._start_review_audio()
+
     def _start_review_audio(self):
         request = self._review_audio_request
         if request is None or self._review_audio_worker.kind:
             return
-        identity, path = request
-        row = self._review_items[identity]
+        identity, path = request[:2]
+        if identity == '__transport__':
+            return
+        row, options = request[2:] if len(request) > 2 else (self._review_items[identity], {})
         preview = self._review_preview
 
         def finish(played, error):
@@ -502,6 +539,12 @@ class QuickTuningReviewMixin:
                 self._review_notice = tr('无法试听该音频片段。')
                 self.reviewFocusChanged.emit()
             elif played and preview.playing:
+                if identity == '__phrase__':
+                    self._transport_start = row['start']
+                    self._transport_end = row['end']
+                    self._transport_wall = monotonic()
+                    self._transport_active = True
+                    self.referenceTransportChanged.emit()
                 self._review_audio_timer.start()
             else:
                 self._review_audio_request = None
@@ -512,7 +555,7 @@ class QuickTuningReviewMixin:
         def start():
             if self._review_audio_request is request:
                 self._review_audio_worker.start('audition', lambda stop, _send: preview.play(
-                    path, row['start'], row['end'], key=identity, cancelled=stop.is_set), finish)
+                    path, row['start'], row['end'], key=identity, cancelled=stop.is_set, **options), finish)
 
         if self._audio_focus is None:
             start()
@@ -531,6 +574,10 @@ class QuickTuningReviewMixin:
             if was_transport:
                 self.referenceTransportChanged.emit()
         elif self._transport_active:
+            request = self._review_audio_request
+            if request and request[0] == '__phrase__' and request[-1]['loop']:
+                duration = self._review_preview.last_slice_info['duration']
+                self._transport_wall += int((monotonic() - self._transport_wall) / duration) * duration
             self.referenceTransportChanged.emit()
 
     @Slot()

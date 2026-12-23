@@ -30,6 +30,14 @@ CoreTimelineCanvas {
     required property var tracks
     required property var notes
     required property var regions
+    property var phrase: null
+    property real editCursor: -1
+    function framePitch(low, high) {
+        verticalZoom = Math.max(10, Math.min(36, plotHeight / (high - low + 9))) / ((compact ? 17 : 20) * scale)
+        topRow = clamp(127 - (low + high) / 2 - (rowsInView - 1) / 2, 0, 128 - rowsInView)
+        centerOnSource = false
+        checkTargetPitch = false
+    }
     property var editActions: null
     property var reviewMarkers: ({notes: ({}), gaps: []})
     property string reviewActiveId: ""
@@ -62,7 +70,7 @@ CoreTimelineCanvas {
     property bool inspectPointer: false
     readonly property real pointerSeconds: inspectPointer && scoreMouse.containsMouse
         ? timeForPlotX(scoreMouse.mouseX) : Number.NaN
-    readonly property real cursorTime: isFinite(inspectionTime) ? inspectionTime : pointerSeconds
+    readonly property real cursorTime: isFinite(inspectionTime) ? inspectionTime : isFinite(pointerSeconds) ? pointerSeconds : editCursor
     readonly property string activeTrack: String(view.activeTrack || "")
     readonly property string selectedTrackKey: (view.selectedTracks || []).map(id => String(id)).join("\u001f")
     readonly property var targetTracks: resolveTracks()
@@ -354,7 +362,7 @@ CoreTimelineCanvas {
         const pitch = gesture.action === "move" && !note.pitchReason
             ? clamp(note.pitch - Math.round((y - pressY) / pitchRowHeight), 0, 127) : note.pitch
         return {seconds: seconds, pitch: pitch, horizontal: horizontal,
-            pushNeighbors: gesture.action !== "move" && Boolean(modifiers & Qt.AltModifier)}
+            pushNeighbors: false}
     }
 
     function pitchAtPlotY(y) {
@@ -567,7 +575,17 @@ CoreTimelineCanvas {
     }
 
     function viewportWheel(wheel, plotX, plotY) {
-        return trackWheel(wheel, plotLeft + plotX, plotY !== undefined ? plotTop + plotY : undefined)
+        const dy = wheel.pixelDelta.y || wheel.angleDelta.y
+        const dx = wheel.pixelDelta.x || wheel.angleDelta.x
+        if (!dx && !dy) return false
+        if (wheel.modifiers & Qt.AltModifier)
+            movePitch(dy > 0 ? -2 : 2)
+        else if (wheel.modifiers & Qt.ControlModifier)
+            zoomAt(Math.pow(.82, dy / (wheel.pixelDelta.y ? 48 : 120)), timeForPlotX(plotX))
+        else
+            panBy(-(Math.abs(dx) > Math.abs(dy) ? dx : dy) * visibleSpan /
+                  (wheel.pixelDelta.x || wheel.pixelDelta.y ? plotWidth : 1000))
+        return true
     }
 
     function startRange(x, y, modifiers) {
@@ -819,8 +837,7 @@ CoreTimelineCanvas {
             if (!focusedNote)
                 moveNoteCursor(1)
             if (focusedNote) {
-                selectNote(focusedNote)
-                event.accepted = true
+                event.accepted = openLyric(focusedNote)
             }
         }
     }
@@ -1118,17 +1135,13 @@ CoreTimelineCanvas {
         cursorShape: Qt.PointingHandCursor
         ToolTip.visible: containsMouse
         ToolTip.delay: 600
-        ToolTip.text: timeline.vwaTr("滚轮缩放时间；点击从此位置试听/停止参考音频")
+        ToolTip.text: timeline.vwaTr("滚轮平移，Ctrl 缩放，Alt 上下滚动。点击定位试听。")
         onClicked: mouse => {
             timeline.forceActiveFocus(Qt.MouseFocusReason)
-            timeline.controller.toggleReferenceTransport(timeline.timeForPlotX(mouse.x))
+            timeline.editCursor = timeline.timeForPlotX(mouse.x)
+            timeline.controller.toggleReferenceTransport(timeline.editCursor)
         }
-        onWheel: function(wheel) {
-            const dy = wheel.pixelDelta.y || wheel.angleDelta.y
-            if (!dy) return
-            timeline.zoomAt(Math.pow(.82, dy / (wheel.pixelDelta.y ? 48 : 120)), timeline.timeForPlotX(wheel.x))
-            wheel.accepted = true
-        }
+        onWheel: wheel => wheel.accepted = timeline.viewportWheel(wheel, wheel.x, wheel.y)
     }
 
     MouseArea {
@@ -1164,14 +1177,7 @@ CoreTimelineCanvas {
         onReleased: timeline.pressedKeyPitch = -1
         onCanceled: timeline.pressedKeyPitch = -1
         onExited: { timeline.hoveredKeyPitch = -1; if (!pressed) timeline.pressedKeyPitch = -1 }
-        onWheel: function(wheel) {
-            const delta = wheel.pixelDelta.y || wheel.angleDelta.y
-            if (!delta) return
-            if (wheel.modifiers & Qt.AltModifier)
-                wheel.accepted = timeline.zoomPitch(delta > 0 ? 1.15 : 1 / 1.15, timeline.plotTop + wheel.y)
-            else
-                wheel.accepted = timeline.movePitch(delta > 0 ? -2 : 2)
-        }
+        onWheel: wheel => wheel.accepted = timeline.viewportWheel(wheel, 0, wheel.y)
     }
 
     MouseArea {
@@ -1227,6 +1233,7 @@ CoreTimelineCanvas {
             timeline.pressY = mouse.y
             timeline.dragMouseX = mouse.x
             timeline.dragMouseY = mouse.y
+            timeline.editCursor = timeline.timeForPlotX(mouse.x)
             timeline.selectOnly = !!(mouse.modifiers & Qt.ShiftModifier)
             if (!timeline.selectOnly && timeline.pitchTool) {
                 timeline.gestureType = "pitch"
@@ -1396,7 +1403,8 @@ CoreTimelineCanvas {
                     ? Math.max(0.12, Math.min(1.0, (60 / bpmVal) * (4 / div)))
                     : 0.25
                 const pitch = timeline.pitchAtPlotY(mouse.y)
-                timeline.controller.insertNoteAt(start, start + dur, pitch)
+                if (timeline.controller.insertNoteAt(start, start + dur, pitch))
+                    timeline.openLyric(timeline.controller.currentSelectionNote())
             }
         }
         onWheel: wheel => wheel.accepted = pressed || !!timeline.lyricNote || timeline.viewportWheel(wheel, wheel.x, wheel.y)
@@ -1412,6 +1420,11 @@ CoreTimelineCanvas {
                 onTriggered: if (timeline.contextNote) timeline.openLyric(timeline.contextNote)
             }
             UiMenuItem {
+                text: timeline.vwaTr("吸附原唱音高 (A)")
+                visible: !!timeline.contextNote && timeline.scoreEditable
+                onTriggered: timeline.controller.phrases.action("snap")
+            }
+            UiMenuItem {
                 objectName: "tuningContextSplit"
                 action: timeline.editActions ? timeline.editActions.split : null
                 text: action ? action.text : timeline.vwaTr("在此处拆分音符 (S)")
@@ -1422,7 +1435,7 @@ CoreTimelineCanvas {
             UiMenuItem {
                 action: timeline.editActions ? timeline.editActions.merge : null
                 text: action ? action.text : timeline.vwaTr("合并所选音符 (M)")
-                visible: timeline.selectedNotes.length >= 2 && timeline.scoreEditable
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
                 enabled: action ? action.enabled : !timeline.view.busy
                 onTriggered: if (!action) timeline.controller.mergeSelectedNotes()
             }
@@ -1430,13 +1443,13 @@ CoreTimelineCanvas {
                 text: timeline.vwaTr("升高八度 (Ctrl+↑)")
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
                 enabled: !timeline.view.busy
-                onTriggered: timeline.controller.transposeSelectedNotes(12)
+                onTriggered: timeline.controller.phrases.action("12")
             }
             UiMenuItem {
                 text: timeline.vwaTr("降低八度 (Ctrl+↓)")
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
                 enabled: !timeline.view.busy
-                onTriggered: timeline.controller.transposeSelectedNotes(-12)
+                onTriggered: timeline.controller.phrases.action("-12")
             }
             UiMenuItem {
                 text: timeline.vwaTr("恢复原始音高曲线")
@@ -1678,7 +1691,7 @@ CoreTimelineCanvas {
             border.color: timeline.theme.accent
             border.width: 1
         }
-        onAccepted: timeline.finishLyric(0)
+        onAccepted: timeline.finishLyric(1)
         onActiveFocusChanged: {
             if (activeFocus || !timeline.lyricNote)
                 return
@@ -1692,7 +1705,8 @@ CoreTimelineCanvas {
         Keys.onPressed: function(event) {
             if (inputMethodComposing)
                 return
-            if (event.key === Qt.Key_Tab && event.modifiers === Qt.NoModifier) {
+            if ((event.key === Qt.Key_Tab && event.modifiers === Qt.NoModifier)
+                    || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 timeline.finishLyric(1)
                 event.accepted = true
             } else if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && event.modifiers === Qt.ShiftModifier)) {
@@ -1703,6 +1717,21 @@ CoreTimelineCanvas {
                 timeline.forceActiveFocus(Qt.OtherFocusReason)
                 event.accepted = true
             }
+        }
+    }
+
+    Repeater {
+        model: timeline.phrase ? 2 : 0
+        Rectangle {
+            required property int index
+            readonly property real edge: timeline.clamp(timeline.xForTime(index ? timeline.phrase?.end ?? 0 : timeline.phrase?.start ?? 0),
+                                                       timeline.plotLeft, timeline.plotRight)
+            x: index ? edge : timeline.plotLeft
+            y: timeline.plotTop
+            width: index ? timeline.plotRight - edge : edge - timeline.plotLeft
+            height: timeline.plotHeight
+            color: timeline.theme.bgBase
+            opacity: .44
         }
     }
 

@@ -111,6 +111,7 @@ class DesktopTests(unittest.TestCase):
             self.wait(lambda: tuning.project is not None and not tuning.worker.kind)
             identity = next(iter(tuning.project.notes))
             tuning.selectNote(identity)
+            find_item(window, 'tuningDetails').clicked.emit()
             self.wait(lambda: find_item(window, 'tuningNoteInspector').property('visible'))
             actions = []
             bridge.toastActionRequested.connect(lambda *args: actions.append(args))

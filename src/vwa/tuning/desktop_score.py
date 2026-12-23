@@ -21,6 +21,21 @@ FIELD_LABELS = dict(onset='起点（原生刻度）', duration='时长（原生�
 
 
 def apply_native(editor, data, rows, *, validate_core=None, review=False):
+    if review and editor.format == 'ustx':
+        # USTX part lengths can grow on insertion. Use the planner's checked
+        # extent (including the next part limit) for the native transaction.
+        from copy import deepcopy
+        original = data
+        for row in rows:
+            if row.get('op') == 'insert':
+                path, _, _ = editor._plan_insert(row)
+                _, (place, _, step, *_) = editor._insert_part(row)
+                end = row['onset'] + row['duration'] - place.offset // step
+                length = at_path(data, path).get('duration')
+                if isinstance(length, int) and end > length:
+                    if data is original:
+                        data = deepcopy(data)
+                    at_path(data, path)['duration'] = end
     score = extract_editable_score(data, editor.format)
     by_path = {}
     for note in score.notes.values():

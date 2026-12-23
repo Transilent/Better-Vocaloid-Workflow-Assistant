@@ -198,7 +198,7 @@ class ReviewWorkspaceTests(unittest.TestCase):
             tuning.accept_task(job, artifact)
             self.wait_for(lambda: tuning.project and not tuning.worker.kind)
             self.assertFalse(tuning.reviewPanelOpen)
-            item('tuningInspectorPanel')
+            item('tuningPhraseDirectory')
             item('tuningCheckIssues').clicked.emit()
             item('tuningReviewPanel')
             self.assertEqual(tuning.reviewActiveId, 'pitch')

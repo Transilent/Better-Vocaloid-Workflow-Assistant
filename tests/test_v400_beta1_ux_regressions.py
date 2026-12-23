@@ -265,6 +265,8 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             note = min(tuning.project.notes.values(), key=lambda row: row['start'])
             tuning.selectNote(note['id'])
             QTest.qWait(80)
+            self._find(window, 'tuningDetails').clicked.emit()
+            QTest.qWait(80)
             split = self._find(window, 'tuningSplitSingleNote')
             self.assertIsNotNone(split)
             self.assertTrue(split.isEnabled())
@@ -420,6 +422,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             ustx = write_source(self._tmp, project())
             before = ustx.read_bytes()
             open_score(ustx)
+            self._find(window, 'tuningDetails').clicked.emit()
             initial_mode = owner.tuning.studioModeKey
             self.assertEqual(owner.tuning.studioPanelMode, 'style')
             self.assertIsNone(self._find(window, 'tuningReference'))
@@ -620,6 +623,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 self.assertEqual(owner.tuning.studioPanelMode, 'reference')
                 self.assertTrue(owner.tuning.studioPreparedReferenceRetained)
                 self.assertTrue(owner.tuning.studioReferenceFromPreparation)
+                self._find(window, 'tuningDetails').clicked.emit()
                 self.assertEqual(item('tuningReferenceFilename').property('text'), 'lead.wav')
                 details = item('tuningReferenceDetails')
                 self.assertFalse(details.property('expanded'))
@@ -964,6 +968,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                     break
                 sleep(0.02)
             self.assertIsNotNone(owner.tuning.project)
+            self._find(window, 'tuningDetails').clicked.emit()
             seg = self._find(window, 'tuningStudioModeSegment')
             self.assertIsNotNone(seg)
             labels = seg.property('labels')
@@ -986,8 +991,8 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self.assertNotEqual(owner.tuning.state, 'failed', f'Undo in reference mode failed: {owner.tuning.message}')
 
             # Verify Tuning style box-select tool, full-song apply, same-track conflict overwrite, region editor & autosave!
-            self.assertIsNotNone(self._find(window, 'tuningStyleTool'))
-            self.assertIsNotNone(self._find(window, 'tuningAutoApplyToggle'))
+            self.assertIsNotNone(self._find(window, 'tuningPhraseDirectory'))
+            self.assertIsNotNone(self._find(window, 'applyPhraseStyle'))
             self.assertIsNotNone(self._find(window, 'tuningAutoSaveStatus'))
             self.assertFalse(bool(owner.tuning.view.get('supportsTension')), 'USTX should report supportsTension=False')
             owner.tuning.setStudioModeKey('style')

@@ -12,6 +12,17 @@ Pane {
     required property string sourceKey
     signal noteRequested(var note)
     property bool opened: false
+    property var versions: []
+    Connections {
+        target: panel.controller.phrases
+        function onSongsFound(rows) { if (panel.opened) panel.versions = rows }
+        function onLyricsFound(text) {
+            if (!panel.opened) return
+            panel.controller.clearSelection()
+            words.text = text
+            autoPreviewTimer.restart()
+        }
+    }
     visible: opened
     padding: Math.round(10 * uiScale)
     background: Rectangle { color: panel.theme.bgSurface }
@@ -58,6 +69,7 @@ Pane {
     function open() {
         if (!opened) {
             words.text = ""
+            versions = []
             slots = []
             reviewed = false
             awaitingRows = false
@@ -204,6 +216,32 @@ Pane {
             maximumLineCount: 4
             elide: Text.ElideRight
             textFormat: Text.PlainText
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            UiTextField {
+                id: songQuery
+                theme: panel.theme
+                Layout.fillWidth: true
+                placeholderText: panel.label("网易云歌名、ID 或链接")
+                onAccepted: panel.controller.phrases.lookupLyrics(text)
+            }
+            UiButton {
+                theme: panel.theme
+                enabled: !!songQuery.text.trim() && !panel.controller.view.busy
+                text: panel.label("查歌词")
+                onClicked: panel.controller.phrases.lookupLyrics(songQuery.text)
+            }
+        }
+        UiComboBox {
+            Layout.fillWidth: true
+            visible: panel.versions.length > 0
+            theme: panel.theme
+            model: panel.versions.map(r => ({id:r.id, label:r.title + " · " + r.artists + " · " + r.album}))
+            textRole: "label"; valueRole: "id"
+            currentIndex: -1
+            displayText: currentText || panel.label("选择版本并替换整轨歌词")
+            onActivated: i => panel.controller.phrases.lookupLyrics(valueAt(i))
         }
         ScrollView {
             Layout.fillWidth: true

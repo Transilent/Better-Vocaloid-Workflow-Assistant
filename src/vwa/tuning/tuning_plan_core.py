@@ -185,6 +185,7 @@ def _apply_style_layers(
     cancel=lambda: None,
     controls=None,
     recipe=None,
+    arrangement=None,
 ):
     """Two explicitly selected layers in one transaction, with separate audit."""
     from vwa.tuning.style_presets import apply_style
@@ -202,6 +203,7 @@ def _apply_style_layers(
         finalize=False,
         controls_allowed=controls,
         recipe=recipe,
+        arrangement=arrangement,
     )
     if technique["style_technique"] == "none" or technique["technique_strength"] == 0:
         return output, emotion
@@ -296,10 +298,30 @@ def apply_style_plan(targets, options, indices, *, controls=None, cancel=lambda:
     if regions:
         progress("按时间片段叠加风格增量")
         receipts = []
-        for region in regions:
+        baseline = targets.project
+        for index, region in enumerate(regions):
             cancel()
             tracks = [region["track_index"]] if "track_index" in region else indices
             time_range = (region["start"], region["end"])
+            arrangement = None
+            if 'source' in region:
+                # Adjacent phrase envelopes overlap symmetrically. Keep the
+                # authored region anchors disjoint in the draft and history.
+                def overlap(j, end, start):
+                    if not 0 <= j < len(regions):
+                        return 0.
+                    other = regions[j]
+                    if ('source' not in other or other.get('track_index') != region.get('track_index')
+                            or abs(other[end] - region[start]) > 1.e-6):
+                        return 0.
+                    return min(region['transition_ms'] / 1000, other['transition_ms'] / 1000,
+                               region['end'] - region['start'], other['end'] - other['start'])
+
+                left = overlap(index - 1, 'end', 'start')
+                right = overlap(index + 1, 'start', 'end')
+                edge = min(.02, (region['end'] - region['start']) * .2)
+                time_range = region['start'] - left / 2, region['end'] + right / 2
+                arrangement = dict(region, edges=(left or edge, right or edge), baseline=baseline)
             selection = targets.indices(tracks, time_range)
             if not selection:
                 receipts.append(
@@ -322,6 +344,7 @@ def apply_style_plan(targets, options, indices, *, controls=None, cancel=lambda:
                 cancel=cancel,
                 controls=controls,
                 recipe=region.get("style_recipe"),
+                arrangement=arrangement,
                 technique={
                     "style_technique": region.get("technique", "none"),
                     "technique_strength": region.get("technique_strength", 0.6),

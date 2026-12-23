@@ -458,7 +458,7 @@ class QuickTuningStudioMixin:
                     options[key] = name in controls and options[key]
             options['reference_sources'] = [bindings[index] for index in indices if index in bindings]
         brush = {**self._brush(), 'preset': style_catalog.merged_style(self._brush()['preset'])}
-        if (preserve and (
+        if (preserve and not any('source' in row['recipe'] for row in active_regions) and (
                 brush['preset'] != style_catalog.DEFAULT_STYLE_ID
                 or brush['technique'] != style_catalog.DEFAULT_TECHNIQUE_ID
                 or brush['style_recipe'])):
@@ -490,7 +490,7 @@ class QuickTuningStudioMixin:
                            reference_sources=[bindings[index] for index in indices if index in bindings])
 
     @Slot(QUrl)
-    def exportStudioProject(self, url):
+    def exportStudioProject(self, url, *, after_export=None):
         if not (self.project and url.isLocalFile() and not self.worker.kind and self._flush_draft()):
             return
         try:
@@ -529,6 +529,8 @@ class QuickTuningStudioMixin:
                         job=self.job or None,
                         source=source,
                     )
+                if after_export:
+                    after_export(Path(exported))
             self.changed.emit()
 
         self.worker.start('tuning-exporting', work, finish)

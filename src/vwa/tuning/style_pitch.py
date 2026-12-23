@@ -83,7 +83,7 @@ def _pulse(t,a,b,peak):
 
 
 def apply_pitch(data,preset,*,strength,track_indices,detail=None,time_range=None,cancel=lambda:None,
-                external=None,structure=None):
+                external=None,structure=None,edges=None):
     """Mutate only the independent output's selected pitchDelta, return audit data.
 
     Explicitly authored/generated pitch modes are not flattened or converted.
@@ -263,7 +263,7 @@ def apply_pitch(data,preset,*,strength,track_indices,detail=None,time_range=None
             if gesture['frequency_hz'] is not None:
                 shape*=np.sin(2.*np.pi*gesture['frequency_hz']*(t-a))
             local=shape*gesture['cents_at_full_strength']*strength
-            local*=_range_gate(t,time_range)
+            local*=_range_gate(t,time_range,edges)
             active_local=abs(local)>1e-10;source=base[left:right]
             protect_transition = authored or (preset in ('chinese_opera','bold')
                                                            and gesture['kind']=='interval_connection')

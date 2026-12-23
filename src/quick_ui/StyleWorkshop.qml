@@ -11,10 +11,10 @@ Item {
     required property QtObject controller
     readonly property var dataView: controller.board
     readonly property var pitchFeatures: [
-        {key:"onset", label:qsTr("起音滑入"), low:-240, high:240},
-        {key:"connection", label:qsTr("音间连滑"), low:0, high:25},
+        {key:"onset", label:qsTr("起音滑音"), low:-240, high:240},
+        {key:"connection", label:qsTr("连音过渡"), low:0, high:25},
         {key:"vibrato", label:qsTr("长音颤音"), low:0, high:60},
-        {key:"release", label:qsTr("句尾滑落"), low:-240, high:240}
+        {key:"release", label:qsTr("句尾收束"), low:-240, high:240}
     ]
     readonly property var timbreFeatures: [
         {key:"loudness", label:qsTr("句尾力度"), low:-12, high:12},
@@ -410,11 +410,11 @@ Item {
                                 }
                                 Action {
                                     quiet: true; leadingGlyph: "plus"
-                                    text: board.t("从当前工程提取")
+                                    text: board.t("从当前选中乐句蒸馏")
                                     enabled: board.dataView.hasProject && !board.dataView.busy
                                     onClicked: {
                                         basketColumn.addingReference = false
-                                        board.controller.addBoardSelection()
+                                        board.controller.distillSelection()
                                     }
                                 }
                                 Action {
@@ -774,7 +774,7 @@ Item {
                             Layout.fillWidth: true; Layout.preferredWidth: 1
                             spacing: 3
                             Label {
-                                text: board.t("音色与力度")
+                                text: board.t("气声与张力")
                                 color: board.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
                             }
                             Repeater {
@@ -931,6 +931,10 @@ Item {
                                                 board.target = styleCard.modelData
                                                 outbound.open()
                                             }
+                                        }
+                                        UiMenuItem {
+                                            text: board.t("导出风格卡 JSON")
+                                            onTriggered: { board.target = styleCard.modelData; jsonFile.open() }
                                         }
                                         UiMenuItem { text: board.t("复制一份"); onTriggered: board.controller.manageBoardStyle("copy", styleCard.modelData.id, styleCard.modelData.version) }
                                         UiMenuItem {
@@ -1244,6 +1248,15 @@ Item {
         title: board.t("导入唱腔风格")
         nameFilters: ["VWA (*.vwastyle)"]
         onChosen: f => board.controller.importBoardStyle(f)
+    }
+    VwaFileDialog {
+        id: jsonFile
+        title: board.t("导出风格卡 JSON")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["JSON (*.json)"]
+        defaultSuffix: "json"
+        captureContext: () => ({id: board.target.id, version: board.target.version})
+        onChosen: f => board.controller.exportBoardJson(chosenContext.id, chosenContext.version, f)
     }
     VwaFileDialog {
         id: outbound

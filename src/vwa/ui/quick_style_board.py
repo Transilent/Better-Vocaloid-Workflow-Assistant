@@ -588,6 +588,48 @@ class QuickStyleBoard(QObject):
                             '未能提取唱腔。请确认参考工程包含演唱音符，干声与工程为同一段演唱。',
                             work, finish)
 
+    def learn_phrases(self, spans, name):
+        path, sha, track, _ = self.tuning.style_reference_seed()
+        try:
+            options = self.tuning._studio_options()
+        except (ValueError, OSError) as error:
+            self._board_notice = tr(str(error))
+            self.boardChanged.emit()
+            return
+
+        def work(stop, send):
+            return [self._extract_single_source(Path(path), None, sha, track, span, options, stop, send)
+                    for span in spans]
+
+        def finish(sources):
+            self.newBoardStyle()
+            self.editBoardText('name', name)
+            for i, source in enumerate(sources):
+                self._add_board_source(f'{name} · {i+1}', 'project', **source)
+
+        self._board_command('source', '正在对齐素材和演唱音符…',
+                            '未能提取唱腔。请确认干声和工程是同一段演唱，或换一个唱段。', work, finish)
+
+    @Slot()
+    def distillSelection(self):
+        if self.tuning.phrases.current:
+            self.tuning.phrases.distill()
+        else:
+            self.addBoardSelection()
+
+    @Slot(str, str, QUrl)
+    def exportBoardJson(self, identity, version, url):
+        if not url.isLocalFile():
+            return
+        from vwa.app.vwa_io import atomic_json
+
+        def work(stop, send):
+            document = self.library.get_snapshot(identity, version)['document']
+            atomic_json(url.toLocalFile(), document)
+
+        self._board_command('style-json', '导出风格卡 JSON', '未能导出风格，请选择可写入的目录和新文件名。',
+                            work, lambda _: None)
+
     @Slot()
     def addBoardSelection(self):
         seed = self.tuning.style_reference_seed()

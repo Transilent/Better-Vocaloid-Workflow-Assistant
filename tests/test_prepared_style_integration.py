@@ -278,6 +278,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         self.assertEqual({row['channel'] for row in exported['document']['payload']['controls']},
                                          set(CHANNELS[1:]))
                         bridge.setTuningTab(0)
+                        click('tuningDetails')
                         click('tuningPreparedStyle')
                         self.wait(lambda: item('preparedStyleName', visible=True))
                         self.assertTrue(bridge.tuning.preparedStyleProfile['saved'])
