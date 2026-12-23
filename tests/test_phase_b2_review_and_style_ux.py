@@ -133,12 +133,32 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 t.auditionPhrase('both', .25, False)
                 self.assertIn('轻钢琴', t.reviewNotice)
                 t.stopReviewAudio()
-                # Tab 2 curve preview defaults to read-only (manualDraw == False).
+                # Tab 2 curve preview defaults to read-only (manualDraw == False) + multi-phrase batch select.
                 window.findChild(QObject, 'tuningTabs').activated.emit(1)
                 QTest.qWait(80)
                 toggle = window.findChild(QObject, 'tuningManualDrawToggle')
                 self.assertIsNotNone(toggle)
                 self.assertFalse(bool(toggle.property('selected')))
+                directory.selectBatch('all')
+                self.assertEqual(directory.selected, {0, 1})
+                directory.selectBatch('only_active')
+                self.assertEqual(len(directory.selected), 1)
+                directory.selectBatch('invert')
+                self.assertEqual(len(directory.selected), 1)
+                directory.toggleSelect(0)
+                directory.toggleSelect(1)
+                directory.selectIndices([0, 1])
+                self.assertEqual(directory.selected, {0, 1})
+                window.findChild(QObject, 'phraseSource').activated.emit(1)
+                window.findChild(QObject, 'applyPhraseStyle').clicked.emit()
+                self.assertEqual(len(t.regions), 2, t.reviewNotice)
+                # Batch distill non-contiguous/multi-phrase selection
+                board = t.styleBoard
+                with patch.object(board, 'learn_phrases') as learn:
+                    directory.distillIndices([0, 1], 'Batch Style')
+                    self.assertTrue(learn.called)
+                    self.assertEqual(learn.call_args.args[1], 'Batch Style')
+                    self.assertEqual(len(learn.call_args.args[0]), 1)
             finally:
                 bridge.close()
                 window.close()

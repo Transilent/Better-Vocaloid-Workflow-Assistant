@@ -53,11 +53,23 @@ Item {
         })
     }
     readonly property int selectedCount: rows.filter(p => p.selected).length
+    readonly property string selectedRangeSummary: {
+        const nums = rows.filter(p => p.selected).map(p => p.number + 1).sort((a, b) => a - b)
+        if (!nums.length) return ""
+        const spans = []
+        let start = nums[0], prev = nums[0]
+        for (let i = 1; i < nums.length; i++) {
+            if (nums[i] === prev + 1) prev = nums[i]
+            else { spans.push(start === prev ? String(start) : start + "–" + prev); start = prev = nums[i] }
+        }
+        spans.push(start === prev ? String(start) : start + "–" + prev)
+        return spans.slice(0, 4).join("、") + (spans.length > 4 ? "…" : "")
+    }
     readonly property string selectionHeading: {
         const picked = rows.filter(p => p.selected)
         if (!picked.length) return t("未选中乐句")
         if (picked.length === 1) return t("选中乐句") + " · " + t("第 {0} 句").replace("{0}", picked[0].number + 1)
-        return t("选中乐句") + " · " + t("共 {0} 句").replace("{0}", picked.length)
+        return t("批量选中") + " (" + picked.length + ") · " + t("第 {0} 句").replace("{0}", selectedRangeSummary)
     }
 
     component Button: UiButton { theme: panel.theme; font.pixelSize: 12 }
@@ -274,7 +286,9 @@ Item {
                                 Button {
                                     quiet: true
                                     leadingGlyph: "plus"
-                                    text: panel.t("蒸馏新卡")
+                                    text: panel.selectedCount > 1
+                                        ? panel.t("批量蒸馏") + " (" + panel.selectedCount + ")"
+                                        : panel.t("蒸馏新卡")
                                     enabled: panel.rows.length > 0
                                     onClicked: panel.phrases.distill()
                                 }
@@ -434,9 +448,20 @@ Item {
                                 objectName: "applyPhraseStyle"
                                 primary: true
                                 leadingGlyph: "check"
-                                text: panel.t("应用到选中乐句")
+                                text: panel.selectedCount > 1
+                                    ? panel.t("批量应用") + " (" + panel.selectedCount + ")"
+                                    : panel.t("应用到选中乐句")
                                 enabled: panel.rows.length > 0 && !panel.controller.view.busy
                                 onClicked: panel.apply("selected", ["reference", "style", "blend"][panel.mode], panel.selectedCard)
+                            }
+                            Button {
+                                objectName: "distillSelectedPhrases"
+                                leadingGlyph: "palette"
+                                text: panel.selectedCount > 1
+                                    ? panel.t("批量蒸馏") + " (" + panel.selectedCount + ")"
+                                    : panel.t("蒸馏风格卡")
+                                enabled: panel.rows.length > 0 && !panel.controller.view.busy
+                                onClicked: panel.phrases.distill()
                             }
                             Button { leadingGlyph: "copy"; text: panel.t("复制配置"); onClicked: panel.phrases.apply("copy", {}) }
                             Button { visible: panel.phrases.canPaste; leadingGlyph: "clipboard"; text: panel.t("粘贴配置"); onClicked: panel.phrases.apply("paste", {}) }

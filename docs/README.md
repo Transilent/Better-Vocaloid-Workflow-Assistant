@@ -12,7 +12,7 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 - [Interface Languages (EN)](InterfaceLanguages.en.md) · [界面语言 (ZH)](InterfaceLanguages.zh-CN.md) · [Startup Experience (ZH)](StartupExperience.zh-CN.md)
 
 ## 2. Contributors & What to Build Next
-- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — Stage 1 (v4.1) & Stage 1–4B (`vwa-mcp` on PyPI / Official MCP Registry) complete; next: White-Box Vocal Pivot Phase A (Shared Chorus Core, Authoritative Phrases, Review Fix, Score Vocal Injection) → Phase B (Phrase Review & Multi-Style UI) → Phase C (Acoustic Render Diff & White-Box MCP)
+- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — Stage 1 (v4.1), Stage 1–4B (`vwa-mcp` on PyPI / Official MCP Registry), and White-Box Vocal Pivot Phase A / B1 / B2-R landed; next: Phase B3 Polish → Phase C (Acoustic Render Diff & White-Box MCP) → Phase D (`v4.2.0-beta` / `stable`)
 - [Contributing & Next Tracks (EN)](../CONTRIBUTING.md) · [贡献规范与推荐方向 (ZH)](../CONTRIBUTING.zh-CN.md)
 - [Developer Quickstart Guide (ZH)](DeveloperGuide.zh-CN.md)
 - [Agent & Contributor Constitution (`AGENTS.md`)](../AGENTS.md) · [Claude Code Entry (`CLAUDE.md`)](../CLAUDE.md) · [Scout-Before-Build Skill](../.agents/skills/vwa-tech-scout/SKILL.md)

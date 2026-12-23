@@ -374,19 +374,27 @@ Rectangle {
                 spacing: 8
                 UiSegmentedControl {
                     objectName: "tuningTabs"
+                    visible: page.tab === 0 && page.hasProject
                     theme: page.theme
                     labels: [page.t("核对与灌词"), page.t("风格与导出")]
                     currentIndex: page.tab === 1 ? -1 : page.workspaceTab
                     onActivated: index => { page.studio.setTuningTab(0); page.workspaceTab = index }
                 }
+                Label {
+                    visible: page.tab === 0 && !page.hasProject
+                    text: page.t("校对与快速调教")
+                    color: page.theme.text
+                    font.weight: Font.DemiBold
+                    font.pixelSize: 14
+                }
                 Button {
                     objectName: "tuningOpenProject"
-                    visible: page.tab === 0
+                    visible: page.tab === 0 && page.hasProject
                     Layout.preferredWidth: Math.min(implicitWidth, page.width > 960 ? 180 : 115)
-                    leadingGlyph: "file"; trailingGlyph: page.hasProject ? "chevron_down" : ""
-                    text: page.hasProject ? page.fileName(page.view.source) : page.t("打开虚拟歌手工程…")
+                    leadingGlyph: "file"; trailingGlyph: "chevron_down"
+                    text: page.fileName(page.view.source)
                     helpText: page.view.source || page.withKey("打开虚拟歌手工程", "tuning_open", ["Ctrl+O"])
-                    onClicked: page.hasProject || page.projectFiles.length ? projects.open() : projectPicker.open()
+                    onClicked: projects.open()
                     UiMenu {
                         id: projects
                         theme: page.theme
@@ -410,9 +418,22 @@ Rectangle {
                     currentIndex: model.findIndex(row => row.id === page.view.activeTrack)
                     onActivated: i => page.controller.focusTrack(valueAt(i))
                 }
-                Tool { visible: page.tab === 0; glyph: "undo"; action: undoAction }
-                Tool { visible: page.tab === 0; glyph: "redo"; action: redoAction }
+                Tool { visible: page.tab === 0 && page.hasProject; glyph: "undo"; action: undoAction }
+                Tool { visible: page.tab === 0 && page.hasProject; glyph: "redo"; action: redoAction }
                 Item { Layout.fillWidth: true }
+                Tool {
+                    visible: page.tab === 0 && !page.hasProject
+                    leadingGlyph: "palette"
+                    text: page.t("风格卡片库")
+                    onClicked: page.studio.setTuningTab(1)
+                }
+                Button {
+                    visible: page.tab === 0 && !page.hasProject
+                    primary: true
+                    leadingGlyph: "file"
+                    text: page.t("打开虚拟歌手工程…")
+                    onClicked: projectPicker.open()
+                }
                 Tool {
                     objectName: "tuningAutoSaveStatus"
                     visible: page.tab === 0 && page.hasProject && page.width > 1120
@@ -427,7 +448,7 @@ Rectangle {
                     onClicked: page.controller.saveDraftRevision()
                 }
                 Tool {
-                    visible: page.tab === 0
+                    visible: page.tab === 0 && page.hasProject
                     enabled: page.hasProject && !page.view.busy
                     leadingGlyph: "external"
                     text: page.width > 930 ? page.t("外部编辑器打开") : ""
@@ -445,7 +466,7 @@ Rectangle {
                 }
                 Button {
                     objectName: "tuningExport"
-                    visible: page.tab === 0 && !page.reviewOpen
+                    visible: page.tab === 0 && page.hasProject && !page.reviewOpen
                     enabled: page.hasProject && !page.view.busy
                     primary: true; leadingGlyph: "export_file"
                     text: page.t("导出工程")
@@ -604,6 +625,7 @@ Rectangle {
                     TuningTimeline {
                         phrase: page.currentPhrase
                         pageActive: page.pageActive
+                        visible: page.hasProject
                         id: roll
                         editActions: ({split: splitAction, merge: mergeAction, deleteNotes: deleteAction})
                         anchors.fill: parent
@@ -621,16 +643,244 @@ Rectangle {
                         compact: width < 640
                         inspectionTime: Number.NaN
                     }
-                    UiCard {
-                        anchors.centerIn: parent; width: Math.min(460, parent.width - 32)
-                        height: tuningEmpty.implicitHeight + 48; visible: !page.hasProject
-                        theme: page.theme; highlighted: projectDrop.containsDrag
-                        UiEmptyState {
-                            id: tuningEmpty; anchors.centerIn: parent; width: parent.width - 40
-                            theme: page.theme; glyph: "nav_tuning"; title: page.t("打开虚拟歌手工程")
-                            detail: projectDrop.containsDrag ? page.t("松开即可打开虚拟歌手工程。")
-                                : page.t("拖入 SVP / USTX / VPR / VSQX 工程继续校对或套用风格。如果要修真人录音 WAV，请前往左侧「真人人声修音」。")
-                            actionText: page.t("选择工程文件…"); onTriggered: projectPicker.open()
+                    Item {
+                        objectName: "tuningEmptyLauncher"
+                        visible: !page.hasProject
+                        anchors.fill: parent
+                        ScrollView {
+                            id: emptyScroll
+                            anchors.fill: parent
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.vertical: UiScrollBar { theme: page.theme }
+                            Item {
+                                width: emptyScroll.availableWidth
+                                height: Math.max(emptyScroll.availableHeight, emptyShell.implicitHeight + 56)
+                                ColumnLayout {
+                                    id: emptyShell
+                                    anchors.centerIn: parent
+                                    width: Math.min(680, parent.width - 48)
+                                    spacing: 16
+
+                                    // 主拖入与打开工程卡片
+                                    UiCard {
+                                        Layout.fillWidth: true
+                                        theme: page.theme
+                                        highlighted: projectDrop.containsDrag
+                                        implicitHeight: heroCol.implicitHeight + 40
+                                        ColumnLayout {
+                                            id: heroCol
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                            anchors.margins: 20
+                                            spacing: 14
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 14
+                                                Rectangle {
+                                                    width: 44; height: 44; radius: 12
+                                                    color: Qt.alpha(page.theme.accent, 0.16)
+                                                    border.width: 1
+                                                    border.color: Qt.alpha(page.theme.accent, 0.45)
+                                                    UiIcon {
+                                                        anchors.centerIn: parent
+                                                        glyph: "nav_tuning"
+                                                        tint: page.theme.accent
+                                                        implicitWidth: 22; implicitHeight: 22
+                                                    }
+                                                }
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 4
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: page.t("打开虚拟歌手工程开始校对与调教")
+                                                        color: page.theme.text
+                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 17
+                                                        wrapMode: Text.Wrap
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: projectDrop.containsDrag
+                                                            ? page.t("松开即可打开虚拟歌手工程。")
+                                                            : page.t("按乐句核对音符与歌词、挂钩汉字对照、套用白盒风格卡片，并一键交棒外部编辑器。")
+                                                        color: projectDrop.containsDrag ? page.theme.accent : page.theme.muted
+                                                        font.pixelSize: 12
+                                                        wrapMode: Text.Wrap
+                                                    }
+                                                }
+                                            }
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                implicitHeight: dropRow.implicitHeight + 24
+                                                radius: 10
+                                                color: projectDrop.containsDrag
+                                                    ? Qt.alpha(page.theme.accent, 0.12)
+                                                    : Qt.alpha(page.theme.bgRaised, 0.65)
+                                                border.width: 1
+                                                border.color: projectDrop.containsDrag ? page.theme.accent : page.theme.line
+                                                RowLayout {
+                                                    id: dropRow
+                                                    anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                                    anchors.margins: 14
+                                                    spacing: 12
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 3
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: page.t("将工程文件拖入此窗口，或点击右侧按钮选择")
+                                                            color: page.theme.text
+                                                            font.pixelSize: 13
+                                                            font.weight: Font.Medium
+                                                            wrapMode: Text.Wrap
+                                                        }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: page.t("支持 SVP · USTX · VPR · VPRX · VSQX · ACEP · UFData")
+                                                            color: page.theme.muted
+                                                            font.pixelSize: 11
+                                                            wrapMode: Text.Wrap
+                                                        }
+                                                    }
+                                                    Button {
+                                                        primary: true
+                                                        leadingGlyph: "file"
+                                                        text: page.t("选择工程文件…")
+                                                        onClicked: projectPicker.open()
+                                                    }
+                                                }
+                                            }
+                                            ColumnLayout {
+                                                visible: page.projectFiles.length > 0
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Label {
+                                                    text: page.t("当前歌曲已有工程")
+                                                    color: page.theme.muted
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Medium
+                                                }
+                                                Flow {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+                                                    Repeater {
+                                                        model: page.projectFiles
+                                                        delegate: Button {
+                                                            required property var modelData
+                                                            quiet: true
+                                                            leadingGlyph: "file"
+                                                            text: modelData.name
+                                                            onClicked: page.controller.chooseProject(modelData.url)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 三项快捷分流入口
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: emptyShell.width >= 560 ? 3 : 1
+                                        columnSpacing: 10
+                                        rowSpacing: 10
+
+                                        UiCard {
+                                            theme: page.theme
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            implicitHeight: prepCardCol.implicitHeight + 24
+                                            ColumnLayout {
+                                                id: prepCardCol
+                                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                                anchors.margins: 12; spacing: 6
+                                                RowLayout {
+                                                    spacing: 6
+                                                    UiIcon { glyph: "nav_processing"; tint: page.theme.accent; implicitWidth: 15; implicitHeight: 15 }
+                                                    Label {
+                                                        text: page.t("从音频扒谱 / 注入原唱")
+                                                        color: page.theme.text; font.weight: Font.DemiBold; font.pixelSize: 12
+                                                        Layout.fillWidth: true; elide: Text.ElideRight
+                                                    }
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: page.t("还没有工程？去准备页自动扒谱，或给已有干工程注入原唱白盒参数。")
+                                                    color: page.theme.muted; font.pixelSize: 11; wrapMode: Text.Wrap
+                                                }
+                                                Button {
+                                                    quiet: true
+                                                    text: page.t("前往分离与扒谱")
+                                                    onClicked: page.studio.navigate("processing")
+                                                }
+                                            }
+                                        }
+
+                                        UiCard {
+                                            theme: page.theme
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            implicitHeight: styleCardCol.implicitHeight + 24
+                                            ColumnLayout {
+                                                id: styleCardCol
+                                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                                anchors.margins: 12; spacing: 6
+                                                RowLayout {
+                                                    spacing: 6
+                                                    UiIcon { glyph: "palette"; tint: page.theme.accent; implicitWidth: 15; implicitHeight: 15 }
+                                                    Label {
+                                                        text: page.t("白盒风格卡片库")
+                                                        color: page.theme.text; font.weight: Font.DemiBold; font.pixelSize: 12
+                                                        Layout.fillWidth: true; elide: Text.ElideRight
+                                                    }
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: page.t("提前整理、导入或管理从原唱蒸馏出的风格卡片，方便跨歌复用。")
+                                                    color: page.theme.muted; font.pixelSize: 11; wrapMode: Text.Wrap
+                                                }
+                                                Button {
+                                                    quiet: true
+                                                    text: page.t("打开风格卡片库")
+                                                    onClicked: page.studio.setTuningTab(1)
+                                                }
+                                            }
+                                        }
+
+                                        UiCard {
+                                            theme: page.theme
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            implicitHeight: chorusCardCol.implicitHeight + 24
+                                            ColumnLayout {
+                                                id: chorusCardCol
+                                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                                anchors.margins: 12; spacing: 6
+                                                RowLayout {
+                                                    spacing: 6
+                                                    UiIcon { glyph: "nav_chorus"; tint: page.theme.accent; implicitWidth: 15; implicitHeight: 15 }
+                                                    Label {
+                                                        text: page.t("真人人声修音")
+                                                        color: page.theme.text; font.weight: Font.DemiBold; font.pixelSize: 12
+                                                        Layout.fillWidth: true; elide: Text.ElideRight
+                                                    }
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: page.t("如果要修真人录音干声 WAV 的音准与节奏，请使用专门的修音台。")
+                                                    color: page.theme.muted; font.pixelSize: 11; wrapMode: Text.Wrap
+                                                }
+                                                Button {
+                                                    quiet: true
+                                                    text: page.t("前往真人人声修音")
+                                                    onClicked: page.studio.navigate("chorus")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     DropArea {

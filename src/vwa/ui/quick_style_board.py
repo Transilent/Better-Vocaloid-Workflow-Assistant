@@ -598,8 +598,13 @@ class QuickStyleBoard(QObject):
             return
 
         def work(stop, send):
-            return [self._extract_single_source(Path(path), None, sha, track, span, options, stop, send)
-                    for span in spans]
+            total = len(spans)
+            extracted = []
+            for idx, span in enumerate(spans, 1):
+                if total > 1:
+                    send(f"{tr('正在批量蒸馏唱腔…')} ({idx}/{total})")
+                extracted.append(self._extract_single_source(Path(path), None, sha, track, span, options, stop, send))
+            return extracted
 
         def finish(sources):
             self.newBoardStyle()
@@ -612,8 +617,8 @@ class QuickStyleBoard(QObject):
 
     @Slot()
     def distillSelection(self):
-        if self.tuning.phrases.current:
-            self.tuning.phrases.distill()
+        if self.tuning._phrases.current:
+            self.tuning._phrases.distill()
         else:
             self.addBoardSelection()
 

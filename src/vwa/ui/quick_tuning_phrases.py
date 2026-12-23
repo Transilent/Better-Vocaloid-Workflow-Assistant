@@ -396,6 +396,66 @@ class PhraseDirectory(QObject):
         self.changed.emit()
         self.frame()
 
+    @Slot(int)
+    def toggleSelect(self, index):
+        if self.tuning.worker.kind or not 0 <= index < len(self.items):
+            return
+        self.tuning._review_notice = ''
+        self.tuning.reviewFocusChanged.emit()
+        if index in self.selected:
+            if len(self.selected) > 1:
+                self.selected.remove(index)
+                if self.index == index:
+                    self.index = min(self.selected)
+        else:
+            self.selected.add(index)
+            self.index = index
+            self.anchor = index
+        self.tuning.stopReviewAudio()
+        self.tuning.clearSelection()
+        self.changed.emit()
+
+    @Slot(str)
+    def selectBatch(self, action):
+        if self.tuning.worker.kind or not self.items:
+            return
+        total = len(self.items)
+        if action == 'all':
+            self.selected = set(range(total))
+        elif action == 'only_active':
+            self.selected = {self.index}
+        elif action == 'invert':
+            flipped = set(range(total)) - self.selected
+            self.selected = flipped or {self.index}
+            if self.index not in self.selected:
+                self.index = min(self.selected)
+        elif action == 'same_style':
+            rows = self.rows
+            if 0 <= self.index < len(rows):
+                target_style = rows[self.index]['style']
+                matched = {r['number'] for r in rows if r['style'] == target_style}
+                if matched:
+                    self.selected = matched
+        else:
+            return
+        self.tuning.stopReviewAudio()
+        self.tuning.clearSelection()
+        self.changed.emit()
+
+    @Slot('QVariantList')
+    def selectIndices(self, indices):
+        if self.tuning.worker.kind or not self.items:
+            return
+        valid = {int(i) for i in (indices or ()) if 0 <= int(i) < len(self.items)}
+        if not valid:
+            return
+        self.selected = valid
+        self.index = min(valid)
+        self.anchor = self.index
+        self.tuning.stopReviewAudio()
+        self.tuning.clearSelection()
+        self.changed.emit()
+
     def follow(self):
         self.track_changed()
         keys = self.tuning._selected_notes
@@ -626,14 +686,28 @@ class PhraseDirectory(QObject):
         except (ValueError, KeyError, StopIteration) as error:
             return owner._review_blocked(tr(str(error)) or tr('请先选择音符。'))
 
-    @Slot()
-    def distill(self):
-        if not self.selected:
+    @staticmethod
+    def _format_phrase_ranges(ordered):
+        if not ordered:
+            return ''
+        spans = []
+        start = prev = ordered[0] + 1
+        for num in (i + 1 for i in ordered[1:]):
+            if num == prev + 1:
+                prev = num
+            else:
+                spans.append(str(start) if start == prev else f'{start}–{prev}')
+                start = prev = num
+        spans.append(str(start) if start == prev else f'{start}–{prev}')
+        return '、'.join(spans[:4]) + ('…' if len(spans) > 4 else '')
+
+    def _distill_ordered(self, ordered, custom_name=''):
+        if not ordered:
             return
         owner = self.tuning
         spans = []
         previous = -2
-        for i in sorted(self.selected):
+        for i in ordered:
             p = self.items[i]
             if i == previous + 1:
                 spans[-1] = spans[-1][0], p.end
@@ -643,8 +717,25 @@ class PhraseDirectory(QObject):
         board = owner.styleBoard
         if board.worker.kind:
             return owner._review_blocked(tr('请等待任务完成并处理草稿后再修正。'))
-        board.learn_phrases(spans, f"{Path(owner._display_source).stem} · {self.index + 1}")
+        stem = Path(owner._display_source).stem
+        if custom_name:
+            name = custom_name
+        elif len(ordered) == 1:
+            name = f'{stem} · {ordered[0] + 1}'
+        else:
+            name = f'{stem} · {self._format_phrase_ranges(ordered)}'
+        board.learn_phrases(spans, name)
         owner.studio.setTuningTab(1)
+
+    @Slot()
+    def distill(self):
+        ordered = [i for i in sorted(self.selected) if 0 <= i < len(self.items)]
+        self._distill_ordered(ordered)
+
+    @Slot('QVariantList', str)
+    def distillIndices(self, indices, name=''):
+        ordered = sorted({int(i) for i in (indices or ()) if 0 <= int(i) < len(self.items)})
+        self._distill_ordered(ordered, str(name or '').strip())
 
     @Slot(str, 'QVariantMap')
     def apply(self, scope, settings):

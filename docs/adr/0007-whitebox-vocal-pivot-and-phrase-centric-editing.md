@@ -28,3 +28,10 @@ After shipping Stage 1–4B (`ScoreEditEngine`, 6-host sparse codecs, and `vwa-m
 ## Consequences & Guardrails
 - Phase A prioritizes shared acoustic/matching extraction, authoritative phrase segmentation, review silent-failure eradication, and existing-score reference injection before Phase B UI consolidation and Phase C render-diff & white-box MCP upgrades.
 - All Chorus isolation, zero-SCC, and `src/vwa/mcp/*.py <= 500` guardrails stay strictly enforced in CI.
+
+## Phase B2-R Amendment (2026-12-23)
+Following real Chinese-pinyin project testing after initial Phase B2 landing, four product & verification guardrails are codified for Phase B2-R onward:
+1. **Pinyin-Preserving Hanzi Attachment Layer**: Pinyin-authored scores (common across Chinese VOCALOID/SynthV/OpenUtau projects) must display spaced, continuation-folded pinyin and allow attaching punctuated Hanzi reference lyrics (`挂汉字对照`) for two-line display and phrase segmentation **without mutating any note's pinyin lyric**. Downstream Phase C render-diff and `song_ops` (`inspect_phrases`) must expose both display Hanzi and score pinyin layers.
+2. **Zero-Silent-Failure Audition & Clean Empty State**: When no reference vocal audio is bound, phrase audition automatically falls back to soft-piano synthesis with an explicit notice instead of blocking silently. When no project is loaded, the Review & Quick Tune page hides the empty piano-roll grid and presents a focused launcher/workflow hub.
+3. **Read-Only Curve Preview Deck on Style & Export**: Tab 1 (`核对与灌词`) removes curve-drawing chrome entirely; Tab 2 (`风格与导出`) hosts a read-only white-box curve preview deck (`manualDrawEnabled` off by default, opt-in toggle) paired with compact visual style cards, white-box channel toggles, and a persistent host-capability summary.
+4. **Mandatory Visual Screenshot Self-Audit Gate**: Major desktop UI restructures must be verified via 1440×900 rendered screenshots on realistic Chinese-pinyin and multi-style fixtures prior to user handoff, complementing headless unit/QML-warning gates.
