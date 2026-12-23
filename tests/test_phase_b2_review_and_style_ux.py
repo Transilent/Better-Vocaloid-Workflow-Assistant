@@ -114,6 +114,7 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 t = bridge.tuning
                 t.load_song_project(str(source), str(job))
                 wait(lambda: t.project is not None and not t.worker.kind and window.findChild(QObject, 'tuningTabs'))
+                wait(lambda: window.findChild(QObject, 'tuningPage').isVisible())
                 directory = t.phrases
                 self.assertTrue(directory.pinyinDominant)
                 self.assertEqual(directory.rows[0]['score'], 'wo lian ai de')
@@ -152,13 +153,16 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 window.findChild(QObject, 'phraseSource').activated.emit(1)
                 window.findChild(QObject, 'applyPhraseStyle').clicked.emit()
                 self.assertEqual(len(t.regions), 2, t.reviewNotice)
-                # Batch distill non-contiguous/multi-phrase selection
+                # Batch distill non-contiguous/multi-phrase selection stays inline in Tab 2 (no tuningTab=1 jump)
                 board = t.styleBoard
                 with patch.object(board, 'learn_phrases') as learn:
                     directory.distillIndices([0, 1], 'Batch Style')
                     self.assertTrue(learn.called)
                     self.assertEqual(learn.call_args.args[1], 'Batch Style')
                     self.assertEqual(len(learn.call_args.args[0]), 1)
+                    QTest.qWait(80)
+                    self.assertEqual(bridge.tuningTab, 0)
+                    self.assertTrue(window.findChild(QObject, 'tuningInlineDistillCard').isVisible())
             finally:
                 bridge.close()
                 window.close()

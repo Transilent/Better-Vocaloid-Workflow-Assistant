@@ -414,6 +414,10 @@
       "source": "src/quick_ui/TuningArrangement.qml"
     },
     {
+      "file": "src/quick_ui/TuningInlineDistillCard.qml",
+      "source": "src/quick_ui/TuningInlineDistillCard.qml"
+    },
+    {
       "file": "src/quick_ui/TuningLyricBatchDialog.qml",
       "source": "src/quick_ui/TuningLyricBatchDialog.qml"
     },

@@ -63,6 +63,7 @@ Rectangle {
     Connections {
         target: page.directory
         function onFramed(low, high) { Qt.callLater(roll.framePitch, low, high) }
+        function onDistillRequested() { page.workspaceTab = 1 }
     }
     property int laneChannel: 0
     property bool searchOpen: false

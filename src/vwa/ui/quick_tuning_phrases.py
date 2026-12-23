@@ -50,6 +50,7 @@ class PhraseDirectory(QObject):
     framed = Signal(int, int)
     songsFound = Signal('QVariantList')
     lyricsFound = Signal(str)
+    distillRequested = Signal()
 
     def __init__(self, tuning):
         super().__init__(tuning)
@@ -725,7 +726,7 @@ class PhraseDirectory(QObject):
         else:
             name = f'{stem} · {self._format_phrase_ranges(ordered)}'
         board.learn_phrases(spans, name)
-        owner.studio.setTuningTab(1)
+        self.distillRequested.emit()
 
     @Slot()
     def distill(self):

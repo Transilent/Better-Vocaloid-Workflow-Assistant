@@ -23,8 +23,15 @@ Item {
     property var amounts: ({})
     property int laneChannel: 0
     property bool manualDraw: false
+    property bool distillOpen: false
+    property bool _pickAfterSave: false
     signal referenceRequested()
     signal auditionRequested()
+
+    function openDistillCard() {
+        if (controller.styleBoard) controller.styleBoard.refreshBoardLibrary()
+        distillOpen = true
+    }
 
     function syncSettings() {
         const settings = phrases.settings || ({})
@@ -38,6 +45,18 @@ Item {
     Connections {
         target: panel.phrases
         function onChanged() { panel.syncSettings() }
+        function onDistillRequested() { panel.openDistillCard() }
+    }
+    Connections {
+        target: panel.controller.styleBoard
+        function onStyleSaved(cardId) {
+            if (cardId) panel.selectedCard = cardId
+            if (panel._pickAfterSave) {
+                panel._pickAfterSave = false
+                panel.mode = 1
+                panel.distillOpen = false
+            }
+        }
     }
     function t(value) { return controller.text(value) }
     function fileName(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
@@ -196,8 +215,24 @@ Item {
         }
         UiDivider { theme: panel.theme; Layout.fillWidth: true }
 
+        // 下半区：白盒风格蒸馏内嵌卡片（点击蒸馏/管理风格卡时原地覆盖，不跳转旧全屏页）
+        TuningInlineDistillCard {
+            visible: panel.distillOpen
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            controller: panel.controller
+            theme: panel.theme
+            selectedCount: panel.selectedCount
+            onCloseRequested: {
+                panel._pickAfterSave = false
+                panel.distillOpen = false
+            }
+            onSaveAndPickRequested: panel._pickAfterSave = true
+        }
+
         // 下半区：左右双栏紧凑卡片（左：表达来源与白盒参数 / 风格卡片；右：多风格总览与常驻宿主能力清单）
         ScrollView {
+            visible: !panel.distillOpen
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -229,7 +264,7 @@ Item {
                                 quiet: true
                                 leadingGlyph: "palette"
                                 text: panel.t("风格卡片库")
-                                onClicked: panel.controller.studio.setTuningTab(1)
+                                onClicked: panel.openDistillCard()
                             }
                         }
                         UiSegmentedControl {

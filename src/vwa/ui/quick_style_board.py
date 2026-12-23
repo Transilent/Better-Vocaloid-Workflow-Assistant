@@ -21,6 +21,7 @@ from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 class QuickStyleBoard(QObject):
     boardChanged = Signal()
     boardLibraryChanged = Signal()
+    styleSaved = Signal(str)
 
     def __init__(self, tuning):
         super().__init__(tuning)
@@ -589,13 +590,20 @@ class QuickStyleBoard(QObject):
                             work, finish)
 
     def learn_phrases(self, spans, name):
-        path, sha, track, _ = self.tuning.style_reference_seed()
-        try:
-            options = self.tuning._studio_options()
-        except (ValueError, OSError) as error:
-            self._board_notice = tr(str(error))
+        seed = self.tuning.style_reference_seed()
+        if not seed:
+            self._board_notice = tr('请先打开虚拟歌手工程。')
             self.boardChanged.emit()
             return
+        path, sha, track, _ = seed
+        audio_ref = self.tuning.studioReference
+        audio_path = Path(audio_ref) if audio_ref and Path(audio_ref).is_file() else None
+        try:
+            options = None if audio_path else self.tuning._studio_options()
+        except (ValueError, OSError):
+            options = None
+        self._board_name = str(name or '')
+        self.boardChanged.emit()
 
         def work(stop, send):
             total = len(spans)
@@ -603,14 +611,23 @@ class QuickStyleBoard(QObject):
             for idx, span in enumerate(spans, 1):
                 if total > 1:
                     send(f"{tr('正在批量蒸馏唱腔…')} ({idx}/{total})")
-                extracted.append(self._extract_single_source(Path(path), None, sha, track, span, options, stop, send))
+                try:
+                    extracted.append(
+                        self._extract_single_source(Path(path), audio_path, sha, track, span, options, stop, send))
+                except ValueError:
+                    if options is not None:
+                        extracted.append(
+                            self._extract_single_source(Path(path), audio_path, sha, track, span, None, stop, send))
+                    else:
+                        raise
             return extracted
 
         def finish(sources):
             self.newBoardStyle()
             self.editBoardText('name', name)
+            kind = 'recording' if audio_path else 'project'
             for i, source in enumerate(sources):
-                self._add_board_source(f'{name} · {i+1}', 'project', **source)
+                self._add_board_source(f'{name} · {i+1}', kind, **source)
 
         self._board_command('source', '正在对齐素材和演唱音符…',
                             '未能提取唱腔。请确认干声和工程是同一段演唱，或换一个唱段。', work, finish)
@@ -710,6 +727,7 @@ class QuickStyleBoard(QObject):
             self._board_document = document
             self._board_notice = tr('已保存唱腔风格。')
             self.refreshBoardLibrary()
+            self.styleSaved.emit(f"{document['id']}@{document['version']}")
             if (target and self.tuning._can_edit_regions()
                     and target == (self.tuning._display_source, self.tuning.project.sha256)):
                 self.applyBoardStyle(document['id'], document['version'])
