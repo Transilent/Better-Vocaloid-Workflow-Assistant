@@ -1,21 +1,37 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Vwa.Tuning 1.0
 import "core"
 
-ScrollView {
+Item {
     id: panel
     required property QtObject controller
     required property QtObject theme
     required property var rows
+    required property Item roll
+    required property var view
+    property bool pageActive: true
     readonly property QtObject phrases: controller.phrases
-    readonly property var cards: controller.styles.filter(c => c.id !== "none").concat(controller.studioStyles)
+    readonly property var styleCards: phrases.styleCards || []
+    readonly property var hostCaps: phrases.hostCapabilities || ({})
+    readonly property var channelStates: phrases.referenceChannelStates || []
+    readonly property var customSummary: phrases.customRegionsSummary || []
     readonly property var sources: [t("紧贴当前原唱"), t("套用风格卡片"), t("原唱 + 风格染色")]
     property int mode: 0
+    property string selectedCard: "gentle"
     property var amounts: ({})
+    property int laneChannel: 0
+    property bool manualDraw: false
+    signal referenceRequested()
+    signal auditionRequested()
+
     function syncSettings() {
-        const settings = phrases.settings
-        mode = Math.max(0, ["reference", "style", "blend"].indexOf(settings.source))
+        const settings = phrases.settings || ({})
+        const src = settings.source || "reference"
+        mode = Math.max(0, ["reference", "style", "blend"].indexOf(src))
+        if (settings.card && settings.card !== "none") selectedCard = settings.card
+        else if (!selectedCard && styleCards.length > 0) selectedCard = styleCards[0].id
         amounts = settings
     }
     Component.onCompleted: syncSettings()
@@ -23,35 +39,48 @@ ScrollView {
         target: panel.phrases
         function onChanged() { panel.syncSettings() }
     }
-    signal exportRequested()
-    signal openRequested()
-    signal referenceRequested()
     function t(value) { return controller.text(value) }
+    function fileName(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
     function apply(scope, key, cardId) {
-        phrases.apply(scope, {source: key, card: cardId, strength: strength.value, pitch: pitch.value,
-                              dynamics: dynamics.value, adherence: adherence.value, transition: transition.value})
+        phrases.apply(scope, {
+            source: key,
+            card: cardId || selectedCard || "gentle",
+            strength: strength.value,
+            pitch: pitch.value,
+            dynamics: dynamics.value,
+            adherence: adherence.value,
+            transition: transition.value
+        })
     }
-    clip: true
-    contentWidth: availableWidth
-    component Button: UiButton { theme: panel.theme }
-    component Title: Label { font.weight: Font.DemiBold; font.pixelSize: 15; color: panel.theme.text }
+    readonly property int selectedCount: rows.filter(p => p.selected).length
+    readonly property string selectionHeading: {
+        const picked = rows.filter(p => p.selected)
+        if (!picked.length) return t("未选中乐句")
+        if (picked.length === 1) return t("选中乐句") + " · " + t("第 {0} 句").replace("{0}", picked[0].number + 1)
+        return t("选中乐句") + " · " + t("共 {0} 句").replace("{0}", picked.length)
+    }
+
+    component Button: UiButton { theme: panel.theme; font.pixelSize: 12 }
+    component SectionTitle: Label { font.weight: Font.DemiBold; font.pixelSize: 13; color: panel.theme.text }
+    component Hint: Label { font.pixelSize: 11; color: panel.theme.muted; wrapMode: Text.Wrap; textFormat: Text.PlainText }
     component Amount: UiSlider {
         theme: panel.theme
         Layout.fillWidth: true
         required property string key
-        value: panel.amounts[key] ?? (key === "transition" ? 100 : key === "strength" ? .65 : 1)
-        onMoved: panel.amounts = Object.assign({}, panel.amounts, {[key]:value})
+        value: panel.amounts[key] ?? (key === "transition" ? 100 : key === "strength" ? 0.65 : key === "adherence" ? 0.8 : 1.0)
+        onMoved: panel.amounts = Object.assign({}, panel.amounts, {[key]: value})
         compact: true
-        from: 0; to: 1; stepSize: .01
+        from: 0; to: 1; stepSize: 0.01
         valueText: Math.round(value * 100) + "%"
     }
-    component Base: UiComboBox {
+    component BasePicker: UiComboBox {
         required property bool backing
         theme: panel.theme
         Layout.fillWidth: true
-        fieldLabel: backing ? panel.t("伴唱底色") : panel.t("主唱底色")
+        fieldLabel: backing ? panel.t("伴唱默认底色") : panel.t("主唱默认底色")
         textRole: "label"; valueRole: "id"
-        model: [{id: "none", label: panel.sources[0]}, {id: "soft", label: panel.t("轻柔伴唱减参")}].concat(panel.cards)
+        model: [{id: "none", label: panel.t("紧贴当前原唱")}, {id: "soft", label: panel.t("轻柔伴唱减参")}]
+            .concat(panel.styleCards.map(c => ({id: c.id, label: c.label})))
         readonly property string voice: backing ? "backing" : "lead"
         enabled: !!panel.phrases.defaults[voice]
         currentIndex: Math.max(0, model.findIndex(row => row.id === panel.phrases.defaults[voice]))
@@ -59,84 +88,479 @@ ScrollView {
             const id = valueAt(i)
             const scope = backing ? "backing" : "lead"
             if (id === "soft")
-                panel.phrases.apply(scope, {source:"blend", card:"gentle", strength:.35, pitch:.3,
-                                            dynamics:.5, adherence:.75, transition:100})
+                panel.phrases.apply(scope, {source: "blend", card: "gentle", strength: 0.35, pitch: 0.3,
+                                            dynamics: 0.5, adherence: 0.75, transition: 100})
             else panel.apply(scope, id === "none" ? "reference" : "style", id)
         }
     }
+
     ColumnLayout {
-        width: panel.availableWidth
-        spacing: 10
-        ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // 上半区：当前乐句白盒曲线预览台（手绘微调默认关闭）
+        Rectangle {
+            objectName: "tuningStyleCurvePreview"
             Layout.fillWidth: true
-            Layout.margins: 16
-            spacing: 10
-            RowLayout {
-                Layout.fillWidth: true
-                Title { text: panel.t("主唱底色"); Layout.fillWidth: true; Layout.preferredWidth: 1 }
-                Title { text: panel.t("伴唱底色"); Layout.fillWidth: true; Layout.preferredWidth: 1 }
+            Layout.preferredHeight: Math.max(145, Math.min(198, panel.height * 0.30))
+            color: panel.theme.bgSurface
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    UiSegmentedControl {
+                        theme: panel.theme
+                        labels: [panel.t("音高"), panel.t("力度"), panel.t("张力"), panel.t("气声")]
+                        currentIndex: panel.laneChannel
+                        onActivated: idx => panel.laneChannel = idx
+                    }
+                    Button {
+                        leadingGlyph: panel.controller.reviewAudioPlayingId ? "pause" : "play"
+                        text: panel.controller.reviewAudioPlayingId ? panel.t("停止试听") : panel.t("播本句 (Space)")
+                        onClicked: panel.auditionRequested()
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        text: panel.manualDraw
+                            ? panel.t("手绘微调已开启，可在下方曲线区手动修正局部走向。")
+                            : panel.t("只读预览当前乐句曲线；修改下方参数或风格卡片可直观对照变化。")
+                    }
+                    UiButton {
+                        objectName: "tuningManualDrawToggle"
+                        theme: panel.theme
+                        quiet: !panel.manualDraw
+                        selected: panel.manualDraw
+                        leadingGlyph: "edit"
+                        text: panel.manualDraw ? panel.t("关闭手绘微调") : panel.t("手绘微调")
+                        visible: panel.laneChannel === 0
+                        onClicked: panel.manualDraw = !panel.manualDraw
+                    }
+                }
+                TuningParameterLane {
+                    id: previewPitchLane
+                    visible: panel.laneChannel === 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    theme: panel.theme
+                    controller: panel.controller
+                    roll: panel.roll
+                    view: panel.view
+                    studioMode: true
+                    manualDrawEnabled: panel.manualDraw
+                }
+                Rectangle {
+                    id: previewExprLane
+                    objectName: "tuningExpressionLane"
+                    visible: panel.laneChannel !== 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 6
+                    color: panel.theme.base
+                    border.color: panel.theme.line
+                    clip: true
+                    readonly property string channel: ["", "loudness", "tension", "breathiness"][panel.laneChannel]
+                    TuningCurvePaintItem {
+                        objectName: "tuningExpressionGpuCurve"
+                        anchors.fill: parent
+                        visible: previewExprLane.visible && panel.pageActive
+                        curveSource: panel.controller
+                        curveChannel: "expr_" + previewExprLane.channel
+                        curveRevision: panel.controller.gpuCurveRevision
+                        layerStyle: ({
+                            scale: panel.theme.scale || 1,
+                            lineColor: String(panel.theme.line),
+                            accentColor: String(panel.theme.accent)
+                        })
+                        projection: [panel.roll.visibleStart, panel.roll.visibleSpan, 12, Math.max(40, width - 24),
+                            height * 0.5, -height * 0.40]
+                    }
+                }
             }
+        }
+        UiDivider { theme: panel.theme; Layout.fillWidth: true }
+
+        // 下半区：左右双栏紧凑卡片（左：表达来源与白盒参数 / 风格卡片；右：多风格总览与常驻宿主能力清单）
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.vertical: UiScrollBar { theme: panel.theme }
             RowLayout {
-                Layout.fillWidth: true
-                Base { backing: false }
-                Base { backing: true }
-            }
-            UiDivider { theme: panel.theme; Layout.fillWidth: true }
-            Title { text: panel.t("选中乐句") + " · " + panel.rows.filter(p => p.selected).length }
-            UiSegmentedControl {
-                objectName: "phraseSource"
-                theme: panel.theme
-                labels: panel.sources
-                currentIndex: panel.mode
-                onActivated: i => panel.mode = i
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                UiComboBox {
-                    id: card
+                width: parent.width
+                spacing: 12
+                anchors.margins: 12
+
+                // 左卡：白盒表达配置 (~60%)
+                UiCard {
                     theme: panel.theme
                     Layout.fillWidth: true
-                    fieldLabel: panel.t("风格卡片")
-                    textRole: "label"; valueRole: "id"
-                    model: panel.cards
-                    currentIndex: Math.max(0, model.findIndex(row => row.id === panel.phrases.settings.card))
-                    visible: panel.mode !== 0
+                    Layout.preferredWidth: 3
+                    Layout.alignment: Qt.AlignTop
+                    Layout.margins: 12
+                    Layout.rightMargin: 0
+                    implicitHeight: leftCardCol.implicitHeight + 24
+                    ColumnLayout {
+                        id: leftCardCol
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                        anchors.margins: 12
+                        spacing: 10
+                        RowLayout {
+                            Layout.fillWidth: true
+                            SectionTitle { text: panel.selectionHeading; Layout.fillWidth: true }
+                            Button {
+                                quiet: true
+                                leadingGlyph: "palette"
+                                text: panel.t("风格卡片库")
+                                onClicked: panel.controller.studio.setTuningTab(1)
+                            }
+                        }
+                        UiSegmentedControl {
+                            objectName: "phraseSource"
+                            theme: panel.theme
+                            Layout.fillWidth: true
+                            labels: panel.sources
+                            currentIndex: panel.mode
+                            onActivated: i => panel.mode = i
+                        }
+
+                        // 参考原唱绑定条（紧贴原唱 / 原唱+染色时显示）
+                        Rectangle {
+                            visible: panel.mode !== 1
+                            Layout.fillWidth: true
+                            implicitHeight: refRow.implicitHeight + 12
+                            radius: 6
+                            color: panel.theme.bgRaised
+                            border.color: panel.theme.line
+                            RowLayout {
+                                id: refRow
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: 8
+                                spacing: 8
+                                Label {
+                                    Layout.fillWidth: true
+                                    color: panel.controller.studioReference ? panel.theme.text : panel.theme.muted
+                                    font.pixelSize: 12
+                                    elide: Text.ElideMiddle
+                                    text: panel.controller.studioReference
+                                        ? panel.t("参考原唱：") + panel.fileName(panel.controller.studioReference)
+                                        : panel.t("尚未绑定参考原唱干声（绑定后可提取原唱音高与唱腔）")
+                                }
+                                Button {
+                                    text: panel.controller.studioReference ? panel.t("更换原唱") : panel.t("选择参考原唱")
+                                    onClicked: panel.referenceRequested()
+                                }
+                            }
+                        }
+
+                        // 可视化风格卡片网格（套用风格卡片 / 原唱+风格染色时显示；限高滚动保证下方滑块与应用按钮常驻首屏）
+                        ColumnLayout {
+                            visible: panel.mode !== 0
+                            Layout.fillWidth: true
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                SectionTitle { text: panel.t("选择白盒风格卡片"); Layout.fillWidth: true }
+                                Hint {
+                                    visible: panel.styleCards.length > 4
+                                    text: panel.t("共 {0} 张").replace("{0}", panel.styleCards.length)
+                                }
+                                Button {
+                                    quiet: true
+                                    leadingGlyph: "plus"
+                                    text: panel.t("蒸馏新卡")
+                                    enabled: panel.rows.length > 0
+                                    onClicked: panel.phrases.distill()
+                                }
+                            }
+                            ScrollView {
+                                id: cardScroll
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.min(cardFlow.implicitHeight + 4, 152)
+                                clip: true
+                                contentWidth: availableWidth
+                                ScrollBar.vertical: UiScrollBar { theme: panel.theme }
+                                Flow {
+                                    id: cardFlow
+                                    width: cardScroll.availableWidth
+                                    spacing: 8
+                                    Repeater {
+                                        model: panel.styleCards
+                                        delegate: Rectangle {
+                                            id: cardTile
+                                            required property var modelData
+                                            readonly property bool picked: panel.selectedCard === modelData.id
+                                            width: Math.max(136, Math.min(196, (cardFlow.width - 16) / 2))
+                                            implicitHeight: tileCol.implicitHeight + 14
+                                            radius: 8
+                                            color: picked ? Qt.alpha(modelData.color || panel.theme.accent, 0.18) : panel.theme.bgRaised
+                                            border.width: picked ? 1.5 : 1
+                                            border.color: picked ? (modelData.color || panel.theme.accent) : panel.theme.line
+                                            ColumnLayout {
+                                                id: tileCol
+                                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                                anchors.margins: 8
+                                                spacing: 3
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+                                                    Rectangle {
+                                                        width: 8; height: 8; radius: 4
+                                                        color: cardTile.modelData.color || panel.theme.accent
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: cardTile.modelData.label
+                                                        color: panel.theme.text
+                                                        font.weight: Font.DemiBold
+                                                        font.pixelSize: 12
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: cardTile.modelData.summary
+                                                    color: panel.theme.muted
+                                                    font.pixelSize: 11
+                                                    wrapMode: Text.Wrap
+                                                    maximumLineCount: 2
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: panel.selectedCard = cardTile.modelData.id
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: Math.max(136, Math.min(196, (cardFlow.width - 16) / 2))
+                                        implicitHeight: 58
+                                        radius: 8
+                                        color: "transparent"
+                                        border.width: 1
+                                        border.color: panel.theme.accent
+                                        ColumnLayout {
+                                            anchors.centerIn: parent
+                                            spacing: 2
+                                            Label {
+                                                Layout.alignment: Qt.AlignHCenter
+                                                text: "+ " + panel.t("从选中乐句蒸馏新卡")
+                                                color: panel.theme.accent
+                                                font.weight: Font.Medium
+                                                font.pixelSize: 12
+                                            }
+                                            Label {
+                                                Layout.alignment: Qt.AlignHCenter
+                                                text: panel.t("提取唱腔保存复用")
+                                                color: panel.theme.muted
+                                                font.pixelSize: 10
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            enabled: panel.rows.length > 0
+                                            onClicked: panel.phrases.distill()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 具体白盒参数勾选（紧贴原唱 / 原唱+染色时显示，与准备页口径一致）
+                        ColumnLayout {
+                            visible: panel.mode !== 1 && panel.channelStates.length > 0
+                            Layout.fillWidth: true
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                SectionTitle { text: panel.t("写入哪些白盒参数"); Layout.fillWidth: true }
+                                UiSegmentedControl {
+                                    theme: panel.theme
+                                    labels: [panel.t("稀疏可手修"), panel.t("紧贴精细")]
+                                    currentIndex: panel.phrases.expressionDensity === "dense" ? 1 : 0
+                                    onActivated: i => panel.phrases.setExpressionDensity(i === 1 ? "dense" : "editable")
+                                }
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Repeater {
+                                    model: panel.channelStates
+                                    delegate: UiCheckBox {
+                                        required property var modelData
+                                        theme: panel.theme
+                                        text: modelData.note ? (modelData.label + " (" + modelData.note + ")") : modelData.label
+                                        checked: !!modelData.checked
+                                        enabled: !!modelData.supported && !panel.controller.view.busy
+                                        onToggled: panel.phrases.setReferenceChannel(modelData.key, checked)
+                                    }
+                                }
+                            }
+                        }
+
+                        // 紧凑动态滑块（绝不显示当前模式无意义的滑块）
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: leftCardCol.width > 420 ? 2 : 1
+                            columnSpacing: 14
+                            rowSpacing: 6
+                            Amount { id: adherence; key: "adherence"; visible: panel.mode !== 1; fieldLabel: panel.t("原唱贴合度") }
+                            Amount { id: strength; key: "strength"; visible: panel.mode !== 0; fieldLabel: panel.t("风格强度") }
+                            Amount { id: pitch; key: "pitch"; fieldLabel: panel.t("音高表现力") }
+                            Amount { id: dynamics; key: "dynamics"; fieldLabel: panel.t("唱腔动态") }
+                            Amount {
+                                id: transition; key: "transition"
+                                visible: panel.mode !== 0 || panel.customSummary.length > 0
+                                fieldLabel: panel.t("句间平滑过渡")
+                                to: 500; stepSize: 10
+                                valueText: Math.round(value) + " ms"
+                            }
+                        }
+
+                        // 提交与快捷操作（不重复放导出/外部打开）
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Button {
+                                objectName: "applyPhraseStyle"
+                                primary: true
+                                leadingGlyph: "check"
+                                text: panel.t("应用到选中乐句")
+                                enabled: panel.rows.length > 0 && !panel.controller.view.busy
+                                onClicked: panel.apply("selected", ["reference", "style", "blend"][panel.mode], panel.selectedCard)
+                            }
+                            Button { leadingGlyph: "copy"; text: panel.t("复制配置"); onClicked: panel.phrases.apply("copy", {}) }
+                            Button { visible: panel.phrases.canPaste; leadingGlyph: "clipboard"; text: panel.t("粘贴配置"); onClicked: panel.phrases.apply("paste", {}) }
+                            Button {
+                                quiet: true
+                                leadingGlyph: "restore"
+                                text: panel.t("恢复继承底色")
+                                enabled: panel.customSummary.length > 0
+                                onClicked: panel.phrases.clearSelectedStyles()
+                            }
+                        }
+                    }
                 }
-                Button {
-                    visible: panel.mode !== 1
-                    text: panel.controller.studioReference ? panel.t("更换参考原唱") : panel.t("选择参考原唱")
-                    onClicked: panel.referenceRequested()
+
+                // 右卡：轨道底色、多风格总览与常驻宿主能力清单 (~40%)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 2
+                    Layout.alignment: Qt.AlignTop
+                    Layout.margins: 12
+                    Layout.leftMargin: 0
+                    spacing: 10
+
+                    UiCard {
+                        theme: panel.theme
+                        Layout.fillWidth: true
+                        implicitHeight: overviewCol.implicitHeight + 24
+                        ColumnLayout {
+                            id: overviewCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 8
+                            SectionTitle { text: panel.t("轨道默认底色与多风格总览") }
+                            BasePicker { backing: false }
+                            BasePicker { backing: true; visible: panel.phrases.hasBackingTrack }
+                            UiDivider { theme: panel.theme; Layout.fillWidth: true }
+                            Hint {
+                                Layout.fillWidth: true
+                                text: panel.customSummary.length > 0
+                                    ? panel.t("当前轨道已定制 {0} 段局部风格，其余乐句继承默认底色。").replace("{0}", panel.customSummary.length)
+                                    : panel.t("当前轨道全部乐句均继承默认底色。在左栏多选副歌等乐句即可单独套用风格。")
+                            }
+                            Flow {
+                                visible: panel.customSummary.length > 0
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: panel.customSummary
+                                    delegate: UiButton {
+                                        required property var modelData
+                                        theme: panel.theme
+                                        quiet: true
+                                        text: modelData.rangeText + " · " + modelData.label
+                                        onClicked: {
+                                            panel.phrases.select(modelData.first, false, false)
+                                            if (modelData.last > modelData.first)
+                                                panel.phrases.select(modelData.last, true, false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 常驻目标宿主能力清单（打开即可见，应用后原地展示回执）
+                    UiCard {
+                        objectName: "tuningHostCapabilityCard"
+                        theme: panel.theme
+                        Layout.fillWidth: true
+                        visible: !!panel.hostCaps.available
+                        implicitHeight: capCol.implicitHeight + 24
+                        ColumnLayout {
+                            id: capCol
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                SectionTitle { text: panel.t("当前格式支持能力"); Layout.fillWidth: true }
+                                UiBadge { theme: panel.theme; text: String(panel.hostCaps.formatLabel || "") }
+                            }
+                            RowLayout {
+                                visible: (panel.hostCaps.direct || []).length > 0
+                                Layout.fillWidth: true
+                                spacing: 6
+                                UiStatusDot { theme: panel.theme; state: "ready"; Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
+                                Hint {
+                                    Layout.fillWidth: true
+                                    color: panel.theme.text
+                                    text: panel.t("直接写入：") + (panel.hostCaps.direct || []).join(" · ")
+                                }
+                            }
+                            RowLayout {
+                                visible: (panel.hostCaps.approximated || []).length > 0
+                                Layout.fillWidth: true
+                                spacing: 6
+                                UiStatusDot { theme: panel.theme; state: "warning"; Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
+                                Hint {
+                                    Layout.fillWidth: true
+                                    text: panel.t("近似映射：") + (panel.hostCaps.approximated || []).join(" · ")
+                                }
+                            }
+                            RowLayout {
+                                visible: (panel.hostCaps.unsupported || []).length > 0
+                                Layout.fillWidth: true
+                                spacing: 6
+                                UiStatusDot { theme: panel.theme; state: "error"; Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
+                                Hint {
+                                    Layout.fillWidth: true
+                                    text: panel.t("当前软件不支持：") + (panel.hostCaps.unsupported || []).join(" · ")
+                                }
+                            }
+                            NegotiationReceiptCard {
+                                theme: panel.theme
+                                Layout.fillWidth: true
+                                receipt: panel.controller.view.negotiationReceipt || ({})
+                            }
+                            Hint {
+                                Layout.fillWidth: true
+                                text: panel.t("调整满意后，点击右上角「导出工程」保存新副本，或直接「外部编辑器打开」。")
+                            }
+                        }
+                    }
                 }
-                Button { text: panel.t("管理风格卡片库"); onClicked: panel.controller.studio.setTuningTab(1) }
-            }
-            Amount { id: adherence; key: "adherence"; visible: panel.mode !== 1; fieldLabel: panel.t("原唱贴合度") }
-            Amount { id: strength; key: "strength"; enabled: panel.mode !== 0; fieldLabel: panel.t("风格强度") }
-            Amount { id: pitch; key: "pitch"; fieldLabel: panel.t("音高表现力") }
-            Amount { id: dynamics; key: "dynamics"; fieldLabel: panel.t("唱腔动态") }
-            Amount {
-                id: transition; key: "transition"
-                fieldLabel: panel.t("句间过渡")
-                to: 500; stepSize: 10
-                valueText: Math.round(value) + " ms"
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: 6
-                Button {
-                    objectName: "applyPhraseStyle"
-                    primary: true
-                    text: panel.t("应用到选中乐句")
-                    enabled: panel.rows.length > 0 && !panel.controller.view.busy
-                    onClicked: panel.apply("selected", ["reference", "style", "blend"][panel.mode], card.currentValue || "none")
-                }
-                Button { text: panel.t("复制配置到其他乐句"); onClicked: panel.phrases.apply("copy", {}) }
-                Button { visible: panel.phrases.canPaste; text: panel.t("粘贴配置"); onClicked: panel.phrases.apply("paste", {}) }
-                Button { text: panel.t("从选中乐句蒸馏新风格卡"); enabled: !!panel.rows.length; onClicked: panel.phrases.distill() }
-            }
-            NegotiationReceiptCard { theme: panel.theme; Layout.fillWidth: true; receipt: panel.controller.view.negotiationReceipt || ({}) }
-            RowLayout {
-                Button { text: panel.t("导出新工程…"); primary: true; onClicked: panel.exportRequested() }
-                Button { text: panel.t("在外部编辑器打开"); onClicked: panel.openRequested() }
             }
         }
     }

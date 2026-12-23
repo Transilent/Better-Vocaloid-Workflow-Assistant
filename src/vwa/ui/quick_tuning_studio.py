@@ -247,6 +247,7 @@ class QuickTuningStudioMixin:
                 self._parked_studio_references.clear()
             self._studio_notice = ''
         self._refresh_studio_reference()
+        self.reviewAudioChanged.emit()
         self.changed.emit()
 
     def _reference_defaults(self, *, studio=False):

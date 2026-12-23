@@ -24,6 +24,23 @@ class VocalPhrase:
     confidence: float = 1.
 
 
+_CONTINUATION_LYRICS = frozenset(('-', '+', '+~', '+*', '—', 'ー'))
+_LATIN_EDGE_RE = re.compile(r"[A-Za-z0-9']")
+
+
+def format_note_lyrics(lyrics):
+    """Join note lyrics readably: insert spaces between pinyin/Latin syllables, fold continuations."""
+    out = []
+    for raw in lyrics:
+        token = str(raw or '').strip()
+        if not token or token in _CONTINUATION_LYRICS:
+            continue
+        if out and _LATIN_EDGE_RE.match(out[-1][-1]) and _LATIN_EDGE_RE.match(token[0]):
+            out.append(' ')
+        out.append(token)
+    return ''.join(out)
+
+
 def _field(row, key, default=None):
     return row.get(key, default) if isinstance(row, dict) else getattr(row, key, default)
 
@@ -245,7 +262,7 @@ def segment_vocal_phrases(notes, *, cues=None, raw_text='', language='zh', breat
     for index, line, group in groups:
         chunks = _chunks(group, line, energy, energy_frame_sec, bar, language)
         for a, b, members in chunks:
-            display = line if line and len(chunks) == 1 else ''.join(n.lyric for n in members)
+            display = line if line and len(chunks) == 1 else format_note_lyrics(n.lyric for n in members)
             phrases.append(VocalPhrase(f'{track_id}:phrase:{len(phrases)}', a, b, track_id,
                                        tuple(n.id for n in members if n.id is not None), display, tier,
                                        index, len(chunks) > 1, .65 if tier == 'acoustic_fallback' else .95))

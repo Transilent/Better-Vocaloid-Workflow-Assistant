@@ -633,7 +633,7 @@ class QuickTuningEditsMixin:
                 (note['start'] + note['end']) * 0.5
             )
             onset = round((editor.clock.to_position(split_sec) - target.offset) / target.step)
-            edits = editor.update(self.project.note_edits, identity, {'split': {'onset': onset, 'pitch': self.phrases.target_pitch(split_sec, note['end'], note['pitch'])}})
+            edits = editor.update(self.project.note_edits, identity, {'split': {'onset': onset, 'pitch': self._phrases.target_pitch(split_sec, note['end'], note['pitch'])}})
             return self._commit_structural_edits(edits, '已拆分音符，可撤销。', selected=(identity,))
         except (ValueError, KeyError, TypeError) as error:
             self._remember_edit_issue(identity, error)
@@ -696,7 +696,7 @@ class QuickTuningEditsMixin:
             duration = min(duration, next_start - onset)
             if duration <= 0:
                 raise ValueError(tr('这里没有足够的空隙。'))
-            pitch = self.phrases.target_pitch(start_sec, min(end_sec, editor.clock.to_seconds((onset + duration) * step)), pitch)
+            pitch = self._phrases.target_pitch(start_sec, min(end_sec, editor.clock.to_seconds((onset + duration) * step)), pitch)
             insert_id = 'ins_' + uuid4().hex[:16]
             row = {
                 'op': 'insert',

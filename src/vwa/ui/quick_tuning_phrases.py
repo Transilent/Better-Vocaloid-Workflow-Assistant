@@ -1,19 +1,36 @@
 """Phrase selection and orchestration for the tuning workspace."""
 from dataclasses import replace
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
-from vwa.analysis.phrase_segmenter import segment_vocal_phrases, tokenize_with_punctuation_map
+from vwa.analysis.phrase_segmenter import format_note_lyrics, segment_vocal_phrases, tokenize_with_punctuation_map
 from vwa.analysis.vocal_structure import local_score_scale, note_body_median_pitch, scale_aware_target
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
+from vwa.formats.host_capabilities import inspect_project_capabilities
 from vwa.preparation import lyrics_sources
 from vwa.state.project_state import load_confirmed_phrases, save_confirmed_phrases
 from vwa.tuning import style_catalog
 from vwa.tuning.preset_documents import freeze_recipe
+
+_LATIN_SYLLABLE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9']*['-]?$")
+_FEATURE_LABELS = (
+    ('pitch', '音高线', 'export_pitch'),
+    ('loudness', '响度/力度', 'reference_dynamics'),
+    ('breathiness', '气声', 'reference_breathiness'),
+    ('tension', '张力', 'reference_tension'),
+    ('voicing', '实声比例', 'reference_voicing'),
+    ('falsetto', '真假声', 'reference_falsetto'),
+)
+_STYLE_SUMMARIES = {
+    'gentle': '轻柔起音 · 稳态收束 · 适合主歌与抒情段',
+    'sad': '长音收敛 · 句尾缓降 · 适合伤感与慢板',
+    'bold': '轻快起音 · 清晰衔接 · 适合副歌与明快段',
+}
 
 
 def load_phrase_data(job):
@@ -43,16 +60,20 @@ class PhraseDirectory(QObject):
         self.selected = set()
         self.track = ''
         self.lookup = None
+        self._lookup_notice = ''
         self.clipboard = None
         tuning.reviewChanged.connect(self.refresh)
+        tuning.reviewAudioChanged.connect(self.changed)
         tuning.regionsChanged.connect(self.changed)
         tuning.selectionChanged.connect(self.follow)
         tuning.changed.connect(self.track_changed)
+        tuning.changed.connect(self.changed)
 
     def install(self, data):
         self.fixed, self.references = data or ((), {})
         self.track = ''
         self.lookup = self.clipboard = None
+        self._lookup_notice = ''
         self.refresh()
 
     def track_changed(self):
@@ -61,6 +82,8 @@ class PhraseDirectory(QObject):
 
     @property
     def voice(self):
+        if not self.tuning.project:
+            return 'lead'
         return next((voice for voice, track in self.tuning._review_tracks().items()
                      if track == self.track), 'lead')
 
@@ -146,6 +169,173 @@ class PhraseDirectory(QObject):
     def activeIndex(self):
         return self.index
 
+    @Property(bool, notify=changed)
+    def hasReferenceAudio(self):
+        return self.tuning._resolve_phrase_audio_path() is not None
+
+    @Property(str, notify=changed)
+    def lookupNotice(self):
+        return self._lookup_notice
+
+    @Property(bool, notify=changed)
+    def hasBackingTrack(self):
+        if not self.tuning.project:
+            return False
+        review_tracks = self.tuning._review_tracks()
+        if 'backing' in review_tracks:
+            return True
+        return len(self.tuning.tracks) >= 2
+
+    @Property(bool, notify=changed)
+    def pinyinDominant(self):
+        if not self.tuning.project or not self.track:
+            return False
+        singable = [str(n.get('lyric', '') or '').strip() for n in self.notes()]
+        singable = [s for s in singable if s and s not in ('-', '+', '+~', '+*', 'br', 'R')]
+        if len(singable) < 4:
+            return False
+        latin = sum(1 for s in singable if _LATIN_SYLLABLE_RE.match(s))
+        return latin / len(singable) >= 0.5
+
+    @Property('QVariantList', notify=changed)
+    def styleCards(self):
+        cards = []
+        for item in self.tuning.styles:
+            sid = item.get('id')
+            if not sid or sid == 'none':
+                continue
+            cards.append({
+                'id': sid,
+                'label': tr(style_catalog.style_region_label(sid)),
+                'fullLabel': item.get('label', sid),
+                'color': item.get('color') or style_catalog.style_color(sid) or '#7c6cf6',
+                'summary': tr(_STYLE_SUMMARIES.get(sid, item.get('description', ''))),
+                'isUser': False,
+            })
+        for item in self.tuning.studioStyles:
+            cards.append({
+                'id': item.get('id', ''),
+                'label': item.get('label', ''),
+                'fullLabel': item.get('label', ''),
+                'color': '#7c6cf6',
+                'summary': tr('个人蒸馏白盒风格卡'),
+                'isUser': True,
+            })
+        return cards
+
+    @Property('QVariantMap', notify=changed)
+    def hostCapabilities(self):
+        owner = self.tuning
+        if not owner.project:
+            return {'available': False, 'formatLabel': '', 'direct': [], 'approximated': [], 'unsupported': []}
+        fmt = str(owner.project.project.get('format') or '').lower()
+        sv2 = bool(owner.project.snapshot.score.geometry[1].sv2) if fmt == 'svp' and getattr(owner.project.snapshot, 'score', None) else None
+        caps = inspect_project_capabilities(owner.project.snapshot.data, fmt, sv2_native=sv2)
+        direct, approximated, unsupported = [], [], []
+        for feat_key, zh_label, _opt_key in _FEATURE_LABELS:
+            if feat_key == 'pitch':
+                direct.append(tr(zh_label))
+                continue
+            f = caps.features.get(feat_key)
+            if f is None or f.status == 'unsupported':
+                unsupported.append(tr(zh_label))
+            elif f.status == 'approximated':
+                approximated.append(tr(zh_label))
+            else:
+                direct.append(tr(zh_label))
+        fmt_label = fmt.upper() + (' (SV2)' if sv2 else ' (SV1)' if fmt == 'svp' else '')
+        return {
+            'available': True,
+            'formatLabel': fmt_label,
+            'direct': direct,
+            'approximated': approximated,
+            'unsupported': unsupported,
+            'writable': bool(caps.writable_container),
+        }
+
+    @Property('QVariantList', notify=changed)
+    def referenceChannelStates(self):
+        owner = self.tuning
+        if not owner.project:
+            return []
+        fmt = str(owner.project.project.get('format') or '').lower()
+        sv2 = bool(owner.project.snapshot.score.geometry[1].sv2) if fmt == 'svp' and getattr(owner.project.snapshot, 'score', None) else None
+        caps = inspect_project_capabilities(owner.project.snapshot.data, fmt, sv2_native=sv2)
+        opts = owner._options
+        rows = []
+        for feat_key, zh_label, opt_key in _FEATURE_LABELS:
+            if feat_key == 'pitch':
+                rows.append({
+                    'key': opt_key, 'feature': feat_key, 'label': tr(zh_label),
+                    'checked': bool(opts.get('style_pitch', True)),
+                    'supported': True, 'status': 'direct', 'note': '',
+                })
+                continue
+            f = caps.features.get(feat_key)
+            status = f.status if f else 'unsupported'
+            supported = status in ('direct', 'approximated')
+            note = '' if status == 'direct' else (tr('近似映射') if status == 'approximated' else tr('当前格式不支持'))
+            rows.append({
+                'key': opt_key, 'feature': feat_key, 'label': tr(zh_label),
+                'checked': bool(opts.get(opt_key, feat_key == 'loudness')) and supported,
+                'supported': supported, 'status': status, 'note': note,
+            })
+        return rows
+
+    @Property(str, notify=changed)
+    def expressionDensity(self):
+        return str(self.tuning._options.get('expression_density', 'editable'))
+
+    @Slot(str, bool)
+    def setReferenceChannel(self, key, enabled):
+        owner = self.tuning
+        if not owner.project or owner._editing_blocked:
+            return
+        if key == 'export_pitch':
+            owner.setStylePitch(bool(enabled))
+        else:
+            owner.setTuningOption(key, bool(enabled))
+        self.changed.emit()
+
+    @Slot(str)
+    def setExpressionDensity(self, density):
+        if density in ('editable', 'dense') and self.tuning.project and not self.tuning._editing_blocked:
+            self.tuning.setTuningOption('expression_density', density)
+            self.changed.emit()
+
+    @Property('QVariantList', notify=changed)
+    def customRegionsSummary(self):
+        rows = self.rows
+        if not rows:
+            return []
+        groups = []
+        for r in rows:
+            if not r['isCustomStyle']:
+                continue
+            if groups and groups[-1]['label'] == r['style'] and groups[-1]['last'] + 1 == r['number']:
+                groups[-1]['last'] = r['number']
+                groups[-1]['indices'].append(r['number'])
+            else:
+                groups.append({
+                    'label': r['style'],
+                    'color': r['styleColor'],
+                    'first': r['number'],
+                    'last': r['number'],
+                    'indices': [r['number']],
+                })
+        out = []
+        for g in groups:
+            span_text = f'第 {g["first"] + 1} 句' if g['first'] == g['last'] else f'第 {g["first"] + 1}–{g["last"] + 1} 句'
+            out.append({
+                'label': g['label'],
+                'color': g['color'],
+                'count': len(g['indices']),
+                'rangeText': span_text,
+                'first': g['first'],
+                'last': g['last'],
+            })
+        return out
+
     @Property('QVariantList', notify=changed)
     def rows(self):
         owner = self.tuning
@@ -164,17 +354,24 @@ class PhraseDirectory(QObject):
         results = []
         regions = [r for r in owner.regions if r['enabled'] and r['trackId'] == self.track]
         for i, p in enumerate(self.items):
-            lyric = ''.join(owner.project.notes[k]['lyric'] for k in p.note_ids if k in owner.project.notes)
+            score_text = format_note_lyrics(owner.project.notes[k]['lyric'] for k in p.note_ids if k in owner.project.notes)
+            display_lyric = p.lyric_display or score_text
+            has_ref = bool(p.lyric_display and p.source_tier != 'acoustic_fallback'
+                           and _words(score_text) != _words(p.lyric_display))
             region = next((r for r in regions if r['start'] < p.end and r['end'] > p.start), None)
             if region and owner._region(region['id'])['recipe'].get('base'):
                 region = None
+            is_custom = region is not None
             label = region['label'] if region else tr('继承底色')
+            style_color = region.get('color', '#7c6cf6') if region else ''
             if region and region['style'] == 'none' and owner._region(region['id'])['recipe'].get('source') == 'reference':
                 label = tr('紧贴当前原唱')
+                style_color = '#4f8ef7'
             results.append(dict(number=i, selected=i in self.selected, start=p.start, end=p.end,
-                                time=f'{int(p.start // 60):02d}:{int(p.start % 60):02d}', lyric=p.lyric_display,
-                                score=lyric, different=_words(lyric) != _words(p.lyric_display),
-                                issues=issues[i], style=label))
+                                time=f'{int(p.start // 60):02d}:{int(p.start % 60):02d}', lyric=display_lyric,
+                                score=score_text, hasReferenceLyric=has_ref,
+                                different=_words(score_text) != _words(display_lyric),
+                                issues=issues[i], style=label, isCustomStyle=is_custom, styleColor=style_color))
         return results
 
     @Slot(int, bool, bool)
@@ -281,27 +478,98 @@ class PhraseDirectory(QObject):
         self._save(rows)
 
     @Slot(str)
+    def selectPhraseScope(self, scope):
+        owner = self.tuning
+        if not owner.project:
+            return
+        if scope == 'track':
+            owner.clearSelection()
+        elif scope == 'phrase' and self.current:
+            ids = [k for k in self.current.note_ids if k in owner.project.notes]
+            if ids:
+                owner.selectNotes(ids)
+        elif scope == 'from_note' and self.current:
+            if len(owner._selected_notes) != 1:
+                ids = [k for k in self.current.note_ids if k in owner.project.notes]
+                if ids:
+                    owner.selectNote(ids[0])
+
+    @Slot(str, result=bool)
+    def attachReferenceLyrics(self, text):
+        raw = str(text or '').strip()
+        if not raw or not self.tuning.project:
+            self.tuning._review_blocked(tr('请先输入或搜索歌词。'))
+            return False
+        ref = self.lookup if (self.lookup and self.lookup.display_text.strip() == raw) else None
+        if ref is None:
+            ref = lyrics_sources.LyricReference(raw, [], {'provider': 'local', 'format': 'txt'}, raw)
+        self._save([], ref)
+        self._lookup_notice = tr('已挂钩汉字歌词对照并重新分句，原工程拼音未改动。')
+        self.changed.emit()
+        return True
+
+    @Slot()
+    def clearSelectedStyles(self):
+        owner = self.tuning
+        if not owner._can_edit_regions() or not self.selected:
+            return
+        spans = [(self.items[i].start, self.items[i].end) for i in sorted(self.selected) if 0 <= i < len(self.items)]
+        kept = []
+        for r in owner._regions:
+            if r['track_id'] != self.track or r['recipe'].get('base'):
+                kept.append(r)
+                continue
+            rec = r['recipe']
+            if any(rec['start'] < b and rec['end'] > a for a, b in spans):
+                continue
+            kept.append(r)
+        if len(kept) != len(owner._regions):
+            owner._commit_regions(kept, '已恢复选中乐句继承底色，可撤销。')
+
+    @Slot(str)
     def lookupLyrics(self, query):
         query = query.strip()
         if not query:
             return
+        self._lookup_notice = tr('正在搜索网易云歌词…')
+        self.changed.emit()
 
         def work(stop, send):
             try:
                 identity = lyrics_sources.song_id(query)
             except ValueError:
-                return lyrics_sources.search(query)
-            return lyrics_sources.fetch(identity)
+                songs = lyrics_sources.search(query)
+                fetched = None
+                if songs:
+                    try:
+                        fetched = lyrics_sources.fetch(songs[0]['id'])
+                    except (OSError, ValueError):
+                        fetched = None
+                return {'songs': songs, 'fetched': fetched}
+            return {'songs': None, 'fetched': lyrics_sources.fetch(identity)}
 
         def done(result):
             self.tuning.state = 'ready'
-            if isinstance(result, list):
-                if not result:
-                    self.tuning._review_blocked(tr('没找到歌曲。可试试「歌名 + 歌手」，或输入歌曲 ID／链接。'))
-                self.songsFound.emit(result)
-            else:
-                self.lookup = result
-                self.lyricsFound.emit(result.display_text)
+            songs = result.get('songs')
+            fetched = result.get('fetched')
+            if songs is not None:
+                if not songs:
+                    self._lookup_notice = tr('未找到歌曲，可试试「歌名 + 歌手」或直接粘贴歌词。')
+                    self.tuning._review_blocked(self._lookup_notice)
+                self.songsFound.emit(songs)
+            if fetched is not None:
+                self.lookup = fetched
+                fmt = str(fetched.origin.get('format') or '').upper()
+                if fmt == 'YRC':
+                    self._lookup_notice = tr('已载入网易云 YRC 歌词（含逐字时间轴）')
+                elif fmt == 'LRC':
+                    self._lookup_notice = tr('已载入网易云 LRC 歌词（含逐行时间轴）')
+                else:
+                    self._lookup_notice = tr('已载入参考歌词')
+                self.lyricsFound.emit(fetched.display_text)
+            elif songs:
+                self._lookup_notice = tr('该版本暂无可用原文歌词，请切换下方其他版本。')
+            self.changed.emit()
 
         self.tuning._command('lyrics', '正在查找歌曲版本…', work, done)
 

@@ -11,6 +11,7 @@ Rectangle {
     required property Item roll
     required property var view
     property bool studioMode: false
+    property bool manualDrawEnabled: true
     readonly property real uiScale: theme.scale || 1
     readonly property var plot: visible ? studioMode ? controller.studioPitch : controller.parameterPlot : ({})
     readonly property var manual: visible ? roll.manualCurves : []
@@ -19,7 +20,7 @@ Rectangle {
     readonly property color manualColor: roll.handColor
     readonly property real leftInset: roll.x + roll.plotLeft
     readonly property real rightInset: roll.x + roll.plotRight
-    readonly property bool canEdit: !view.busy && !String(view.pitchEditReason || "")
+    readonly property bool canEdit: manualDrawEnabled && !view.busy && !String(view.pitchEditReason || "")
     readonly property bool hasStrokes: Number(controller.editStatus.pitchStrokeCount || 0) > 0
     readonly property bool rangeTool: tool === "freehand" || tool === "erase"
     readonly property var brushWindows: rangeTool && canEdit
@@ -354,7 +355,7 @@ Rectangle {
                     required property var modelData
                     objectName: "tuningParameter" + modelData.id
                     text: lane.label(modelData.title)
-                    visible: modelData.tool !== "sparse" || lane.view.format === "svp"
+                    visible: lane.manualDrawEnabled && (modelData.tool !== "sparse" || lane.view.format === "svp")
                     enabled: modelData.tool === "inspect" || (lane.canEdit
                         && ((modelData.tool !== "nodes" && modelData.tool !== "erase") || lane.hasStrokes))
                     selected: lane.tool === modelData.tool

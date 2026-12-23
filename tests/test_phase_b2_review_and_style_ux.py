@@ -73,6 +73,78 @@ class PhraseWorkspaceTests(unittest.TestCase):
         np.testing.assert_allclose(levels, [20., 10., 0.], atol=.5)
         self.assertEqual(curve['points'][1], 40)
 
+    def test_pinyin_formatting_and_hanzi_attachment_and_capabilities(self):
+        from PySide6.QtCore import QObject
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtTest import QTest
+        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from vwa.analysis.phrase_segmenter import format_note_lyrics
+        from vwa.state.project_state import update_project
+        from vwa.ui.quick_app import create_workspace
+
+        self.assertEqual(
+            format_note_lyrics(['wo', 'lian', 'ai', '-', 'de', 'gun', 'tang', '+', 'suan', 'se']),
+            'wo lian ai de gun tang suan se',
+        )
+        self.assertEqual(format_note_lyrics(['我', '恋', '-', '爱', '了']), '我恋爱了')
+
+        def wait(condition):
+            deadline = monotonic() + 15
+            while not condition() and monotonic() < deadline:
+                QTest.qWait(25)
+            self.assertTrue(condition())
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            job = Path(tmp)
+            source = job / 'pinyin.svp'
+            data = _sample_svp_dict()
+            step = 705600000 // 2
+            pinyin = ['wo', 'lian', 'ai', 'de', 'suo', 'yi', 'shen', 'shou']
+            data['tracks'][0]['mainGroup']['notes'] = [
+                {'onset': i * step + (step * 4 if i >= 4 else 0), 'duration': step - 20000000,
+                 'pitch': 60 + (i % 4), 'lyrics': syl}
+                for i, syl in enumerate(pinyin)
+            ]
+            source.write_text(json.dumps(data), encoding='utf-8')
+            update_project(job, {'title': 'Pinyin'})
+            engine, window, bridge, _ = create_workspace(app, root=ROOT, show=True, viewport=(1280, 800), scale=100)
+            try:
+                bridge.navigate('tuning', skip_song_apply=True)
+                t = bridge.tuning
+                t.load_song_project(str(source), str(job))
+                wait(lambda: t.project is not None and not t.worker.kind and window.findChild(QObject, 'tuningTabs'))
+                directory = t.phrases
+                self.assertTrue(directory.pinyinDominant)
+                self.assertEqual(directory.rows[0]['score'], 'wo lian ai de')
+                self.assertFalse(directory.hasReferenceAudio)
+                # Direct SVP capability must include loudness/dynamics accurately.
+                caps = directory.hostCapabilities
+                self.assertTrue(caps['available'])
+                self.assertIn('响度/力度', caps['direct'])
+                # Attaching Hanzi lyrics keeps every note's pinyin untouched.
+                self.assertTrue(directory.attachReferenceLyrics('我恋爱的。\n所以伸手。'))
+                wait(lambda: not t.worker.kind)
+                self.assertEqual([n['lyric'] for n in directory.notes()], pinyin)
+                self.assertEqual(directory.rows[0]['lyric'], '我恋爱的。')
+                self.assertEqual(directory.rows[0]['score'], 'wo lian ai de')
+                self.assertTrue(directory.rows[0]['hasReferenceLyric'])
+                # Soft-piano fallback when auditioning without reference audio.
+                t.auditionPhrase('both', .25, False)
+                self.assertIn('轻钢琴', t.reviewNotice)
+                t.stopReviewAudio()
+                # Tab 2 curve preview defaults to read-only (manualDraw == False).
+                window.findChild(QObject, 'tuningTabs').activated.emit(1)
+                QTest.qWait(80)
+                toggle = window.findChild(QObject, 'tuningManualDrawToggle')
+                self.assertIsNotNone(toggle)
+                self.assertFalse(bool(toggle.property('selected')))
+            finally:
+                bridge.close()
+                window.close()
+                engine.deleteLater()
+                app.processEvents()
+
     def test_workspace(self):
         from PySide6.QtCore import QObject, qInstallMessageHandler
         from PySide6.QtGui import QGuiApplication

@@ -41,8 +41,18 @@ Rectangle {
     readonly property var phraseRows: directory.rows
     readonly property var currentPhrase: phraseRows[directory.activeIndex] || null
     readonly property var suggestions: currentPhrase?.issues || []
-    property int auditionMode: 1
+    property int auditionMode: directory.hasReferenceAudio ? 1 : 2
+    property bool auditionLoop: false
     readonly property real playhead: controller.referencePlaying ? controller.referencePlayhead : roll.editCursor
+    Connections {
+        target: page.directory
+        function onChanged() {
+            if (!page.directory.hasReferenceAudio && page.auditionMode !== 2)
+                page.auditionMode = 2
+            else if (page.directory.hasReferenceAudio && page.auditionMode === 2)
+                page.auditionMode = 1
+        }
+    }
     onWorkspaceTabChanged: {
         controller.stopReviewAudio()
         if (workspaceTab) {
@@ -307,7 +317,7 @@ Rectangle {
         enabled: page.hasProject && !page.view.busy
         onTriggered: {
             if (page.currentPhrase)
-                page.controller.auditionPhrase(["vocal", "both", "piano"][page.auditionMode], balance.value, loopBox.checked)
+                page.controller.auditionPhrase(["vocal", "both", "piano"][page.auditionMode], balance.value, page.auditionLoop)
             else page.controller.toggleReferenceTransport(-1)
         }
     }
@@ -506,23 +516,27 @@ Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
             TuningPhraseDirectory {
                 visible: page.hasProject
-                Layout.preferredWidth: page.width * .29
+                Layout.preferredWidth: lyrics.opened
+                    ? Math.max(210, Math.min(272, page.width * 0.21))
+                    : Math.max(230, Math.min(320, page.width * 0.25))
                 Layout.fillHeight: true
                 theme: page.theme; controller: page.controller; rows: page.phraseRows
                 cursor: page.playhead
+                workspaceTab: page.workspaceTab
                 onEditLyrics: {
                     page.workspaceTab = 0
                     page.controller.setReviewPanelOpen(false)
                     lyrics.open()
                 }
             }
+            UiDivider { visible: page.hasProject; theme: page.theme; vertical: true; Layout.fillHeight: true }
             TuningArrangement {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 visible: page.workspaceTab === 1 && page.hasProject
                 controller: page.controller; theme: page.theme; rows: page.phraseRows
+                roll: roll; view: page.view; pageActive: page.pageActive
                 onReferenceRequested: referencePicker.open()
-                onExportRequested: page.exportProject()
-                onOpenRequested: hosts.open()
+                onAuditionRequested: playAction.trigger()
             }
             ColumnLayout {
                 visible: page.workspaceTab === 0 || !page.hasProject
@@ -531,55 +545,60 @@ Rectangle {
                     objectName: "tuningToolbar"
                     visible: page.hasProject
                     Layout.fillWidth: true
-                    Layout.preferredHeight: toolbarRow.implicitHeight + 8
+                    Layout.preferredHeight: topStripRow.implicitHeight + 8
                     color: page.theme.glassChrome
                     RowLayout {
-                        id: toolbarRow
-                        anchors.fill: parent; anchors.margins: 4
-                        Flow {
-                            Layout.fillWidth: true; spacing: 3
-                            Tool { text: page.t("删碎音 (Del)"); enabled: deleteAction.enabled; onClicked: deleteAction.trigger() }
-                            Tool { text: page.t("与下音合并 (M)"); enabled: mergeAction.enabled; onClicked: mergeAction.trigger() }
-                            Tool { text: page.t("光标切开 (S)"); enabled: splitAction.enabled; onClicked: splitAction.trigger() }
-                            Tool { text: page.t("降八度"); enabled: splitAction.enabled; onClicked: page.directory.action("-12") }
-                            Tool { text: page.t("升八度"); enabled: splitAction.enabled; onClicked: page.directory.action("12") }
-                            Tool { text: page.t("吸附原唱音高 (A)"); enabled: splitAction.enabled; onClicked: page.directory.action("snap") }
-                            Tool { objectName: "tuningDetails"; text: page.t("详情"); selected: page.detailsOpen; onClicked: page.detailsOpen = !page.detailsOpen }
+                        id: topStripRow
+                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; anchors.topMargin: 4; anchors.bottomMargin: 4
+                        spacing: 8
+                        TimelineViewportStrip {
+                            objectName: "tuningViewportStrip"
+                            Layout.fillWidth: true
+                            theme: page.theme
+                            leadingInset: Math.min(roll.plotLeft, 92)
+                            trailingInset: 4
+                            timelineStart: roll.origin
+                            timelineDuration: page.hasProject ? roll.fullSpan : 0
+                            viewportStart: roll.visibleStart
+                            viewportSpan: roll.visibleSpan
+                            onViewportRequested: (start, span) => page.controller.setViewport(start, span)
+                            playheadPosition: page.playhead < 0 ? NaN : page.playhead
+                            markers: [].concat(...page.phraseRows.map(p => [{start: p.start, end: p.end,
+                                kind: p.number === page.directory.activeIndex ? "active_phrase" : "phrase"}]
+                                .concat(p.issues.map(item => ({start: item.start, end: item.end, kind: "issue"})))))
                         }
                         Tool {
                             objectName: "tuningCheckIssues"
-                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
                             leftPadding: 9; rightPadding: 9
                             leadingGlyph: "issues"
                             warning: page.hasProject && page.controller.issueCount > 0
                             quiet: !(page.hasProject && page.controller.issueCount > 0)
                             text: page.controller.issueCount > 0
-                                ? page.t("检查（{0}）").replace("{0}", page.controller.issueCount) : page.t("检查")
+                                ? page.t("待核对 ({0})").replace("{0}", page.controller.issueCount) : page.t("核对")
                             helpText: page.t("查看音符与编辑问题，点击即可定位。")
                             selected: page.reviewOpen
                             enabled: page.hasProject && !page.view.busy
                             onClicked: page.controller.toggleReviewPanel()
                         }
+                        Tool {
+                            objectName: "tuningDetails"
+                            leftPadding: 8; rightPadding: 8
+                            quiet: !page.detailsOpen
+                            selected: page.detailsOpen
+                            text: page.t("详情")
+                            helpText: page.t("查看当前音符属性、准备页风格档案与详细参数。")
+                            enabled: page.hasProject
+                            onClicked: {
+                                page.detailsOpen = !page.detailsOpen
+                                if (page.detailsOpen) {
+                                    lyrics.close()
+                                    page.controller.setReviewPanelOpen(false)
+                                }
+                            }
+                        }
                     }
                 }
-                UiDivider { theme: page.theme; Layout.fillWidth: true }
-                TimelineViewportStrip {
-                    objectName: "tuningViewportStrip"
-                    Layout.fillWidth: true
-                    visible: page.hasProject
-                    theme: page.theme
-                    leadingInset: roll.plotLeft
-                    trailingInset: roll.width - roll.plotRight
-                    timelineStart: roll.origin
-                    timelineDuration: page.hasProject ? roll.fullSpan : 0
-                    viewportStart: roll.visibleStart
-                    viewportSpan: roll.visibleSpan
-                    onViewportRequested: (start, span) => page.controller.setViewport(start, span)
-                    playheadPosition: page.playhead < 0 ? NaN : page.playhead
-                    markers: [].concat(...page.phraseRows.map(p => [{start:p.start, end:p.end,
-                        kind:p.number === page.directory.activeIndex ? "active_phrase" : "phrase"}]
-                        .concat(p.issues.map(item => ({start:item.start, end:item.end, kind:"issue"})))))
-                }
+                UiDivider { visible: page.hasProject; theme: page.theme; Layout.fillWidth: true }
                 Item {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     TuningTimeline {
@@ -600,7 +619,7 @@ Rectangle {
                         showPlayhead: false
                         enableAudioTransport: false
                         compact: width < 640
-                        inspectionTime: parameters.visible && page.laneChannel === 0 ? parameters.inspectionTime : NaN
+                        inspectionTime: Number.NaN
                     }
                     UiCard {
                         anchors.centerIn: parent; width: Math.min(460, parent.width - 32)
@@ -610,7 +629,7 @@ Rectangle {
                             id: tuningEmpty; anchors.centerIn: parent; width: parent.width - 40
                             theme: page.theme; glyph: "nav_tuning"; title: page.t("打开虚拟歌手工程")
                             detail: projectDrop.containsDrag ? page.t("松开即可打开虚拟歌手工程。")
-                                : page.t("拖入 SVP / USTX / VPR / VSQX 工程继续调教。如果要修真人录音 WAV，请前往左侧「真人人声修音」。")
+                                : page.t("拖入 SVP / USTX / VPR / VSQX 工程继续校对或套用风格。如果要修真人录音 WAV，请前往左侧「真人人声修音」。")
                             actionText: page.t("选择工程文件…"); onTriggered: projectPicker.open()
                         }
                     }
@@ -656,112 +675,122 @@ Rectangle {
                         }
                     }
                 }
-                RowLayout {
-                    visible: page.suggestions.length > 0 && !page.reviewOpen
-                    Layout.fillWidth: true; Layout.margins: 5
-                    readonly property var finding: page.suggestions[0] || ({})
-                    id: suggestion
-                    Caption { Layout.fillWidth: true; text: suggestion.finding.reason || ""; wrapMode: Text.Wrap }
-                    Tool {
-                        visible: !!suggestion.finding.canFix
-                        text: suggestion.finding.fixLabel || ""
-                        onClicked: page.controller.applyReviewFix(suggestion.finding.id)
+                Rectangle {
+                    visible: page.hasProject && !!page.controller.reviewNotice
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: noticeBarRow.implicitHeight + 10
+                    color: page.theme.bgRaised
+                    RowLayout {
+                        id: noticeBarRow
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
+                        UiIcon { glyph: "info_circle"; tint: page.theme.accent; implicitWidth: 14; implicitHeight: 14 }
+                        Caption { Layout.fillWidth: true; color: page.theme.text; text: page.controller.reviewNotice; wrapMode: Text.Wrap }
                     }
-                    Tool {
-                        visible: !!suggestion.finding.editLyric
-                        text: page.t("修改歌词")
-                        onClicked: roll.openLyric(page.controller.focusReviewItem(suggestion.finding.id) || page.controller.currentSelectionNote())
-                    }
-                    Tool { text: page.t("忽略"); onClicked: page.controller.dismissReviewItem(suggestion.finding.id) }
                 }
-                Flow {
-                    Layout.fillWidth: true; Layout.margins: 6
+                Rectangle {
+                    visible: page.hasProject && page.suggestions.length > 0 && !page.reviewOpen
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: suggestion.implicitHeight + 10
+                    color: page.theme.bgRaised
+                    RowLayout {
+                        id: suggestion
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 6
+                        readonly property var finding: page.suggestions[0] || ({})
+                        UiStatusDot { theme: page.theme; state: "warning" }
+                        Caption { Layout.fillWidth: true; color: page.theme.text; text: suggestion.finding.reason || ""; wrapMode: Text.Wrap }
+                        Tool {
+                            visible: !!suggestion.finding.canFix
+                            text: suggestion.finding.fixLabel || ""
+                            onClicked: page.controller.applyReviewFix(suggestion.finding.id)
+                        }
+                        Tool {
+                            visible: !!suggestion.finding.editLyric
+                            text: page.t("修改歌词")
+                            onClicked: roll.openLyric(page.controller.focusReviewItem(suggestion.finding.id) || page.controller.currentSelectionNote())
+                        }
+                        Tool { text: page.t("忽略"); onClicked: page.controller.dismissReviewItem(suggestion.finding.id) }
+                    }
+                }
+                UiDivider { visible: page.hasProject; theme: page.theme; Layout.fillWidth: true }
+                Rectangle {
                     visible: page.hasProject
-                    spacing: 5
-                    Button {
-                        objectName: "playPhrase"
-                        text: page.controller.reviewAudioPlayingId ? page.t("停止试听") : page.t("播本句 (Space)")
-                        primary: true
-                        onClicked: playAction.trigger()
-                    }
-                    UiSegmentedControl {
-                        theme: page.theme
-                        labels: [page.t("仅原唱"), page.t("原唱 + 轻钢琴"), page.t("仅钢琴")]
-                        currentIndex: page.auditionMode
-                        onActivated: i => { page.controller.stopReviewAudio(); page.auditionMode = i }
-                    }
-                    UiSlider {
-                        id: balance
-                        visible: page.auditionMode === 1
-                        width: 118; compact: true; theme: page.theme
-                        from: 0; to: 1; value: .25; stepSize: .01
-                        valueText: Math.round(value * 100) + "%"
-                    }
-                    Tool {
-                        visible: page.auditionMode !== 2
-                        enabled: page.controller.reviewMixAvailable
-                        text: page.controller.reviewAudioMode === "dry" ? page.t("干声") : page.t("伴奏混音")
-                        onClicked: page.controller.setReviewAudioMode(page.controller.reviewAudioMode === "dry" ? "mix" : "dry")
-                    }
-                    UiCheckBox { id: loopBox; theme: page.theme; text: page.t("循环"); onToggled: page.controller.stopReviewAudio() }
-                }
-                ColumnLayout {
-                    visible: page.view.parameterOpen && page.hasProject
-                    Layout.fillWidth: true; spacing: 0
-                    UiSegmentedControl {
-                        theme: page.theme; Layout.leftMargin: 8; Layout.topMargin: 3
-                        labels: [page.t("音高"), page.t("力度"), page.t("张力"), page.t("气声")]
-                        currentIndex: page.laneChannel
-                        onActivated: index => page.laneChannel = index
-                    }
-                    TuningParameterLane {
-                        id: parameters
-                        visible: page.laneChannel === 0
-                        Layout.fillWidth: true
-                        theme: page.theme; controller: page.controller; roll: roll; view: page.view
-                        studioMode: true
-                    }
-                    Caption {
-                        objectName: "tuningPitchLayers"
-                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
-                        visible: page.laneChannel === 0
-                        text: page.t("滚轮平移，Ctrl 缩放，Alt 上下滚动。点击定位试听。"); wrapMode: Text.Wrap
-                    }
-                    Rectangle {
-                        id: expressionLane
-                        objectName: "tuningExpressionLane"
-                        visible: page.laneChannel !== 0
-                        Layout.fillWidth: true; Layout.preferredHeight: 106
-                        color: page.theme.bgSurface
-                        clip: true
-                        readonly property string channel: ["", "loudness", "tension", "breathiness"][page.laneChannel]
-                        TuningCurvePaintItem {
-                            objectName: "tuningExpressionGpuCurve"
-                            anchors.fill: parent
-                            visible: expressionLane.visible && page.pageActive
-                            curveSource: page.controller
-                            curveChannel: "expr_" + expressionLane.channel
-                            curveRevision: page.controller.gpuCurveRevision
-                            layerStyle: ({
-                                scale: page.theme.scale || 1,
-                                lineColor: String(page.theme.line),
-                                accentColor: String(page.theme.accent)
-                            })
-                            projection: [roll.visibleStart, roll.visibleSpan, roll.plotLeft, roll.plotWidth,
-                                height * 0.5, -height * 0.42]
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: bottomControlFlow.implicitHeight + 12
+                    color: page.theme.glassChrome
+                    Flow {
+                        id: bottomControlFlow
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 10; anchors.rightMargin: 10
+                        spacing: 6
+                        Button {
+                            objectName: "playPhrase"
+                            primary: true
+                            leadingGlyph: page.controller.reviewAudioPlayingId ? "pause" : "play"
+                            text: page.controller.reviewAudioPlayingId ? page.t("停止") : page.t("播放")
+                            helpText: page.t("播放或停止当前乐句 (Space)")
+                            onClicked: playAction.trigger()
                         }
-                        MouseArea {
-                            x: roll.plotLeft; width: roll.plotWidth; height: parent.height
-                            acceptedButtons: Qt.NoButton
-                            onWheel: wheel => wheel.accepted = roll.viewportWheel(wheel, wheel.x)
+                        Tool {
+                            glyph: "loop"
+                            selected: page.auditionLoop
+                            helpText: page.t("循环播放当前乐句")
+                            onClicked: { page.auditionLoop = !page.auditionLoop; page.controller.stopReviewAudio() }
                         }
-                        Rectangle {
-                            visible: page.controller.referencePlaying && isFinite(page.controller.referencePlayhead)
-                                && x >= roll.plotLeft && x <= roll.plotRight
-                            x: isFinite(page.controller.referencePlayhead) ? Math.round(roll.xForTime(page.controller.referencePlayhead)) : 0
-                            width: 1
-                            height: parent.height
-                            color: page.theme.accent
+                        UiSegmentedControl {
+                            theme: page.theme
+                            labels: [page.t("仅原唱"), page.t("原唱+轻钢琴"), page.t("仅钢琴")]
+                            currentIndex: page.auditionMode
+                            onActivated: i => {
+                                page.controller.stopReviewAudio()
+                                if (i !== 2 && !page.directory.hasReferenceAudio) {
+                                    referencePicker.open()
+                                    return
+                                }
+                                page.auditionMode = i
+                            }
+                        }
+                        UiSlider {
+                            id: balance
+                            visible: page.auditionMode === 1 && page.directory.hasReferenceAudio
+                            width: 88
+                            compact: true; theme: page.theme
+                            from: 0; to: 1; value: 0.25; stepSize: 0.01
+                            valueText: Math.round(value * 100) + "%"
+                        }
+                        Tool {
+                            visible: page.auditionMode !== 2 && page.directory.hasReferenceAudio && page.controller.reviewMixAvailable
+                            text: page.controller.reviewAudioMode === "dry" ? page.t("干声") : page.t("混音")
+                            onClicked: page.controller.setReviewAudioMode(page.controller.reviewAudioMode === "dry" ? "mix" : "dry")
+                        }
+                        Tool {
+                            visible: !page.directory.hasReferenceAudio
+                            leadingGlyph: "plus"
+                            text: page.t("绑定原唱")
+                            helpText: page.t("选择原唱音频以启用「原唱+轻钢琴」对照与原唱音高吸附")
+                            onClicked: referencePicker.open()
+                        }
+                        Caption {
+                            visible: roll.selectedNotes.length === 0 && bottomControlFlow.width >= 600
+                            height: 28
+                            verticalAlignment: Text.AlignVCenter
+                            text: "  " + page.t("点选音符可编辑 · 双击空白补音符")
+                            elide: Text.ElideRight
+                        }
+                        Row {
+                            visible: roll.selectedNotes.length > 0
+                            spacing: 4
+                            Tool { leadingGlyph: "trash"; text: page.t("删"); helpText: page.t("删除选中音符 (Del)"); enabled: deleteAction.enabled; onClicked: deleteAction.trigger() }
+                            Tool { leadingGlyph: "link"; text: page.t("合"); helpText: page.t("与下一音符合并 (M)"); enabled: mergeAction.enabled; onClicked: mergeAction.trigger() }
+                            Tool { text: page.t("切"); helpText: page.t("在光标处切开 (S)"); enabled: splitAction.enabled; onClicked: splitAction.trigger() }
+                            Tool { text: "-12"; helpText: page.t("降八度"); enabled: splitAction.enabled; onClicked: page.directory.action("-12") }
+                            Tool { text: "+12"; helpText: page.t("升八度"); enabled: splitAction.enabled; onClicked: page.directory.action("12") }
+                            Tool {
+                                leadingGlyph: "target"
+                                text: page.t("吸原唱")
+                                helpText: page.directory.hasReferenceAudio ? page.t("吸附到原唱调内音高 (A)") : page.t("请先绑定原唱音频")
+                                enabled: splitAction.enabled && page.directory.hasReferenceAudio
+                                onClicked: page.directory.action("snap")
+                            }
                         }
                     }
                 }
@@ -771,7 +800,7 @@ Rectangle {
                 id: lyrics
                 theme: page.theme; controller: page.controller
                 sourceKey: page.view.sha256 || ""
-                Layout.preferredWidth: Math.max(260, Math.min(385 * page.theme.scale, page.width * 0.42))
+                Layout.preferredWidth: Math.max(260, Math.min(344 * page.theme.scale, page.width * 0.36))
                 Layout.minimumWidth: Layout.preferredWidth
                 Layout.maximumWidth: Layout.preferredWidth
                 Layout.fillHeight: true

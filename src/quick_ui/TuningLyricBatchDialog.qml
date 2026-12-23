@@ -13,19 +13,13 @@ Pane {
     signal noteRequested(var note)
     property bool opened: false
     property var versions: []
-    Connections {
-        target: panel.controller.phrases
-        function onSongsFound(rows) { if (panel.opened) panel.versions = rows }
-        function onLyricsFound(text) {
-            if (!panel.opened) return
-            panel.controller.clearSelection()
-            words.text = text
-            autoPreviewTimer.restart()
-        }
-    }
-    visible: opened
-    padding: Math.round(10 * uiScale)
-    background: Rectangle { color: panel.theme.bgSurface }
+    // 0: 挂汉字对照（保留原拼音）, 1: 填汉字, 2: 转拼音填入
+    property int intentMode: 1
+    // 0: 仅当前乐句, 1: 从当前音符起, 2: 整轨
+    property int scopeChoice: 2
+    property bool showAdvanced: false
+
+    readonly property bool attachOnly: intentMode === 0
     readonly property real uiScale: theme.scale || 1
     readonly property var review: controller.lyricBatch || ({})
     property var slots: []
@@ -50,6 +44,24 @@ Pane {
                                     && previewOverflow === overflowMode.currentValue
                                     && previewTail === tailMode.currentValue
 
+    Connections {
+        target: panel.controller.phrases
+        function onSongsFound(rows) {
+            if (!panel.opened) return
+            panel.versions = rows || []
+            if (panel.versions.length > 0) versionCombo.currentIndex = 0
+        }
+        function onLyricsFound(text) {
+            if (!panel.opened) return
+            words.text = text
+            if (!panel.attachOnly) autoPreviewTimer.restart()
+        }
+    }
+
+    visible: opened
+    padding: Math.round(10 * uiScale)
+    background: Rectangle { color: panel.theme.bgSurface }
+
     function label(text) { return controller.text(text) }
     function needsAsyncJapanese(text, mode, splitByChar) {
         if (mode === "ja-kana" || mode === "ja-romaji") return true
@@ -57,6 +69,9 @@ Pane {
         return /[\u3041-\u30ff\uff66-\uff9f]/.test(text)
     }
     function scopeSummary() {
+        if (attachOnly) {
+            return label("不改工程音符，仅把下方汉字与时间轴挂钩到左栏并重新分句。")
+        }
         if (!review.scopeCurrent || !review.noteCount)
             return label("当前轨道没有可填词的音符。")
         var mode = String(review.scopeMode || "selected")
@@ -66,6 +81,25 @@ Pane {
         return prefix + " · " + label("可填 %1 处 · 延音或换气等保留 %2 处")
             .replace("%1", review.fillableCount).replace("%2", review.preservedCount)
     }
+    function applyIntent(idx) {
+        intentMode = idx
+        if (idx === 1) {
+            batchKind.currentIndex = 0
+            splitMode.currentIndex = 0
+            if (opened) autoPreviewTimer.restart()
+        } else if (idx === 2) {
+            batchKind.currentIndex = 0
+            const pi = splitMode.model.findIndex(r => r.value === "zh-pinyin")
+            if (pi >= 0) splitMode.currentIndex = pi
+            if (opened) autoPreviewTimer.restart()
+        }
+    }
+    function applyScope(idx) {
+        scopeChoice = idx
+        const key = idx === 0 ? "phrase" : idx === 1 ? "from_note" : "track"
+        controller.phrases.selectPhraseScope(key)
+        if (opened && !attachOnly) autoPreviewTimer.restart()
+    }
     function open() {
         if (!opened) {
             words.text = ""
@@ -74,6 +108,7 @@ Pane {
             reviewed = false
             awaitingRows = false
             showOriginal = false
+            showAdvanced = false
             previewText = ""
             previewMode = "auto"
             previewRepeat = false
@@ -86,6 +121,8 @@ Pane {
             batchKind.currentIndex = 0
             overflowMode.currentIndex = 0
             tailMode.currentIndex = 0
+            intentMode = controller.phrases.pinyinDominant ? 0 : 1
+            scopeChoice = 2
             opened = true
             controller.previewLyricBatch("", "auto", false, true, "replace", "truncate", "keep")
         }
@@ -107,7 +144,7 @@ Pane {
     }
     function syncPreview(forceAsync) {
         autoPreviewTimer.stop()
-        if (!opened) return
+        if (!opened || attachOnly) return
         previewText = words.text
         previewMode = splitMode.currentValue
         previewRepeat = repeatBox.checked
@@ -136,6 +173,11 @@ Pane {
     }
     function refresh() { syncPreview(false) }
     function applyNow() {
+        if (attachOnly) {
+            if (words.text.trim().length > 0 && controller.phrases.attachReferenceLyrics(words.text))
+                panel.close()
+            return
+        }
         if (!panel.current && words.text.trim().length > 0 && !needsAsyncJapanese(words.text, splitMode.currentValue, effectiveSplitByChar)) {
             syncPreview(false)
         }
@@ -163,15 +205,15 @@ Pane {
     }
 
     contentItem: ColumnLayout {
-        spacing: Math.round(6 * panel.uiScale)
+        spacing: Math.round(7 * panel.uiScale)
         RowLayout {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
-                text: panel.label("填入歌词")
+                text: panel.label("灌词与汉字对照")
                 color: panel.theme.text
                 font.weight: Font.DemiBold
-                font.pixelSize: Math.round(17 * panel.uiScale)
+                font.pixelSize: Math.round(16 * panel.uiScale)
             }
             UiButton {
                 objectName: "tuningLyricPanelClose"
@@ -181,91 +223,65 @@ Pane {
                 onClicked: panel.close()
             }
         }
-        Text {
-            Layout.fillWidth: true
-            color: panel.theme.muted
-            text: String(panel.review.track || "")
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-        }
         RowLayout {
             Layout.fillWidth: true
-            Text {
-                objectName: "tuningLyricSlotCount"
-                Layout.fillWidth: true
-                color: panel.theme.text
-                wrapMode: Text.Wrap
-                text: panel.scopeSummary()
-            }
-            UiButton {
-                theme: panel.theme
-                quiet: true
-                visible: !!panel.review.original
-                objectName: "tuningLyricOriginalToggle"
-                text: panel.label(panel.showOriginal ? "收起原词" : "查看原词")
-                onClicked: panel.showOriginal = !panel.showOriginal
-            }
-        }
-        Text {
-            Layout.fillWidth: true
-            visible: panel.showOriginal && !!panel.review.original && !!panel.review.scopeCurrent
-            objectName: "tuningLyricOriginal"
-            color: panel.theme.muted
-            text: String(panel.review.original || "")
-            wrapMode: Text.Wrap
-            maximumLineCount: 4
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-        }
-        RowLayout {
-            Layout.fillWidth: true
+            spacing: 6
             UiTextField {
                 id: songQuery
                 theme: panel.theme
                 Layout.fillWidth: true
-                placeholderText: panel.label("网易云歌名、ID 或链接")
+                placeholderText: panel.label("搜网易云歌名、ID 或链接")
                 onAccepted: panel.controller.phrases.lookupLyrics(text)
             }
             UiButton {
                 theme: panel.theme
                 enabled: !!songQuery.text.trim() && !panel.controller.view.busy
-                text: panel.label("查歌词")
+                text: panel.label("搜网易云")
                 onClicked: panel.controller.phrases.lookupLyrics(songQuery.text)
             }
         }
         UiComboBox {
+            id: versionCombo
             Layout.fillWidth: true
             visible: panel.versions.length > 0
             theme: panel.theme
-            model: panel.versions.map(r => ({id:r.id, label:r.title + " · " + r.artists + " · " + r.album}))
+            model: panel.versions.map(r => ({id: r.id, label: r.title + " · " + r.artists}))
             textRole: "label"; valueRole: "id"
-            currentIndex: -1
-            displayText: currentText || panel.label("选择版本并替换整轨歌词")
+            currentIndex: panel.versions.length > 0 ? 0 : -1
             onActivated: i => panel.controller.phrases.lookupLyrics(valueAt(i))
+        }
+        Text {
+            visible: !!panel.controller.phrases.lookupNotice
+            Layout.fillWidth: true
+            text: panel.controller.phrases.lookupNotice
+            color: panel.theme.accent
+            font.pixelSize: Math.round(11 * panel.uiScale)
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
         }
         ScrollView {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(88 * panel.uiScale)
+            Layout.preferredHeight: Math.round(92 * panel.uiScale)
             contentWidth: availableWidth
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             background: Rectangle {
                 color: panel.theme.surface
                 border.color: words.activeFocus ? panel.theme.accent : panel.theme.line
-                radius: Math.round(5 * panel.uiScale)
+                radius: Math.round(6 * panel.uiScale)
             }
             UiTextArea {
                 id: words
                 theme: panel.theme
                 objectName: "tuningLyricBatchText"
-                placeholderText: panel.label("直接粘贴整段歌词（默认自动切分；也可在下方改为按空格、转拼音或日语假名）")
+                placeholderText: panel.label("搜网易云自动填入，或直接粘贴带标点/换行歌词")
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 selectByMouse: true
                 padding: Math.round(7 * panel.uiScale)
                 color: panel.theme.text
                 background: null
-                onTextChanged: if (panel.opened) autoPreviewTimer.restart()
+                onTextChanged: if (panel.opened && !panel.attachOnly) autoPreviewTimer.restart()
                 Keys.onPressed: function(event) {
                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                             && (event.modifiers & Qt.ControlModifier)) {
@@ -275,108 +291,172 @@ Pane {
                 }
             }
         }
-        RowLayout {
+        UiSegmentedControl {
+            objectName: "tuningLyricIntent"
+            theme: panel.theme
             Layout.fillWidth: true
-            spacing: Math.round(8 * panel.uiScale)
-            UiComboBox {
-                id: batchKind
-                objectName: "tuningLyricBatchKind"
-                theme: panel.theme
-                fieldLabel: panel.label("用途")
-                Layout.fillWidth: true
-                enabled: !panel.awaitingRows
-                onActivated: if (panel.opened) autoPreviewTimer.restart()
-                model: [
-                    { label: panel.label("原位填词（灌词 / 翻填）"), value: "replace" },
-                    { label: panel.label("对照原词（逐字查错）"), value: "compare" }
-                ]
-            }
-            UiButton {
-                objectName: "tuningLyricBatchExportCsv"
-                theme: panel.theme
-                quiet: true
-                text: panel.label("导出 CSV…")
-                enabled: panel.current && panel.slots.length > 0
-                onClicked: exportCsvDialog.openDeferred()
-            }
+            labels: [
+                panel.label("挂汉字对照"),
+                panel.label("填汉字"),
+                panel.label("转拼音填入")
+            ]
+            currentIndex: panel.intentMode
+            onActivated: idx => panel.applyIntent(idx)
+        }
+        UiSegmentedControl {
+            visible: !panel.attachOnly
+            theme: panel.theme
+            Layout.fillWidth: true
+            labels: [panel.label("仅当前句"), panel.label("从此音符起"), panel.label("整轨")]
+            currentIndex: panel.scopeChoice
+            onActivated: idx => panel.applyScope(idx)
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: Math.round(8 * panel.uiScale)
-            UiComboBox {
-                id: splitMode
-                objectName: "tuningLyricBatchMode"
-                theme: panel.theme
-                fieldLabel: panel.label("歌词切分方式")
+            Text {
+                objectName: "tuningLyricSlotCount"
                 Layout.fillWidth: true
-                Layout.minimumWidth: 110
-                enabled: !panel.awaitingRows
-                onActivated: if (panel.opened) autoPreviewTimer.restart()
-                model: [
-                    { label: panel.label("自动切分（推荐）"), value: "auto" },
-                    { label: panel.label("按空格隔开"), value: "space" },
-                    { label: panel.label("中文逐字"), value: "zh" },
-                    { label: panel.label("中文转拼音（V家适用）"), value: "zh-pinyin" },
-                    { label: panel.label("英文单词"), value: "en-words" },
-                    { label: panel.label("日语假名（按音拍）"), value: "ja-kana" },
-                    { label: panel.label("日语罗马音（按音拍）"), value: "ja-romaji" }
-                ]
-            }
-            UiCheckBox {
-                id: repeatBox
-                objectName: "tuningLyricBatchRepeat"
-                theme: panel.theme
-                visible: !panel.isCompare
-                text: panel.label("循环填充")
-                checked: false
-                enabled: !panel.awaitingRows
-                onToggled: if (panel.opened) autoPreviewTimer.restart()
+                color: panel.theme.muted
+                font.pixelSize: Math.round(12 * panel.uiScale)
+                wrapMode: Text.Wrap
+                text: panel.scopeSummary()
             }
             UiButton {
-                objectName: "tuningLyricBatchPreview"
                 theme: panel.theme
                 quiet: true
-                text: panel.label(panel.isCompare ? "开始对照" : "核对配对")
-                enabled: !panel.awaitingRows && words.text.trim().length > 0
-                onClicked: panel.refresh()
-            }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Math.round(8 * panel.uiScale)
-            visible: !panel.isCompare && !repeatBox.checked
-            UiComboBox {
-                id: overflowMode
-                objectName: "tuningLyricBatchOverflow"
-                theme: panel.theme
-                fieldLabel: panel.label("多出字处理")
-                Layout.fillWidth: true
-                enabled: !panel.awaitingRows
-                onActivated: if (panel.opened) autoPreviewTimer.restart()
-                model: [
-                    { label: panel.label("超出忽略"), value: "truncate" },
-                    { label: panel.label("落到后续延音位"), value: "extend" }
-                ]
-            }
-            UiComboBox {
-                id: tailMode
-                objectName: "tuningLyricBatchTail"
-                theme: panel.theme
-                fieldLabel: panel.label("剩余槽处理")
-                Layout.fillWidth: true
-                enabled: !panel.awaitingRows
-                onActivated: if (panel.opened) autoPreviewTimer.restart()
-                model: [
-                    { label: panel.label("保留原歌词"), value: "keep" },
-                    { label: panel.label("清空为 -"), value: "blank" }
-                ]
+                visible: !panel.attachOnly && !!panel.review.original
+                objectName: "tuningLyricOriginalToggle"
+                text: panel.label(panel.showOriginal ? "收起原词" : "查看原词")
+                onClicked: panel.showOriginal = !panel.showOriginal
             }
         }
         Text {
+            Layout.fillWidth: true
+            visible: !panel.attachOnly && panel.showOriginal && !!panel.review.original && !!panel.review.scopeCurrent
+            objectName: "tuningLyricOriginal"
+            color: panel.theme.muted
+            text: String(panel.review.original || "")
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+        }
+        UiButton {
+            visible: !panel.attachOnly
+            theme: panel.theme
+            quiet: true
+            Layout.fillWidth: true
+            disclosure: panel.showAdvanced ? 1 : 0
+            text: panel.label("更多切分与边界规则")
+            onClicked: panel.showAdvanced = !panel.showAdvanced
+        }
+        ColumnLayout {
+            visible: !panel.attachOnly && panel.showAdvanced
+            Layout.fillWidth: true
+            spacing: Math.round(6 * panel.uiScale)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Math.round(6 * panel.uiScale)
+                UiComboBox {
+                    id: batchKind
+                    objectName: "tuningLyricBatchKind"
+                    theme: panel.theme
+                    fieldLabel: panel.label("用途")
+                    Layout.fillWidth: true
+                    enabled: !panel.awaitingRows
+                    onActivated: if (panel.opened) autoPreviewTimer.restart()
+                    model: [
+                        { label: panel.label("原位填词（灌词 / 翻填）"), value: "replace" },
+                        { label: panel.label("对照原词（逐字查错）"), value: "compare" }
+                    ]
+                }
+                UiButton {
+                    objectName: "tuningLyricBatchExportCsv"
+                    theme: panel.theme
+                    quiet: true
+                    text: panel.label("导出 CSV…")
+                    enabled: panel.current && panel.slots.length > 0
+                    onClicked: exportCsvDialog.openDeferred()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Math.round(6 * panel.uiScale)
+                UiComboBox {
+                    id: splitMode
+                    objectName: "tuningLyricBatchMode"
+                    theme: panel.theme
+                    fieldLabel: panel.label("歌词切分方式")
+                    Layout.fillWidth: true
+                    enabled: !panel.awaitingRows
+                    onActivated: if (panel.opened) autoPreviewTimer.restart()
+                    model: [
+                        { label: panel.label("自动切分（推荐）"), value: "auto" },
+                        { label: panel.label("按空格隔开"), value: "space" },
+                        { label: panel.label("中文逐字"), value: "zh" },
+                        { label: panel.label("中文转拼音（V家适用）"), value: "zh-pinyin" },
+                        { label: panel.label("英文单词"), value: "en-words" },
+                        { label: panel.label("日语假名（按音拍）"), value: "ja-kana" },
+                        { label: panel.label("日语罗马音（按音拍）"), value: "ja-romaji" }
+                    ]
+                }
+                UiCheckBox {
+                    id: repeatBox
+                    objectName: "tuningLyricBatchRepeat"
+                    theme: panel.theme
+                    visible: !panel.isCompare
+                    text: panel.label("循环填充")
+                    checked: false
+                    enabled: !panel.awaitingRows
+                    onToggled: if (panel.opened) autoPreviewTimer.restart()
+                }
+                UiButton {
+                    objectName: "tuningLyricBatchPreview"
+                    theme: panel.theme
+                    quiet: true
+                    text: panel.label(panel.isCompare ? "开始对照" : "核对配对")
+                    enabled: !panel.awaitingRows && words.text.trim().length > 0
+                    onClicked: panel.refresh()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Math.round(6 * panel.uiScale)
+                visible: !panel.isCompare && !repeatBox.checked
+                UiComboBox {
+                    id: overflowMode
+                    objectName: "tuningLyricBatchOverflow"
+                    theme: panel.theme
+                    fieldLabel: panel.label("多出字处理")
+                    Layout.fillWidth: true
+                    enabled: !panel.awaitingRows
+                    onActivated: if (panel.opened) autoPreviewTimer.restart()
+                    model: [
+                        { label: panel.label("超出忽略"), value: "truncate" },
+                        { label: panel.label("落到后续延音位"), value: "extend" }
+                    ]
+                }
+                UiComboBox {
+                    id: tailMode
+                    objectName: "tuningLyricBatchTail"
+                    theme: panel.theme
+                    fieldLabel: panel.label("剩余槽处理")
+                    Layout.fillWidth: true
+                    enabled: !panel.awaitingRows
+                    onActivated: if (panel.opened) autoPreviewTimer.restart()
+                    model: [
+                        { label: panel.label("保留原歌词"), value: "keep" },
+                        { label: panel.label("清空为 -"), value: "blank" }
+                    ]
+                }
+            }
+        }
+        Text {
+            visible: !panel.attachOnly
             objectName: "tuningLyricReviewStatus"
             Layout.fillWidth: true
             color: (panel.review.reason || (panel.current && panel.review.blocked)) ? panel.theme.error : panel.theme.muted
-            font.pixelSize: Math.round(12 * panel.uiScale)
+            font.pixelSize: Math.round(11 * panel.uiScale)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: panel.awaitingRows ? panel.label("正在配对歌词…") : panel.review.reason || (
@@ -397,10 +477,40 @@ Pane {
                 : panel.current
                     ? panel.label("拟修改音符") + " · " + String(panel.review.changes || 0)
                       + (panel.review.rowsTruncated ? " · " + panel.label("仅预览前 200 处") : "")
-                : panel.label("只改歌词与必要发音，不改旋律和参数；Ctrl+Enter 一键填入。"))
+                : panel.label("Ctrl+Enter 一键填入；原旋律与参数保持不变。"))
+        }
+        Item {
+            visible: panel.attachOnly
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            UiCard {
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                theme: panel.theme
+                implicitHeight: attachHint.implicitHeight + 24
+                ColumnLayout {
+                    id: attachHint
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.margins: 12; spacing: 6
+                    Label {
+                        Layout.fillWidth: true
+                        text: panel.label("为什么推荐「挂汉字对照」？")
+                        color: panel.theme.text
+                        font.weight: Font.DemiBold
+                        font.pixelSize: 13
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: panel.label("VOCALOID 等中文声库需要保留音符里的拼音。开启此模式不会修改任何音符拼音，仅将上方带标点歌词与时间轴挂钩到左栏，自动按原句分句并双行对照显示。")
+                        color: panel.theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
         }
         ListView {
             id: list
+            visible: !panel.attachOnly
             objectName: "tuningLyricBatchRows"
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -496,8 +606,11 @@ Pane {
             objectName: "tuningLyricBatchApply"
             theme: panel.theme
             primary: true
-            text: panel.label(panel.isCompare ? "只修正错字" : "确定填入")
-            enabled: panel.current && !!panel.review.canApply
+            text: panel.attachOnly
+                ? panel.label("挂钩汉字并重新分句")
+                : panel.label(panel.isCompare ? "只修正错字" : "确定填入")
+            enabled: panel.attachOnly ? (words.text.trim().length > 0 && !panel.controller.view.busy)
+                                      : (panel.current && !!panel.review.canApply)
             onClicked: panel.applyNow()
         }
     }

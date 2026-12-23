@@ -176,7 +176,7 @@ class QuickTuningReviewMixin:
         if not status.get('canApply'):
             return False
         if not status['changes']:
-            self.phrases.realign(self._lyric_batch['rawText'])
+            self._phrases.realign(self._lyric_batch['rawText'])
             self.dismissLyricBatch()
             return True
         try:
@@ -194,7 +194,7 @@ class QuickTuningReviewMixin:
         self._replace_edits(project, self._regions, '整句歌词已更新，可一次撤销。')
         self._review_resolved |= self._review_draft_resolutions()
         if batch['scopeMode'] == 'track' and batch['batchKind'] == 'replace':
-            self.phrases.realign(batch['rawText'])
+            self._phrases.realign(batch['rawText'])
         self.reviewChanged.emit()
         return True
 
@@ -210,6 +210,8 @@ class QuickTuningReviewMixin:
             self.editingIssuesChanged.emit()
 
     def _review_tracks(self):
+        if not self.project:
+            return {}
         tracks = sorted(self.project.tracks.values(), key=lambda row: row['index'])
         voices = {}
         for track in tracks:
@@ -298,7 +300,7 @@ class QuickTuningReviewMixin:
         self._review_end = max((row['end'] + .15 for row in self._review_items.values()
                                 if row['category'] == 'missed_syllable' and row['trackId']), default=0.)
         self._review_resolved = self._review_draft_resolutions()
-        self.phrases.install(phrase_data)
+        self._phrases.install(phrase_data)
         self.reviewChanged.emit()
         self.reviewFocusChanged.emit()
         self.reviewAudioChanged.emit()
@@ -500,24 +502,43 @@ class QuickTuningReviewMixin:
             self.reviewFocusChanged.emit()
         self._start_review_audio()
 
+    def _resolve_phrase_audio_path(self):
+        if not self.project:
+            return None
+        phrases = getattr(self, '_phrases', None)
+        voice = phrases.voice if phrases is not None else 'lead'
+        path = self._review_sources.get(voice, {}).get(self._review_audio_mode)
+        if self._review_audio_mode == 'dry':
+            path = self._studio_reference or path
+        if path and Path(path).is_file():
+            return path
+        if self._studio_reference and Path(self._studio_reference).is_file():
+            return self._studio_reference
+        return None
+
     @Slot(str, float, bool)
     def auditionPhrase(self, mode='both', balance=.25, loop=False):
         previous = self._review_audio_request
         self.stopReviewAudio()
         if previous and previous[0] == '__phrase__':
             return
-        phrase = self.phrases.current
+        phrases = getattr(self, '_phrases', None)
+        phrase = phrases.current if phrases is not None else None
         if not phrase:
             return self._review_blocked(tr('请先选择乐句。'))
-        path = self._review_sources.get(self.phrases.voice, {}).get(self._review_audio_mode)
-        if self._review_audio_mode == 'dry':
-            path = self._studio_reference or path
-        if not path and mode != 'piano':
-            return self._review_blocked(tr('该声部没有可试听的音频。'))
+        path = self._resolve_phrase_audio_path()
         notes = [self.project.notes[key] for key in phrase.note_ids if key in self.project.notes]
+        notice = ''
+        if not path and mode != 'piano':
+            if not notes:
+                return self._review_blocked(tr('当前乐句没有可试听的音符或原唱音频。'))
+            mode = 'piano'
+            notice = tr('当前工程未绑定原唱音频，已自动切换为轻钢琴试听。')
+        elif mode == 'piano' and not notes:
+            return self._review_blocked(tr('当前乐句没有可试听的音符。'))
         self._review_audio_request = ('__phrase__', path, dict(start=phrase.start, end=phrase.end),
                                       dict(mode=mode, notes=notes, balance=balance, loop=loop, pad_sec=0.))
-        self._review_notice = ''
+        self._review_notice = notice
         self.reviewFocusChanged.emit()
         self._start_review_audio()
 

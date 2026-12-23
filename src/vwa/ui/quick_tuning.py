@@ -1876,7 +1876,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                 'extra': extra[:32], 'extraCount': len(extra),
                 'reason': tr(reason), 'blocked': blocked, 'changes': changes,
                 'pending': bool(review.get('pending')),
-                'track': review['track'], 'canApply': bool((changes or self.phrases.can_realign(review))
+                'track': review['track'], 'canApply': bool((changes or self._phrases.can_realign(review))
                                                           and not (reason or blocked)
                                                           and not self._editing_blocked)}
 
