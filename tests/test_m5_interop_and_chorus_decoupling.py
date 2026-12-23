@@ -162,7 +162,8 @@ class InteropTests(unittest.TestCase):
         try:
             engine, window, bridge, _ = create_workspace(app, root=ROOT, viewport=(1440, 900), scale=100)
             try:
-                for route, item in [('updates', 'settingsShowChorusWorkspace'), ('tuning', 'tuningReferenceTransportButton'),
+                # The phrase player now owns playAction, including reference playback without a selection.
+                for route, item in [('updates', 'settingsShowChorusWorkspace'), ('tuning', 'playPhrase'),
                                     ('audio_mixdown', 'mixdownExportReaperButton')]:
                     bridge.navigate(route, skip_song_apply=True)
                     # PageLoader is asynchronous: poll for the page item instead of

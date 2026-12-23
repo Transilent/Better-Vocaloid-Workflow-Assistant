@@ -74,6 +74,15 @@ def _alignment(midi, step, lane):
                 confidence=fit['confidence'], coverage=fit['coverage'])
 
 
+def _alignment_warnings(confidence, audio_seconds, score_seconds):
+    # Coverage is measured on the audio side. A short unrelated clip can
+    # score perfect coverage against a small fragment of a much longer song.
+    short = audio_seconds < .1 * score_seconds
+    if confidence < (.8 if short else .6):
+        raise ValueError(f"Low confidence matching reference vocal to score ({confidence:.3f})")
+    return ['Low alignment confidence. Review the reference and score before use.'] if confidence < .8 else []
+
+
 def _warp(phrase, notes, midi, step, vocals, offset, lanes, lane):
     shifted = matching.shift_score_notes(notes, offset=offset)
     lag, _, _, _ = matching.estimate_phrase_score_shift(
@@ -153,7 +162,10 @@ def _compile(fmt, clock, ppq, placement, note, times, channel, values, density):
     if not points:
         return None
     if density == 'editable':
-        tolerance = 3 if channel == 'pitchDelta' and fmt != 'acep' else .015
+        # Editable pitch uses a 15-cent budget. ACE anchors are in semitones.
+        tolerance = .015
+        if channel == 'pitchDelta':
+            tolerance = .15 if fmt == 'acep' else 15
         points = simplify(points, tolerance)
     payload = dict(placement_id=placement.placement_id, channel=channel, anchors=points)
     if fmt == 'acep' and channel == 'pitchDelta':
@@ -213,6 +225,8 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
         candidates = [(lane, _alignment(midi, step, lane)) for lane in preferred or available]
         lane, fit = max(candidates, key=lambda pair: (pair[1]['confidence'], pair[1]['coverage'],
                                                       -abs(pair[1]['transpose_semitones'])))
+        duration = max(n.end for n in lane.notes) - lane.notes[0].start
+        fit['warnings'] = _alignment_warnings(fit['confidence'], len(midi) * step, duration)
         used.add(lane.id)
         alignments.append(dict(voice=voice, track_id=lane.id, **fit))
         corrected = midi + fit['transpose_semitones'] - fit['octave_shift']
@@ -292,6 +306,7 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
         if _signature(checked.score.to_editable_score()) != original or file_hash(source) != snapshot.sha256:
             raise ValueError('Score verification failed')
         report = {**alignments[0], 'tracks': alignments, 'phrase_alignments': reports,
+                  'warnings': sorted({w for track in alignments for w in track['warnings']}),
                   'capability_negotiation': negotiate_expression(wanted, caps, written=written),
                   'pitch_written': 'pitch' in written, 'notes_preserved_exact': True, 'source_score_sha256': snapshot.sha256,
                   'output_score_sha256': checked.sha256, 'curve_operations': len(ops)}

@@ -439,6 +439,20 @@ class Layout(vocaloid.Layout):
         super().__init__(self.sequence)
         self.version = str(version)
 
+    def analysis_controllers(self, track, index):
+        """Read in-part automation without relaxing the edit lock on trailing events."""
+        raw = self.sequence['tracks'][track]['parts'][index]
+        if all(c['events'] is not None for c in raw['controllers']):
+            return raw['controllers']
+        version = int(self.version)
+        part, _ = self._native_parts[track, index]
+        rows, _, _ = _control_rows(part, _NAMES[version], _CONTROL_IDS[version],
+                                   2**31 - 1, runs=self._runs if version == 4 else ())
+        for row in rows:
+            if row['events'] is not None:
+                row['events'] = [e for e in row['events'] if e['pos'] <= raw['duration']]
+        return rows
+
 
     @cached_property
     def native_tracks(self):

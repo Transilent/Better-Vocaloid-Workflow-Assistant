@@ -447,6 +447,7 @@ def distill_style_card(
         analyze_dry_vocal,
         analyze_reference,
         make_structure_recipe,
+        project_card_span,
         structure_draft,
     )
 
@@ -470,9 +471,9 @@ def distill_style_card(
         phrases, _, _ = _build_phrases(Path(job), snap, track_idx)
         target_spans = _merge_phrase_indices(phrases, list(phrase_indices))
     elif snap is not None:
-        notes = _score_notes_for_track(snap.score, track_idx)
-        if notes:
-            target_spans = [(min(n['start'] for n in notes), max(n['end'] for n in notes))]
+        span = project_card_span(snap, track_idx)
+        if span:
+            target_spans = [span]
     if not target_spans and audio_path is None:
         raise ValueError('请提供工程或参考原唱音频以蒸馏风格卡片。')
     if not target_spans:

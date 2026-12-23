@@ -141,11 +141,15 @@ def _estimate_f0_autocorr(samples: np.ndarray, sr: int, step: float = FRAME_STEP
     x = np.asarray(samples, dtype=np.float32)
     pad_right = max(win_n, (n_frames - 1) * hop + win_n - len(x) - win_n // 2 + 1)
     padded = np.pad(x, (win_n // 2, pad_right), mode='constant')
-    frames = np.lib.stride_tricks.sliding_window_view(padded, win_n)[::hop][active_idx].astype(np.float64)
-    frames = frames - np.mean(frames, axis=1, keepdims=True)
+    windows = np.lib.stride_tricks.sliding_window_view(padded, win_n)[::hop]
     fft_n = 1 << (win_n * 2 - 1).bit_length()
-    spec = np.fft.rfft(frames, n=fft_n, axis=1)
-    ac = np.fft.irfft(spec * np.conj(spec), n=fft_n, axis=1)[:, :max_lag + 1]
+    # Only the short lag range survives each FFT batch on long recordings.
+    ac = np.empty((len(active_idx), max_lag + 1))
+    for start in range(0, len(active_idx), 512):
+        frames = windows[active_idx[start:start + 512]].astype(np.float64)
+        frames -= np.mean(frames, axis=1, keepdims=True)
+        spec = np.fft.rfft(frames, n=fft_n, axis=1)
+        ac[start:start + 512] = np.fft.irfft(spec * np.conj(spec), n=fft_n, axis=1)[:, :max_lag + 1]
     ac0 = ac[:, 0]
     for row_i, frame_i in enumerate(active_idx):
         if ac0[row_i] <= 1e-10:
@@ -264,7 +268,12 @@ def estimate_loudness_match_db(ref_rms_db: np.ndarray, ren_rms_db: np.ndarray) -
 
 def _estimate_local_shift_ms(ref_act: np.ndarray, ren_act: np.ndarray, start_i: int, end_i: int,
                              offset_frames: int, *, step: float = FRAME_STEP, max_shift_s: float = 0.28) -> float:
-    ref_seg = _onset_envelope(ref_act[max(0, start_i):min(len(ref_act), end_i)])
+    # Keep zero residual lag eligible when a global advance trims the first phrase.
+    start_i = max(0, start_i, -offset_frames)
+    end_i = min(len(ref_act), end_i, len(ren_act) - offset_frames)
+    if end_i <= start_i:
+        return 0.0
+    ref_seg = _onset_envelope(ref_act[start_i:end_i])
     if ref_seg.size < 8 or float(np.max(ref_seg)) < 1e-4:
         return 0.0
     max_lag = int(round(max_shift_s / step))
@@ -296,7 +305,7 @@ def _vibrato_depth_cents(midi_seg: np.ndarray, voiced_seg: np.ndarray, step: flo
         return None
     # Measure longest contiguous voiced span inside the segment.
     idx = np.flatnonzero(valid)
-    splits = np.where(np.diff(idx) > 2)[0] + 1
+    splits = np.where((np.diff(idx) > 2) | (np.abs(np.diff(midi_seg[idx])) > 1.0))[0] + 1
     runs = np.split(idx, splits)
     longest = max(runs, key=len)
     if len(longest) < int(round(0.32 / step)):
@@ -429,7 +438,10 @@ def _channel_support(host_capabilities: Any, feature: str) -> tuple[bool, str]:
     if host_capabilities is None:
         return True, feature
     if feature == 'pitch':
-        return True, 'pitchDelta'
+        fmt = str(getattr(host_capabilities, 'format', '')).lower()
+        channel = {'svp': 'pitchDelta', 'ustx': 'pitd', 'vsqx': 'PIT',
+                   'vpr': 'pitchBend', 'vprx': 'pitchBend', 'acep': 'pitchDelta'}.get(fmt)
+        return bool(channel and getattr(host_capabilities, 'writable_container', None) is not False), channel or 'pitch'
     feats = getattr(host_capabilities, 'features', None) or {}
     cap = feats.get(feature)
     if cap is None:
@@ -556,6 +568,9 @@ def analyze_vocal_render_diff(
         t_m = ren_midi[ts0:te0] - detected_transpose
         t_v = ren_voiced[ts0:te0]
         both_v = r_v & t_v & np.isfinite(r_m) & np.isfinite(t_m)
+        if detected_transpose:
+            # Transposed consonants and tails often lock onto different harmonics.
+            both_v &= (ref_act[rs0:re0] > .35) & (ren_act[ts0:te0] > .35)
         if int(np.count_nonzero(both_v)) >= 3:
             cents_diff = (t_m[both_v] - r_m[both_v]) * 100.0
             pitch_bias = round(float(np.median(cents_diff)), 1)
@@ -564,8 +579,8 @@ def analyze_vocal_render_diff(
         else:
             pitch_bias, pitch_mae = 0.0, 0.0
 
-        ref_vib = _vibrato_depth_cents(r_m, r_v, step=step)
-        ren_vib = _vibrato_depth_cents(t_m, t_v, step=step)
+        ref_vib = _vibrato_depth_cents(r_m, both_v, step=step)
+        ren_vib = _vibrato_depth_cents(t_m, both_v, step=step)
         vibrato_diff = round(ren_vib - ref_vib, 1) if (ref_vib is not None and ren_vib is not None) else 0.0
 
         # 3) Loudness & breathiness diff on active frames.
@@ -657,17 +672,26 @@ def analyze_vocal_render_diff(
                 'action_zh': action_zh + suffix,
             })
 
-        if abs(pitch_bias) >= 22.0 or pitch_mae >= 35.0:
+        pitch_alert = abs(pitch_bias) >= 22.0 or pitch_mae >= 35.0
+        if detected_transpose and pitch_alert:
+            # Retain raw MAE in the report, but require sustained evidence before
+            # recommending a detune correction after a key change.
+            pitch_alert = len(cents_diff) >= 10 and abs(pitch_bias) >= 22.0 and (
+                np.mean(np.abs(cents_diff - pitch_bias) <= 35.0) >= .65)
+        if pitch_alert:
             sev = 'high' if (abs(pitch_bias) >= 45.0 or pitch_mae >= 65.0) else 'medium'
             direction = '偏高' if pitch_bias > 0 else '偏低'
             semi_hint = '约半个半音' if 38.0 <= abs(pitch_bias) <= 68.0 else f'约 {abs(pitch_bias):.0f} 音分'
             words_hint = f"重点照顾「{'、'.join(offending_pitch_words)}」这几个字，" if offending_pitch_words else ''
-            if pitch_bias > 0:
-                advice = f'这句整体唱得有点偏高（{pitch_bias:+.0f}¢，容易听着发紧）。建议在 {host} 里把本句音高线往下压{semi_hint}，{words_hint}起音滑音顺自然一点。'
-            elif pitch_bias < 0:
-                advice = f'这句整体略偏低（{pitch_bias:+.0f}¢，容易显得发虚/掉气）。建议在 {host} 里把音高线托高{semi_hint}，{words_hint}尤其稳住句尾别往下坠。'
-            else:
+            if abs(pitch_bias) < 22.0:
+                direction = '波动'
                 advice = f'这句局部音准起伏偏差较大（均差 {pitch_mae:.0f}¢）。{words_hint}建议对照原唱 A 在 {host} 里把拐弯和滑音拉回中心音高。'
+            elif pitch_bias > 0:
+                advice = f'这句整体唱得有点偏高（{pitch_bias:+.0f}¢，容易听着发紧）。建议在 {host} 里把本句音高线往下压{semi_hint}，{words_hint}起音滑音顺自然一点。'
+            else:
+                advice = f'这句整体略偏低（{pitch_bias:+.0f}¢，容易显得发虚/掉气）。建议在 {host} 里把音高线托高{semi_hint}，{words_hint}尤其稳住句尾别往下坠。'
+            _, pitch_channel = _channel_support(host_capabilities, 'pitch')
+            advice = f'{pitch_channel} · {advice}'
             _add_issue('pitch', sev, f'音准{direction} {pitch_bias:+.0f}¢（均差 {pitch_mae:.0f}¢）',
                        pitch_bias, 'cents', 'pitch', advice)
         if abs(vibrato_diff) >= 14.0:
@@ -682,7 +706,7 @@ def analyze_vocal_render_diff(
         if abs(timing_ms) >= 35.0:
             sev = 'high' if abs(timing_ms) >= 75.0 else 'medium'
             label = '整体拖拍' if timing_ms > 0 else '整体抢拍'
-            grid_hint = '约 1/32 拍' if abs(timing_ms) >= 60.0 else '一小格'
+            grid_hint = f'{abs(timing_ms):.0f} ms'
             advice = (
                 f'这句进拍慢了约 {abs(timing_ms):.0f} ms（听感拖拍发懒）。建议在 {host} 里把本句音符整体往前挪 {grid_hint}，或把句首辅音提前一点，立刻会利落很多。'
                 if timing_ms > 0 else
@@ -701,7 +725,7 @@ def analyze_vocal_render_diff(
                 f'这句情绪明显塌下去了（比原唱轻 {abs(loud_diff):.1f} dB），{lw_hint}建议在 {host} 的{ch_txt}通道整体推高约 +{abs(loud_diff):.1f} dB，把重音字顶起来。'
             )
             _add_issue('loudness', sev, f'{label} {loud_diff:+.1f} dB', loud_diff, 'dB', 'loudness', advice)
-        if abs(breath_diff) >= 0.08:
+        if abs(breath_diff) >= 0.06:
             sev = 'medium' if abs(breath_diff) >= 0.16 else 'low'
             label = '气声偏重' if breath_diff > 0 else '气声偏干'
             _, b_ch = _channel_support(host_capabilities, 'breathiness')

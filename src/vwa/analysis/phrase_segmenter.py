@@ -25,7 +25,8 @@ class VocalPhrase:
 
 
 _CONTINUATION_LYRICS = frozenset(('-', '+', '+~', '+*', '—', 'ー'))
-_LATIN_EDGE_RE = re.compile(r"[A-Za-z0-9']")
+_LATIN_EDGE_RE = re.compile(r"[A-Za-z0-9'À-ÖØ-öø-ɏ]")
+_PAUSES = frozenset(('br', 'breath', 'rest'))
 
 
 def format_note_lyrics(lyrics):
@@ -33,7 +34,7 @@ def format_note_lyrics(lyrics):
     out = []
     for raw in lyrics:
         token = str(raw or '').strip()
-        if not token or token in _CONTINUATION_LYRICS:
+        if not token or token in _CONTINUATION_LYRICS or token.lower() in _PAUSES:
             continue
         if out and _LATIN_EDGE_RE.match(out[-1][-1]) and _LATIN_EDGE_RE.match(token[0]):
             out.append(' ')
@@ -134,17 +135,45 @@ def _text_groups(lines, notes, language, *, timed):
     if timed and not aligned:
         return []
     # Continuations remain on the preceding lyric even at a line break.
-    positions = np.cumsum([len(row) for row in actual]) if aligned else None
+    weights = [len(row) for row in actual] if aligned else [
+        int(n.lyric.strip() not in _CONTINUATION_LYRICS) for n in notes]
+    positions = np.cumsum(weights)
+    total = sum(weights)
     groups = []
     left = count = 0
     for (index, line), tokens in zip(lines, expected):
         count += len(tokens)
-        right = (int(np.searchsorted(positions, count, side='right')) if aligned
-                 else round(count * len(notes) / len(flat)))
+        target = round(count * total / len(flat))
+        right = int(np.searchsorted(positions, target, side='right'))
+        # A single extra or missing syllable should not pull a line across a rest.
+        if not aligned and abs(total - len(flat)) == 1 and count < len(flat):
+            for near in (target, target - 1, target + 1):
+                j = int(np.searchsorted(positions, near, side='right'))
+                if left < j < len(notes) and notes[j].start - notes[j-1].end >= .45:
+                    right = j
+                    break
         if right > left:
             groups.append((index, line, notes[left:right]))
             left = right
     return groups
+
+
+def _display_chunks(text, chunks, language):
+    """Keep trailing punctuation with its syllable when subdividing a lyric line."""
+    if not text or len(chunks) == 1:
+        return [text] * len(chunks)
+    starts = [i for i, c in enumerate(text) if unicodedata.category(c)[0] in 'LNM']
+    if language == 'en':
+        starts = [m.start() for m in re.finditer(r"\b\w+(?:['’]\w+)*", text)]
+    weights = [sum(n.lyric.strip() not in _CONTINUATION_LYRICS for n in group)
+               for _, _, group in chunks]
+    total = sum(weights)
+    cuts = [0]
+    for count in np.cumsum(weights[:-1]):
+        index = round(len(starts) * count / max(1, total))
+        cuts.append(starts[index] if index < len(starts) else len(text))
+    cuts.append(len(text))
+    return [text[a:b].strip() for a, b in zip(cuts, cuts[1:])]
 
 
 def _fallback(notes, breaths, beat, bar):
@@ -169,6 +198,9 @@ def _fallback(notes, breaths, beat, bar):
             continue
         before = g[0].start - groups[i-1][-1].end if i else np.inf
         after = groups[i+1][0].start - g[-1].end if i+1 < len(groups) else np.inf
+        if min(before, after) >= .45:
+            i += 1
+            continue
         j = i-1 if before <= after else i
         groups[j].extend(groups.pop(j+1))
         i = j
@@ -219,7 +251,7 @@ def segment_vocal_phrases(notes, *, cues=None, raw_text='', language='zh', breat
         start = float(_field(n, 'start', _field(n, 'start_sec', _field(n, 'onset', 0))))
         end = float(_field(n, 'end', _field(n, 'end_sec', _field(n, 'offset', start))))
         lyric = str(_field(n, 'lyric', '') or '')
-        if lyric.strip().lower() in ('br', 'breath', 'rest'):
+        if lyric.strip().lower() in _PAUSES:
             pauses.append((start, end))
         elif end > start:
             rows.append(_Note(start, end, lyric, _field(n, 'note_id', _field(n, 'id', i))))
@@ -258,11 +290,17 @@ def segment_vocal_phrases(notes, *, cues=None, raw_text='', language='zh', breat
     if not groups:
         tier = 'acoustic_fallback'
         groups = _fallback(rows, pauses, beat, bar)
+        if raw_text.strip() and language == 'zh' and groups:
+            units = tokenize_with_punctuation_map(raw_text, language)[0]
+            if len(units) == sum(n.lyric.strip() not in _CONTINUATION_LYRICS for n in rows):
+                spans = [(g[0].start, g[-1].end, g) for _, _, g in groups]
+                labels = _display_chunks(raw_text.strip(), spans, language)
+                groups = [(index, label, g) for (index, _, g), label in zip(groups, labels)]
     phrases = []
     for index, line, group in groups:
         chunks = _chunks(group, line, energy, energy_frame_sec, bar, language)
-        for a, b, members in chunks:
-            display = line if line and len(chunks) == 1 else format_note_lyrics(n.lyric for n in members)
+        for (a, b, members), label in zip(chunks, _display_chunks(line, chunks, language)):
+            display = label or format_note_lyrics(n.lyric for n in members)
             phrases.append(VocalPhrase(f'{track_id}:phrase:{len(phrases)}', a, b, track_id,
                                        tuple(n.id for n in members if n.id is not None), display, tier,
                                        index, len(chunks) > 1, .65 if tier == 'acoustic_fallback' else .95))

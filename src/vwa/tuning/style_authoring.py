@@ -151,6 +151,17 @@ def _eligible_notes(rows, span=None):
     return notes, excluded
 
 
+def project_card_span(snapshot, track_index):
+    """Select the most complete eligible note evidence within the reference budget."""
+    _, _, layout, _, index = _score(snapshot.path, track_index, snapshot=snapshot)
+    notes, _ = _eligible_notes(_notes(layout, index))
+    if not notes:
+        return None
+    windows = _core_windows(_phrases(notes), (0., MAX_REFERENCE_SECONDS))
+    best = max(windows, key=lambda row: row[1] - row[0], default=None)
+    return (notes[best[0]].start, notes[best[1] - 1].end) if best else None
+
+
 def _selection(rows, span):
     if not rows:
         raise ValueError('参考轨道没有可分析的音符。')
@@ -433,6 +444,7 @@ def _pitch_samples(snapshot, layout, note, times, cache, *, include_default=Fals
         if snapshot.format == 'vsqx':
             from vwa.tuning.tuning_native import at_path
             raw = at_path(data, note.part.path)
+            raw = dict(raw, controllers=layout.analysis_controllers(part.track_index, part.index))
         else:
             raw = note.part.raw
         cache[note.part.path] = _collect(data, snapshot.format, raw)
