@@ -47,7 +47,8 @@ def test_preparation_lrc_preserves_source_lines(tmp_path):
         lyrics.write_bytes(source)
         reference = preparation_lrc(lyrics)
         assert reference.text_for('en') == '首行\n訳の印のない行\n副歌\n副歌'
-        assert reference.cues == []
+        assert [round(c.start, 2) for c in reference.cues] == [18., 1.8, 1.8, 3.61, 3.]
+        assert reference.raw_lines == ('首行', '訳の印のない行', '副歌', '副歌')
         assert lyrics.read_bytes() == source
 
 

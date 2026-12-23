@@ -107,7 +107,7 @@ class QuickPreparationSources(QObject):
         if (self.owner.workBusy or self.owner.route != 'processing' or draft is not self.draft
                 or song != self.owner.songs.current.get('id')):
             return False
-        updated = draft.apply_lyrics('lead', reference).edit('reference_mode', 'local')
+        updated = draft.apply_lyrics('lead', reference, display_raw=True).edit('reference_mode', 'local')
         self.owner._update_draft(lambda: self.owner.state.set_draft(updated))
         return True
 
@@ -505,7 +505,7 @@ class QuickPreparationSources(QObject):
     def applyLyrics(self):
         if self.worker.kind or not self.view['canApply']:
             return False
-        draft = self.draft.apply_lyrics('lead', self._reference).edit('reference_mode', 'netease')
+        draft = self.draft.apply_lyrics('lead', self._reference, display_raw=True).edit('reference_mode', 'netease')
         self.owner._update_draft(lambda: self.owner.state.set_draft(draft))
         self._reference = None
         self.changed.emit()

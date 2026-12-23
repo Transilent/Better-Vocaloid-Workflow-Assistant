@@ -383,14 +383,22 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     from vwa.analysis.pitch_accuracy import load_pitch
     from vwa.formats.midi_io import review_midi_notes, write_review_csv
     pitch_path = pending / (voice + '.pitch.npz')
+    from vwa.preparation.lyrics_sources import load_reference_lyrics
+    from vwa.state.project_state import load_confirmed_phrases
+    reference = load_reference_lyrics(job, voice=voice) if recognize_lyrics and voice in ('lead', 'vocals', 'backing') else None
+    lead_midi = job / 'midi' / 'lead' / 'lead.mid'
     review = build_transcription_review_items(
         review_midi_notes(pending / (voice + '.mid')), voice=voice,
         pitch_result=load_pitch(pitch_path) if pitch_path.is_file() else None,
         aligned_phonemes=quality.get('aligned_phonemes'),
         coverage_gaps=quality.get('aligned_coverage'),
         pitch_spike_hints=quality.get('pitch_spike_hints'),
-        reference_lyrics=reference_lyrics, quality_report=quality,
+        reference_lyrics=reference.display_text if reference else reference_lyrics, quality_report=quality,
+        reference_cues=reference.cues if reference else None, language=language, bpm=request.get('bpm') or 120.,
+        harmony_reference_notes=review_midi_notes(lead_midi) if voice == 'backing' and lead_midi.is_file() else None,
+        confirmed_phrases=load_confirmed_phrases(job),
         audio_path=cfg.audio_path)
+    report['phrases'] = review['phrases']
     report['review_items'] = review['items']
     report['review_summary'] = review['summary']
     report.update({name: quality[name] for name in ('aligned_phonemes', 'unvoiced_phonemes') if name in quality})

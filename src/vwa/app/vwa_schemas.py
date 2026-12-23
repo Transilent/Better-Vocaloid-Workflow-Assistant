@@ -101,6 +101,7 @@ def _build_models():
         export_pitch: Any = None
         include_instrumental: bool = True
         lyric_reference: Any = None
+        backing_reference: Any = None
         reference_mode: str = "local"
         subtitles_mode: str = "midi"
         dml_adapter: Any = None

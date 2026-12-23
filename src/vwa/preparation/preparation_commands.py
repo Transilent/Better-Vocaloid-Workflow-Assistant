@@ -218,6 +218,7 @@ class PreparationDraft:
     fields: dict = field(default_factory=_default_fields)
     lyric_reference: dict | None = None
     recommended_devices: frozenset[str] = frozenset()
+    backing_reference: dict | None = None
 
     @property
     def view(self):
@@ -281,7 +282,9 @@ class PreparationDraft:
                 fields['expression_tier'] = 'pitch_only'
         if name in ('expression_tier', 'export_pitch', *workflow.REFERENCE_FLAGS):
             fields.update(workflow.expression_options(fields))
-        if name == 'lyrics' and not value.strip():
+        if name == 'backing_lyrics':
+            return replace(self, fields=fields, backing_reference=None, revision=self.revision + 1)
+        if name == 'lyrics':
             fields['reference_mode'] = 'local'
             return replace(self, fields=fields, lyric_reference=None, revision=self.revision + 1)
         return replace(self, fields=fields, revision=self.revision + 1)
@@ -311,12 +314,13 @@ class PreparationDraft:
             return self
         return replace(self, fields={**self.fields, 'imported_stems': stems}, revision=self.revision + 1)
 
-    def apply_lyrics(self, voice, reference):
+    def apply_lyrics(self, voice, reference, *, display_raw=False):
         name = 'lyrics' if voice == 'lead' else 'backing_lyrics'
-        updated = self.edit(name, reference.text_for(self.fields['language']))
+        updated = self.edit(name, reference.display_text if display_raw else reference.text_for(self.fields['language']))
+        from dataclasses import asdict
         if voice != 'lead':
-            return updated
-        return replace(updated, lyric_reference={'origin': deepcopy(reference.origin),
+            return replace(updated, backing_reference=asdict(reference))
+        return replace(updated, lyric_reference={**asdict(reference),
                         'title': reference.origin.get('title') or reference.origin.get('name')
                         or reference.origin.get('song_id', '')})
 
@@ -576,14 +580,13 @@ def _job_arguments(draft):
             and options['recognize_lyrics'] and
             (not (draft.lyric_reference or {}).get('origin', {}).get('provider') == 'netease' or not data['lyrics'].strip())):
         raise ValueError('请先获取网易云歌词，或切换为本地填写。')
-    reference = (draft.lyric_reference or {}).get('origin')
     return dict(
         lyrics=data['lyrics'], backing_lyrics=data['backing_lyrics'],
         **({'single_separator': draft.separator_model}
            if draft.voice_mode == 'single' and draft.separator_model != 'dual' else {}),
         imported_stems=data['imported_stems'], parent=data['output_directory'] or None,
         workflow_graph=graph, export_preferences=workflow.export_preferences(options),
-        lyric_reference={'origin': reference} if reference else None,
+        lyric_reference=draft.lyric_reference, backing_reference=draft.backing_reference,
         **workflow.execution_options(options, midi_enabled=data['target'] != 'separation'),
     )
 

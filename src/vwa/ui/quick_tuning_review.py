@@ -10,6 +10,7 @@ from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
 from vwa.tuning.tuning_timeline import (ProjectNotes, TuningState, batch_lyric_row, draft_options, freeze_plan,
                              normalize_timeline_draft)
 _REVIEW_CATEGORIES = {
+    'score_anomaly': ('pitch', '音高偏差'),
     'octave_or_pitch': ('pitch', '音高偏差'), 'mild_pitch_offset': ('pitch', '轻微音高偏差'),
     'falsetto_flip': ('pitch', '真假声转换'), 'ghost_note': ('split_ghost', '幽灵碎音'),
     'over_segmented': ('split_ghost', '可能多切'), 'under_segmented': ('split_ghost', '可能少切'),
@@ -274,7 +275,7 @@ class QuickTuningReviewMixin:
                 tags = row.get('secondary_tags')
                 group, label = _REVIEW_CATEGORIES.get(category, ('all', '音符待核对'))
                 self._review_items[item_id] = {
-                    'id': item_id, 'start': start, 'end': end, 'pitch': pitch, 'voice': voice,
+                    'id': item_id, 'phrase_id': row.get('phrase_id', ''), 'start': start, 'end': end, 'pitch': pitch, 'voice': voice,
                     'trackId': track_id, 'category': category, 'group': group, 'label': label,
                     'tier': 'secondary' if row.get('tier') == 'secondary' else 'high',
                     'severity': str(row.get('severity') or 'medium'), 'note_id': note_id, 'partner': partner,
@@ -363,11 +364,74 @@ class QuickTuningReviewMixin:
                 self._review_active = ''
                 self.stepReviewItem(1)
 
+    def _review_blocked(self, text):
+        self._review_notice = text
+        self.reviewFocusChanged.emit()
+        return False
+
+    def _flush_pending_review_focus(self):
+        if self._pending_review_focus and not self.worker.kind:
+            identity, self._pending_review_focus = self._pending_review_focus, ''
+            self._review_notice = ''
+            self.focusReviewItem(identity)
+
+    def _review_base(self):
+        from dataclasses import replace
+        from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY
+
+        project = self.project
+        if reason := self._editor_block():
+            raise ValueError(reason)
+        if project.project.get('format') not in DEFAULT_REGISTRY.list():
+            if reason := self._score_block():
+                raise ValueError(reason)
+            return project
+        editor = project.score_editor
+        if editor is None or editor.policy.legacy_protection:
+            policy = replace(editor.policy, legacy_protection=False) if editor else None
+            writable = ProjectNotes.load(project.snapshot.path, snapshot=project.snapshot,
+                                         allow_curve_edits=True, policy=policy)
+            return writable.with_edits(project.note_edits, project.pitch_strokes)
+        return project
+
+    def _review_project(self, project, edits):
+        from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY
+        from vwa.tuning.desktop_score import apply_native
+        from vwa.tuning.edit_policy import HardBoundaryError
+
+        fmt = project.project.get('format')
+        if fmt in DEFAULT_REGISTRY.list():
+            try:
+                native = apply_native(project.score_editor, project.snapshot.data, edits, review=True)
+            except HardBoundaryError as error:
+                raise ValueError(tr('工程受保护或修正无法无损写入。')) from error
+            projected = project.with_note_edits(edits)
+            if projected is not project:
+                projected.native_preview = native
+            return projected
+        return project.with_note_edits(edits)
+
+    def _review_ready(self):
+        if self._editing_blocked or not self.project:
+            return self._review_blocked(tr('请等待任务完成并处理草稿后再修正。'))
+        if self.project.project.get('format') in ('acep', 'acep2'):
+            from vwa.formats.host_capabilities import inspect_project_capabilities
+            caps = inspect_project_capabilities(self.project.snapshot.data, self.project.project['format'])
+            if caps.writable_container is False:
+                return self._review_blocked(tr('此 ACE 工程容器只读，无法写入修正。'))
+        return True
+
     @Slot(str)
     def focusReviewItem(self, item_id):
         row = self._review_items.get(item_id)
-        if not row or item_id in self._review_resolved or self.worker.kind:
-            return
+        if not row or item_id in self._review_resolved:
+            return self._review_blocked(tr('核对项不存在或已处理。'))
+        if self.worker.kind:
+            self._pending_review_focus = item_id
+            return self._review_blocked(tr('任务完成后将定位到所选核对项。'))
+        self._pending_review_focus = ''
+        if not self.project or not row['trackId']:
+            return self._review_blocked(tr('找不到对应的工程声部。'))
         if self._review_active != item_id:
             self.stopReviewAudio()
             self._review_notice = ''
@@ -589,7 +653,7 @@ class QuickTuningReviewMixin:
                 self.stepReviewItem(1)
 
     def _review_error(self, identity, error):
-        self._review_notice = tr(str(error))
+        self._review_notice = tr(str(error)) or tr('核对建议缺少有效的修正数据。')
         self._remember_edit_issue(identity, error)
         self.reviewFocusChanged.emit()
 
@@ -598,8 +662,7 @@ class QuickTuningReviewMixin:
         return [row for row in edits if row.get('note_id') not in notes] + [
             {'note_id': identity, 'deleted': True} for identity in sorted(notes)]
 
-    def _review_fix_edits(self, row):
-        project = self.project
+    def _review_fix_edits(self, row, project):
         editor, edits = project.score_editor, project.note_edits
         action, identity = row['action'], row['note_id']
         kind = action['type']
@@ -627,19 +690,20 @@ class QuickTuningReviewMixin:
     @Slot(str, result=bool)
     def applyReviewFix(self, item_id):
         row = self._review_items.get(item_id)
-        if not row or item_id in self._review_resolved or self._editing_blocked or row['action'].get('type') not in _REVIEW_FIXES:
+        if not row or item_id in self._review_resolved or row['action'].get('type') not in _REVIEW_FIXES:
+            return self._review_blocked(tr('核对建议缺少有效的修正数据。'))
+        if not self._review_ready():
             return False
         self.setMode('single')
         self.focusReviewItem(item_id)
         try:
             if not row['trackId']:
                 raise ValueError('找不到对应的工程声部。')
-            if reason := self._score_block():
-                raise ValueError(reason)
-            project = self.project.with_note_edits(normalize_edits(self._review_fix_edits(row)))
+            base = self._review_base()
+            project = self._review_project(base, normalize_edits(self._review_fix_edits(row, base)))
             self._commit_review_score(project, [item_id], item_id)
             return True
-        except (ValueError, KeyError, TypeError, OverflowError, StopIteration) as error:
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:
             notice = error if isinstance(error, ValueError) else '核对建议缺少有效的修正数据。'
             self._review_error(row['note_id'], notice)
             return False
@@ -658,27 +722,31 @@ class QuickTuningReviewMixin:
     @Slot(str, str, result=bool)
     def applyReviewLyric(self, item_id, text):
         row = self._review_items.get(item_id)
-        if not row or item_id in self._review_resolved or row['category'] != 'lyric_suspect' or self._editing_blocked:
+        if not row or item_id in self._review_resolved or row['category'] != 'lyric_suspect' or not text.strip():
+            return self._review_blocked(tr('核对建议缺少有效的修正数据。'))
+        if not self._review_ready():
             return False
         self.setMode('single')
         self.focusReviewItem(item_id)
-        before = self.project
-        if not self.editNoteLyric(row['note_id'], text):
-            self._review_notice = self.message
-            self.reviewFocusChanged.emit()
+        try:
+            base = self._review_base()
+            edits = base.score_editor.update(base.note_edits, row['note_id'], {'lyric': text})
+            self._commit_review_score(self._review_project(base, edits), [item_id], item_id)
+            return True
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError) as error:
+            self._review_error(row['note_id'], error if isinstance(error, ValueError) else '找不到对应的工程音符。')
             return False
-        if self.project is before:
-            self._record_edit()
+
+    @Slot(str, result=bool)
+    def dismissReviewItem(self, item_id):
+        if item_id not in self._review_items or item_id in self._review_resolved:
+            return self._review_blocked(tr('核对项不存在或已处理。'))
+        if self._pending_review_focus == item_id:
+            self._pending_review_focus = ''
+        self._record_edit()
         self._resolve_review([item_id], item_id)
         self.editStatusChanged.emit()
         return True
-
-    @Slot(str)
-    def dismissReviewItem(self, item_id):
-        if item_id in self._review_items and item_id not in self._review_resolved and self._can_edit_regions():
-            self._record_edit()
-            self._resolve_review([item_id], item_id)
-            self.editStatusChanged.emit()
 
     def _auto_review_ghosts(self):
         return [row for row in self._pending_reviews() if row['tier'] == 'high' and row['category'] == 'ghost_note'
@@ -686,19 +754,19 @@ class QuickTuningReviewMixin:
 
     @Slot(result=bool)
     def cleanAllHighConfidenceGhosts(self):
-        ghosts = self._auto_review_ghosts()
-        if not ghosts or self._editing_blocked:
+        if not self._review_ready():
             return False
+        ghosts = self._auto_review_ghosts()
+        if not ghosts:
+            return self._review_blocked(tr('没有可自动清理的碎音。'))
         self.setMode('single')
         self.focusTrack(ghosts[0]['trackId'])
         notes = {row['note_id'] for row in ghosts}
         try:
-            if reason := self._score_block():
-                raise ValueError(reason)
             edits = normalize_edits(self._deleted_review_notes(self.project.note_edits, notes))
-            project = self.project.with_note_edits(edits)
+            project = self._review_project(self._review_base(), edits)
             self._commit_review_score(project, [row['id'] for row in ghosts], self._review_active)
             return True
-        except ValueError as error:
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:
             self._review_error('', error)
             return False

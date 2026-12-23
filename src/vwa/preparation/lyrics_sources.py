@@ -1,5 +1,5 @@
 """Public NetEase song/lyric lookup and offline lyric-reference import."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import re
@@ -8,7 +8,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import urllib.request
 
 from vwa.app.common import clean_lyrics, direct_urlopen
-from vwa.formats.lyrics_io import Cue
+from vwa.formats.lyrics_io import Cue, TimedWord
+from vwa.app.vwa_io import atomic_json
 
 
 
@@ -64,9 +65,19 @@ class LyricReference:
     cues: list
     origin: dict
     raw: str = ''
+    raw_lines: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if not self.raw_lines:
+            self.raw_lines = (tuple(c.text for c in self.cues) or
+                              tuple(line for line in (self.raw or self.text).splitlines() if not is_credit(line)))
+
+    @property
+    def display_text(self):
+        return '\n'.join(self.raw_lines)
 
     def text_for(self, language):
-        if language != 'en' or not (self.cues or self.raw):
+        if self.origin.get('file_order') or language != 'en' or not (self.cues or self.raw):
             return self.text
         lines = (cue.text for cue in self.cues) if self.cues else self.raw.splitlines()
         return clean_lyrics('\n'.join(line for line in lines if not is_credit(line)),
@@ -84,15 +95,21 @@ def parse_yrc(text):
         if not match:
             continue
         start,duration=int(match[1]),int(match[2])
-        content=re.sub(r'\(\d+,\d+,\d+\)','',match[3]).strip()
+        tags = list(re.finditer(r'\((\d+),(\d+),-?\d+\)', match[3]))
+        words = []
+        for i, tag in enumerate(tags):
+            until = tags[i+1].start() if i+1 < len(tags) else len(match[3])
+            onset, length = int(tag[1]), int(tag[2])
+            words.append(TimedWord(onset / 1000, (onset + length) / 1000, match[3][tag.end():until]))
+        content = re.sub(r'\(\d+,\d+,-?\d+\)', '', match[3]).strip()
         if duration>0 and content:
-            cues.append(Cue(start/1000,(start+duration)/1000,content))
+            cues.append(Cue(start/1000,(start+duration)/1000,content,tuple(words)))
     if not cues:
         raise ValueError('没有找到有效的 YRC 歌词行。')
     return cues
 
 
-def parse_lrc(text):
+def parse_lrc(text, *, preserve_order=False):
     offset_match=re.search(r'\[offset:([+-]?\d+)\]',text,re.I)
     offset=int(offset_match[1])/1000 if offset_match else 0
     rows=[]
@@ -103,9 +120,11 @@ def parse_lrc(text):
         content=line[times[-1].end():].strip()
         if content:
             rows.extend((max(0,int(m[1])*60+float(m[2])+offset),content) for m in times)
-    rows.sort(key=lambda row:row[0])
-    return [Cue(start,max(start+.05,rows[index+1][0] if index+1<len(rows) else start+5),line)
-            for index,(start,line) in enumerate(rows)]
+    starts = sorted({start for start, _ in rows})
+    ends = dict(zip(starts, starts[1:]))
+    if not preserve_order:
+        rows.sort(key=lambda row: row[0])
+    return [Cue(start, max(start+.05, ends.get(start, start+5)), line) for start, line in rows]
 
 
 def fetch(value, reader=request_api):
@@ -144,7 +163,7 @@ _LRC_TRANSLATION = re.compile(
 
 
 def preparation_lrc(path):
-    """Extract untimed reference lines without expanding or sorting timestamp tags."""
+    """Keep the preparation text in file order and collect separate timestamp cues."""
     path = Path(path)
     if path.suffix.casefold() != '.lrc':
         raise ValueError('请选择一个本地 .lrc 文件。')
@@ -176,7 +195,7 @@ def preparation_lrc(path):
         raise ValueError('歌词文件编码无法识别，请保存为 UTF-8 文本后重试。')
     if any(ord(char) < 32 and char not in '\r\n\t' for char in text) or '\ufffd' in text:
         raise ValueError('LRC 文件包含损坏或非文本内容。')
-    lines, has_lyric = [], False
+    lines, timed = [], []
     for line in text.splitlines():
         line = line.strip()
         timing = _LRC_TIME.match(line)
@@ -189,11 +208,16 @@ def preparation_lrc(path):
         line = _LRC_WORD.sub('', line).strip()
         if line:
             lines.append(line)
-            has_lyric |= timing is not None
-    if not has_lyric:
+            if timing:
+                timed.append(re.sub(r'(\[\d+:\d+):', r'\1.', timing[0]) + line)
+    if not timed:
         raise ValueError('LRC 文件没有可用的歌词。')
-    return LyricReference('\n'.join(lines), [],
-                          {'provider': 'file', 'name': path.name, 'format': 'lrc'})
+    offset = re.search(r'\[offset:[+-]?\d+\]', text, re.I)
+    tags = ([offset[0]] if offset else []) + timed
+    cues = parse_lrc('\n'.join(tags), preserve_order=True)
+    return LyricReference('\n'.join(lines), cues,
+                          {'provider': 'file', 'name': path.name, 'format': 'lrc', 'file_order': True},
+                          text, tuple(lines))
 
 
 def from_file(path):
@@ -222,3 +246,29 @@ def from_file(path):
     if not plain:
         raise ValueError('歌词文件没有有效文本。')
     return LyricReference(plain,cues,{'provider':'file','name':path.name,'format':path.suffix[1:].lower()},text)
+
+
+def reference_from_dict(data):
+    cues = [Cue(row['start'], row['end'], row['text'],
+                tuple(TimedWord(**word) for word in row.get('words', ()))) for row in data.get('cues', ())]
+    return LyricReference(data.get('text', data.get('raw_text', '')), cues, data.get('origin', {}),
+                          data.get('raw', ''), tuple(data.get('raw_lines', ())))
+
+
+def save_reference_lyrics(job_dir, ref, *, raw_text='', voice='lead'):
+    if isinstance(ref, dict):
+        ref = reference_from_dict(ref)
+    if not ref or (raw_text and not ref.raw_lines):
+        ref = LyricReference(raw_text, [], ref.origin if ref else {}, raw_text, tuple(raw_text.splitlines()))
+    path = Path(job_dir) / 'lyrics' / ('backing_reference_lyrics.json' if voice == 'backing' else 'reference_lyrics.json')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json(path, {**asdict(ref), 'provider': ref.origin.get('provider', 'manual'),
+                       'format': ref.origin.get('format', 'text'), 'raw_text': raw_text or ref.display_text})
+    return path
+
+
+def load_reference_lyrics(job_dir, *, voice='lead'):
+    path = Path(job_dir) / 'lyrics' / ('backing_reference_lyrics.json' if voice == 'backing' else 'reference_lyrics.json')
+    if not path.is_file():
+        return None
+    return reference_from_dict(json.loads(path.read_text(encoding='utf-8')))

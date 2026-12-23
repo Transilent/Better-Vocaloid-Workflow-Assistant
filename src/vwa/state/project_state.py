@@ -384,3 +384,17 @@ def save_preparation_status(job, status):
         data['updated_at'] = datetime.now().astimezone().isoformat(timespec='seconds')
         with song_writes.writing(job / PROJECT_FILE):
             atomic_json(job / PROJECT_FILE, _paths(data, job), backups=2)
+
+
+def save_confirmed_phrases(job, phrases):
+    """Persist explicit boundaries without replacing other song stages."""
+    from dataclasses import asdict
+    from vwa.analysis.phrase_segmenter import VocalPhrase
+    rows = [asdict(p) if isinstance(p, VocalPhrase) else dict(p) for p in phrases]
+    return update_project(job, {'confirmed_phrases': rows})
+
+
+def load_confirmed_phrases(job):
+    from vwa.analysis.phrase_segmenter import VocalPhrase
+    rows = read_project(job).get('confirmed_phrases', ())
+    return tuple(VocalPhrase(**{**p, 'note_ids': tuple(p.get('note_ids', ()))}) for p in rows)

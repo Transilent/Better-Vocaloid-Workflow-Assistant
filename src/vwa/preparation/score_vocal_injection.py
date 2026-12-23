@@ -1,0 +1,291 @@
+"""Transfer a performance to native curve lanes without rewriting any score notes."""
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+import numpy as np
+
+from vwa.analysis import score_matching as matching
+from vwa.analysis.phrase_segmenter import segment_vocal_phrases
+from vwa.analysis.vocal_analyzer import infer_pitch
+from vwa.analysis.vocal_structure import segment_vocal_notes
+from vwa.app.vwa_io import atomic_json, file_hash, publish_without_overwrite
+from vwa.formats.conversion_registry import FORMAT_SPECS
+from vwa.formats.edit_ir import music_time_to_ticks
+from vwa.formats.host_capabilities import inspect_project_capabilities, negotiate_expression, requested_expression
+from vwa.formats.project_io import native_adapter, read_source
+from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY
+from vwa.tuning.edit_plan import EditOperation, EditPlan
+from vwa.tuning.expression_proposal import build_track_expression_proposal
+from vwa.tuning.score_edit_engine import ScoreEditEngine
+from vwa.tuning.tuning_expression_helpers import density_settings
+from vwa.tuning.tuning_pitch_math import simplify
+
+
+@dataclass(frozen=True)
+class _Note:
+    start: float
+    end: float
+    pitch: float
+    lyric: str
+
+
+def _signature(score):
+    return tuple(tuple(tuple((n.start, n.end-n.start, n.pitch_cents, n.lyric) for n in p.notes)
+                       for p in t.placements) for t in score.tracks)
+
+
+def _pitch(path, provider):
+    result = provider(path) if provider else infer_pitch(path, lambda: None, lambda _: None)
+    if isinstance(result, tuple):
+        midi, step = result
+        mask = None
+    else:
+        if isinstance(result, dict):
+            result = SimpleNamespace(**result)
+        midi, step = result.midi_pitch, result.time_step_seconds
+        mask = getattr(result, 'voiced_mask', None)
+    midi = np.array(midi, dtype=float, copy=True)
+    if mask is not None:
+        midi[~np.asarray(mask, dtype=bool)] = np.nan
+    midi[midi <= 0] = np.nan
+    if not np.isfinite(step) or step <= 0 or midi.ndim != 1 or np.isfinite(midi).sum() < 20:
+        raise ValueError('Insufficient voiced reference audio')
+    return midi, float(step)
+
+
+def _alignment(midi, step, lane):
+    # Center the search on the observed register even for non-octave transpositions.
+    delta = int(round(np.nanmedian(midi) - np.median([n.pitch for n in lane.notes])))
+    fits = []
+    for key in {0, (delta + 6) % 12 - 6}:
+        fit = matching.estimate_score_offset_and_octave(midi-key, step, lane.notes)
+        fits.append((fit, key))
+    fit, key = max(fits, key=lambda row: (row[0]['confidence'] * row[0]['coverage'],
+                                           -row[0]['median_err'], -abs(row[1])))
+    offset, octave = fit['offset'], fit['octave']
+    mismatch = matching.detect_track_key_mismatch(midi, step, lane.notes, score_offset=offset,
+                                                  current_octave=octave)
+    transpose = mismatch['shift_semitones'] if mismatch else -key
+    if mismatch:
+        octave = mismatch['target_octave']
+    return dict(global_offset_s=offset, transpose_semitones=transpose, octave_shift=octave,
+                confidence=fit['confidence'], coverage=fit['coverage'])
+
+
+def _warp(phrase, notes, midi, step, vocals, offset, lanes, lane):
+    shifted = matching.shift_score_notes(notes, offset=offset)
+    lag, _, _, _ = matching.estimate_phrase_score_shift(
+        midi, step, shifted, phrase.start+offset-.3, phrase.end+offset+.3)
+    local = [v for v in vocals if phrase.start+offset-lag <= (v.start+v.end)/2 < phrase.end+offset-lag]
+    def project(a, b):
+        return a+lag-offset, b+lag-offset
+    matches = matching.match_vocal_to_score(local, notes, time_to_output=project)
+    anchors = matching.midi_timing_anchors(local, notes, track_offset=-offset, coarse_shift=lag)
+    harmony = matching.detect_harmony_phrases(local, lanes[0].notes, time_to_output=project) if lane != lanes[0] else {}
+    score = SimpleNamespace(lanes=lanes, offset=offset-lag)
+    hits = [matching.match_note_across_lanes(v, score) for v in local]
+    pairs = []
+    for _, onset, vocal in anchors:
+        if not pairs or (onset > pairs[-1][0] and vocal > pairs[-1][1]):
+            pairs.append((onset, vocal))
+    def warp(times):
+        if not pairs:
+            return times + offset - lag
+        x, y = np.transpose(pairs)
+        return times + offset + np.interp(times, x, y-x)
+    report = dict(phrase_id=phrase.phrase_id, track_id=lane.id, start=phrase.start, end=phrase.end,
+                  source_tier=phrase.source_tier, shift_s=lag, anchors=pairs,
+                  matched_notes=sum(m.score_note is not None for m in matches),
+                  harmony_notes=len(harmony), lane_hits=sum(bool(h and h['laneId'] == lane.id) for h in hits))
+    return warp, report
+
+
+def _measure(path, notes, strength, options, analyzer):
+    from vwa.tuning import vocal_expression, vocal_timbre
+    intervals = [(a, b) for a, b, _ in notes]
+    if analyzer:
+        result = analyzer(path, intervals, strength)
+        if hasattr(result, 'curves'):
+            return {k: {'points': c.points()} for k, c in result.curves.items()}
+        if 'points' in result:
+            return {'dynamics': result}
+        return result.get('parameters', result)
+    measured = {}
+    if options['reference_dynamics']:
+        measured['dynamics'] = vocal_expression.analyze(path, intervals, strength, preserve_samples=True)
+    chosen = vocal_timbre.settings(options)
+    if chosen:
+        measured.update(vocal_timbre.analyze(path, notes, strength, chosen, preserve_samples=True)['parameters'])
+    return measured
+
+
+def _native_values(fmt, channel, values, pitch):
+    if channel == 'pitchDelta':
+        return pitch + values/100 if fmt == 'acep' else values
+    if fmt == 'ustx':
+        from vwa.formats.ustx_adapter import CHANNELS, REFERENCE_CURVES
+        _, scale, low, high = (CHANNELS | REFERENCE_CURVES)[channel]
+        return np.clip(values*scale, low, high)
+    if fmt in ('vpr', 'vprx', 'vsqx'):
+        return np.clip(64+values*4 if channel == 'dynamics' else values*64, 0, 127)
+    if fmt == 'acep':
+        if channel == 'energy':
+            return np.clip(10**(values/20), 0, 2)
+        if channel == 'falsetto':
+            return np.clip(values, 0, 1)
+        low, high = (.7, 1.5) if channel == 'tension' else (.2, 2.5)
+        return 1 + np.clip(values, -1, 1) * np.where(values >= 0, high-1, 1-low)
+    return values
+
+
+def _compile(fmt, clock, ppq, placement, note, times, channel, values, density):
+    ticks = [music_time_to_ticks(clock.to_position(float(t))-placement.time_offset, ppq) for t in times]
+    native = _native_values(fmt, channel, values, note.pitch_cents/100 - placement.pitch_offset)
+    points = sorted({int(t): float(v) for t, v in zip(ticks, native) if t >= 0 and np.isfinite(v)}.items())
+    if not points:
+        return None
+    if density == 'editable':
+        tolerance = 3 if channel == 'pitchDelta' and fmt != 'acep' else .015
+        points = simplify(points, tolerance)
+    payload = dict(placement_id=placement.placement_id, channel=channel, anchors=points)
+    if fmt == 'acep' and channel == 'pitchDelta':
+        payload['value_basis'] = 'absolute_pitch'
+    return EditOperation('set_anchors', payload)
+
+
+def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=None, *, voice_sources=None,
+                                    target_format=None, strength=.6, expression_options=None,
+                                    expression_density='editable', reference_cues=None, raw_lyrics='',
+                                    pitch_provider=None, expression_analyzer=None, receipt_path=None):
+    """Return a verified receipt. Offset maps score to audio, transpose corrects the vocal.
+
+    A pitch provider takes a path and returns PitchResult or (MIDI array, step).
+    An expression analyzer takes (path, audio intervals, strength) and returns measurements.
+    """
+    source, output = Path(score_path).resolve(), Path(output_path).resolve()
+    receipt = Path(receipt_path or output.with_name('injection_receipt.json')).resolve()
+    if output.exists() or receipt in (source, output) or source == output:
+        raise ValueError('Choose a new score path and a distinct receipt')
+    if not 0 < strength <= 1:
+        raise ValueError('Expected a positive strength up to one')
+    density_settings({'expression_density': expression_density})
+    snapshot = read_source(source)
+    fmt = (target_format or output.suffix).lower().lstrip('.')
+    if (fmt != snapshot.format or fmt not in DEFAULT_REGISTRY.list() or
+            not any(s.id == fmt and output.suffix.lower() in s.extensions and s.can_write for s in FORMAT_SPECS)):
+        raise ValueError('Exact preservation requires a same-format native curve codec')
+    score = snapshot.score.to_editable_score()
+    original = _signature(score)
+    clock = snapshot.score.geometry[1].clock
+    lanes = []
+    for index, track in enumerate(score.tracks):
+        bindings = [(p, n) for p in track.placements for n in p.notes if n.lyric.lower() != 'br']
+        bindings.sort(key=lambda pair: pair[1].start)
+        if bindings:
+            notes = [_Note(clock.to_seconds(n.start), clock.to_seconds(n.end), n.pitch_cents/100, n.lyric)
+                     for _, n in bindings]
+            lanes.append(SimpleNamespace(id=str(index), name=track.name, notes=notes, bindings=bindings))
+    sources = dict(voice_sources or {})
+    if audio_path:
+        sources.setdefault('lead', audio_path)
+    if not sources or not lanes:
+        raise ValueError('A singing track and a reference vocal are required')
+    options = {'reference_dynamics': True, **(expression_options or {})}
+    ops, reports, alignments, used, written = [], [], [], set(), set()
+    caps = inspect_project_capabilities(snapshot.data, fmt, sv2_native=snapshot.score.geometry[1].sv2 if fmt == 'svp' else None)
+    wanted = requested_expression(options)
+    for voice, path in sorted(sources.items(), key=lambda pair: pair[0] != 'lead'):
+        midi, step = _pitch(Path(path), pitch_provider)
+        available = [lane for lane in lanes if lane.id not in used]
+        if not available:
+            raise ValueError('More reference vocals than singing tracks')
+        preferred = [lane for lane in available if matching._part_bucket(lane.name) in
+                     (('lead',) if voice in ('vocals', 'lead') else ('high', 'low', 'harmony'))]
+        candidates = [(lane, _alignment(midi, step, lane)) for lane in preferred or available]
+        lane, fit = max(candidates, key=lambda pair: (pair[1]['confidence'], pair[1]['coverage'],
+                                                      -abs(pair[1]['transpose_semitones'])))
+        used.add(lane.id)
+        alignments.append(dict(voice=voice, track_id=lane.id, **fit))
+        corrected = midi + fit['transpose_semitones'] - fit['octave_shift']
+        vocals = segment_vocal_notes(corrected, step)
+        phrases = segment_vocal_phrases(lane.notes, cues=reference_cues, raw_text=raw_lyrics,
+                                        bpm=clock.bpms[0], track_id=lane.id)
+        regions, intervals = [], []
+        for phrase in phrases:
+            notes = [lane.notes[i] for i in phrase.note_ids]
+            warp, report = _warp(phrase, notes, corrected, step, vocals, fit['global_offset_s'], lanes, lane)
+            reports.append(report)
+            for i in phrase.note_ids:
+                note = lane.notes[i]
+                a, b = max(phrase.start, note.start), min(phrase.end, note.end)
+                if b <= a:
+                    continue
+                intervals.append((float(warp(a)), float(warp(b)), note.pitch-fit['transpose_semitones']+fit['octave_shift']))
+                regions.append((i, a, b, warp))
+        measured = _measure(path, intervals, strength, options, expression_analyzer)
+        proposal = build_track_expression_proposal(int(lane.id), lane.name, path, strength, measured)
+        grid = np.arange(len(midi)) * step
+        for i, a, b, warp in regions:
+            place, binding = lane.bindings[i]
+            times = np.arange(a, b, step)
+            sample = warp(times)
+            pitch = np.interp(sample, grid, corrected, left=np.nan, right=np.nan)
+            delta = (pitch - lane.notes[i].pitch)*100
+            valid = np.isfinite(delta) & (np.abs(delta) <= 250)
+            if not valid.any():
+                continue
+            controls = {'pitchDelta': (times[valid], delta[valid]*strength)}
+            for name, curve in proposal.curves.items():
+                feature = caps.features.get(name)
+                if (not wanted.get(name) or not feature or feature.status != 'direct' or not curve.times):
+                    continue
+                values = np.interp(sample, curve.times, curve.values, left=np.nan, right=np.nan)
+                if np.any(np.isfinite(values)):
+                    controls[feature.target_channel] = times, values
+                    written.add(name)
+            for channel, (t, values) in controls.items():
+                op = _compile(fmt, clock, score.metadata['ppq'], place, binding, t, channel, values, expression_density)
+                if op:
+                    ops.append(op)
+    if not ops:
+        raise ValueError('No aligned voiced frames')
+    if fmt == 'svp':
+        # Fit each cubic lane once. Separate note patches would change the
+        # neighbouring tangents of the previously fitted note.
+        curves = {}
+        for op in ops:
+            key = op.payload['placement_id'], op.payload['channel']
+            points = curves.setdefault(key, {})
+            anchors = op.payload['anchors']
+            if points and anchors[0][0] - max(points) > clock.to_position(.1):
+                neutral = float(key[1] == 'voicing')
+                points[max(points)+1] = neutral
+                points[anchors[0][0]-1] = neutral
+            points.update(anchors)
+        ops = [EditOperation('set_anchors', dict(placement_id=pid, channel=name, anchors=sorted(points.items())))
+               for (pid, name), points in curves.items()]
+    result = ScoreEditEngine.apply(snapshot.data, fmt, EditPlan(tuple(ops), timebase='native_ticks'))
+    if not result.ok:
+        raise ValueError(str(result.preview.conflicts[0]))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent, ignore_cleanup_errors=True) as folder:
+        pending = Path(folder) / output.name
+        adapter = native_adapter(fmt)
+        if fmt in ('vpr', 'vprx'):
+            with pending.open('w+b') as stream:
+                adapter.write_candidate(source, stream, result.output_data, snapshot.data, cancel=lambda: None)
+        else:
+            pending.write_bytes(adapter.encode(result.output_data, source.read_bytes()))
+        checked = read_source(pending)
+        if _signature(checked.score.to_editable_score()) != original or file_hash(source) != snapshot.sha256:
+            raise ValueError('Score verification failed')
+        report = {**alignments[0], 'tracks': alignments, 'phrase_alignments': reports,
+                  'capability_negotiation': negotiate_expression(wanted, caps, written=written),
+                  'notes_preserved_exact': True, 'source_score_sha256': snapshot.sha256,
+                  'output_score_sha256': checked.sha256, 'curve_operations': len(ops)}
+        if not publish_without_overwrite(pending, output):
+            raise FileExistsError(output)
+        atomic_json(receipt, report)
+    return report

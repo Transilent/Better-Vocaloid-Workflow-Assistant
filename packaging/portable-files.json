@@ -658,8 +658,16 @@
       "source": "src/vwa/analysis/expression_component.py"
     },
     {
+      "file": "src/vwa/analysis/phrase_segmenter.py",
+      "source": "src/vwa/analysis/phrase_segmenter.py"
+    },
+    {
       "file": "src/vwa/analysis/pitch_accuracy.py",
       "source": "src/vwa/analysis/pitch_accuracy.py"
+    },
+    {
+      "file": "src/vwa/analysis/score_matching.py",
+      "source": "src/vwa/analysis/score_matching.py"
     },
     {
       "file": "src/vwa/analysis/swift_f0_runner.py",
@@ -676,6 +684,10 @@
     {
       "file": "src/vwa/analysis/vocal_analyzer.py",
       "source": "src/vwa/analysis/vocal_analyzer.py"
+    },
+    {
+      "file": "src/vwa/analysis/vocal_structure.py",
+      "source": "src/vwa/analysis/vocal_structure.py"
     },
     {
       "file": "src/vwa/analysis/voice_roles.py",
@@ -1300,6 +1312,10 @@
     {
       "file": "src/vwa/preparation/roformer_onnx_component.py",
       "source": "src/vwa/preparation/roformer_onnx_component.py"
+    },
+    {
+      "file": "src/vwa/preparation/score_vocal_injection.py",
+      "source": "src/vwa/preparation/score_vocal_injection.py"
     },
     {
       "file": "src/vwa/preparation/separation_ablation.py",

@@ -193,6 +193,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._review_audio_mode = 'dry'
         self._review_sources = {}
         self._review_end = 0.
+        self._pending_review_focus = ''
         self._review_notice = ''
         self._review_preview = ReviewAudioPreview(
             hardware_playback=QGuiApplication.platformName() not in ('offscreen', 'minimal', 'headless'))
@@ -217,6 +218,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._presets = {}
         self._autosave = AutoSave(QTimer(self), self._save_current_tuning)
         self.worker.changed.connect(self.changed)
+        self.worker.changed.connect(self._flush_pending_review_focus)
         self._studio_active = False
         self._studio_stamp = 0
         self._studio_content_stamp = 0
@@ -1924,6 +1926,8 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                 or (kind not in ('insert_note', 'merge_next') and bool(note))
             )
             blocked = note.get('pitchReason') if kind == 'set_pitch' else ''
+            if blocked and self.project.score_editor and self.project.score_editor.policy.legacy_protection:
+                blocked = ''
             if blocked:
                 can_fix = False
             rows.append({**row, 'note_id': note.get('id', ''), 'reason': tr(blocked or row['reason']),

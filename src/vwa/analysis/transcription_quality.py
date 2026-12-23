@@ -21,10 +21,15 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
                                      aligned_phonemes=None, coverage_gaps=None,
                                      pitch_spike_hints=None, audio_path=None,
                                      reference_lyrics='', quality_report=None,
-                                     falsetto_series=None, breaths=None):
+                                     falsetto_series=None, breaths=None, harmony_reference_notes=None,
+                                     reference_cues=None, bpm=120., confirmed_phrases=None, language='zh'):
     """Build bounded, inspection-only findings from available acoustic evidence."""
     import numpy as np
     from types import SimpleNamespace
+    from dataclasses import asdict
+    from vwa.analysis.phrase_segmenter import segment_vocal_phrases
+    from vwa.analysis.score_matching import detect_harmony_phrases, inspect_score_anomalies
+    from vwa.analysis.vocal_structure import local_score_scale, note_body_median_pitch, scale_aware_target
     def field(row, name, default=None):
         return row.get(name, default) if isinstance(row, dict) else getattr(row, name, default)
 
@@ -34,7 +39,13 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
                            'end': float(field(row, 'end', field(row, 'offset', 0))),
                            'pitch': int(round(field(row, 'pitch', 0))),
                            'lyric': str(field(row, 'lyric', '') or '')})
-    priority = {'octave_or_pitch': 0, 'ghost_note': 1, 'over_segmented': 2,
+    lane = [SimpleNamespace(**n, center_midi=n['pitch']) for n in normalized]
+    reference = [SimpleNamespace(start=field(n, 'start', field(n, 'onset')),
+                                 end=field(n, 'end', field(n, 'offset')), pitch=field(n, 'pitch'))
+                 for n in harmony_reference_notes or ()]
+    reference.sort(key=lambda n: n.start)
+    protected = detect_harmony_phrases(lane, reference)
+    priority = {'score_anomaly': 6, 'octave_or_pitch': 0, 'ghost_note': 1, 'over_segmented': 2,
                 'under_segmented': 3, 'lyric_suspect': 4, 'short_ornament': 5,
                 'falsetto_flip': 5, 'mild_pitch_offset': 5}
     findings = {}
@@ -42,7 +53,7 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
 
     def add(index, category, reason, action, severity='medium', note=None):
         row = normalized[index] if index is not None else note
-        tier = 'secondary' if category in ('short_ornament', 'falsetto_flip', 'mild_pitch_offset') else 'high'
+        tier = 'secondary' if category in ('score_anomaly', 'short_ornament', 'falsetto_flip', 'mild_pitch_offset') else 'high'
         item = {**row, 'id': f'{voice}:{index if index is not None else "gap:" + str(row["start"])}',
                 'voice': voice, 'note_index': index, 'tier': tier, 'category': category,
                 'severity': severity, 'reason': reason, 'secondary_tags': [], 'suggested_action': action}
@@ -84,16 +95,33 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
                 right = min(len(mask), math.ceil(field(phone, 'end', 0) / step))
                 mask[left:right] = False
         pitch_result = SimpleNamespace(midi_pitch=values, voiced_mask=mask, time_step_seconds=step)
+    summaries = []
+    for n in lane:
+        if pitch_result is not None and n.end - n.start >= .14:
+            summary = note_body_median_pitch(pitch_result.midi_pitch, pitch_result.time_step_seconds,
+                                             n.start, n.end, voiced_mask=pitch_result.voiced_mask)
+        else:
+            summary = _pitch_summary(pitch_result, n.start, n.end)
+        summaries.append(summary)
+        if summary and summary['count']:
+            n.center_midi = summary['median']
+    if reference or voice == 'backing':
+        protected.update(detect_harmony_phrases(lane, reference or lane))
     for i, note in enumerate(normalized):
         start, end, key = note['start'], note['end'], note['pitch']
         duration = end - start
-        summary = _pitch_summary(pitch_result, start, end)
-        if summary and summary.get('count', 0) and summary.get('mad', 0) < 1.0:
+        summary = summaries[i]
+        if i not in protected and summary and summary['count'] and summary['mad'] < 1.0:
             delta = abs(summary['median'] - key)
+            if delta >= 1.2:
+                scale = local_score_scale(lane, start, end, window=16.) if len(lane) >= 10 else None
+                target = max(0, min(127, scale_aware_target(summary['median'], duration, scale)))
+                if target == key:
+                    delta = 0.
             if delta >= 2.5:
-                add(i, 'octave_or_pitch', '稳定音高与音符不一致', pitch_action(summary['median'], key), 'high')
+                add(i, 'octave_or_pitch', '稳定音高与音符不一致', pitch_action(target, key), 'high')
             elif delta >= 1.2:
-                add(i, 'mild_pitch_offset', '稳定音高略有偏差', pitch_action(summary['median'], key), 'low')
+                add(i, 'mild_pitch_offset', '稳定音高略有偏差', pitch_action(target, key), 'low')
         overlap_breath = any(field(b, 'start', 0) < end and field(b, 'end', 0) > start for b in (breaths or []))
         if duration < .09 and ((summary is not None and summary['fraction'] < .35) or overlap_breath):
             add(i, 'ghost_note', '短音符缺少有声支持', {'type': 'delete_note', 'high_confidence': overlap_breath or bool(summary and summary['fraction'] < .1), 'label': '删除碎音'}, 'high')
@@ -153,15 +181,34 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
         if gap.get('status') == 'voiced_uncovered' and gap['end'] - gap['start'] >= .1 and evidence.get('median') is not None:
             row = {'start': float(gap['start']), 'end': float(gap['end']), 'pitch': int(round(evidence['median'])), 'lyric': str(gap.get('lyric', ''))}
             add(None, 'missed_syllable', '有声歌词未覆盖', {'type': 'insert_note', **row, 'label': '补回音符'}, note=row)
+    score = SimpleNamespace(lanes=[SimpleNamespace(id=voice, name=voice, notes=lane)])
+    by_time = {(round(n.start, 3), n.pitch): i for i, n in enumerate(lane)}
+    warned = set()
+    for flag in inspect_score_anomalies(score)['anomalies']:
+        i = by_time[flag['start'], flag['pitch']]
+        if i in protected or i in warned or i-1 in warned or len(warned) >= 8:
+            continue
+        if flag['kind'] == 'range' and any(0 <= j < len(lane) and abs(lane[j].pitch-lane[i].pitch) < 5
+                                           for j in (i-1, i+1)):
+            continue
+        warned.add(i)
+        add(i, 'score_anomaly', flag['detail'], {'type': 'review_only', 'label': '定位核对'}, 'low')
+    phrases = segment_vocal_phrases(normalized, track_id=voice, cues=reference_cues, raw_text=reference_lyrics,
+                                    language=language, breaths=breaths, bpm=bpm, confirmed_phrases=confirmed_phrases,
+                                    energy=review_energy[1] if review_energy else None,
+                                    energy_frame_sec=float(review_energy[0][1]-review_energy[0][0]) if review_energy else .01)
     items = list(findings.values()) + extras
     items.sort(key=lambda item: (item['tier'] != 'high', {'high': 0, 'medium': 1, 'low': 2}[item['severity']], item['start'], item['id']))
     truncated = len(items) > 60
     items = items[:60]
     counts = {}
     for item in items:
+        center = (item['start'] + item['end']) / 2
+        phrase = min(phrases, key=lambda p: max(p.start-center, center-p.end, 0), default=None)
+        item['phrase_id'] = phrase.phrase_id if phrase else ''
         counts[item['category']] = counts.get(item['category'], 0) + 1
     high = sum(item['tier'] == 'high' for item in items)
-    return {'items': items, 'summary': {'total': len(items), 'high_count': high,
+    return {'items': items, 'phrases': [asdict(p) for p in phrases], 'summary': {'total': len(items), 'high_count': high,
             'secondary_count': len(items) - high, 'by_category': counts,
             'auto_cleanable_ghost_count': sum(item['category'] == 'ghost_note' and item['suggested_action']['high_confidence'] for item in items),
             'truncated': truncated}}

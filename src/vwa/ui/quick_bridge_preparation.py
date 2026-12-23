@@ -506,7 +506,7 @@ class QuickBridgePreparationMixin:
                 self._error(ValueError('草稿已修改，请重新获取歌词。'))
                 return
             def update():
-                draft = self.state.draft.apply_lyrics(voice, reference)
+                draft = self.state.draft.apply_lyrics(voice, reference, display_raw=True)
                 return self.state.set_draft(draft.edit('reference_mode', mode) if mode else draft)
             self._update_draft(update)
 

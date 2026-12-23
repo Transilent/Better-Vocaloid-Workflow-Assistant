@@ -7,11 +7,19 @@ import re
 from pathlib import Path
 
 
+@dataclass(frozen=True)
+class TimedWord:
+    start: float
+    end: float
+    text: str
+
+
 @dataclass
 class Cue:
     start: float
     end: float
     text: str
+    words: tuple[TimedWord, ...] = ()
 
 
 def validate(cues):

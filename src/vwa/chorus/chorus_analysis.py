@@ -10,6 +10,16 @@ from vwa.chorus.chorus_precision import (AMBIGUOUS_PHONES, PHONE_AMBIGUITY_NOTIC
                               phone_requests, phoneme_cache)
 from vwa.app.i18n import tr
 from vwa.analysis.vocal_analyzer import analyze
+from vwa.analysis.vocal_structure import (
+    DIATONIC_SCALES as _DIATONIC_SCALES,
+    note_body_span as _note_body_span,
+    estimate_ensemble_scale as _estimate_ensemble_scale,
+    scale_aware_target as _scale_aware_target,
+    score_scale_set as _score_scale_set,
+    local_score_scale as _local_score_scale,
+    diatonic_step_shift as _diatonic_step_shift,
+    split_long_activity_spans,
+)
 
 
 @dataclass
@@ -63,19 +73,8 @@ def phrases_from_reference(reference, features, first, last, score=None):
     phrases = []
     lyric_lanes = (next((lane for lane in score.lanes if lane.id == reference.score_lane), None)
                    if score else None)
-    segments = []
-    for a, b in bounds:
-        # Keep recognition and manual review on phrases even when a legato
-        # passage has no long breath. Cut at a measured energy minimum.
-        while b - a > 15:
-            left = round((a + 8. - reference.offset) / FRAME)
-            right = min(len(features.energy), round((a + 13. - reference.offset) / FRAME))
-            if right <= left:
-                break
-            cut = reference.offset + (left + int(np.argmin(features.energy[left:right]))) * FRAME
-            segments.append((a, cut))
-            a = cut
-        segments.append((a, b))
+    segments = split_long_activity_spans(bounds, features.energy, FRAME, offset=reference.offset,
+                                         max_seconds=15., min_window=8., max_window=13.)
     for index, (a, b) in enumerate(segments):
         a, b = max(first, a - .07), min(last, b + .09)
         if index:
@@ -199,117 +198,6 @@ def _timing_candidates(project, targets, selection, strength, radius, features, 
                                             if not explicit and abs(movement) > .100 else '')
             generated.append(timing_suggestion(track.id, (first, last), fit, '声学起音', source, reason))
     return generated
-
-
-_DIATONIC_SCALES = tuple(
-    (root, frozenset((root + degree) % 12 for degree in (0, 2, 4, 5, 7, 9, 11)))
-    for root in range(12)
-)
-
-
-def _note_body_span(midi, step, note):
-    """Measure pitch spread inside the trimmed musical body of a note (ignoring onset/release scoops)."""
-    dur = note.end - note.start
-    trim = min(.035, dur * .15) if dur >= .14 else 0.
-    a = max(0, min(len(midi), round((note.start + trim) / step)))
-    b = max(a + 1, min(len(midi), round((note.end - trim) / step)))
-    seg = midi[a:b]
-    valid = seg[np.isfinite(seg)]
-    if len(valid) < 3:
-        return note.high_midi - note.low_midi
-    low, high = np.percentile(valid, (10, 90))
-    return float(high - low)
-
-
-def _estimate_ensemble_scale(notes_by_track, *, guide_id=''):
-    """Estimate a high-confidence diatonic pitch-class set from guide/chorus vocal notes."""
-    def _histogram(track_ids):
-        hist = np.zeros(12, dtype=np.float64)
-        count = 0
-        for tid in track_ids:
-            for note in notes_by_track.get(tid, ()):
-                dur = note.end - note.start
-                if dur < .075 or note.high_midi - note.low_midi > 2.4:
-                    continue
-                hist[round(note.center_midi) % 12] += dur
-                count += 1
-        return hist, count
-
-    def _pick_scale(hist, count):
-        total = float(hist.sum())
-        if count < 12 or total < 4.0:
-            return None
-        scores = sorted(
-            ((float(sum(hist[pc] for pc in scale)) / total,
-              float(hist[root] + hist[(root + 7) % 12]) / total,
-              scale) for root, scale in _DIATONIC_SCALES),
-            key=lambda item: (item[0], item[1]),
-            reverse=True,
-        )
-        best_cov, best_td, best_scale = scores[0]
-        second_cov, second_td, second_scale = scores[1] if len(scores) > 1 else (0., 0., frozenset())
-        if best_cov >= .78 and best_cov - second_cov >= .03:
-            return best_scale
-        # Tie-break two fifth-related scales both >=82% by tonic+dominant weight
-        # (e.g. Eb+Bb=47% picks 7-note Eb major over Ab major).
-        if best_cov >= .82 and second_cov >= .82 and len(best_scale | second_scale) == 8:
-            if abs(best_td - second_td) >= .04:
-                return best_scale if best_td > second_td else second_scale
-            return best_scale | second_scale
-        return None
-
-    if guide_id and guide_id in notes_by_track:
-        guide_scale = _pick_scale(*_histogram((guide_id,)))
-        if guide_scale is not None:
-            return guide_scale
-    return _pick_scale(*_histogram(tuple(notes_by_track.keys())))
-
-
-def _scale_aware_target(center_midi, dur, scale):
-    """Snap to nearest semitone, steering out-of-key singing back into the detected diatonic scale."""
-    nearest = round(center_midi)
-    if scale is None or (nearest % 12) in scale:
-        return nearest
-    # Keep long, dead-center chromatic accidentals untouched.
-    if dur >= .45 and abs(center_midi - nearest) <= .12:
-        return nearest
-    candidates = [
-        int(np.floor(center_midi)) + delta
-        for delta in range(-2, 3)
-        if (int(np.floor(center_midi)) + delta) % 12 in scale
-    ]
-    return min(candidates, key=lambda pitch: abs(pitch - center_midi)) if candidates else nearest
-
-
-def _score_scale_set(score_notes):
-    """Infer the diatonic pitch-class scale from a MIDI score lane for harmony protection."""
-    if not score_notes:
-        return None
-    hist = np.zeros(12, dtype=np.float64)
-    for n in score_notes:
-        hist[int(n.pitch) % 12] += max(.05, float(n.end - n.start))
-    total = float(hist.sum())
-    if total <= 1e-6:
-        return None
-    scores = sorted(
-        ((float(sum(hist[pc] for pc in scale)) / total,
-          float(hist[root] + hist[(root + 7) % 12]) / total,
-          scale) for root, scale in _DIATONIC_SCALES),
-        key=lambda item: (item[0], item[1]),
-        reverse=True,
-    )
-    return scores[0][2] if scores[0][0] >= .78 else None
-
-
-def _local_score_scale(score_notes, t_start, t_end, *, window=16.0, fallback=None):
-    """Infer local diatonic scale around `[t_start, t_end]` so key modulations never pollute earlier verses."""
-    if not score_notes:
-        return fallback
-    lo, hi = t_start - window, t_end + window
-    local = [n for n in score_notes if n.end >= lo and n.start <= hi]
-    if len(local) < 10:
-        return fallback or _score_scale_set(score_notes)
-    return _score_scale_set(local) or fallback or _score_scale_set(score_notes)
 
 
 def _build_natural_pitch_curve(midi, step, note, base_cents, pitch_strength, *,
@@ -1200,20 +1088,6 @@ def transpose_region_to_score(project, track, curve, start, end, *, shift_hint=N
         'shift_warnings_count': len(warnings),
         'shift_warnings': warnings[:15],
     }
-
-
-def _diatonic_step_shift(pitch: int, steps: int, scale_pcs: frozenset[int]) -> int:
-    """Move `steps` diatonic scale degrees (negative = down, positive = up) from `pitch`."""
-    if not scale_pcs or steps == 0:
-        return int(pitch)
-    p = int(pitch)
-    direction = 1 if steps > 0 else -1
-    remaining = abs(steps)
-    while remaining > 0:
-        p += direction
-        if (p % 12) in scale_pcs:
-            remaining -= 1
-    return max(0, min(127, p))
 
 
 _CONSONANT_ABS_ST = frozenset((0, 3, 4, 5, 7, 8, 9, 12))

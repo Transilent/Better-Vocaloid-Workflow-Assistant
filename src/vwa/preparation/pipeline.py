@@ -78,7 +78,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
                reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True,
-               partition_policy=None, suppress_shared_notes=None):
+               partition_policy=None, suppress_shared_notes=None, backing_reference=None):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     if type(analysis_dereverb) is not bool:
@@ -231,7 +231,23 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         Path(native_path(job)).mkdir(parents=True)
     except OSError as exc:
         raise ValueError('无法在所选目录创建任务文件夹，请检查目录权限和磁盘状态。') from exc
+    from vwa.preparation.lyrics_sources import LyricReference, reference_from_dict, save_reference_lyrics
+
+    def preserve(value, text, voice):
+        ref = reference_from_dict(value) if isinstance(value, dict) else value
+        if ref is not None and not isinstance(ref, LyricReference):
+            raise ValueError('Invalid lyric reference')
+        raw = (ref.display_text if ref else '') or text
+        if raw or ref:
+            save_reference_lyrics(job, ref, raw_text=raw, voice=voice)
+        return raw, {'origin': ref.origin} if ref else None
+
+    lyrics_raw, lyric_reference = preserve(lyric_reference, lyrics, 'lead')
+    backing_raw, _ = preserve(backing_reference, backing_lyrics, 'backing')
+    lyrics = lyrics or lyrics_raw
+    backing_lyrics = backing_lyrics or backing_raw
     atomic_json(job / "request.json", {
+        'lyrics_raw': lyrics_raw, 'backing_lyrics_raw': backing_raw,
         "version": 3, "bv": bv, "url": f"https://www.bilibili.com/video/{bv}/" if bv else None,
         "source_kind": "local" if local is not None else "bilibili",
         **({'source_provenance': source_provenance, 'local_audio_sha256': local_audio_sha256}
@@ -1533,6 +1549,7 @@ def midi(job, request):
         category = item.get('category', 'legacy')
         categories[category] = categories.get(category, 0) + 1
     high = sum(item.get('tier', 'high') == 'high' for item in items)
+    report['phrases'] = [p for details in report['voices'].values() for p in details.get('phrases', ())]
     report['review_items'] = items
     report['review_summary'] = {'total': len(items), 'high_count': high,
         'secondary_count': len(items) - high, 'by_category': categories,
@@ -1935,7 +1952,7 @@ def main():
             elif args.lyrics_file:
                 from vwa.preparation.lyrics_sources import from_file
                 reference=from_file(args.lyrics_file)
-            lyrics=reference.text if reference else ''
+            lyrics=reference.display_text if reference else ''
             job = create_job(args.source or "", lyrics, args.language, not args.notes_only,
                              voice_mode=args.voice_mode, midi_steps=args.midi_steps, bpm=args.bpm,
                              roformer_device=args.roformer_device,
@@ -1955,7 +1972,7 @@ def main():
                              performance_style=args.performance_style,style_strength=args.style_strength,style_scope=args.style_scope,style_pitch=args.style_pitch,
                              style_detail=args.style_detail,prepare_only=args.prepare_only,
                              reference_tension=args.reference_tension,reference_breathiness=args.reference_breathiness,reference_voicing=args.reference_voicing,
-                             lyric_reference={'origin':reference.origin} if reference else None,
+                             lyric_reference=reference,
                              reference_mode='netease' if args.netease_song else 'local',
                              imported_stems={"lead": args.lead_wav, "backing": args.backing_wav, "instrumental": args.instrumental_wav})
         print(f"任务目录：{job}", flush=True)

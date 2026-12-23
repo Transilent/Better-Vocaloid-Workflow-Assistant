@@ -20,7 +20,7 @@ FIELD_LABELS = dict(onset='起点（原生刻度）', duration='时长（原生�
                     vocal_mode='声线模式', voice_color='音色', take_id='演唱版本 ID')
 
 
-def apply_native(editor, data, rows, *, validate_core=None):
+def apply_native(editor, data, rows, *, validate_core=None, review=False):
     score = extract_editable_score(data, editor.format)
     by_path = {}
     for note in score.notes.values():
@@ -30,7 +30,16 @@ def apply_native(editor, data, rows, *, validate_core=None):
     for row in rows:
         identity = row.get('note_id')
         native = row.get('native', {})
-        if not native and (validate_core is None or identity != validate_core):
+        if review and row.get('op') == 'insert':
+            _, (place, path, step, *_) = editor._insert_part(row)
+            owners = {n.placement_id for key, notes in by_path.items() if key[:-2] == path for n in notes}
+            if len(owners) != 1:
+                raise HardBoundaryError('AMBIGUOUS_TARGET')
+            patch = {k: row[k] for k in ('onset', 'duration', 'pitch', 'lyric')}
+            patch['onset'] -= place.offset // step
+            ops.append(EditOperation('add', dict(placement_id=owners.pop(), note=patch)))
+            continue
+        if not review and not native and (validate_core is None or identity != validate_core):
             continue
         target = editor.targets.get(identity)
         if target is None:
@@ -49,16 +58,23 @@ def apply_native(editor, data, rows, *, validate_core=None):
             ops.insert(0, EditOperation('detach_group', dict(placement_id=pid)))
             detached.add(pid)
         patch = dict(native.get('patch', {}))
-        if identity == validate_core:
+        if review and row.get('deleted'):
+            ops.insert(0, EditOperation('delete', dict(note_id=note.note_id)))
+            continue
+        if review or identity == validate_core:
             patch.update({k: row[k] for k in ('pitch', 'lyric', 'onset', 'duration') if k in row})
         if patch:
             if any((editor.format, k) not in SPECS for k in patch):
                 raise HardBoundaryError('UNREPRESENTABLE_CURVE')
             ops.append(EditOperation('update', dict(note_id=note.note_id, patch=patch)))
+        if review and (split := row.get('split')):
+            ops.append(EditOperation('split', dict(note_id=note.note_id, at=split['onset'], right_temp_id=identity)))
+            ops.append(EditOperation('update', dict(note_id='$' + identity, patch={'pitch': split['pitch']})))
         for start, end, points in native.get('splices', []):
             ops.append(EditOperation('set_anchors', dict(placement_id=pid, channel='pitchDelta',
                                                          start=start, end=end, anchors=points, splice=True)))
-    policy = replace(editor.policy, legacy_protection=False, loss_policy='allow_approved_approximations')
+    policy = replace(editor.policy, legacy_protection=False,
+                     loss_policy='strict' if review else 'allow_approved_approximations')
     receipt = ScoreEditEngine.apply(data, editor.format, EditPlan(tuple(ops), policy, timebase='native_ticks'))
     if not receipt.ok:
         raise HardBoundaryError(receipt.preview.conflicts[0])
