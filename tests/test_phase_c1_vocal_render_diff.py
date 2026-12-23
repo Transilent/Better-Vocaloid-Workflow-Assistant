@@ -1,4 +1,5 @@
 """Phase C1 tests: shared phoneme alignment primitive, vocal render diff engine, and inline critic UI."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+HAS_PYSIDE6 = importlib.util.find_spec('PySide6') is not None
 
 
 def _synth_vocal_phrase(rate, segments, *, total_sec=5.0, offset_s=0.0, gain=0.25, noise_gain=0.0):
@@ -129,6 +131,7 @@ class VocalRenderDiffTests(unittest.TestCase):
             self.assertIn('timing', p2_cats)
             self.assertIn('breathiness', p2_cats)
 
+    @unittest.skipUnless(HAS_PYSIDE6, 'PySide6 not installed')
     def test_inline_render_diff_card_quick_integration(self):
         from PySide6.QtCore import QObject, QUrl, qInstallMessageHandler
         from PySide6.QtGui import QGuiApplication

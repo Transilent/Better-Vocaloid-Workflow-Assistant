@@ -1,4 +1,5 @@
 """Phase B2 score, arrangement, audition and live Quick integration checks."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+HAS_PYSIDE6 = importlib.util.find_spec('PySide6') is not None
 
 
 class PhraseWorkspaceTests(unittest.TestCase):
@@ -73,14 +75,8 @@ class PhraseWorkspaceTests(unittest.TestCase):
         np.testing.assert_allclose(levels, [20., 10., 0.], atol=.5)
         self.assertEqual(curve['points'][1], 40)
 
-    def test_pinyin_formatting_and_hanzi_attachment_and_capabilities(self):
-        from PySide6.QtCore import QObject
-        from PySide6.QtGui import QGuiApplication
-        from PySide6.QtTest import QTest
-        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+    def test_format_note_lyrics_pinyin_spacing(self):
         from vwa.analysis.phrase_segmenter import format_note_lyrics
-        from vwa.state.project_state import update_project
-        from vwa.ui.quick_app import create_workspace
 
         self.assertEqual(
             format_note_lyrics(['wo', 'lian', 'ai', '-', 'de', 'gun', 'tang', '+', 'suan', 'se']),
@@ -88,53 +84,80 @@ class PhraseWorkspaceTests(unittest.TestCase):
         )
         self.assertEqual(format_note_lyrics(['我', '恋', '-', '爱', '了']), '我恋爱了')
 
+    @classmethod
+    def setUpClass(cls):
+        if HAS_PYSIDE6:
+            from PySide6.QtGui import QGuiApplication
+            cls._app = QGuiApplication.instance() or QGuiApplication([])
+
+    @unittest.skipUnless(HAS_PYSIDE6, 'PySide6 not installed')
+    def test_workspace(self):
+        from PySide6.QtCore import QObject, qInstallMessageHandler
+        from PySide6.QtTest import QTest
+        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from vwa.preparation.lyrics_sources import save_reference_lyrics
+        from vwa.state.project_state import load_confirmed_phrases, update_project
+        from vwa.ui.quick_app import create_workspace
+
         def wait(condition):
             deadline = monotonic() + 15
             while not condition() and monotonic() < deadline:
                 QTest.qWait(25)
             self.assertTrue(condition())
 
-        app = QGuiApplication.instance() or QGuiApplication([])
+        app = self._app
+        warnings = []
+        old = qInstallMessageHandler(lambda kind, context, msg: warnings.append(msg) if '.qml' in msg else None)
+        self.addCleanup(qInstallMessageHandler, old)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            job = Path(tmp)
-            source = job / 'pinyin.svp'
-            data = _sample_svp_dict()
+            root_tmp = Path(tmp)
+            pinyin_job = root_tmp / 'pinyin_job'
+            pinyin_job.mkdir()
+            pinyin_source = pinyin_job / 'pinyin.svp'
+            pdata = _sample_svp_dict()
             step = 705600000 // 2
             pinyin = ['wo', 'lian', 'ai', 'de', 'suo', 'yi', 'shen', 'shou']
-            data['tracks'][0]['mainGroup']['notes'] = [
+            pdata['tracks'][0]['mainGroup']['notes'] = [
                 {'onset': i * step + (step * 4 if i >= 4 else 0), 'duration': step - 20000000,
                  'pitch': 60 + (i % 4), 'lyrics': syl}
                 for i, syl in enumerate(pinyin)
             ]
+            pinyin_source.write_text(json.dumps(pdata), encoding='utf-8')
+            update_project(pinyin_job, {'title': 'Pinyin'})
+
+            job = root_tmp / 'main_job'
+            job.mkdir()
+            source = job / 'test.svp'
+            data = _sample_svp_dict()
+            notes = data['tracks'][0]['mainGroup']['notes']
+            notes.extend([{**n, 'onset': n['onset'] + 705600000 * 6} for n in notes])
             source.write_text(json.dumps(data), encoding='utf-8')
-            update_project(job, {'title': 'Pinyin'})
+            update_project(job, {'title': 'B2'})
+            save_reference_lyrics(job, None, raw_text='你好！\n世界。\n你好世界。')
             engine, window, bridge, _ = create_workspace(app, root=ROOT, show=True, viewport=(1280, 800), scale=100)
             try:
                 bridge.navigate('tuning', skip_song_apply=True)
                 t = bridge.tuning
-                t.load_song_project(str(source), str(job))
+                # Part 1: B2-R / B3 Chinese-pinyin workflow, Hanzi attachment, batch apply/distill & live curve refresh.
+                t.load_song_project(str(pinyin_source), str(pinyin_job))
                 wait(lambda: t.project is not None and not t.worker.kind and window.findChild(QObject, 'tuningTabs'))
                 wait(lambda: window.findChild(QObject, 'tuningPage').isVisible())
                 directory = t.phrases
                 self.assertTrue(directory.pinyinDominant)
                 self.assertEqual(directory.rows[0]['score'], 'wo lian ai de')
                 self.assertFalse(directory.hasReferenceAudio)
-                # Direct SVP capability must include loudness/dynamics accurately.
                 caps = directory.hostCapabilities
                 self.assertTrue(caps['available'])
                 self.assertIn('响度/力度', caps['direct'])
-                # Attaching Hanzi lyrics keeps every note's pinyin untouched.
                 self.assertTrue(directory.attachReferenceLyrics('我恋爱的。\n所以伸手。'))
                 wait(lambda: not t.worker.kind)
                 self.assertEqual([n['lyric'] for n in directory.notes()], pinyin)
                 self.assertEqual(directory.rows[0]['lyric'], '我恋爱的。')
                 self.assertEqual(directory.rows[0]['score'], 'wo lian ai de')
                 self.assertTrue(directory.rows[0]['hasReferenceLyric'])
-                # Soft-piano fallback when auditioning without reference audio.
                 t.auditionPhrase('both', .25, False)
                 self.assertIn('轻钢琴', t.reviewNotice)
                 t.stopReviewAudio()
-                # Tab 2 curve preview defaults to read-only (manualDraw == False) + multi-phrase batch select.
                 window.findChild(QObject, 'tuningTabs').activated.emit(1)
                 QTest.qWait(80)
                 toggle = window.findChild(QObject, 'tuningManualDrawToggle')
@@ -156,8 +179,6 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 self.assertEqual(len(t.regions), 2, t.reviewNotice)
                 wait(lambda: not t._curve_worker.kind and directory.curvePreviewStatus['hasStylePitch'])
                 self.assertGreater(t.gpuCurveRevision, prev_rev)
-                self.assertTrue(directory.curvePreviewStatus['hasStylePitch'])
-                # Batch distill non-contiguous/multi-phrase selection stays inline in Tab 2 (no tuningTab=1 jump)
                 board = t.styleBoard
                 with patch.object(board, 'learn_phrases') as learn:
                     directory.distillIndices([0, 1], 'Batch Style')
@@ -167,50 +188,13 @@ class PhraseWorkspaceTests(unittest.TestCase):
                     QTest.qWait(80)
                     self.assertEqual(bridge.tuningTab, 0)
                     self.assertTrue(window.findChild(QObject, 'tuningInlineDistillCard').isVisible())
-            finally:
-                QTest.qWait(50)
-                bridge.close()
-                window.hide()
-                window.close()
-                engine.deleteLater()
-                QTest.qWait(50)
-                app.processEvents()
+                window.findChild(QObject, 'tuningCloseInlineDistill').clicked.emit()
+                window.findChild(QObject, 'tuningTabs').activated.emit(0)
+                QTest.qWait(60)
 
-    def test_workspace(self):
-        from PySide6.QtCore import QObject, qInstallMessageHandler
-        from PySide6.QtGui import QGuiApplication
-        from PySide6.QtTest import QTest
-        from test_wave4_3_piano_roll_ux import _sample_svp_dict
-        from vwa.preparation.lyrics_sources import save_reference_lyrics
-        from vwa.state.project_state import load_confirmed_phrases, update_project
-        from vwa.ui.quick_app import create_workspace
-
-        def wait(condition):
-            deadline = monotonic() + 15
-            while not condition() and monotonic() < deadline:
-                QTest.qWait(25)
-            self.assertTrue(condition())
-
-        app = QGuiApplication.instance() or QGuiApplication([])
-        warnings = []
-        old = qInstallMessageHandler(lambda kind, context, msg: warnings.append(msg) if '.qml' in msg else None)
-        self.addCleanup(qInstallMessageHandler, old)
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            job = Path(tmp)
-            source = job / 'test.svp'
-            data = _sample_svp_dict()
-            notes = data['tracks'][0]['mainGroup']['notes']
-            notes.extend([{**n, 'onset': n['onset'] + 705600000 * 6} for n in notes])
-            source.write_text(json.dumps(data), encoding='utf-8')
-            update_project(job, {'title': 'B2'})
-            save_reference_lyrics(job, None, raw_text='你好！\n世界。\n你好世界。')
-            engine, window, bridge, _ = create_workspace(app, root=ROOT, show=True, viewport=(1280, 800), scale=100)
-            try:
-                bridge.navigate('tuning', skip_song_apply=True)
-                t = bridge.tuning
+                # Part 2: Core B2 phrase boundary, style arrangement, snap/split/insert/prevent-overlap & handoff.
                 t.load_song_project(str(source), str(job))
-                wait(lambda: t.project is not None and not t.worker.kind and window.findChild(QObject, 'tuningTabs'))
-                wait(lambda: window.findChild(QObject, 'tuningPage').isVisible())
+                wait(lambda: t.project is not None and not t.worker.kind and t.view['source'] == str(source))
                 directory = t.phrases
                 self.assertEqual([r['lyric'] for r in directory.rows], ['你好！', '世界。', '你好世界。'])
                 directory.boundary('split', .5)
@@ -326,12 +310,11 @@ class PhraseWorkspaceTests(unittest.TestCase):
                     self.assertTrue(handoff.call_args.args[1].is_file())
                 self.assertFalse(warnings, warnings[:5])
             finally:
-                QTest.qWait(50)
+                QTest.qWait(100)
                 bridge.close()
                 window.hide()
-                window.close()
                 engine.deleteLater()
-                QTest.qWait(50)
+                QTest.qWait(100)
                 app.processEvents()
 
 

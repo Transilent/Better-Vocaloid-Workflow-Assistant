@@ -20,16 +20,28 @@ class QuickRenderDiff(QObject):
         super().__init__(phrases)
         self.phrases = phrases
         self.tuning = phrases.tuning
-        self.worker = WorkerLane(self, 'vwa-render-diff', needs_scipy=True)
-        if hasattr(self.tuning.parent(), '_observe_lane'):
-            self.tuning.parent()._observe_lane(self.worker)
+        self._worker = None
         self._reference_override = ''
         self._rendered_path = ''
         self._report: dict = {}
         self._notice = ''
         self._playing_key = ''
-        self.worker.changed.connect(self.changed)
         self.tuning.reviewAudioChanged.connect(self._sync_playing)
+
+    @property
+    def worker(self):
+        if self._worker is None:
+            self._worker = WorkerLane(self, 'vwa-render-diff', needs_scipy=True)
+            self._worker.changed.connect(self.changed)
+        return self._worker
+
+    def close(self, timeout=5.0):
+        try:
+            self.tuning.reviewAudioChanged.disconnect(self._sync_playing)
+        except (RuntimeError, TypeError):
+            pass
+        if self._worker is not None and not self._worker.is_closed:
+            self._worker.close(timeout=timeout)
 
     def _sync_playing(self):
         if not self.tuning._review_preview.playing and self._playing_key:
@@ -49,7 +61,7 @@ class QuickRenderDiff(QObject):
 
     @Property(bool, notify=changed)
     def busy(self):
-        return bool(self.worker.kind)
+        return bool(self._worker and self._worker.kind)
 
     @Property(str, notify=changed)
     def notice(self):

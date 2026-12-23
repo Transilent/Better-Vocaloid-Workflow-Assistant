@@ -2007,7 +2007,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         watched = self._editor_watch.files() + self._editor_watch.directories()
         if watched:
             self._editor_watch.removePaths(watched)
-        lanes = [self._review_audio_worker, self._curve_worker, self._preset_worker, self._phrases._render_diff.worker]
+        lanes = [l for l in (self._review_audio_worker, self._curve_worker, self._preset_worker, self._phrases._render_diff._worker) if l is not None]
         if getattr(self, '_reference_worker', None):
             lanes.append(self._reference_worker)
         if '_style_board' in self.__dict__:
