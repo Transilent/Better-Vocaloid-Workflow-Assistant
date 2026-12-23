@@ -63,7 +63,7 @@ def _checked_task_indexes(indexes, rows):
 class WorkspaceController:
     """All mutable state belongs to the application, independent of a page instance."""
 
-    available_routes = ('processing', 'tuning', 'tuning_workshop', 'chorus', 'audio_mixdown', 'video_mixdown', 'publishing',
+    available_routes = ('processing', 'tuning', 'chorus', 'audio_mixdown', 'video_mixdown', 'publishing',
                         'project_convert', 'components', 'results', 'updates')
 
     def __init__(self, component_sources=None, *, initial_runtime='cpu', initial_onnx_precision='fp16_10s', default_source='auto'):

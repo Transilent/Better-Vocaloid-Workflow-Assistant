@@ -1156,6 +1156,8 @@ ApplicationWindow {
                 }
             }
             const cmds = [
+                {group: window.t("快捷命令"), label: window.t("打开风格卡片库"), icon: "palette",
+                    run: () => window.go("tuning_workshop")},
                 {group: window.t("快捷命令"), label: window.t("新建歌曲（去准备）"), icon: "plus",
                     run: () => { if (window.controller.songs.newSong()) window.go("processing") }},
                 {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: VwaTheme.dark ? "sun" : "moon",

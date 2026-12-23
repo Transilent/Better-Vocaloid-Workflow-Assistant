@@ -56,7 +56,7 @@ PAGE_SPECS = (
     PageSpec(page_id='video_mixdown', legacy_index=8, title='合成视频', sidebar_order=5),
     PageSpec(page_id='tuning', legacy_index=9, title='校对与快速调教', sidebar_order=1),
     PageSpec(page_id='audio_mixdown', legacy_index=10, title='简易混音', sidebar_order=4),
-    PageSpec(page_id='tuning_workshop', legacy_index=11, title='调音工坊', sidebar_order=2),
+    PageSpec(page_id='tuning_workshop', legacy_index=11, title='风格卡片库', target='tuning'),
     PageSpec(page_id='chorus', legacy_index=12, title='修音工作台', sidebar_order=3,
              english_title='Pitch & Timing'),
     PageSpec(page_id='project_convert', legacy_index=13, title='工程互转', sidebar_order=7,

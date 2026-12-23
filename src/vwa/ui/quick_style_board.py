@@ -105,9 +105,13 @@ class QuickStyleBoard(QObject):
 
     @Slot()
     def refreshBoardLibrary(self, snapshot=None):
+        if snapshot is None:
+            self.tuning.refresh_presets()
+            return
+        self.tuning._set_catalog(snapshot)
+
+    def update_library_rows(self, snapshot):
         try:
-            if snapshot is None:
-                snapshot = self.library.snapshot()
             latest = {}
             for row in snapshot['entries']:
                 if row['type'] != 'style_recipe' or row['id'].startswith('builtin.'):
@@ -117,7 +121,6 @@ class QuickStyleBoard(QObject):
                     continue
                 latest[row['id']] = row
             self._board_rows = list(latest.values())
-            self.tuning._set_catalog(snapshot)
         except (OSError, ValueError, TypeError):
             self._board_notice = tr('未能读取唱腔风格库，请检查文件后再试。')
             self.boardChanged.emit()
@@ -721,12 +724,13 @@ class QuickStyleBoard(QObject):
                 document['version'] = f'{major}.{minor}.{patch + 1}'
             document['metadata']['tags'] = tags
             self.library.put_document(document, expected_revision=snapshot['revision'], style_sources=sources)
-            return document
+            return document, self.library.snapshot()
 
-        def finish(document):
+        def finish(result):
+            document, snapshot = result
             self._board_document = document
             self._board_notice = tr('已保存唱腔风格。')
-            self.refreshBoardLibrary()
+            self.refreshBoardLibrary(snapshot)
             self.styleSaved.emit(f"{document['id']}@{document['version']}")
             if (target and self.tuning._can_edit_regions()
                     and target == (self.tuning._display_source, self.tuning.project.sha256)):

@@ -406,10 +406,6 @@
       "source": "src/quick_ui/StartupCards.qml"
     },
     {
-      "file": "src/quick_ui/StyleWorkshop.qml",
-      "source": "src/quick_ui/StyleWorkshop.qml"
-    },
-    {
       "file": "src/quick_ui/TuningArrangement.qml",
       "source": "src/quick_ui/TuningArrangement.qml"
     },
@@ -440,6 +436,14 @@
     {
       "file": "src/quick_ui/TuningRenderDiffCard.qml",
       "source": "src/quick_ui/TuningRenderDiffCard.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningStylePreview.qml",
+      "source": "src/quick_ui/TuningStylePreview.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningStyleReferences.qml",
+      "source": "src/quick_ui/TuningStyleReferences.qml"
     },
     {
       "file": "src/quick_ui/TuningTimeline.qml",

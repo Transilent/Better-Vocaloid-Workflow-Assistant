@@ -34,7 +34,6 @@ Rectangle {
     }
     readonly property var projectFiles: songFiles.filter(row => /\.(svp|ustx|vpr|vprx|vsqx|acep|ufdata)$/i.test(row.name))
     readonly property var vocal: songFiles.find(row => /^(lead|vocals)\.(wav|flac|mp3)$/i.test(row.name))
-    readonly property int tab: studio.tuningTab
     property int workspaceTab: 0
     property bool detailsOpen: false
     readonly property QtObject directory: controller.phrases
@@ -73,7 +72,7 @@ Rectangle {
     property var protectionIssues: ({rows: [], truncated: false})
     readonly property var draftReview: editStatus.draftReview || ({})
     function showDraftReview() {
-        if (visible && tab === 0 && draftReview.notes !== undefined && !draftDialog.visible)
+        if (visible && workspaceTab === 0 && draftReview.notes !== undefined && !draftDialog.visible)
             draftDialog.open()
     }
     onDraftReviewChanged: Qt.callLater(showDraftReview)
@@ -85,13 +84,19 @@ Rectangle {
         }
         Qt.callLater(showDraftReview)
     }
-    onTabChanged: {
-        if (tab !== 0) {
-            if (lyrics) lyrics.close()
-            if (draftDialog && draftDialog.visible) draftDialog.close()
-            if (controller) controller.stopReviewAudio()
+    function openLibrary() {
+        workspaceTab = 1
+        arrangement.openDistillCard()
+    }
+    Connections {
+        target: page.studio
+        function onTuningTabChanged() {
+            if (page.studio.tuningTab) page.openLibrary()
+            else if (arrangement.distillOpen) {
+                arrangement.distillOpen = false
+                page.workspaceTab = 0
+            }
         }
-        Qt.callLater(showDraftReview)
     }
     onReviewOpenChanged: {
         if (reviewOpen) {
@@ -131,6 +136,7 @@ Rectangle {
     clip: true
     Component.onCompleted: {
         controller.activateStudio()
+        if (studio.tuningTab) openLibrary()
         updateInspectorSelection()
         Qt.callLater(directory.frame)
     }
@@ -347,12 +353,12 @@ Rectangle {
         onTriggered: page.directory.action("merge")
     }
 
-    Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible && page.tab === 0; onActivated: projectPicker.open() }
-    Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.tab === 0 && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
-    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
-    Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: page.visible && page.tab === 0 && page.hasProject; onActivated: page.search() }
-    Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
-    Shortcut { sequence: "Escape"; enabled: page.visible && page.tab === 0 && lyrics.opened; onActivated: lyrics.close() }
+    Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible; onActivated: projectPicker.open() }
+    Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
+    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
+    Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: page.visible && page.hasProject; onActivated: page.search() }
+    Shortcut { sequence: "Escape"; enabled: page.visible && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
+    Shortcut { sequence: "Escape"; enabled: page.visible && lyrics.opened; onActivated: lyrics.close() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -375,22 +381,22 @@ Rectangle {
                 spacing: 8
                 UiSegmentedControl {
                     objectName: "tuningTabs"
-                    visible: page.tab === 0 && page.hasProject
+                    visible: page.hasProject
                     theme: page.theme
                     labels: [page.t("核对与灌词"), page.t("风格与导出"), page.t("成品质检")]
-                    currentIndex: page.tab === 1 ? -1 : page.workspaceTab
-                    onActivated: index => { page.studio.setTuningTab(0); page.workspaceTab = index }
+                    currentIndex: page.workspaceTab
+                    onActivated: index => { arrangement.distillOpen = false; page.workspaceTab = index }
                 }
                 Label {
-                    visible: page.tab === 0 && !page.hasProject
-                    text: page.t("校对与快速调教")
+                    visible: !page.hasProject
+                    text: arrangement.distillOpen ? page.t("风格与导出") : page.t("校对与快速调教")
                     color: page.theme.text
                     font.weight: Font.DemiBold
                     font.pixelSize: 14
                 }
                 Button {
                     objectName: "tuningOpenProject"
-                    visible: page.tab === 0 && page.hasProject
+                    visible: page.hasProject
                     Layout.preferredWidth: Math.min(implicitWidth, page.width > 960 ? 180 : 115)
                     leadingGlyph: "file"; trailingGlyph: "chevron_down"
                     text: page.fileName(page.view.source)
@@ -413,23 +419,23 @@ Rectangle {
                 }
                 UiComboBox {
                     objectName: "tuningTrackSelector"
-                    visible: page.tab === 0 && page.hasProject
+                    visible: page.hasProject
                     theme: page.theme; Layout.fillWidth: true; Layout.maximumWidth: 170
                     textRole: "name"; valueRole: "id"; model: page.tracks
                     currentIndex: model.findIndex(row => row.id === page.view.activeTrack)
                     onActivated: i => page.controller.focusTrack(valueAt(i))
                 }
-                Tool { visible: page.tab === 0 && page.hasProject; glyph: "undo"; action: undoAction }
-                Tool { visible: page.tab === 0 && page.hasProject; glyph: "redo"; action: redoAction }
+                Tool { visible: page.hasProject; glyph: "undo"; action: undoAction }
+                Tool { visible: page.hasProject; glyph: "redo"; action: redoAction }
                 Item { Layout.fillWidth: true }
                 Tool {
-                    visible: page.tab === 0 && !page.hasProject
+                    visible: !page.hasProject && !arrangement.distillOpen
                     leadingGlyph: "palette"
                     text: page.t("风格卡片库")
-                    onClicked: page.studio.setTuningTab(1)
+                    onClicked: page.openLibrary()
                 }
                 Button {
-                    visible: page.tab === 0 && !page.hasProject
+                    visible: !page.hasProject
                     primary: true
                     leadingGlyph: "file"
                     text: page.t("打开虚拟歌手工程…")
@@ -437,7 +443,7 @@ Rectangle {
                 }
                 Tool {
                     objectName: "tuningAutoSaveStatus"
-                    visible: page.tab === 0 && page.hasProject && page.width > 1120
+                    visible: page.hasProject && page.width > 1120
                     enabled: !!page.view.canSaveDraftRevision
                     leadingGlyph: "save"
                     text: page.editStatus.draftDirty
@@ -449,7 +455,7 @@ Rectangle {
                     onClicked: page.controller.saveDraftRevision()
                 }
                 Tool {
-                    visible: page.tab === 0 && page.hasProject
+                    visible: page.hasProject
                     enabled: page.hasProject && !page.view.busy
                     leadingGlyph: "external"
                     text: page.width > 930 ? page.t("外部编辑器打开") : ""
@@ -467,45 +473,26 @@ Rectangle {
                 }
                 Button {
                     objectName: "tuningExport"
-                    visible: page.tab === 0 && page.hasProject && !page.reviewOpen
+                    visible: page.hasProject && !page.reviewOpen
                     enabled: page.hasProject && !page.view.busy
                     primary: true; leadingGlyph: "export_file"
                     text: page.t("导出工程")
                     helpText: page.withKey("导出虚拟歌手工程", "tuning_export", ["Ctrl+E"])
                     onClicked: page.exportProject()
                 }
-                Button {
-                    visible: page.tab === 1
-                    enabled: !!workshopLoader.item
-                    text: page.t("导入 .vwastyle")
-                    leadingGlyph: "folder"
-                    onClicked: workshopLoader.item.importStyle()
-                }
-                Button {
-                    visible: page.tab === 1
-                    enabled: !!workshopLoader.item
-                    text: page.t("新建风格")
-                    leadingGlyph: "plus"
-                    onClicked: workshopLoader.item.newStyle()
-                }
-                Tool {
-                    visible: page.tab === 1
-                    text: page.t("关闭"); glyph: "close"
-                    onClicked: page.studio.setTuningTab(0)
-                }
             }
             UiDivider { theme: page.theme; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
         }
 
         RowLayout {
-            visible: page.tab === 0 && page.controller.externalChange
+            visible: page.controller.externalChange
             Layout.fillWidth: true; Layout.margins: 8
             Caption { Layout.fillWidth: true; text: page.t("检测到外部软件已保存改动") }
             Button { text: page.t("刷新同步"); onClicked: page.controller.syncExternal() }
         }
         Rectangle {
             objectName: "tuningDraftConflictBanner"
-            visible: page.tab === 0 && !!page.view.draftConflict
+            visible: !!page.view.draftConflict
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? conflictRow.implicitHeight + 14 : 0
             color: page.theme.bgRaised
@@ -534,7 +521,7 @@ Rectangle {
 
         RowLayout {
             id: editing
-            visible: page.tab === 0
+
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
             TuningPhraseDirectory {
                 visible: page.hasProject
@@ -553,8 +540,15 @@ Rectangle {
             }
             UiDivider { visible: page.hasProject; theme: page.theme; vertical: true; Layout.fillHeight: true }
             TuningArrangement {
+                id: arrangement
+                onDistillOpenChanged: {
+                    if (!distillOpen) {
+                        if (page.studio.tuningTab) page.studio.setTuningTab(0)
+                        if (!page.hasProject) page.workspaceTab = 0
+                    }
+                }
                 Layout.fillWidth: true; Layout.fillHeight: true
-                visible: (page.workspaceTab === 1 || page.workspaceTab === 2) && page.hasProject
+                visible: page.workspaceTab !== 0 && (page.hasProject || distillOpen)
                 renderDiffMode: page.workspaceTab === 2
                 controller: page.controller; theme: page.theme; rows: page.phraseRows
                 roll: roll; view: page.view; pageActive: page.pageActive
@@ -563,7 +557,7 @@ Rectangle {
                 onRenderDiffCloseRequested: page.workspaceTab = 1
             }
             ColumnLayout {
-                visible: page.workspaceTab === 0 || !page.hasProject
+                visible: page.workspaceTab === 0 || (!page.hasProject && !arrangement.distillOpen)
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
                 Rectangle {
                     objectName: "tuningToolbar"
@@ -656,7 +650,7 @@ Rectangle {
                         onOpenProjectRequested: projectPicker.open()
                         onChooseProjectRequested: url => page.controller.chooseProject(url)
                         onNavigateRequested: route => page.studio.navigate(route)
-                        onOpenLibraryRequested: page.studio.setTuningTab(1)
+                        onOpenLibraryRequested: page.openLibrary()
                     }
                     DropArea {
                         id: projectDrop
@@ -1229,7 +1223,7 @@ Rectangle {
                                 if (page.preparedStyle.available)
                                     preparedStyleDialog.showProfile(page.preparedStyle)
                                 else if (page.controller.styleBoard.addStudioReference())
-                                    page.studio.setTuningTab(1)
+                                    page.openLibrary()
                             }
                         }
                         Caption {
@@ -1450,12 +1444,12 @@ Rectangle {
                         }
                     }
                     Button {
-                        objectName: "tuningOpenStyleWorkshop"
+                        objectName: "tuningOpenStyleLibrary"
                         visible: !page.note.id && !page.regionInfo.id && !page.referencePanel
                         Layout.fillWidth: true; Layout.margins: 10
-                        quiet: true; leadingGlyph: "nav_workshop"; trailingGlyph: "arrow_right"
-                        text: page.t("去风格工坊制作 / 管理风格")
-                        onClicked: page.studio.setTuningTab(1)
+                        quiet: true; leadingGlyph: "palette"; trailingGlyph: "arrow_right"
+                        text: page.t("打开风格卡片库")
+                        onClicked: page.openLibrary()
                     }
                     Caption {
                         Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10
@@ -1487,7 +1481,7 @@ Rectangle {
                                     .replace("{1}", page.reviewProgress.total)
                             }
                         }
-                        Tool { text: page.t("返回调音"); onClicked: page.controller.setReviewPanelOpen(false) }
+                        Tool { text: page.t("返回核对与灌词"); onClicked: page.controller.setReviewPanelOpen(false) }
                     }
                     Flow {
                         Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; spacing: 3
@@ -1617,28 +1611,9 @@ Rectangle {
         }
         Caption {
             Layout.fillWidth: true; Layout.leftMargin: 10; Layout.bottomMargin: 3
-            text: (page.view.state === "failed" || page.view.busy ? page.view.message : page.controller.reviewNotice || page.controller.studioNotice) || ""
-            visible: text.length > 0 && page.tab === 0
+            text: (page.view.state === "failed" || page.view.busy ? page.view.message : (page.workspaceTab ? page.controller.reviewNotice : "") || page.controller.studioNotice) || ""
+            visible: text.length > 0
             wrapMode: Text.Wrap
-        }
-    }
-
-    // Retain the workshop on close so asynchronous delegates and unsaved
-    // edits survive rapid switches between a card and the score.
-    Popup {
-        id: library
-        objectName: "styleLibraryDialog"
-        visible: page.visible && page.tab === 1
-        y: 46; width: page.width; height: Math.max(1, page.height - y)
-        focus: true; padding: 0
-        closePolicy: Popup.CloseOnEscape
-        onAboutToShow: workshopLoader.active = true
-        onClosed: if (page.visible && page.tab === 1) page.studio.setTuningTab(0)
-        background: Rectangle { color: page.theme.bgBase }
-        contentItem: Loader {
-            id: workshopLoader
-            active: false
-            sourceComponent: StyleWorkshop { theme: page.theme; controller: page.controller.styleBoard }
         }
     }
 
@@ -1681,13 +1656,13 @@ Rectangle {
     }
 
     readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
-    readonly property bool shortcutReady: page.visible && page.tab === 0 && !page.textFocus
+    readonly property bool shortcutReady: page.visible && !page.textFocus
         && !lyrics.opened && !draftDialog.opened && !(keyboard && keyboard.shortcutRecording)
     Shortcut { sequence: "A"; enabled: page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
     Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && redoAction.enabled; onActivated: redoAction.trigger() }
-    Shortcut { sequence: "Alt+Down"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
-    Shortcut { sequence: "Alt+Up"; enabled: page.visible && page.tab === 0 && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
+    Shortcut { sequence: "Alt+Down"; enabled: page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
+    Shortcut { sequence: "Alt+Up"; enabled: page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
     Shortcut {
         sequences: page.shortcut("tuning_delete", ["Delete", "Backspace"])
         enabled: page.shortcutReady && deleteAction.enabled

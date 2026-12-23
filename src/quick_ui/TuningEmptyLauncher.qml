@@ -211,6 +211,7 @@ Item {
                             }
                             Button {
                                 quiet: true
+                                objectName: "launcherStyleLibrary"
                                 text: launcher.t("打开风格卡片库")
                                 onClicked: launcher.openLibraryRequested()
                             }

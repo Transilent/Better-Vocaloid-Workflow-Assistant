@@ -117,11 +117,11 @@ UiDialog {
                 onClicked: dialog.close()
             }
             Action {
-                objectName: "preparedStyleWorkshop"
-                text: qsTr("去风格工坊微调选段")
+                objectName: "preparedStyleLibrary"
+                text: qsTr("在风格卡片库微调选段")
                 enabled: !dialog.busy
                 onClicked: {
-                    const request = dialog.actions.openPreparedStyleInWorkshop(dialog.profile.jobId)
+                    const request = dialog.actions.openPreparedStyleLibrary(dialog.profile.jobId)
                     dialog.errorText = request.error || ""
                 }
             }

@@ -33,9 +33,9 @@ try:
     from PySide6.QtCore import qInstallMessageHandler
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtTest import QTest
-    HAS_QT6 = True
+    HAS_PYSIDE6 = True
 except ImportError:
-    HAS_QT6 = False
+    HAS_PYSIDE6 = False
 
 _FATAL_QML_WARNING_RE = re.compile(
     r"(?:Unable to assign \[undefined\] to|ReferenceError:|TypeError:|Binding loop detected)",
@@ -43,7 +43,7 @@ _FATAL_QML_WARNING_RE = re.compile(
 )
 
 
-@unittest.skipUnless(HAS_QT6, "PySide6 Qt6 runtime not present in pure-Python L0 runner")
+@unittest.skipUnless(HAS_PYSIDE6, "PySide6 Qt6 runtime not present in pure-Python L0 runner")
 class Wave3QmlZeroWarningGateTests(unittest.TestCase):
     def _pump(self, app, ms: int = 120):
         deadline = monotonic() + (ms / 1000.0)
@@ -88,20 +88,24 @@ class Wave3QmlZeroWarningGateTests(unittest.TestCase):
 
                         # Walk all main routes to exercise page loaders and bindings
                         for route in (
-                            "preparation",
+                            "processing",
                             "tuning",
                             "chorus",
-                            "mixdown",
-                            "delivery",
-                            "convert",
+                            "audio_mixdown",
+                            "video_mixdown",
+                            "publishing",
+                            "project_convert",
                             "results",
                             "components",
-                            "settings",
+                            "updates",
                         ):
                             controller.navigate(route, skip_song_apply=True)
+                            self.assertEqual(controller.route, route)
                             self._pump(app, 90)
                     finally:
-                        window.close()
+                        controller.close()
+                        window.hide()
+                        engine.deleteLater()
                         self._pump(app, 60)
                         del window
                         del engine

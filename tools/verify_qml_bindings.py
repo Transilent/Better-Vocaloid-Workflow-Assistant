@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE_CONTROLLERS: dict[str, str] = {
     'PreparationPage.qml': 'bridge',
     'TuningPage.qml': 'tuning',
-    'StyleWorkshop.qml': 'styleBoard',
+    'TuningStyleReferences.qml': 'styleBoard',
+    'TuningInlineDistillCard.qml': 'tuning',
+    'TuningArrangement.qml': 'tuning',
     'ChorusPage.qml': 'chorus',
     'MixdownPage.qml': 'mixdown',
     'DeliveryPage.qml': 'delivery',

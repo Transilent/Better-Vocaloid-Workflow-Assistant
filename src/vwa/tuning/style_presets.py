@@ -421,6 +421,9 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
                           if min(b,time_range[1])-max(a,time_range[0]) >= .025]
                          if time_range else segments)
         if time_range:
+            # The range gate zeros all samples outside this interval. Keep full
+            # note boundaries for phase calculations, including crossing notes.
+            segments = [(a, b) for a, b in segments if a <= time_range[1] and b >= time_range[0]]
             skipped_notes=[r for r in skipped_notes if r['start']<time_range[1] and r['end']>time_range[0]]
         controls={};row={'track_index':index,'name':track.get('name',''),
             'phrases':[{'start':a,'end':b} for a,b in phrases],'controls':controls,

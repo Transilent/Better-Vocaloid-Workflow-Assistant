@@ -42,6 +42,7 @@ ScrollView {
         Layout.fillWidth: true
         compact: true
         required property string key
+        objectName: "styleFeature_" + key
         required property string unit
         property int decimals: 0
         value: Number(card.features[key] ?? 0)
@@ -66,16 +67,29 @@ ScrollView {
         }
     }
     VwaFileDialog {
-        id: refFileDialog
-        title: card.t("导入参考干声或工程")
-        nameFilters: [card.t("人声或工程 (*.wav *.flac *.mp3 *.svp *.ustx *.vsqx *.vpr *.acep)"), card.t("所有文件 (*)")]
-        onChosen: url => {
-            const lower = String(url).toLowerCase()
-            if (/\.(wav|flac|mp3|ogg|m4a)$/.test(lower))
-                card.boardCtrl.addBoardReference("", url)
-            else
-                card.boardCtrl.addBoardReference(url, "")
-        }
+        id: exportStyleDialog
+        title: card.t("导出唱腔风格")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["VWA (*.vwastyle)"]
+        defaultSuffix: "vwastyle"
+        onChosen: url => card.boardCtrl.exportBoardStyle(card.exportId, card.exportVersion, url)
+    }
+    UiDialog {
+        id: removeStyle
+        property var entry: ({})
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        theme: card.theme
+        title: card.t("删除唱腔风格？")
+        modal: true
+        standardButtons: Dialog.Cancel | Dialog.Yes
+        contentItem: Hint { text: card.t("将从风格库移除") + " · " + (removeStyle.entry.name || "") }
+        onAccepted: card.boardCtrl.manageBoardStyle("delete", entry.id, entry.version)
+    }
+    TuningStyleReferences {
+        id: references
+        theme: card.theme
+        controller: card.boardCtrl
     }
 
     RowLayout {
@@ -104,7 +118,7 @@ ScrollView {
                         objectName: "tuningCloseInlineDistill"
                         quiet: true
                         leadingGlyph: "arrow_left"
-                        text: card.t("返回风格编排")
+                        text: card.board.hasProject ? card.t("返回风格编排") : card.t("关闭")
                         onClicked: card.closeRequested()
                     }
                     SectionTitle {
@@ -120,6 +134,7 @@ ScrollView {
                             ? card.t("重提已选") + " (" + card.selectedCount + ")"
                             : card.t("从当前句提取")
                         enabled: !card.board.busy
+                        visible: !!card.board.hasProject
                         onClicked: card.controller.phrases.distill()
                     }
                 }
@@ -186,46 +201,53 @@ ScrollView {
                             leadingGlyph: "folder"
                             text: card.t("导入参考素材")
                             enabled: !card.board.busy
-                            onClicked: refFileDialog.openDeferred()
+                            objectName: "styleBatchImportButton"
+                            onClicked: references.open()
                         }
                     }
-                    Flow {
-                        visible: (card.board.sources || []).length > 0
-                        Layout.fillWidth: true
-                        spacing: 6
-                        Repeater {
-                            model: card.board.sources || []
-                            delegate: Rectangle {
-                                id: srcChip
-                                required property var modelData
-                                height: 26
-                                width: Math.min(leftCol.width - 12, chipRow.implicitWidth + 14)
-                                radius: 13
-                                color: card.theme.bgRaised
-                                border.color: card.theme.line
-                                RowLayout {
-                                    id: chipRow
-                                    anchors.centerIn: parent
-                                    spacing: 6
-                                    Label {
-                                        text: String(srcChip.modelData.title || "")
-                                        color: card.theme.text
-                                        font.pixelSize: 11
-                                        elide: Text.ElideRight
-                                        Layout.maximumWidth: 180
-                                    }
-                                    UiButton {
-                                        theme: card.theme; quiet: true
-                                        implicitWidth: 18; implicitHeight: 18
-                                        glyph: "close"
-                                        onClicked: card.boardCtrl.removeBoardSource(srcChip.modelData.id)
-                                    }
+                    Repeater {
+                        model: (card.board.sources || []).length
+                        delegate: ColumnLayout {
+                            id: sourceRow
+                            required property int index
+                            readonly property var entry: (card.board.sources || [])[index] || ({})
+                            Layout.fillWidth: true; spacing: 2
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                UiIcon { Layout.preferredWidth: 16; Layout.preferredHeight: 16; glyph: "music_note"; tint: card.theme.muted }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: sourceRow.entry.title || ""
+                                    color: card.theme.text; font.pixelSize: 13; elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                }
+                                UiSlider {
+                                    objectName: "styleSourceWeight_" + sourceRow.index
+                                    visible: card.board.sources.length >= 2
+                                    theme: card.theme; Layout.preferredWidth: 150; compact: true
+                                    fieldLabel: card.t("权重")
+                                    from: 0; to: 1; stepSize: .01
+                                    value: typeof sourceRow.entry.weight === "number" ? sourceRow.entry.weight : 1
+                                    resetValue: 1
+                                    valueText: Math.round(value * 100) + "%"
+                                    onMoved: if (sourceRow.entry.id) card.boardCtrl.weightBoardSource(sourceRow.entry.id, value)
+                                }
+                                Button {
+                                    objectName: "styleRefinePreparedSpan"
+                                    quiet: true
+                                    visible: !!(sourceRow.entry.reference || {}).audio
+                                    enabled: !card.board.busy
+                                    text: card.t("选段与试听")
+                                    onClicked: references.refine(sourceRow.entry)
+                                }
+                                Button {
+                                    quiet: true; glyph: "close"; text: card.t("移除素材")
+                                    onClicked: if (sourceRow.entry.id) card.boardCtrl.removeBoardSource(sourceRow.entry.id)
                                 }
                             }
                         }
                     }
                 }
-
                 UiDivider { theme: card.theme; Layout.fillWidth: true }
 
                 // 8 项核心白盒唱腔手感微调（紧凑双栏）
@@ -245,12 +267,15 @@ ScrollView {
                     FeelSlider { key: "voicing"; fieldLabel: card.t("实声强度"); from: -1; to: 1; stepSize: 0.05; decimals: 2; unit: "" }
                 }
 
+                TuningStylePreview { theme: card.theme; dataView: card.board }
+
                 // 保存操作行
                 Flow {
                     Layout.fillWidth: true
                     spacing: 6
                     Button {
                         objectName: "inlineDistillSaveAndPick"
+                        visible: !!card.board.hasProject
                         primary: true
                         leadingGlyph: "check"
                         text: card.t("保存并选用此卡")
@@ -361,7 +386,7 @@ ScrollView {
                             }
                             UiButton {
                                 theme: card.theme; quiet: true
-                                implicitHeight: 24; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
+                                implicitHeight: 24; topPadding: 3; bottomPadding: 3; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
                                 text: card.t("微调")
                                 onClicked: card.boardCtrl.editBoardStyle(libRow.modelData.id, libRow.modelData.version)
                             }
@@ -376,6 +401,17 @@ ScrollView {
                                 theme: card.theme; quiet: true
                                 implicitWidth: 26; implicitHeight: 24
                                 glyph: "export_file"
+                                helpText: card.t("导出唱腔风格")
+                                onClicked: {
+                                    card.exportId = libRow.modelData.id
+                                    card.exportVersion = libRow.modelData.version
+                                    exportStyleDialog.openDeferred()
+                                }
+                            }
+                            UiButton {
+                                theme: card.theme; quiet: true
+                                implicitHeight: 24; topPadding: 3; bottomPadding: 3; font.pixelSize: 11
+                                text: "JSON"
                                 helpText: card.t("导出风格卡 JSON")
                                 onClicked: {
                                     card.exportId = libRow.modelData.id
@@ -388,7 +424,10 @@ ScrollView {
                                 implicitWidth: 26; implicitHeight: 24
                                 glyph: "trash"
                                 helpText: card.t("删除风格卡")
-                                onClicked: card.boardCtrl.manageBoardStyle("delete", libRow.modelData.id, libRow.modelData.version)
+                                onClicked: {
+                                    removeStyle.entry = libRow.modelData
+                                    removeStyle.open()
+                                }
                             }
                         }
                     }

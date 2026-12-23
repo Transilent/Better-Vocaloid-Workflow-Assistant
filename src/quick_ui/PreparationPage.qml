@@ -1508,8 +1508,8 @@ Rectangle {
                             ? page.t("待核对 {0} 处 · 去检查").replace("{0}", page.preparedReviewHighCount)
                             : page.t("次要提示 {0} 处 · 去查看").replace("{0}", page.preparedReviewSecondaryCount)
                         helpText: page.preparedReviewHighCount > 0
-                            ? page.t("检测到 {0} 处建议核对的音符，点击可前往调音页检查（非必须，也可直接打开目录获取工程）。").replace("{0}", page.preparedReviewHighCount)
-                            : page.t("检测到 {0} 处次要提示，点击可前往调音页查看（非必须，也可直接打开目录获取工程）。").replace("{0}", page.preparedReviewSecondaryCount)
+                            ? page.t("检测到 {0} 处建议核对的音符，点击可前往“校对与快速调教”检查（非必须，也可直接打开目录获取工程）。").replace("{0}", page.preparedReviewHighCount)
+                            : page.t("检测到 {0} 处次要提示，点击可前往“校对与快速调教”查看（非必须，也可直接打开目录获取工程）。").replace("{0}", page.preparedReviewSecondaryCount)
                         onClicked: page.controller.openPreparedReview()
                     }
                     Action {

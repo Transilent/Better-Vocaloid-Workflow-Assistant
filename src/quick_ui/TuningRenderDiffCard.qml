@@ -295,7 +295,7 @@ ScrollView {
                                     Button {
                                         quiet: card.diff.playingKey !== (pRow.modelData.number + ":reference")
                                         selected: card.diff.playingKey === (pRow.modelData.number + ":reference")
-                                        implicitHeight: 24; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
+                                        implicitHeight: 24; topPadding: 3; bottomPadding: 3; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
                                         text: card.diff.playingKey === (pRow.modelData.number + ":reference")
                                             ? card.t("停 A") : card.t("原唱 A")
                                         onClicked: card.diff.auditionAB(pRow.modelData.number, "reference")
@@ -303,7 +303,7 @@ ScrollView {
                                     Button {
                                         quiet: card.diff.playingKey !== (pRow.modelData.number + ":rendered")
                                         selected: card.diff.playingKey === (pRow.modelData.number + ":rendered")
-                                        implicitHeight: 24; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
+                                        implicitHeight: 24; topPadding: 3; bottomPadding: 3; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
                                         text: card.diff.playingKey === (pRow.modelData.number + ":rendered")
                                             ? card.t("停 B") : card.t("渲染 B")
                                         onClicked: card.diff.auditionAB(pRow.modelData.number, "rendered")

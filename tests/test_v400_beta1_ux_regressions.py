@@ -196,7 +196,10 @@ class Beta1PureBackendTests(unittest.TestCase):
         self.assertGreater(end - start, 10.0)
 
 
-@unittest.skipUnless(_has_qt6(), 'PySide6 unavailable')
+HAS_PYSIDE6 = _has_qt6()
+
+
+@unittest.skipUnless(HAS_PYSIDE6, 'PySide6 unavailable')
 class Beta1QuickUiInteractionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -467,7 +470,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self.assertEqual(owner.tuning.studioReference, str(reference))
             click_mode(1)
             self.assertTrue(self._find(window, 'tuningTechniqueCombo').isVisible())
-            self.assertTrue(self._find(window, 'tuningOpenStyleWorkshop').isVisible())
+            self.assertTrue(self._find(window, 'tuningOpenStyleLibrary').isVisible())
             click_mode(0)
             self._find(window, 'tuningClearReference').clicked.emit()
             self.assertFalse(owner.tuning.studioReference)
@@ -858,7 +861,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
                 msg='Importing a new reference should reset stale manual slider overrides to the new baseline',
             )
 
-            # Standalone dry vocal audio (NO score project!) must work end-to-end in StyleWorkshop UI & backend!
+            # Standalone dry vocal audio (NO score project!) must work end-to-end in inline style UI & backend!
             import numpy as np
             import soundfile as sf
             sr = 24000
@@ -877,8 +880,8 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             dry_wav = self._tmp / 'standalone_dry_vocal.wav'
             sf.write(str(dry_wav), np.concatenate(chunks).astype(np.float32), sr)
 
-            # Verify StyleWorkshop.qml pendingPairs keeps standalone audio (never silently drops to [])
-            workshop = self._find(window, 'styleWorkshop')
+            # Verify TuningStyleReferences.qml pendingPairs keeps standalone audio (never silently drops to [])
+            workshop = self._find(window, 'tuningStyleReferences')
             self.assertIsNotNone(workshop)
             workshop.clearPendingRefs()
             workshop.addPendingFiles([QUrl.fromLocalFile(str(dry_wav))])

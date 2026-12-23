@@ -304,7 +304,6 @@
   "输出画幅": "Output Aspect",
   "返回调整": "Back to settings",
   "这不是完整兼容性保证。实际结果以转换回执和目标编辑器为准。": "This is not a compatibility guarantee. Check the conversion report and the target editor for the actual result.",
-  "送入调音": "Send to Tuning",
   "选中的 MIDI 音符轨不存在，请重新载入。": "The selected MIDI tracks no longer exist. Reload the file.",
   "选中的 USTX 轨没有可跨格式写出的发声音符。": "The selected USTX tracks have no pitched notes to convert.",
   "选择原 PV 视频": "Choose original music video",

@@ -23,7 +23,7 @@ expected = {
     'video_mixdown': (8, None, None),
     'tuning': (9, None, None),
     'audio_mixdown': (10, None, None),
-    'tuning_workshop': (11, None, None),
+    'tuning_workshop': (11, 'tuning', None),
     'chorus': (12, None, None),
     'project_convert': (13, None, None),
 }
@@ -38,10 +38,10 @@ orders = [spec.sidebar_order for spec in workspace_routes.PAGE_SPECS
 assert len(orders) == len(set(orders))
 sidebar = sorted((spec for spec in workspace_routes.PAGE_SPECS if spec.sidebar_order is not None),
                  key=lambda spec: spec.sidebar_order)
-assert [spec.page_id for spec in sidebar][1:4] == ['tuning', 'tuning_workshop', 'chorus']
+assert [spec.page_id for spec in sidebar][1:3] == ['tuning', 'chorus']
 for spec in workspace_routes.PAGE_SPECS:
     if spec.target:
         destination = next(item for item in workspace_routes.PAGE_SPECS
                            if item.page_id == spec.target)
         assert destination.target is None
-print('PASS: route registry is Qt-free and stable IDs, indices and aliases are unchanged')
+print('PASS: route registry is Qt-free and stable IDs, indices and alias targets are verified')

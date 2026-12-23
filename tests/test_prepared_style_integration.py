@@ -1,6 +1,7 @@
 """Preparation snapshot, explicit style collection, and Quick handoff regressions."""
 
 from copy import deepcopy
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -116,6 +117,10 @@ def apply_to_different_svp(root, project, raw, channels):
     return styled
 
 
+HAS_PYSIDE6 = importlib.util.find_spec('PySide6') is not None
+
+
+@unittest.skipUnless(HAS_PYSIDE6, 'PySide6 not installed')
 class PreparedStyleQuickTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -190,7 +195,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                                 if not visible or node.property('visible'):
                                     return node
                             if name.startswith(('styleFeature_', 'styleRefinePreparedSpan', 'styleSourceWeight_')):
-                                workshop = window.findChild(QObject, 'styleWorkshop')
+                                workshop = window.findChild(QObject, 'tuningInlineDistillCard')
                                 return next((node for node in visual_items(workshop, name)
                                              if not visible or node.property('visible')), None)
 
@@ -241,8 +246,8 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         apply_to_different_svp(scratch, project, saved['raw'], CHANNELS)
                         bridge.navigate('results', skip_song_apply=True)
                         click('resultsPreparedStyle')
-                        click('preparedStyleWorkshop')
-                        self.wait(lambda: bridge.tuningTab == 1 and item('styleWorkshop'))
+                        click('preparedStyleLibrary')
+                        self.wait(lambda: bridge.tuningTab == 1 and item('tuningInlineDistillCard', visible=True))
                         self.assertEqual(bridge.route, 'tuning')
                         self.assertEqual(bridge.tuning.job, str(job))
                         self.assertEqual(bridge.tuning._display_source, str(job / profile['project_path']))
@@ -250,12 +255,12 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         self.assertEqual(source['prepared']['span'], profile['span'])
                         self.assertEqual(source['prepared']['audio'], str(job / profile['audio_path']))
                         self.assertEqual(source['prepared']['cache'], str(job / 'temp/reference-features'))
-                        self.assertFalse(item('styleAdvancedDetails').property('expanded'))
+                        self.assertTrue(item('inlineDistillName', visible=True))
                         # The source rows bind to the style board projection; with an
                         # asynchronous page/tab mount they can arrive one tick later.
                         self.wait(lambda: item('styleSourceWeight_0') is not None)
                         self.assertFalse(item('styleSourceWeight_0').property('visible'))
-                        self.assertTrue(self.wait(lambda: item('styleBlendAnotherReference', visible=True)))
+                        self.assertTrue(self.wait(lambda: item('styleBatchImportButton', visible=True)))
                         for feature in ('onset', 'connection', 'vibrato', 'release', *CHANNELS[1:]):
                             self.assertTrue(self.wait(lambda feature=feature:
                                                       item('styleFeature_' + feature, visible=True)), feature)
@@ -270,7 +275,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         self.wait(lambda: item('styleSourceWeight_0', visible=True) and item('styleSourceWeight_1', visible=True))
                         self.assertTrue(all(board.board['learnedCurves'][channel] for channel in CHANNELS))
                         board.editBoardText('name', 'Workshop mix')
-                        click('styleSaveOnly')
+                        click('inlineDistillSaveOnly')
                         self.wait(lambda: any(row['name'] == 'Workshop mix' for row in board.boardLibrary))
                         mix = next(row for row in board.boardLibrary if row['name'] == 'Workshop mix')
                         exported = board.library.get_snapshot(mix['id'], mix['version'])
@@ -294,7 +299,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         board.newBoardStyle()
                         bridge.tuning.setStudioReference(QUrl.fromLocalFile(str(job / profile['audio_path'])))
                         click('tuningPreparedStyle')
-                        self.wait(lambda: bridge.tuningTab == 1 and bool(board.board['sources']) and not board.worker.kind)
+                        self.wait(lambda: item('tuningInlineDistillCard', visible=True) and bool(board.board['sources']) and not board.worker.kind)
                         self.assertEqual(board._board_sources[0]['recording']['project'], str(external))
                         self.assertTrue(item('styleRefinePreparedSpan', visible=True))
                     finally:

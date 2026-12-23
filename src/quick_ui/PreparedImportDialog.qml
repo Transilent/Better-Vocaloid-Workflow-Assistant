@@ -52,7 +52,7 @@ UiDialog {
                                 : modelData.role === "score" ? qsTr("参考谱") : qsTr("人声"),
                                modelData.name,
                                modelData.stage === "chorus" ? qsTr("修音")
-                                : modelData.stage === "tuning" ? qsTr("调音") : qsTr("准备")].join(" · ")
+                                : modelData.stage === "tuning" ? qsTr("校对与快速调教") : qsTr("准备")].join(" · ")
                         color: dialog.theme.text
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAnywhere

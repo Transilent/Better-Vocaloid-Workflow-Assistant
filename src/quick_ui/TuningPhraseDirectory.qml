@@ -76,21 +76,21 @@ Rectangle {
             UiButton {
                 objectName: "tuningPhraseSelectAll"
                 theme: directory.theme; quiet: true
-                implicitHeight: 24; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
+                implicitHeight: 24; topPadding: 3; bottomPadding: 3; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
                 text: directory.t("全选")
                 onClicked: { directory._skipNextReveal = true; directory.phrases.selectBatch("all") }
             }
             UiButton {
                 objectName: "tuningPhraseSelectInvert"
                 theme: directory.theme; quiet: true
-                implicitHeight: 24; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
+                implicitHeight: 24; topPadding: 3; bottomPadding: 3; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
                 text: directory.t("反选")
                 onClicked: { directory._skipNextReveal = true; directory.phrases.selectBatch("invert") }
             }
             UiButton {
                 objectName: "tuningPhraseSelectOnly"
                 theme: directory.theme; quiet: true
-                implicitHeight: 24; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
+                implicitHeight: 24; topPadding: 3; bottomPadding: 3; leftPadding: 6; rightPadding: 6; font.pixelSize: 11
                 text: directory.t("仅当前")
                 enabled: directory.rows.filter(p => p.selected).length > 1
                 onClicked: { directory._skipNextReveal = true; directory.phrases.selectBatch("only_active") }
@@ -98,6 +98,7 @@ Rectangle {
         }
         ListView {
             id: list
+            objectName: "tuningPhraseList"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

@@ -196,6 +196,8 @@ class QuickTuningPresetsMixin:
     def _set_catalog(self, snapshot):
         self._presets = {row['id'] + '@' + row['version']: row for row in snapshot['entries']
                          if row['type'] in ('tuning', 'style_recipe')}
+        if '_style_board' in self.__dict__:
+            self._style_board.update_library_rows(snapshot)
         self.catalogChanged.emit()
         self.preparedStyleProfileChanged.emit()
 

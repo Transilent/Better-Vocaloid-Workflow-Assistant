@@ -199,7 +199,7 @@ class QuickBridgePreparationMixin:
         return self._start_prepared_style_action(job_id, name, tags)
 
     @Slot(str, result='QVariantMap')
-    def openPreparedStyleInWorkshop(self, job_id):
+    def openPreparedStyleLibrary(self, job_id):
         return self._start_prepared_style_action(job_id)
 
     def _start_prepared_style_action(self, job_id, name=None, tags=''):

@@ -624,10 +624,10 @@ def tuning_style(b):
             b.wait(15)
         b.paced(40, lambda index, _: tuning.setStyleStrength(.4 + (index % 21) * .025),
                 profile=True, label='style_strength')
-        def workshop():
+        def open_library():
             b.bridge.setTuningTab(1)
-            b.wait_for(lambda: b.obj('styleWorkshop').isVisible(), 'StyleWorkshop')
-        b.operation(workshop, label='style_workshop')
+            b.wait_for(lambda: b.obj('tuningInlineDistillCard').isVisible(), 'inline style library')
+        b.operation(open_library, label='style_library')
         b.bridge.setTuningTab(0)
     return run
 

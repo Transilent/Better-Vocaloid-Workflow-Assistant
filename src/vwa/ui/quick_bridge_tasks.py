@@ -1127,7 +1127,7 @@ class QuickBridgeTasksMixin:
                 row = plan['row']
                 if not quick_results.is_tuning_project(row):
                     self._clear_handoff_task_lock()
-                    self._error(ValueError('请选择调音工作台支持且已核验的工程。'))
+                    self._error(ValueError('请选择“校对与快速调教”支持且已核验的工程。'))
                     return
                 if open_review:
                     self.setTuningTab(0)

@@ -218,7 +218,7 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 QTest.qWait(100)
                 page = window.findChild(QObject, 'tuningPage')
                 self.assertTrue(window.findChild(QObject, 'applyPhraseStyle').isVisible(),
-                                (bridge.route, page.property('workspaceTab'), page.property('tab'),
+                                (bridge.route, page.property('workspaceTab'),
                                  page.property('hasProject'), page.isVisible(), warnings[:5]))
                 self.assertEqual(directory.selected, {0, 1})
                 for mode in ('style', 'blend', 'reference'):

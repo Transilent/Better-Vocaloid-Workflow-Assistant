@@ -715,7 +715,7 @@ class ProjectNotes:
         if indices:
             by_index = {row['index']: key for key, row in self.tracks.items()}
             if any(by_index.get(index) not in self.editable for index in indices):
-                raise ValueError('旧草稿包含无法编辑的演唱轨，请在原调音页检查旧草稿。')
+                raise ValueError('旧草稿包含无法编辑的演唱轨，请在“校对与快速调教”检查旧草稿。')
             targets = [by_index[index] for index in indices]
         else:
             targets = list(fallback)

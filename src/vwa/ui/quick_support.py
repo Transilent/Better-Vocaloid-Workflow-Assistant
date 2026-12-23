@@ -706,7 +706,7 @@ class QuickSupport(QObject):
         return True
 
     def _preset_route(self):
-        return 'tuning_workshop' if getattr(self.parent(), 'route', '') == 'tuning_workshop' else ''
+        return 'tuning' if getattr(self.parent(), 'route', '') == 'tuning' else ''
 
     def _preset_refreshed(self, snapshot, error):
         if error is not None:

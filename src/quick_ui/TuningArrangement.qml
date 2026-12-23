@@ -47,8 +47,8 @@ Item {
     Component.onCompleted: syncSettings()
     onVisibleChanged: {
         if (visible && panel.view && panel.view.source) {
+            // Keep the prepared curves when only the viewport changes.
             phrases.frame()
-            controller.refreshCurvePreviewNow()
         }
     }
     Connections {
@@ -141,6 +141,7 @@ Item {
         // 上半区：当前乐句白盒曲线预览台（手绘微调默认关闭）
         Rectangle {
             objectName: "tuningStyleCurvePreview"
+            visible: !!panel.view.source && !panel.distillOpen && !panel.renderDiffMode
             Layout.fillWidth: true
             Layout.preferredHeight: Math.max(145, Math.min(198, panel.height * 0.30))
             color: panel.theme.bgSurface
@@ -153,6 +154,7 @@ Item {
                     spacing: 8
                     UiSegmentedControl {
                         theme: panel.theme
+                        objectName: "tuningCurveChannel"
                         labels: [panel.t("音高"), panel.t("力度"), panel.t("张力"), panel.t("气声")]
                         currentIndex: panel.laneChannel
                         onActivated: idx => panel.laneChannel = idx
@@ -238,7 +240,7 @@ Item {
                 }
             }
         }
-        UiDivider { theme: panel.theme; Layout.fillWidth: true }
+        UiDivider { visible: !!panel.view.source && !panel.distillOpen && !panel.renderDiffMode; theme: panel.theme; Layout.fillWidth: true }
 
         // 下半区：成品质检（顶部第 3 个 Tab：原唱 vs 渲染干声逐句声学 Diff 与 A/B 试听）
         TuningRenderDiffCard {
@@ -366,7 +368,7 @@ Item {
                             ScrollView {
                                 id: cardScroll
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.min(cardFlow.implicitHeight + 4, 152)
+                                Layout.preferredHeight: Math.min(cardFlow.implicitHeight + 4, 216)
                                 clip: true
                                 contentWidth: availableWidth
                                 ScrollBar.vertical: UiScrollBar { theme: panel.theme }

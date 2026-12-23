@@ -429,8 +429,7 @@ class QuickUxHub(QObject):
         first_url = local_file_url(clean[0])
         tid = str(target_id or '').strip()
         if tid == 'style_import':
-            self._bridge.setTuningTab(1)
-            self._bridge.navigate('tuning')
+            self._bridge.navigate('tuning_workshop', skip_song_apply=True)
             self._bridge.tuning.styleBoard.importBoardStyle(first_url)
         elif tid == 'chorus_project':
             chorus = self._bridge._chorus

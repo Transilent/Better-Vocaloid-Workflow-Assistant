@@ -153,7 +153,7 @@ KIND_ROUTES = {
 
 KIND_LABELS = {
     'chorus': '修音工作台',
-    'tuning': '调音工作台',
+    'tuning': '校对与快速调教',
     'project_convert': '工程格式互转',
     'mixdown': '简易混音',
     'video': '视频合成',
@@ -272,7 +272,7 @@ def classify_dropped_files(paths: Sequence[str | Path]) -> dict[str, Any]:
             'paths': clean,
             'primaryName': name,
             'targets': [
-                {'id': 'tuning_project', 'route': 'tuning', 'label': '在调音工作台打开', 'subtitle': '进入钢琴卷帘编辑音符、歌词与演唱风格'},
+                {'id': 'tuning_project', 'route': 'tuning', 'label': '在校对与快速调教打开', 'subtitle': '进入钢琴卷帘编辑音符、歌词与演唱风格'},
                 {'id': 'convert_project', 'route': 'project_convert', 'label': '在工程格式互转打开', 'subtitle': '转换为 SVP / USTX / VPR / VSQX / UFData / MIDI'},
                 {'id': 'chorus_score', 'route': 'chorus', 'label': '作为修音对照谱轨导入', 'subtitle': '导入到修音工作台作为音高与节奏参照'},
             ],

@@ -60,7 +60,7 @@ _PREFIXES = {
     'delivery-': ('交付与发布', 'video_mixdown'),
     'publication-': ('发布准备', 'publishing'),
     'calibration-': ('声库拟合', 'tuning_workshop'),
-    'workshop-': ('调音工坊', 'tuning_workshop'),
+    'workshop-': ('风格卡片库', 'tuning_workshop'),
     'task-': ('任务与结果', 'results'),
     'storage-': ('缓存管理', 'updates'),
     'preset-': ('预设库', 'updates'),

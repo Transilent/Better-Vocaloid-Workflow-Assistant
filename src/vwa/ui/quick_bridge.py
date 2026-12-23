@@ -1150,7 +1150,6 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         icons = {
             'processing': 'nav_processing',
             'tuning': 'nav_tuning',
-            'tuning_workshop': 'nav_workshop',
             'chorus': 'nav_chorus',
             'audio_mixdown': 'nav_mixdown',
             'video_mixdown': 'nav_video',
@@ -1161,7 +1160,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             'updates': 'nav_settings',
         }
         return [{'pageId': spec.page_id, 'title': tr('设置与支持' if spec.page_id == 'updates' else spec.title),
-                 'short': tr({'processing': '准备', 'tuning': '调音', 'tuning_workshop': '工坊', 'chorus': '修音',
+                 'short': tr({'processing': '准备', 'tuning': '校对', 'chorus': '修音',
                               'audio_mixdown': '混音',
                               'video_mixdown': '视频', 'publishing': '发布', 'project_convert': '互转',
                               'components': '组件', 'results': '任务', 'updates': '设置'}[spec.page_id]),

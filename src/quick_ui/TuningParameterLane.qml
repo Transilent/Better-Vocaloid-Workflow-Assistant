@@ -63,15 +63,18 @@ Rectangle {
     function label(text) { return roll.vwaTr(text) }
 
     function plotExtent() {
-        let peak = lane.manualDrawEnabled ? pitchLimit : 200
+        let peak = lane.manualDrawEnabled ? pitchLimit : 25
         if (tool !== "inspect" && canEdit)
             return peak
         const layers = [showOriginal ? plot.original || [] : [], showStyle ? plot.style || [] : []]
         for (const rows of layers)
             for (const row of rows)
                 for (const point of row.points)
-                    if (point && isFinite(point[1])) peak = Math.max(peak, Math.abs(point[1]))
-        return Math.ceil(peak / 100) * 100
+                    if (point && isFinite(point[1]) && (!standaloneLane ||
+                            (point[0] >= roll.visibleStart && point[0] <= roll.visibleStart + roll.visibleSpan)))
+                        peak = Math.max(peak, Math.abs(point[1]))
+        const step = peak < 100 ? 25 : 100
+        return Math.ceil(peak / step) * step
     }
 
     function xForTime(seconds) {

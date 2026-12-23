@@ -177,7 +177,7 @@ Rectangle {
                         theme: card.theme
                         quiet: true
                         implicitHeight: Math.round(28 * card.s)
-                        text: card.vwaTr("送入调音")
+                        text: card.vwaTr("前往校对与快速调教")
                         onClicked: card.controller.sendToTuning(modelData.path || "")
                     }
                     UiButton {

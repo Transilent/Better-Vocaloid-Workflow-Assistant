@@ -78,7 +78,7 @@ class QuickRenderDiff(QObject):
     @Property('QVariantList', notify=changed)
     def rankedPhrases(self):
         phrases = self._report.get('phrases') or []
-        return sorted(phrases, key=lambda p: (-len(p.get('issues') or ()), -float(p.get('severity_score', 0.0)), p.get('number', 0)))
+        return sorted(phrases, key=lambda p: (-float(p.get('severity_score', 0.0)), -len(p.get('issues') or ()), p.get('number', 0)))
 
     @Slot(QUrl)
     def setReferenceAudio(self, url):
@@ -136,6 +136,7 @@ class QuickRenderDiff(QObject):
                 owner.project.snapshot, 'score', None) else None
             caps = inspect_project_capabilities(owner.project.snapshot.data, fmt, sv2_native=sv2)
         job_dir = Path(owner.job) if owner.job else None
+        self.clearReport()
         self._notice = tr('正在对齐原唱与渲染干声并逐句分析声学差异…')
         self.changed.emit()
 
@@ -147,6 +148,8 @@ class QuickRenderDiff(QObject):
                 host_capabilities=caps,
                 cancel=lambda: stop_check(stop),
             )
+            if not report.get('phrases'):
+                raise ValueError(tr('没有可比较的乐句，请检查工程与干声的起始时间和时长。'))
             if job_dir and job_dir.is_dir():
                 out = job_dir / 'tuning' / 'render_diff_report.json'
                 out.parent.mkdir(parents=True, exist_ok=True)
