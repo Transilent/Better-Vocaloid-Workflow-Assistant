@@ -265,16 +265,22 @@ def song_ops(scope, *, project, action, args=None):
     job = scope.job(project)
 
     def scoped(value, key=''):
+        if key.startswith('_'):
+            raise ValueError('Private arguments are not accepted.')
         if key in ('ffmpeg', 'ffprobe'):
             raise ValueError('不支持指定外部程序。')
-        if key == 'vocal_paths':
+        if key in ('vocal_paths', 'asset_paths'):
             if not isinstance(value, list):
-                raise ValueError('人声路径必须是数组。')
+                raise ValueError(f'{key} must be an array of paths.')
             return [scoped(item, 'path') for item in value]
-        if key == 'voice_sources' and isinstance(value, dict):
+        if key == 'voice_sources':
+            if not isinstance(value, dict):
+                raise ValueError('voice_sources must map voice names to audio paths.')
             return {k: scoped(v, 'path') for k, v in value.items()}
+        if key == 'output_json' and value is not None:
+            return str(scope.new_file(value, job))
         if key.endswith('_path') or key in ('output', 'path', 'source_audio',
-                                            'reference_audio', 'rendered_audio', 'output_json'):
+                                            'reference_audio', 'rendered_audio'):
             return str(scope.asset(value, job)) if value is not None else None
         if key == 'source':
             if value in ('style', 'reference', 'blend'):
@@ -297,7 +303,8 @@ def song_ops(scope, *, project, action, args=None):
         return {'checkpoints': song_commands.list_checkpoints(job, **payload)}
     if action in (*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'inspect_song', 'inspect_tuning', 'compare_lyrics',
                   'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
-        for folder in ('exports', 'mixdown', 'audio', 'exports/report.json'):
+        for folder in ('exports', 'mixdown', 'audio', 'lyrics', 'tuning', 'exports/report.json',
+                       'lyrics/reference_lyrics.json', 'lyrics/backing_reference_lyrics.json', 'tuning/render_diff_report.json'):
             scope.asset(folder, job)
         if action != 'inspect_song':
             payload['_asset'] = lambda path: scope.asset(path, job)
@@ -352,8 +359,13 @@ TOOLS = (
       'keep_audition': BOOL}, ['request']),
     (package_delivery, '从工程的交付资料生成本地发布包。', PROJECT, ['project']),
     (get_diagnostics, '读取 VWA 版本和近期处理摘要。', {}, []),
-    (song_ops, '检查、修改或撤销歌曲工程操作。', {**PROJECT, 'action': {'enum': SONG_ACTIONS},
-                                             'args': OBJECT}, ['project', 'action']),
+    (song_ops, '检查、修改或撤销歌曲工程操作。',
+     {**PROJECT, 'action': {'enum': SONG_ACTIONS}, 'args': {**OBJECT, 'description': (
+         'inspect_phrases accepts attach_reference_lyrics as text. '
+         'arrange_phrase_styles uses assignments [{phrase_indices, source, card}] (zero-based). '
+         'distill_style_card requires name. inject_reference_to_score uses audio_path or voice_sources. '
+         'diff_rendered_vocal requires rendered_audio. Pass if_revision and command_id for song mutations.')}},
+     ['project', 'action']),
 )
 
 

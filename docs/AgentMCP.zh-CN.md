@@ -5,13 +5,13 @@
 - `lightweight_score`（Windows、macOS、Linux，Python 3.11+）可用 `uvx vwa-mcp --jobs-dir /path/to/jobs --exchange-root /path/to/exchange` 启动。缓存就绪后目标约 3 秒，首次下载耗时取决于网络。每首歌放在 jobs 的独立子目录，包含 `project.vwa.json` 或 `request.json`。交换目录须已存在。可用 `VWA_JOBS_DIR` 指定工程根目录，命令行优先。用 `song_ops` 检查、预览、编辑乐谱及撤销。
 - `desktop_full`（Windows）使用下方本机命令，支持音频、AI 和交付。转换需 LibreSVIP 导出组件。可用 `VWA_DESKTOP_ROOT` 指定安装位置供只读检测。轻量进程不会自动切换或下载组件。用 `get_diagnostics` 查看可用工具和操作，遇到 `RUNTIME_REQUIRED` 时按提示手动配置。
 
-> **Song-Level MCP 2.0** 固定暴露十个工具（源码约束 `src/vwa/mcp/*.py <= 500` 行）。离线歌曲命令与真人修音各自维护历史。按 [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)，VWA 已取消桌面 GUI 邮箱遥控桥，演进重心聚焦外部编辑器与纯文本大模型无法单独完成的**白盒人声声学处理、已有工程注入原唱、白盒风格卡片与渲染干声声学 Diff 质检**，详见[路线图](ROADMAP.md)与[贡献指南](../CONTRIBUTING.zh-CN.md)。
+> **Song-Level MCP 2.1** 固定暴露十个工具（源码约束 `src/vwa/mcp/*.py <= 500` 行）。离线歌曲命令与真人修音各自维护历史。按 [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)，VWA 已取消桌面 GUI 邮箱遥控桥，演进重心聚焦外部编辑器与纯文本大模型无法单独完成的**白盒人声声学处理、已有工程注入原唱、白盒风格卡片与渲染干声声学 Diff 质检**，详见[路线图](ROADMAP.md)与[贡献指南](../CONTRIBUTING.zh-CN.md)。
 
 从 VWA 安装目录执行以下命令，生成客户端配置。VWA 使用现有 Python 和音频运行库。
 
     ./tools/Setup-AgentMCP.ps1 -ExchangeRoot ./exchange
 
-源码开发可用 WorkerPython 参数指定维护环境中的便携 Python。ExchangeRoot 为可选的已有目录，用于打开和保存工程目录以外的文件。ControlDirectory 为可选的已有目录，用于额外写出 vwa-mcp.json。将输出的 vwa 配置合并到支持本地 stdio MCP 的客户端。
+源码开发可用 WorkerPython 参数指定维护环境中的便携 Python。ExchangeRoot 为可选的已有目录，用于打开和保存工程目录以外的文件。JobsDir 指定已有工程根目录，对应 `--jobs-dir`。ControlDirectory 为可选的已有目录，用于额外写出 vwa-mcp.json。将输出的 vwa 配置合并到支持本地 stdio MCP 的客户端。
 
 | 工具 | 用途 |
 | --- | --- |
@@ -42,20 +42,46 @@
 | inspect_phrases | 按权威分句查看乐句列表，同时返回 `lyric_display`（带标点汉字）与 `score_lyrics`（带空格拼音）、音域与核对预警；支持传 `attach_reference_lyrics` 挂钩汉字对照并重分句且 **100% 不改工程拼音**（跨平台轻量版可用）。 |
 | arrange_phrase_styles | 声明式乐句级多风格编排与稀疏编译：支持 `default_style` + `assignments`（每段传 `phrase_indices`、`source`=`style`/`reference`/`blend`、`card`、强度与 `transition_ms`）与 `expression_density`（默认 `editable`），导出新工程副本并返回宿主能力协商回执（跨平台轻量版可用）。 |
 | distill_style_card | 从选定 `phrase_indices` / `spans` 与可选原唱干声批量蒸馏白盒风格卡片 JSON（返回 8 项白盒手感特征与 `card_id`，并可保存至用户风格库供 `arrange_phrase_styles` 复用，需 `desktop_full`）。 |
-| inject_reference_to_score | 对已有干净工程无损注入原唱白盒参数（100% 保留原音符与歌词不动，三级自动对齐），导出新工程副本与 `injection_receipt.json`（需 `desktop_full`）。 |
+| inject_reference_to_score | 对已有干净工程无损注入原唱白盒参数（100% 保留原音符与歌词不动，三级自动对齐），导出新工程副本与 `<output-stem>.injection_receipt.json`（需 `desktop_full`）。 |
 | diff_rendered_vocal | 成品质检（原唱 vs 外部编辑器渲染干声）：自动完成全局偏移校准与响度匹配，逐句/逐音符诊断音准、颤音、抢拖拍、响度与气声偏差，返回带目标宿主通道名与具体音节的拟人可实操修复建议并保存 `render_diff_report.json`（需 `desktop_full`）。 |
-| inspect_tuning | 默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves，返回 `note_id`、`placement_id`、`editable_fields`、分页稀疏锚点与 `source_sha256`。 |
-| edit_notes / edit_curves / batch / preview_edits | 通过无损 `ScoreEditEngine` 预览或提交稀疏音符/曲线编辑（覆盖 `svp`/`acep`/`ustx`/`vpr`/`vprx`/`vsqx` 原生稀疏 Codec；写操作须传 `if_revision` 与 `command_id`）。 |
+| inspect_tuning | 可用 anchor_offset 和 anchor_limit 控制锚点分页。默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves，返回 `note_id`、`placement_id`、`editable_fields`、分页稀疏锚点与 `source_sha256`。 |
+| edit_notes / edit_curves / batch / preview_edits | 通过无损 `ScoreEditEngine` 预览或提交稀疏音符/曲线编辑（覆盖 `svp`/`acep`/`ustx`/`vpr`/`vprx`/`vsqx` 原生稀疏 Codec；写操作建议传 `if_revision` 与 `command_id`）。 |
 | apply_tuning | mode 选 reference、style 或 preserve。参考音频 source_audio 默认主唱或人声，双轨另需和声。风格需 style_path。可传 output、strength（0–1）及下列开关。 |
 | inspect_mixdown | 查看混音参数、分轨、上次导出及实测指标。 |
 | update_mixdown_and_render | 接受原生 request 或按轨道 ID 提交 track_updates，支持 gain_db、pan、offset_ms、mute、solo、deess。master_updates.target_lufs 用作目标记录。render 为 false 时只存设置。独奏或旁通导出须确认 keep_audition。可传 output_path。 |
 | diff_mixdown | 比较 before_path 和 after_path，可附 instrumental_path 和 vocal_paths。返回综合响度、采样峰值、四频段能量、立体声宽度及差值。短片或静音的响度可能为空。 |
 | preview_contact_sheet | 传 video_path 和 PNG output_path，可选 cols、rows、tile_width 和 timestamps_s。默认按时长的 5% 到 95% 取六帧。 |
 | get_journal | 传 limit 或 since_seq 查看命令、song_revision 与 can_undo。 |
-| checkpoint / list_checkpoints | 用 label 保存当前工程，或列出可恢复的 checkpoint_id。 |
+| checkpoint / list_checkpoints | 用 label、actor 和可选 asset_paths 保存当前工程，或列出可恢复的 checkpoint_id。 |
 | restore_checkpoint / undo_last | 按 checkpoint_id 恢复工程，或撤销最近一次尚未撤销的修改。恢复操作本身也可以撤销。 |
 
+### White-box song arguments
+
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 23 actions with
+`describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
+Relative paths start at the song directory. Absolute inputs must stay in that directory or the
+exchange root. Use a fresh song-local `output` with the source extension.
+
+| Action | Keys in `args` |
+| --- | --- |
+| `inspect_phrases` | `source`, `track_index`, `voice`, `attach_reference_lyrics` (text, not a filename) |
+| `arrange_phrase_styles` | `source`, `output`, `track_index`, `default_style`, `assignments`, `expression_density` |
+| `inject_reference_to_score` | `source`, `output`, `audio_path` or `voice_sources` (voice to path), `strength`, `expression_options`, `expression_density` |
+| `distill_style_card` | Required `name`, optional `source`, `reference_audio`, `track_index`, `phrase_indices`, `spans` (seconds), `tags`, `output_json`, `save_to_library` |
+| `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
+
+The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
+Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
+For dual display, supply matching Hanzi for a score with pinyin notes. Unmatched text can fall back to score lyrics.
+Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `source` (alias `mode`) to
+`style`, `reference` or `blend`. A `card` can be a built-in ID, a saved `card_id` or a scoped file.
+Optional controls are `strength`, `pitch`, `pitch_amount`, `dynamics`, `adherence` and `transition_ms`.
+Density accepts `editable` (default), `dense` or `original`. Check the host mapping in `capability_negotiation`.
+The last three actions require the desktop server. Injection rejects confidence below 0.8 before publication.
+
 参考调音可选 dynamics、tension、breathiness、voicing、falsetto、mouth_opening、phoneme_timing、auto_breath。SVP 支持 loudness_compensation 和 calibration_applied。以返回的 capability_negotiation 为准，检查实际写入和降级项。
+
+编辑参数包括 `source`、`operations`（或 `ops`）、`policy`、`dry_run`、`timebase`、`ppq`、`source_sha256`（或 `expected_source_sha256`）、`note` 和版本控制字段。比较歌词用 `compare_lyrics`，传 `reference_text`，可选 `source`、`track_index`、`compare_mode`、`write_mode`、`limit`。撤销上次撤销用 `undo_previous_undo`。
 
 先保存并关闭桌面工程。用 inspect_song 取得 song_revision，再给调音、混音、恢复和撤销传入 if_revision 和唯一 command_id。断线重试使用相同 ID，幂等回执带 idempotent_replay。遇到 revision_conflict 时核对 expected_revision 和 actual_revision，重读后再决定是否提交新命令。每次修改或回退都增加版本。旧工具和桌面修改不参与此版本检查。快照恢复整个工程文档，保留磁盘上的导出文件，请避免同时写入。
 

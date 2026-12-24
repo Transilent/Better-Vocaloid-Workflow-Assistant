@@ -39,18 +39,42 @@ VWA does **not** bundle commercial voicebanks or synthesis engines; final vocal 
 
 ## MCP Tools (Stdio · `src/vwa/mcp/server.py`)
 
-VWA's local stdio MCP server exposes 10 tools (`get_project_summary` is also supported as an alias of `list_projects`):
+VWA's local stdio MCP server exposes 10 tools (`get_project_summary` is also supported as an alias of `list_projects(project)`):
 
 - `list_projects`: List song jobs or inspect one song (`project`).
-- `run_preparation`: Separate stems, transcribe notes/pitch/expression, and recognize/align lyrics (`source`, `language`, `lyrics`, `voice_mode`, `partition_policy`, `expression_tier`, `project_formats`, `svp_version`).
+- `run_preparation`: Separate stems, transcribe notes/pitch/expression, and recognize/align lyrics (`source` or `project`, `language`, `lyrics`, `separation_only`, `voice_mode`, `partition_policy`, `expression_tier`, `project_formats`, `svp_version`).
 - `convert_score_project`: Convert a score/project between supported formats (`source`, `target_format`, `output_dir`).
 - `apply_tuning_style_and_export`: Apply a vocal style file to a project and export a new file (`source`, `style`, `output`, `strength`).
-- `analyze_and_correct_chorus`: Pitch/timing correction against a reference score inside a `.vwachorus` project.
+- `analyze_and_correct_chorus`: Pitch/timing correction against a reference score inside a `.vwachorus` project (`source`, `output`, `layer`, `pitch_strength`, `timing_strength`).
 - `chorus_ops`: Fine-grained vocal repair operations (`describe_capabilities`, `status`, `inspect_window`, `detect_artifacts`, `scan_recordings`, `find_takes`, `select_take`, `repair_region`, `nudge_pitch`, `protect_region`, `render_ab_matrix`, `checkpoint`, `restore`, `undo`, `batch`, etc.).
-- `export_mixdown`: Render a WAV mixdown via VWA's native audio chain.
+- `export_mixdown`: Render a WAV with `request` (requires `vocals` and `output_path`) and optional `keep_audition`.
 - `package_delivery`: Build a local creator delivery package from saved project assets.
 - `get_diagnostics`: Read VWA version and recent operation summary.
 - `song_ops`: Song-level white-box & score command gateway (`describe_capabilities`, `inspect_song`, `inspect_phrases`, `arrange_phrase_styles`, `distill_style_card`, `inject_reference_to_score`, `diff_rendered_vocal`, `inspect_tuning`, `edit_notes`, `edit_curves`, `batch`, `preview_edits`, `compare_lyrics`, `apply_tuning`, `inspect_mixdown`, `diff_mixdown`, `update_mixdown_and_render`, `preview_contact_sheet`, `get_journal`, `checkpoint`, `list_checkpoints`, `restore_checkpoint`, `undo_last`).
+
+### White-box song arguments
+
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 23 actions with
+`describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
+Relative paths start at the song directory. Absolute inputs must stay in that directory or the
+exchange root. Use a fresh song-local `output` with the source extension.
+
+| Action | Keys in `args` |
+| --- | --- |
+| `inspect_phrases` | `source`, `track_index`, `voice`, `attach_reference_lyrics` (text, not a filename) |
+| `arrange_phrase_styles` | `source`, `output`, `track_index`, `default_style`, `assignments`, `expression_density` |
+| `inject_reference_to_score` | `source`, `output`, `audio_path` or `voice_sources` (voice to path), `strength`, `expression_options`, `expression_density` |
+| `distill_style_card` | Required `name`, optional `source`, `reference_audio`, `track_index`, `phrase_indices`, `spans` (seconds), `tags`, `output_json`, `save_to_library` |
+| `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
+
+The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
+Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
+For dual display, supply matching Hanzi for a score with pinyin notes. Unmatched text can fall back to score lyrics.
+Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `source` (alias `mode`) to
+`style`, `reference` or `blend`. A `card` can be a built-in ID, a saved `card_id` or a scoped file.
+Optional controls are `strength`, `pitch`, `pitch_amount`, `dynamics`, `adherence` and `transition_ms`.
+Density accepts `editable` (default), `dense` or `original`. Check the host mapping in `capability_negotiation`.
+The last three actions require the desktop server. Injection rejects confidence below 0.8 before publication.
 
 ## Documentation Map
 

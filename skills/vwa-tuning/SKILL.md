@@ -9,7 +9,7 @@ This skill guides an AI agent to safely check, connect, and operate **VWA (Vocal
 
 ## Scope & Honest Boundaries
 
-- **Cross-platform scores** (`lightweight_score`) — with permission, run `uvx vwa-mcp --jobs-dir /path/to/jobs` on Windows, macOS or Linux with Python 3.11+. Cached setup target is 3s. Initial package downloads can take longer. Use `song_ops` to inspect, preview, edit and undo.
+- **Cross-platform scores** (`lightweight_score`) — with permission, run `uvx vwa-mcp --jobs-dir /path/to/jobs --exchange-root /path/to/exchange` on Windows, macOS or Linux with Python 3.11+. Cached setup target is 3s. Initial package downloads can take longer. Use `song_ops` to inspect, preview, edit and undo.
 - **Desktop** (`desktop_full`): Windows 10 / 11 x64 (uses VWA's bundled portable Python and native audio/DSP runtimes).
 - **What VWA handles**:
   - Vocal separation (lead / backing / instrumental, 4 harmony-repair policies), BPM & note transcription, reference pitch/expression extraction, multilingual lyric ASR/alignment (`zh`, `yue`, `ja`, `en`).
@@ -58,6 +58,30 @@ Before any mutating `song_ops` or `chorus_ops` call, remind the user to **save a
 - Call `convert_score_project` with `source`, `target_format` (e.g. `svp`, `ustx`, `vsqx`, `vpr`, `vprx`, `acep`, `tlpx`, `mid`), and optional `output_dir`.
 - Outputs always use new filenames inside the project or `--exchange-root`.
 
+### White-box song arguments
+
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 23 actions with
+`describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
+Relative paths start at the song directory. Absolute inputs must stay in that directory or the
+exchange root. Use a fresh song-local `output` with the source extension.
+
+| Action | Keys in `args` |
+| --- | --- |
+| `inspect_phrases` | `source`, `track_index`, `voice`, `attach_reference_lyrics` (text, not a filename) |
+| `arrange_phrase_styles` | `source`, `output`, `track_index`, `default_style`, `assignments`, `expression_density` |
+| `inject_reference_to_score` | `source`, `output`, `audio_path` or `voice_sources` (voice to path), `strength`, `expression_options`, `expression_density` |
+| `distill_style_card` | Required `name`, optional `source`, `reference_audio`, `track_index`, `phrase_indices`, `spans` (seconds), `tags`, `output_json`, `save_to_library` |
+| `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
+
+The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
+Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
+For dual display, supply matching Hanzi for a score with pinyin notes. Unmatched text can fall back to score lyrics.
+Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `source` (alias `mode`) to
+`style`, `reference` or `blend`. A `card` can be a built-in ID, a saved `card_id` or a scoped file.
+Optional controls are `strength`, `pitch`, `pitch_amount`, `dynamics`, `adherence` and `transition_ms`.
+Density accepts `editable` (default), `dense` or `original`. Check the host mapping in `capability_negotiation`.
+The last three actions require the desktop server. Injection rejects confidence below 0.8 before publication.
+
 ### B. Song Inspection → Checkpoint → Edit → Verify (`song_ops`)
 Follow this deterministic sequence for any song job:
 
@@ -69,15 +93,16 @@ Follow this deterministic sequence for any song job:
 3. **Inspect before modifying**:
    - Authoritative phrases & dual Hanzi/pinyin view: `song_ops(project, action="inspect_phrases", args={"track_index": 0})` (optionally pass `attach_reference_lyrics` to attach punctuated Hanzi references & re-segment without mutating note pinyin!).
    - Tuning/notes/curves: `song_ops(project, action="inspect_tuning", args={"track_index": 0, "start_s": 0, "end_s": 60, "limit": 50, "include_curves": true})`
-   - Lyrics: `song_ops(project, action="compare_lyrics", args={...})`
+   - Compare lyrics with `song_ops(project, action="compare_lyrics", args={"reference_text": "..."})`.
    - Mixdown: `song_ops(project, action="inspect_mixdown")`
 4. **Apply white-box edits with optimistic concurrency & idempotency**:
    - Pass `if_revision` (from `inspect_song`) and a unique `command_id` (reuse the same `command_id` on retry for safe idempotent replay).
+   - Send the same `operations` array to `preview_edits`, then `edit_notes`, `edit_curves` or `batch`. Pass `source_sha256` from `inspect_tuning`. Use `list_checkpoints` to find a `checkpoint_id` for `restore_checkpoint`.
    - Multi-style phrase arrangement (works in both `lightweight_score` and `desktop_full`): `song_ops(project, action="arrange_phrase_styles", args={"default_style": "gentle", "assignments": [{"phrase_indices": [1, 2], "source": "style", "card": "bold", "strength": 0.7}], "expression_density": "editable", "if_revision": <rev>, "command_id": "<unique-id>"})`
    - Inject reference vocal into an existing clean score (100% note/lyric preservation, `desktop_full`): `song_ops(project, action="inject_reference_to_score", args={"source": "...", "audio_path": "...", "expression_density": "editable", "if_revision": <rev>, "command_id": "<unique-id>"})`
    - Batch-distill reusable white-box Style Card JSON (`desktop_full`): `song_ops(project, action="distill_style_card", args={"name": "Chorus Style", "phrase_indices": [1, 2]})`
    - Legacy track-level tuning: `song_ops(project, action="apply_tuning", args={"mode": "reference", "strength": 0.5, "if_revision": <rev>, "command_id": "<unique-id>"})`
-   - Check the returned `capability_negotiation` field to report which parameters were written natively vs. degraded/unsupported by the target format.
+   - Use `capability_negotiation` for host mappings. For arrangements, inspect the exported curves with `inspect_tuning` to confirm actual writes.
    - Mixdown update: `song_ops(project, action="update_mixdown_and_render", args={"track_updates": {...}, "if_revision": <rev>, "command_id": "<unique-id>"})`
 5. **Verify objectively (Render QA loop) & support instant rollback**:
    - After the user renders a dry vocal WAV in SynthV / ACE / OpenUtau / TuneLab, run Render QA (`desktop_full`): `song_ops(project, action="diff_rendered_vocal", args={"rendered_audio": "..."})` to get phrase/note-level pitch/timing/loudness/breathiness diffs and host-specific actionable fixes.

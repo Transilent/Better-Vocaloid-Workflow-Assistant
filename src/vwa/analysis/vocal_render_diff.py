@@ -637,12 +637,12 @@ def analyze_vocal_render_diff(
         offending_pitch_words = [
             f"{n['lyric']}({n['pitch_diff_cents']:+.0f}¢)"
             for n in sorted(note_diffs, key=lambda x: -abs(x['pitch_diff_cents']))
-            if abs(n['pitch_diff_cents']) >= 35.0 and n['lyric']
+            if abs(n['pitch_diff_cents']) >= 35.0 and format_note_lyrics([n['lyric']])
         ][:3]
         offending_loud_words = [
             f"{n['lyric']}({n['loudness_diff_db']:+.1f}dB)"
             for n in sorted(note_diffs, key=lambda x: -abs(x['loudness_diff_db']))
-            if abs(n['loudness_diff_db']) >= 3.5 and n['lyric']
+            if abs(n['loudness_diff_db']) >= 3.5 and format_note_lyrics([n['lyric']])
         ][:3]
 
         def _add_issue(category: str, sev: str, summary_zh: str, metric: float, unit: str, feature_key: str,

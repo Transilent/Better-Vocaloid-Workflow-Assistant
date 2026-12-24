@@ -5,6 +5,7 @@
     [string]$ControlDirectory,
     [string]$RuntimeDirectory,
     [string]$ExchangeRoot,
+    [string]$JobsDir,
     [switch]$AutoDetect,
     [ValidateSet('generic', 'claude-desktop', 'claude-code', 'codex', 'cursor', 'antigravity')]
     [string]$Client = 'generic',
@@ -90,6 +91,12 @@ if ($ExchangeRoot) {
     $arguments += @('--exchange-root', $directory.FullName)
 }
 
+if ($JobsDir) {
+    $jobs = Get-Item -LiteralPath $JobsDir
+    if (!$jobs.PSIsContainer) { throw "JobsDir must be a directory." }
+    $arguments += @('--jobs-dir', $jobs.FullName)
+}
+
 if ($Check) {
     $probe = @(
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"vwa-setup-check","version":"1.0"}}}',
@@ -106,6 +113,10 @@ if ($Check) {
     $initResp = $lines[0] | ConvertFrom-Json
     $toolsResp = $lines[1] | ConvertFrom-Json
     $toolNames = @($toolsResp.result.tools | ForEach-Object { $_.name })
+    if ($initResp.id -ne 1 -or !$initResp.result.serverInfo.version -or $toolsResp.id -ne 2 -or
+        $toolNames.Count -ne 10 -or $toolNames -notcontains 'song_ops' -or $toolNames -notcontains 'get_diagnostics') {
+        throw "Invalid VWA MCP initialize or tools/list response."
+    }
     $summary = [ordered]@{
         ok = $true
         applicationRoot = $ApplicationRoot

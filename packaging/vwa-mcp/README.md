@@ -28,3 +28,36 @@ server (`desktop_full`). Conversion needs the LibreSVIP export runtime.
 Set `VWA_DESKTOP_ROOT` for read-only discovery of a custom installation.
 Switch to its bundled MCP command in Settings to use desktop features.
 Missing components return `RUNTIME_REQUIRED`. The server never downloads them automatically.
+
+## Song workflow
+
+Start with `inspect_song` and `inspect_tuning`. Use `compare_lyrics` with `reference_text`.
+Save a `checkpoint` before editing. Pass an `operations` array to `preview_edits`, then
+`edit_notes`, `edit_curves` or `batch`. Include the inspected `source_sha256`.
+Use `undo_last` or find a `checkpoint_id` with `list_checkpoints` for `restore_checkpoint`.
+Desktop actions also include `apply_tuning`, `inspect_mixdown`, `update_mixdown_and_render`,
+`diff_mixdown` and `preview_contact_sheet`.
+
+## White-box song arguments
+
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 23 actions with
+`describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
+Relative paths start at the song directory. Absolute inputs must stay in that directory or the
+exchange root. Use a fresh song-local `output` with the source extension.
+
+| Action | Keys in `args` |
+| --- | --- |
+| `inspect_phrases` | `source`, `track_index`, `voice`, `attach_reference_lyrics` (text, not a filename) |
+| `arrange_phrase_styles` | `source`, `output`, `track_index`, `default_style`, `assignments`, `expression_density` |
+| `inject_reference_to_score` | `source`, `output`, `audio_path` or `voice_sources` (voice to path), `strength`, `expression_options`, `expression_density` |
+| `distill_style_card` | Required `name`, optional `source`, `reference_audio`, `track_index`, `phrase_indices`, `spans` (seconds), `tags`, `output_json`, `save_to_library` |
+| `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
+
+The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
+Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
+For dual display, supply matching Hanzi for a score with pinyin notes. Unmatched text can fall back to score lyrics.
+Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `source` (alias `mode`) to
+`style`, `reference` or `blend`. A `card` can be a built-in ID, a saved `card_id` or a scoped file.
+Optional controls are `strength`, `pitch`, `pitch_amount`, `dynamics`, `adherence` and `transition_ms`.
+Density accepts `editable` (default), `dense` or `original`. Check the host mapping in `capability_negotiation`.
+The last three actions require the desktop server. Injection rejects confidence below 0.8 before publication.

@@ -23,7 +23,7 @@ MODULES = {
               'tuning_engine tuning_execution tuning_expression_helpers tuning_native tuning_native_pitch '
               'tuning_note_detail tuning_pitch_layer tuning_pitch_math tuning_plan_core tuning_project_identity '
               'tuning_score_edits tuning_sources tuning_workflow vocal_expression vocal_partition vocal_timbre',
-    'app': 'common i18n vwa_io vwa_net vwa_paths worker_runner vwa_config',
+    'app': 'common i18n runtime_deps vwa_io vwa_net vwa_paths worker_runner vwa_config',
     'state': 'legacy_reader mcp_runtime_tier preset_store project_state song_commands song_edit_contract '
              'song_edit_service song_ops_service song_whitebox_ops task_contract task_store ui_state',
     'analysis': 'audio_primitives expression_component phrase_segmenter pitch_accuracy score_matching '

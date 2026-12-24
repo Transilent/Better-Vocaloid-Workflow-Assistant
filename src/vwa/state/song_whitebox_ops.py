@@ -12,18 +12,18 @@ import json
 from pathlib import Path
 import re
 from typing import Any
+from uuid import uuid4
 
 from vwa.analysis.phrase_segmenter import format_note_lyrics, segment_vocal_phrases
 from vwa.app.vwa_io import atomic_json, publish_without_overwrite
 from vwa.app.vwa_paths import DATA_ROOT
 from vwa.formats import project_io
-from vwa.formats.host_capabilities import inspect_project_capabilities
+from vwa.formats.host_capabilities import inspect_project_capabilities, negotiate_expression
 from vwa.preparation import lyrics_sources
 from vwa.state.project_state import (
     load_confirmed_phrases,
     read_project,
     resolve_paths,
-    save_confirmed_phrases,
 )
 from vwa.state.song_commands import commit_song_mutation, prepare_mutation
 from vwa.state.song_ops_service import _assets, _destination, _request, _source
@@ -78,15 +78,16 @@ def _load_review_issues(job: Path) -> list[dict[str, Any]]:
     return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
 
 
-def _build_phrases(job: Path, snap, track_index: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+def _build_phrases(job: Path, snap, track_index: int, *, attachment=None,
+                   voice=None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
     score = snap.score
     if not 0 <= track_index < len(score.tracks):
         raise ValueError('轨道索引无效。')
     notes = _score_notes_for_track(score, track_index)
     by_id = {n['id']: n for n in notes}
-    voice = _voice_for_track(score, track_index)
-    confirmed = load_confirmed_phrases(job)
-    ref = lyrics_sources.load_reference_lyrics(job, voice=voice)
+    voice = voice or _voice_for_track(score, track_index)
+    confirmed = () if attachment else load_confirmed_phrases(job)
+    ref = attachment or lyrics_sources.load_reference_lyrics(job, voice=voice)
     if ref is None and voice != 'lead':
         ref = lyrics_sources.load_reference_lyrics(job, voice='lead')
     clock = score.geometry[1].clock
@@ -155,7 +156,8 @@ def inspect_phrases(
     note='',
     _asset=Path,
 ):
-    """Inspect authoritative phrases with dual Hanzi/pinyin layers, or attach Hanzi without mutating score pinyin."""
+    """Inspect phrases or attach display lyrics without modifying score notes."""
+    payload = _request(locals())
     doc = resolve_paths(job, read_project(job))
     snap = _source(job, doc, source, _asset)
     score = snap.score
@@ -164,24 +166,20 @@ def inspect_phrases(
     track_idx = int(track_index)
     target_voice = voice if voice in ('lead', 'backing') else _voice_for_track(score, track_idx)
 
-    attached = False
+    ref = None
     if attach_reference_lyrics is not None:
-        raw = str(attach_reference_lyrics).strip()
+        if not isinstance(attach_reference_lyrics, str):
+            raise ValueError("attach_reference_lyrics must be lyric text.")
+        raw = attach_reference_lyrics.strip()
         if not raw:
             raise ValueError('挂钩的参考歌词不能为空。')
-        payload = _request(locals())
         _, replay = prepare_mutation(job, actor, command_id, if_revision,
                                      action='inspect_phrases', request_payload=payload)
         if replay:
             return replay
         ref = lyrics_sources.LyricReference(raw, [], {'provider': 'agent', 'format': 'txt'}, raw)
-        lyrics_sources.save_reference_lyrics(Path(job), ref, voice=target_voice)
-        # Clear stale confirmed boundaries on this track so authoritative segmentation takes effect.
-        kept = tuple(p for p in load_confirmed_phrases(job) if str(p.track_id) != str(track_idx))
-        save_confirmed_phrases(Path(job), kept)
-        attached = True
 
-    phrases, notes, pinyin_dom = _build_phrases(Path(job), snap, track_idx)
+    phrases, notes, pinyin_dom = _build_phrases(Path(job), snap, track_idx, attachment=ref, voice=target_voice)
     caps = inspect_project_capabilities(snap.data, snap.format, track_index=track_idx)
     result = {
         'source': str(snap.path),
@@ -192,19 +190,26 @@ def inspect_phrases(
         'voice': target_voice,
         'pinyin_dominant': pinyin_dom,
         'notes_untouched': True,
-        'attached_reference_lyrics': attached,
+        'attached_reference_lyrics': ref is not None,
         'total_phrases': len(phrases),
         'total_notes': len(notes),
         'phrases': phrases,
         'host_capabilities': asdict(caps),
         'song_revision': doc.get('song_revision', 0),
     }
-    if attached:
+    if ref is not None:
+        filename = 'backing_reference_lyrics.json' if target_voice == 'backing' else 'reference_lyrics.json'
+
+        def attach(current):
+            lyrics_sources.save_reference_lyrics(Path(job), ref, voice=target_voice)
+            current['confirmed_phrases'] = [row for row in current.get('confirmed_phrases', ())
+                                            if str(row.get('track_id')) != str(track_idx)]
+
         return commit_song_mutation(
             job, action='inspect_phrases', actor=actor, command_id=command_id,
-            request_payload=_request(locals()), asset_paths=[],
+            request_payload=payload, asset_paths=[Path(job) / "lyrics" / filename],
             if_revision=doc.get('song_revision', 0),
-            mutate_fn=lambda _cur: None,
+            mutate_fn=attach,
             note=note or '挂钩汉字参考歌词并重新分句（原工程拼音未改动）',
             summary_zh='已挂钩参考歌词并更新权威分句',
             result=result,
@@ -218,7 +223,7 @@ def _resolve_style_card(card: str | None, *, asset, presets_root: Path) -> tuple
         return 'none', None, False
     if card in style_catalog.VISIBLE_STYLES:
         return card, None, style_catalog.style_pitch_default(card)
-    if '@' in card and not Path(card).exists():
+    if '@' in card and Path(card).name == card and not card.endswith(('.json', '.vwastyle')):
         from vwa.state.preset_store import PresetStore
         store = PresetStore(presets_root)
         identity, version = card.split('@', 1)
@@ -262,9 +267,9 @@ def _overlay_non_overlapping(base_rows: list[dict[str, Any]],
             if eb <= a or ea >= b:
                 next_rows.append(existing)
             else:
-                if ea < a - 1e-4:
+                if a - ea >= .025:
                     next_rows.append({**existing, 'end': a})
-                if eb > b + 1e-4:
+                if eb - b >= .025:
                     next_rows.append({**existing, 'start': b})
         next_rows.append(row)
         result = next_rows
@@ -279,7 +284,7 @@ def arrange_phrase_styles(
     output=None,
     track_index=0,
     default_style=None,
-    assignments=(),
+    assignments=None,
     expression_density='editable',
     actor='agent',
     if_revision=None,
@@ -295,6 +300,8 @@ def arrange_phrase_styles(
 
     if expression_density not in ('editable', 'dense', 'original'):
         raise ValueError('expression_density 仅支持 editable、dense 或 original。')
+    if assignments is None:
+        assignments = []
     if not isinstance(assignments, list):
         raise ValueError('assignments 必须是乐句编排对象数组。')
     doc, replay = prepare_mutation(job, actor, command_id, if_revision,
@@ -389,12 +396,11 @@ def arrange_phrase_styles(
         'track_indices': [track_idx],
         'style_regions': normalized_regions,
     }
-    receipts_out: dict[str, Any] = {}
+    channels = dict.fromkeys(('loudness', 'tension', 'breathiness', 'voicing'), 1.0)
     try:
         tuning_workflow.export_current_project(
             snap.path, snap.sha256, options, staged,
-            dict.fromkeys(('loudness', 'tension', 'breathiness', 'voicing'), 1.0),
-            job=Path(job), receipts=receipts_out,
+            channels, job=Path(job),
         )
         caps = inspect_project_capabilities(snap.data, snap.format, track_index=track_idx)
         result = {
@@ -403,14 +409,15 @@ def arrange_phrase_styles(
             'track_index': track_idx,
             'expression_density': expression_density,
             'applied_regions': len(normalized_regions),
-            'capability_negotiation': receipts_out.get('capability_negotiation', {}),
+            'capability_negotiation': negotiate_expression(channels, caps),
             'host_capabilities': asdict(caps),
         }
 
         def apply(current):
             current['tuning'].update(active_project_path=str(path), mode='phrase_arrangement',
                                      capability_negotiation=result['capability_negotiation'])
-            publish_without_overwrite(staged, path)
+            if not publish_without_overwrite(staged, path):
+                raise FileExistsError(path)
 
         return commit_song_mutation(
             job, action='arrange_phrase_styles', actor=actor, command_id=command_id,
@@ -461,8 +468,8 @@ def distill_style_card(
     audio_path = Path(_asset(reference_audio)) if reference_audio else None
     if audio_path is None:
         auto_audio = stems.get('lead') or stems.get('vocals')
-        if auto_audio and Path(auto_audio).is_file():
-            audio_path = Path(auto_audio)
+        if auto_audio and Path(_asset(auto_audio)).is_file():
+            audio_path = Path(_asset(auto_audio))
 
     target_spans: list[tuple[float, float]] = []
     if spans:
@@ -523,7 +530,13 @@ def distill_style_card(
     if output_json:
         dest = Path(_asset(output_json))
         dest.parent.mkdir(parents=True, exist_ok=True)
-        atomic_json(dest, document)
+        staged = dest.with_name(f'.vwa-{uuid4().hex}.json')
+        try:
+            atomic_json(staged, document)
+            if not publish_without_overwrite(staged, dest):
+                raise FileExistsError(dest)
+        finally:
+            staged.unlink(missing_ok=True)
         exported_path = str(dest)
 
     pitch = draft['pitch']
@@ -589,21 +602,24 @@ def inject_reference_to_score(
     if not sources_map:
         for voice in ('lead', 'vocals'):
             if stems.get(voice) and Path(stems[voice]).is_file():
-                sources_map['lead'] = Path(stems[voice])
+                sources_map['lead'] = Path(_asset(stems[voice]))
                 break
         if stems.get('backing') and Path(stems['backing']).is_file() and len(snap.score.tracks) >= 2:
-            sources_map['backing'] = Path(stems['backing'])
+            sources_map['backing'] = Path(_asset(stems['backing']))
     if not sources_map:
         raise ValueError('请提供原唱干声 audio_path 或先完成人声分离。')
 
     path, staged = _destination(job, 'exports', f'{snap.path.stem}-injected', snap.path.suffix, output)
     receipt_path = path.with_suffix('.injection_receipt.json')
+    staged_receipt = staged.with_suffix('.injection_receipt.json')
+    if receipt_path.exists() or receipt_path.is_symlink():
+        raise FileExistsError(receipt_path)
     ref = lyrics_sources.load_reference_lyrics(Path(job), voice='lead')
     try:
         report = inject_reference_vocal_to_score(
             snap.path,
             output_path=staged,
-            receipt_path=receipt_path,
+            receipt_path=staged_receipt,
             voice_sources=sources_map,
             strength=float(strength),
             expression_options=dict(expression_options or {}),
@@ -614,13 +630,21 @@ def inject_reference_to_score(
             expression_analyzer=_expression_analyzer,
         )
 
+        # Unattended publication cannot rely on a human reviewing alignment warnings.
+        for track in report['tracks']:
+            if track['confidence'] < .8:
+                raise ValueError(f"Low confidence matching reference vocal to score ({track['confidence']:.3f})")
+
         def apply(current):
+            if not publish_without_overwrite(staged_receipt, receipt_path):
+                raise FileExistsError(receipt_path)
             current['tuning'].update(
                 active_project_path=str(path),
                 mode='reference_injection',
                 capability_negotiation=report.get('capability_negotiation', {}),
             )
-            publish_without_overwrite(staged, path)
+            if not publish_without_overwrite(staged, path):
+                raise FileExistsError(path)
 
         return commit_song_mutation(
             job, action='inject_reference_to_score', actor=actor, command_id=command_id,
@@ -631,6 +655,7 @@ def inject_reference_to_score(
             result={'file': str(path), 'receipt_path': str(receipt_path), **report},
         )
     finally:
+        staged_receipt.unlink(missing_ok=True)
         staged.unlink(missing_ok=True)
 
 
@@ -661,7 +686,7 @@ def diff_rendered_vocal(
         auto_ref = stems.get('lead') or stems.get('vocals')
         if not auto_ref or not Path(auto_ref).is_file():
             raise ValueError('找不到原唱干声，请通过 reference_audio 指定。')
-        ref_path = Path(auto_ref)
+        ref_path = Path(_asset(auto_ref))
 
     phrases = None
     notes = None

@@ -51,8 +51,9 @@ class RuntimeRequiredError(RuntimeError):
         self.required_component = required_component
         self.release_url = 'https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest'
         self.recommended_installer = 'VWA-Setup-x64.exe'
-        self.install_guidance = ('Use the Windows VWA desktop MCP server with the requested component. '
-                                 'If needed, manually install VWA from the latest release.')
+        self.install_guidance = (f'Use the Windows VWA desktop MCP server with {required_component}. '
+                                 'Run tools/Setup-AgentMCP.ps1 -Check in the installation directory. '
+                                 'If needed, manually install VWA-Setup-<version>-x64.exe from the latest release.')
         self.never_auto_download = True
         super().__init__(self.install_guidance)
 
