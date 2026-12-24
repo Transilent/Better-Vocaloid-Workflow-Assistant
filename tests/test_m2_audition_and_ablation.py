@@ -158,7 +158,7 @@ class AuditionTests(unittest.TestCase):
             owner.switchSeparationAuditionPolicy('raw')
             wait(lambda: item('preparationAdvancedOptions'))
             item('preparationAdvancedOptions').setProperty('expanded', True)
-            wait(lambda: item('preparationSeparationAudition').isVisible())
+            wait(lambda: item('preparationSeparationAudition') and item('preparationSeparationAudition').isVisible())
             self.assertEqual(item('preparationPartitionPolicy').property('currentIndex'), 0)
             self.assertFalse(item('preparationSuppressSharedNotes').property('checked'))
             with patch.object(audition, 'run_separation_audition',

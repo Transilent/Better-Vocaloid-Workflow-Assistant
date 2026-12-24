@@ -250,7 +250,7 @@ Rectangle {
                         UiMenuItem { text: page.t("导入备选录音…"); onTriggered: page.pick("take") }
                         UiMenuItem { text: page.t("导入伴奏参考…"); onTriggered: page.pick("backing") }
                         UiMenuItem { text: page.t("导入参考 MIDI / 虚拟歌手工程…"); onTriggered: scorePicker.open() }
-                        UiMenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: preparedImport.showPlan(page.controller.previewPreparedSong()) }
+                        UiMenuItem { text: page.t("从当前歌曲准备产物带入"); onTriggered: preparedImportLoader.ensure().showPlan(page.controller.previewPreparedSong()) }
                         UiMenuSeparator {}
                         UiMenuItem { text: page.t("打开修音工程…"); onTriggered: projectOpen.open() }
                         UiMenuItem { text: page.t("保存修音工程…"); enabled: page.ready; onTriggered: projectSave.open() }
@@ -1429,11 +1429,16 @@ Rectangle {
             else page.controller.openProject(f, false)
         }
     }
-    PreparedImportDialog {
-        id: preparedImport
-        theme: page.theme
-        onAccepted: page.controller.importPreparedSong()
-        onRejected: page.controller.discardPreparedSongPreview()
+    Loader {
+        id: preparedImportLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: PreparedImportDialog {
+            id: preparedImport
+            theme: page.theme
+            onAccepted: page.controller.importPreparedSong()
+            onRejected: page.controller.discardPreparedSongPreview()
+        }
     }
     UiDialog {
         id: replaceProject

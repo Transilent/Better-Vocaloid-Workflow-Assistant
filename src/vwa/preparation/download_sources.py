@@ -5,6 +5,8 @@ and SJTU PyTorch wheel paths.  Authentication headers,
 cookies, signed query strings and private APIs must stay on the original route.
 """
 from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -427,6 +429,19 @@ def _component_mirror_catalog(path, mtime):
     return result
 
 
+_scan_catalogs = ContextVar('scan_catalogs', default=None)
+
+
+@contextmanager
+def catalog_snapshot():
+    """Share mirror manifests for one readiness scan, never across scans or downloads."""
+    token = _scan_catalogs.set({})
+    try:
+        yield
+    finally:
+        _scan_catalogs.reset(token)
+
+
 def pinned_component_item(item, *, root=None):
     """Decorate every component downloader with verified alternate routes."""
     base = Path(ROOT if root is None else root)
@@ -435,7 +450,13 @@ def pinned_component_item(item, *, root=None):
     for rel in ('components/runtime-features.json', 'components/catalog.json'):
         path = base / rel
         try:
-            catalog = _component_mirror_catalog(path, path.stat().st_mtime_ns)
+            snapshot = _scan_catalogs.get()
+            if snapshot is not None and path in snapshot:
+                catalog = snapshot[path]
+            else:
+                catalog = _component_mirror_catalog(path, path.stat().st_mtime_ns)
+                if snapshot is not None:
+                    snapshot[path] = catalog
             for row in catalog.get((item.get('bytes'), item.get('sha256')), []):
                 key = (row['id'], row['url'])
                 if key not in seen_urls:

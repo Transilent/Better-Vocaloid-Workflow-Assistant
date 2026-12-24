@@ -380,7 +380,7 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         enabled: !window.keyboard.shortcutRecording
         onActivated: {
-            if (spotlight.visible) spotlight.close()
+            if (spotlight.item && spotlight.item.visible) spotlight.close()
             else {
                 songPopover.close()
                 spotlight.open()
@@ -412,8 +412,8 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !!window.stageTool && !songPopover.visible
-            && !exitDialog.visible && !chorusExitDialog.visible && !spotlight.visible
+        enabled: !!window.stageTool && !(songPopover.item && songPopover.item.visible)
+            && !exitDialog.visible && !chorusExitDialog.visible && !(spotlight.item && spotlight.item.visible)
         onActivated: window.controller.navigate(window.workPage)
     }
     Shortcut { sequences: window.shortcutKeys("nav_processing"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("processing") }
@@ -633,7 +633,7 @@ ApplicationWindow {
                                 objectName: "pipeline_" + step.stage
                                 theme: window.tokens
                                 active: (window.drawerDocked && window.focusedStage === step.stage)
-                                    || (stagePeekPopover.visible && stagePeekPopover.stageKey === step.stage)
+                                    || (stagePeekPopover.item && stagePeekPopover.item.visible && stagePeekPopover.item.stageKey === step.stage)
                                 currentStage: window.sameSection(window.workPage, step.route)
                                 text: step.label
                                 status: task.id ? "running" : failure ? "error" : dataRow.state || "idle"
@@ -787,524 +787,547 @@ ApplicationWindow {
     }
 
     // Frosted glass Stage Quick Peek Popover anchored under pipeline nodes
-    Popup {
+    Loader {
         id: stagePeekPopover
-        objectName: "shellStagePeekPopover"
-        parent: Overlay.overlay
-        width: 348
-        padding: 12
-        focus: true
-        property string stageKey: ""
-        property string stageRoute: ""
-        property string stageTitle: ""
-        property Item anchorItem: null
-        readonly property var stageGroup: window.controller.songs.files.find(row => row.stage === stageKey) || ({files: []})
-        readonly property var stageFiles: stageGroup.files || []
-        readonly property var stageTask: stageKey ? window.operationFor(stageKey) : ({})
+        active: false
         function openFor(step, anchor) {
-            if (visible && stageKey === step.stage) {
-                close()
-                return
+            active = true
+            item.openFor(step, anchor)
+        }
+        function close() { if (item) item.close() }
+        sourceComponent: Popup {
+            id: stagePeekPopup
+            objectName: "shellStagePeekPopover"
+            parent: Overlay.overlay
+            width: 348
+            padding: 12
+            focus: true
+            property string stageKey: ""
+            property string stageRoute: ""
+            property string stageTitle: ""
+            property Item anchorItem: null
+            readonly property var stageGroup: window.controller.songs.files.find(row => row.stage === stageKey) || ({files: []})
+            readonly property var stageFiles: stageGroup.files || []
+            readonly property var stageTask: stageKey ? window.operationFor(stageKey) : ({})
+            function openFor(step, anchor) {
+                if (visible && stageKey === step.stage) {
+                    close()
+                    return
+                }
+                songPopover.close()
+                spotlight.close()
+                stageKey = step.stage
+                stageRoute = step.route
+                stageTitle = step.label
+                anchorItem = anchor
+                window.controller.songs.refreshFiles()
+                reposition()
+                open()
             }
-            songPopover.close()
-            spotlight.close()
-            stageKey = step.stage
-            stageRoute = step.route
-            stageTitle = step.label
-            anchorItem = anchor
-            window.controller.songs.refreshFiles()
-            reposition()
-            open()
-        }
-        function reposition() {
-            const host = Overlay.overlay || window.contentItem
-            if (!host || !anchorItem) return
-            const pt = anchorItem.mapToItem(host, 0, anchorItem.height + 10)
-            const maxX = Math.max(8, host.width - width - 8)
-            x = Math.max(8, Math.min(Math.round(pt.x), maxX))
-            y = Math.max(48, Math.round(pt.y))
-        }
-        enter: Transition {
-            enabled: !VwaTheme.reduceMotion
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
-        }
-        background: UiGlassSurface {
-            theme: VwaTheme; elevated: true; highlighted: true; radius: 13
-            blurSource: shellBody
-            blurOffsetX: Math.max(0, stagePeekPopover.x - shellBody.x)
-            blurOffsetY: Math.max(0, stagePeekPopover.y - shellBody.y)
-        }
-        contentItem: ColumnLayout {
-            spacing: 8
-            RowLayout {
-                Layout.fillWidth: true
+            function reposition() {
+                const host = Overlay.overlay || window.contentItem
+                if (!host || !anchorItem) return
+                const pt = anchorItem.mapToItem(host, 0, anchorItem.height + 10)
+                const maxX = Math.max(8, host.width - width - 8)
+                x = Math.max(8, Math.min(Math.round(pt.x), maxX))
+                y = Math.max(48, Math.round(pt.y))
+            }
+            enter: Transition {
+                enabled: !VwaTheme.reduceMotion
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
+            }
+            background: UiGlassSurface {
+                theme: VwaTheme; elevated: true; highlighted: true; radius: 13
+                blurSource: shellBody
+                blurOffsetX: Math.max(0, stagePeekPopup.x - shellBody.x)
+                blurOffsetY: Math.max(0, stagePeekPopup.y - shellBody.y)
+            }
+            contentItem: ColumnLayout {
                 spacing: 8
-                Label {
-                    text: stagePeekPopover.stageTitle
-                    color: VwaTheme.text
-                    font.pixelSize: VwaTheme.fontTitle
-                    font.weight: Font.DemiBold
-                }
-                UiBadge {
-                    theme: VwaTheme
-                    visible: stagePeekPopover.stageFiles.length > 0
-                    text: String(stagePeekPopover.stageFiles.length)
-                }
-                Item { Layout.fillWidth: true }
-                UiButton {
-                    objectName: "stagePeekGoWorkspace"
-                    theme: VwaTheme
-                    primary: true
-                    implicitHeight: 28
-                    leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
-                    font.pixelSize: 12
-                    text: window.t("进入工作区")
-                    onClicked: {
-                        const r = stagePeekPopover.stageRoute
-                        stagePeekPopover.close()
-                        if (r) window.go(r)
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Label {
+                        text: stagePeekPopup.stageTitle
+                        color: VwaTheme.text
+                        font.pixelSize: VwaTheme.fontTitle
+                        font.weight: Font.DemiBold
                     }
-                }
-            }
-            UiDivider { theme: VwaTheme; Layout.fillWidth: true }
-            Label {
-                visible: !!stagePeekPopover.stageTask.id
-                Layout.fillWidth: true
-                color: VwaTheme.accent
-                font.pixelSize: 12
-                text: [stagePeekPopover.stageTask.label, stagePeekPopover.stageTask.remaining || stagePeekPopover.stageTask.timing].filter(Boolean).join(" · ")
-                elide: Text.ElideRight
-            }
-            ColumnLayout {
-                visible: stagePeekPopover.stageFiles.length > 0
-                Layout.fillWidth: true
-                spacing: 3
-                Repeater {
-                    model: stagePeekPopover.stageFiles.slice(0, 5)
-                    delegate: Rectangle {
-                        id: peekRow
-                        required property var modelData
-                        Layout.fillWidth: true
-                        implicitHeight: 34
-                        radius: 8
-                        color: peekHover.hovered ? VwaTheme.glassControlHover : "transparent"
-                        HoverHandler { id: peekHover }
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 6; anchors.rightMargin: 4
-                            spacing: 6
-                            UiIcon { glyph: peekRow.modelData.glyph || "file"; tint: VwaTheme.muted; width: 15; height: 15 }
-                            Label {
-                                Layout.fillWidth: true
-                                text: peekRow.modelData.name || ""
-                                color: VwaTheme.text
-                                font.pixelSize: 12
-                                elide: Text.ElideMiddle
-                                textFormat: Text.PlainText
-                            }
-                            Label {
-                                visible: !!peekRow.modelData.sizeText && !peekHover.hovered
-                                text: peekRow.modelData.sizeText || ""
-                                color: VwaTheme.muted
-                                font.family: VwaTheme.monoFont
-                                font.pixelSize: 11
-                                font.features: ({"tnum": 1})
-                            }
-                            UiButton {
-                                visible: peekHover.hovered && (peekRow.modelData.actions || []).length > 0
-                                theme: VwaTheme
-                                quiet: true
-                                implicitHeight: 24
-                                leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
-                                font.pixelSize: 11
-                                text: (peekRow.modelData.actions && peekRow.modelData.actions.length > 0) ? peekRow.modelData.actions[0].label : ""
-                                onClicked: {
-                                    const act = peekRow.modelData.actions[0]
-                                    stagePeekPopover.close()
-                                    window.controller.songs.sendFileTo(act.id, peekRow.modelData.path)
-                                }
-                            }
-                            UiButton {
-                                visible: peekHover.hovered
-                                theme: VwaTheme
-                                quiet: true
-                                glyph: "folder"
-                                padding: 0
-                                implicitWidth: 24; implicitHeight: 24
-                                text: window.t("在文件夹中显示")
-                                onClicked: window.controller.songs.fileAction("reveal", peekRow.modelData.path)
-                            }
+                    UiBadge {
+                        theme: VwaTheme
+                        visible: stagePeekPopup.stageFiles.length > 0
+                        text: String(stagePeekPopup.stageFiles.length)
+                    }
+                    Item { Layout.fillWidth: true }
+                    UiButton {
+                        objectName: "stagePeekGoWorkspace"
+                        theme: VwaTheme
+                        primary: true
+                        implicitHeight: 28
+                        leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
+                        font.pixelSize: 12
+                        text: window.t("进入工作区")
+                        onClicked: {
+                            const r = stagePeekPopup.stageRoute
+                            stagePeekPopup.close()
+                            if (r) window.go(r)
                         }
                     }
                 }
-            }
-            Label {
-                visible: stagePeekPopover.stageFiles.length === 0 && !stagePeekPopover.stageTask.id
-                Layout.fillWidth: true
-                padding: 6
-                color: VwaTheme.muted
-                font.pixelSize: 12
-                text: window.t("暂无此阶段文件，可进入工作区开始创作。")
-                wrapMode: Text.Wrap
-            }
-            UiDivider { theme: VwaTheme; Layout.fillWidth: true }
-            UiButton {
-                objectName: "stagePeekOpenDrawer"
-                theme: VwaTheme
-                leftAligned: true
-                quiet: true
-                Layout.fillWidth: true
-                implicitHeight: 30
-                leadingGlyph: "panel_right"
-                text: window.t("在右侧产物栏展开全部")
-                onClicked: {
-                    const key = stagePeekPopover.stageKey
-                    stagePeekPopover.close()
-                    window.focusArtifacts(key)
+                UiDivider { theme: VwaTheme; Layout.fillWidth: true }
+                Label {
+                    visible: !!stagePeekPopup.stageTask.id
+                    Layout.fillWidth: true
+                    color: VwaTheme.accent
+                    font.pixelSize: 12
+                    text: [stagePeekPopup.stageTask.label, stagePeekPopup.stageTask.remaining || stagePeekPopup.stageTask.timing].filter(Boolean).join(" · ")
+                    elide: Text.ElideRight
                 }
-            }
-        }
-    }
-
-    Popup {
-        id: songPopover
-        objectName: "shellSongPopover"
-        parent: Overlay.overlay
-        width: 356
-        padding: 10
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        property double _closedAtMs: 0
-        function reposition() {
-            const host = Overlay.overlay || window.contentItem
-            if (!host || !songButton) return
-            const pt = songButton.mapToItem(host, songButton.width + 8, 0)
-            const maxX = Math.max(8, host.width - width - 8)
-            const maxY = Math.max(8, host.height - Math.max(implicitHeight, 200) - 8)
-            x = Math.max(8, Math.min(Math.round(pt.x), maxX))
-            y = Math.max(8, Math.min(Math.round(pt.y), maxY))
-        }
-        background: UiGlassSurface {
-            theme: VwaTheme; elevated: true; highlighted: true; radius: 13
-            blurSource: songPopover.x >= shellBody.x ? shellBody : null
-            blurOffsetX: Math.max(0, songPopover.x - shellBody.x)
-            blurOffsetY: Math.max(0, songPopover.y - shellBody.y)
-        }
-        onAboutToShow: {
-            spotlight.close()
-            stagePeekPopover.close()
-            window.controller.songs.refreshRecent()
-            reposition()
-        }
-        onOpened: {
-            reposition()
-            songSearch.forceActiveFocus()
-        }
-        onClosed: {
-            _closedAtMs = Date.now()
-            songSearch.clear()
-        }
-        Connections {
-            target: window
-            function onWidthChanged() { if (songPopover.visible) songPopover.reposition() }
-            function onHeightChanged() { if (songPopover.visible) songPopover.reposition() }
-        }
-        contentItem: ColumnLayout {
-            spacing: 4
-            UiTextField {
-                id: songSearch
-                theme: VwaTheme
-                leadingGlyph: "search"
-                objectName: "shellSongSearch"
-                Layout.fillWidth: true
-                Layout.preferredHeight: 34
-                font.pixelSize: VwaTheme.fontBody
-                placeholderText: window.t("搜最近歌曲…")
-            }
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(276, songRecentCol.implicitHeight)
-                clip: true
-                contentWidth: availableWidth
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 ColumnLayout {
-                    id: songRecentCol
-                    width: parent.width
-                    spacing: 2
+                    visible: stagePeekPopup.stageFiles.length > 0
+                    Layout.fillWidth: true
+                    spacing: 3
                     Repeater {
-                        model: window.controller.songs.recent.filter(song =>
-                            song.title.toLocaleLowerCase().includes(songSearch.text.trim().toLocaleLowerCase()))
-                        delegate: Item {
-                            id: songRowWrap
+                        model: stagePeekPopup.stageFiles.slice(0, 5)
+                        delegate: Rectangle {
+                            id: peekRow
                             required property var modelData
                             Layout.fillWidth: true
-                            implicitHeight: 36
-                            HoverHandler { id: songRowHover }
-                            UiButton {
+                            implicitHeight: 34
+                            radius: 8
+                            color: peekHover.hovered ? VwaTheme.glassControlHover : "transparent"
+                            HoverHandler { id: peekHover }
+                            RowLayout {
                                 anchors.fill: parent
-                                theme: VwaTheme
-                                leftAligned: true
-                                quiet: true
-                                selected: songRowWrap.modelData.id === window.controller.songs.current.id
-                                text: songRowWrap.modelData.title
-                                explainTruncation: true
-                                rightPadding: songRowHover.hovered ? 86 : 62
-                                onClicked: {
-                                    if (window.controller.songs.switchSong(songRowWrap.modelData.id))
-                                        songPopover.close()
+                                anchors.leftMargin: 6; anchors.rightMargin: 4
+                                spacing: 6
+                                UiIcon { glyph: peekRow.modelData.glyph || "file"; tint: VwaTheme.muted; width: 15; height: 15 }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: peekRow.modelData.name || ""
+                                    color: VwaTheme.text
+                                    font.pixelSize: 12
+                                    elide: Text.ElideMiddle
+                                    textFormat: Text.PlainText
                                 }
-                            }
-                            Row {
-                                anchors.right: songFolderBtn.visible ? songFolderBtn.left : parent.right
-                                anchors.rightMargin: songFolderBtn.visible ? 4 : 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 4
-                                Repeater {
-                                    model: songRowWrap.modelData.stages || []
-                                    delegate: Rectangle {
-                                        required property string modelData
-                                        width: 6; height: 6; radius: 3
-                                        color: modelData === "ready" ? VwaTheme.success
-                                            : modelData === "error" ? VwaTheme.error
-                                            : "transparent"
-                                        border.width: modelData === "idle" ? 1 : 0
-                                        border.color: VwaTheme.muted
-                                        opacity: modelData === "idle" ? 0.45 : 0.92
+                                Label {
+                                    visible: !!peekRow.modelData.sizeText && !peekHover.hovered
+                                    text: peekRow.modelData.sizeText || ""
+                                    color: VwaTheme.muted
+                                    font.family: VwaTheme.monoFont
+                                    font.pixelSize: 11
+                                    font.features: ({"tnum": 1})
+                                }
+                                UiButton {
+                                    visible: peekHover.hovered && (peekRow.modelData.actions || []).length > 0
+                                    theme: VwaTheme
+                                    quiet: true
+                                    implicitHeight: 24
+                                    leftPadding: 6; rightPadding: 6; topPadding: 0; bottomPadding: 0
+                                    font.pixelSize: 11
+                                    text: (peekRow.modelData.actions && peekRow.modelData.actions.length > 0) ? peekRow.modelData.actions[0].label : ""
+                                    onClicked: {
+                                        const act = peekRow.modelData.actions[0]
+                                        stagePeekPopup.close()
+                                        window.controller.songs.sendFileTo(act.id, peekRow.modelData.path)
                                     }
                                 }
-                            }
-                            UiButton {
-                                id: songFolderBtn
-                                visible: songRowHover.hovered
-                                anchors.right: parent.right
-                                anchors.rightMargin: 4
-                                anchors.verticalCenter: parent.verticalCenter
-                                theme: VwaTheme
-                                quiet: true
-                                glyph: "folder"
-                                padding: 0
-                                implicitWidth: 26; implicitHeight: 26
-                                text: window.t("打开歌曲目录")
-                                onClicked: window.controller.songs.openSongFolder(songRowWrap.modelData.id)
+                                UiButton {
+                                    visible: peekHover.hovered
+                                    theme: VwaTheme
+                                    quiet: true
+                                    glyph: "folder"
+                                    padding: 0
+                                    implicitWidth: 24; implicitHeight: 24
+                                    text: window.t("在文件夹中显示")
+                                    onClicked: window.controller.songs.fileAction("reveal", peekRow.modelData.path)
+                                }
                             }
                         }
                     }
-                    Label {
-                        visible: window.controller.songs.recent.length === 0
-                        Layout.fillWidth: true
-                        padding: 8
-                        color: VwaTheme.muted
-                        font.pixelSize: 12
-                        text: window.t("暂无最近歌曲，可在准备页新建。")
+                }
+                Label {
+                    visible: stagePeekPopup.stageFiles.length === 0 && !stagePeekPopup.stageTask.id
+                    Layout.fillWidth: true
+                    padding: 6
+                    color: VwaTheme.muted
+                    font.pixelSize: 12
+                    text: window.t("暂无此阶段文件，可进入工作区开始创作。")
+                    wrapMode: Text.Wrap
+                }
+                UiDivider { theme: VwaTheme; Layout.fillWidth: true }
+                UiButton {
+                    objectName: "stagePeekOpenDrawer"
+                    theme: VwaTheme
+                    leftAligned: true
+                    quiet: true
+                    Layout.fillWidth: true
+                    implicitHeight: 30
+                    leadingGlyph: "panel_right"
+                    text: window.t("在右侧产物栏展开全部")
+                    onClicked: {
+                        const key = stagePeekPopup.stageKey
+                        stagePeekPopup.close()
+                        window.focusArtifacts(key)
                     }
                 }
-            }
-            Rectangle { Layout.fillWidth: true; height: 1; color: VwaTheme.glassBorderSubtle }
-            UiButton {
-                theme: VwaTheme
-                leftAligned: true
-                quiet: true
-                Layout.fillWidth: true
-                leadingGlyph: "plus"
-                text: window.t("新建歌曲（去准备）")
-                onClicked: if (window.controller.songs.newSong()) window.go("processing")
-            }
-            UiButton {
-                theme: VwaTheme
-                leftAligned: true
-                quiet: true
-                Layout.fillWidth: true
-                leadingGlyph: "arrow_right"
-                text: window.t("查看全部历史工程")
-                onClicked: window.go("results")
             }
         }
     }
 
-    Popup {
-        id: spotlight
-        objectName: "shellSpotlight"
-        parent: Overlay.overlay
-        x: Math.max(16, Math.round(((parent ? parent.width : window.width) - width) / 2))
-        y: Math.max(24, Math.round(((parent ? parent.height : window.height) - height) * .26))
-        width: Math.min(620, (parent ? parent.width : window.width) - 48)
-        padding: 12
-        modal: true
-        focus: true
-        enter: Transition {
-            enabled: !VwaTheme.reduceMotion
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
-        }
-        background: UiGlassSurface {
-            theme: VwaTheme; elevated: true; highlighted: true; radius: 16
-            blurSource: shellBody
-            blurOffsetX: Math.max(0, spotlight.x - shellBody.x)
-            blurOffsetY: Math.max(0, spotlight.y - shellBody.y)
-        }
-        readonly property var actions: {
-            const nav = []
-            for (const group of window.navGroups) {
-                for (const row of group.pages) {
-                    nav.push({
-                        group: window.t("工作区"),
-                        label: row.label, hint: window.t("打开工作区"), icon: row.icon,
-                        key: window.keyLabel(({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[row.route] || "nav_" + row.route),
-                        run: () => window.go(row.route)
-                    })
+    Loader {
+        id: songPopover
+        active: false
+        function open() { if (item) item.open(); else active = true }
+        onLoaded: item.open()
+        function close() { if (item) item.close() }
+        sourceComponent: Popup {
+            id: songPopoverPopup
+            objectName: "shellSongPopover"
+            parent: Overlay.overlay
+            width: 356
+            padding: 10
+            focus: true
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+            property double _closedAtMs: 0
+            function reposition() {
+                const host = Overlay.overlay || window.contentItem
+                if (!host || !songButton) return
+                const pt = songButton.mapToItem(host, songButton.width + 8, 0)
+                const maxX = Math.max(8, host.width - width - 8)
+                const maxY = Math.max(8, host.height - Math.max(implicitHeight, 200) - 8)
+                x = Math.max(8, Math.min(Math.round(pt.x), maxX))
+                y = Math.max(8, Math.min(Math.round(pt.y), maxY))
+            }
+            background: UiGlassSurface {
+                theme: VwaTheme; elevated: true; highlighted: true; radius: 13
+                blurSource: songPopoverPopup.x >= shellBody.x ? shellBody : null
+                blurOffsetX: Math.max(0, songPopoverPopup.x - shellBody.x)
+                blurOffsetY: Math.max(0, songPopoverPopup.y - shellBody.y)
+            }
+            onAboutToShow: {
+                spotlight.close()
+                stagePeekPopover.close()
+                window.controller.songs.refreshRecent()
+                reposition()
+            }
+            onOpened: {
+                reposition()
+                songSearch.forceActiveFocus()
+            }
+            onClosed: {
+                _closedAtMs = Date.now()
+                songSearch.clear()
+            }
+            Connections {
+                target: window
+                function onWidthChanged() { if (songPopoverPopup.visible) songPopoverPopup.reposition() }
+                function onHeightChanged() { if (songPopoverPopup.visible) songPopoverPopup.reposition() }
+            }
+            contentItem: ColumnLayout {
+                spacing: 4
+                UiTextField {
+                    id: songSearch
+                    theme: VwaTheme
+                    leadingGlyph: "search"
+                    objectName: "shellSongSearch"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    font.pixelSize: VwaTheme.fontBody
+                    placeholderText: window.t("搜最近歌曲…")
                 }
-            }
-            const cmds = [
-                {group: window.t("快捷命令"), label: window.t("打开风格卡片库"), icon: "palette",
-                    run: () => window.go("tuning_workshop")},
-                {group: window.t("快捷命令"), label: window.t("新建歌曲（去准备）"), icon: "plus",
-                    run: () => { if (window.controller.songs.newSong()) window.go("processing") }},
-                {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: VwaTheme.dark ? "sun" : "moon",
-                    run: () => window.controller.support.setSetting("theme", VwaTheme.dark ? "light" : "dark")},
-                {group: window.t("快捷命令"), label: window.t("切换玻璃或纯色材质"), icon: "sparkles",
-                    run: () => window.controller.support.setSetting("material", VwaTheme.glassEnabled ? "solid" : "auto")},
-                {group: window.t("快捷命令"), label: window.t("折叠或展开侧边栏"), icon: "panel_left", key: window.keyLabel("sidebar_toggle"),
-                    run: () => window.toggleSidebar()},
-                {group: window.t("快捷命令"), label: window.t("专注画布模式"), icon: "expand", key: window.keyLabel("focus_mode"),
-                    run: () => window.toggleFocusMode()},
-                {group: window.t("快捷命令"), label: window.t("模型与组件"), icon: "nav_components", run: () => {
-                    if (window.stageTool !== "components") window.setTool("components")
-                }},
-                {group: window.t("快捷命令"), label: window.t("检查更新"), icon: "refresh", run: () => {
-                    window.controller.openSettingsTab("about")
-                    window.controller.support.checkForUpdates()
-                }},
-                {group: window.t("快捷命令"), label: window.t("切换混音 A/B"), icon: "nav_mixdown",
-                    run: () => {
-                        window.go("audio_mixdown")
-                        // Wait until the mixdown page is ready & settled before toggling A/B.
-                        window.afterPageReady("audio_mixdown", () => {
-                            Qt.callLater(() => window.controller.mixdown.toggleStudioBypass())
-                        })
-                    }},
-                {group: window.t("快捷命令"), label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: window.keyLabel("chorus_review"),
-                    run: () => {
-                        window.go("chorus")
-                        // The page is created asynchronously now; run the command once it is ready.
-                        window.afterPageReady("chorus", () => {
-                            const item = chorusLoader.item
-                            if (item) item.nextIssue()
-                        })
-                    }},
-                {group: window.t("快捷命令"), label: window.t("安全保存当前全部进度"), icon: "save", key: "Ctrl+Shift+S",
-                    run: () => window.controller.saveAllAndFlush()},
-                {group: window.t("快捷命令"), label: window.t("安全保存并退出"), icon: "save",
-                    run: () => safeExitDialog.open()},
-                {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
-                    run: () => window.controller.support.showDiagnostics()}
-            ].filter(cmd => window.showChorus || cmd.icon !== "nav_chorus")
-            if (window.controller.songs.current.id) {
-                cmds.unshift({
-                    group: window.t("快捷命令"), label: window.t("打开当前歌曲目录"), icon: "folder",
-                    run: () => window.controller.songs.openSongFolder("")
-                })
-            }
-            const help = window.spotlightHelpActions.map(row => Object.assign({group: window.t("快捷命令")}, row))
-            return nav.concat(cmds, help)
-        }
-        readonly property var matches: {
-            if (!spotlight.visible) return []
-            const query = spotlightSearch.text.trim().toLocaleLowerCase()
-            const songs = window.controller.songs.recent.map(song => ({
-                group: window.t("最近歌曲"),
-                label: song.title, hint: window.t("最近歌曲"), icon: "music_note",
-                run: () => window.controller.songs.switchSong(song.id)
-            }))
-            return songs.concat(actions).filter(row =>
-                (row.label + " " + (row.hint || "") + " " + (row.group || "") + " " + (row.key || "")).toLocaleLowerCase().includes(query))
-        }
-        function run(row) {
-            if (!row) return
-            close()
-            row.run()
-        }
-        function move(step) {
-            if (!matches.length) return
-            spotlightList.currentIndex = (spotlightList.currentIndex + step + matches.length) % matches.length
-            spotlightList.positionViewAtIndex(spotlightList.currentIndex, ListView.Contain)
-        }
-        onAboutToShow: {
-            stagePeekPopover.close()
-            window.controller.songs.refreshRecent()
-        }
-        onOpened: spotlightSearch.forceActiveFocus()
-        onClosed: spotlightSearch.clear()
-        onMatchesChanged: if (spotlightList) spotlightList.currentIndex = matches.length ? 0 : -1
-        contentItem: ColumnLayout {
-            spacing: 8
-            UiTextField {
-                id: spotlightSearch
-                objectName: "shellSpotlightSearch"
-                theme: VwaTheme
-                leadingGlyph: "search"
-                Layout.fillWidth: true
-                placeholderText: window.t("搜索最近歌曲与快捷操作…")
-                Keys.onDownPressed: event => { spotlight.move(1); event.accepted = true }
-                Keys.onUpPressed: event => { spotlight.move(-1); event.accepted = true }
-                Keys.onReturnPressed: event => { spotlight.run(spotlight.matches[spotlightList.currentIndex]); event.accepted = true }
-                Keys.onEnterPressed: event => { spotlight.run(spotlight.matches[spotlightList.currentIndex]); event.accepted = true }
-            }
-            Label {
-                visible: !spotlight.matches.length
-                Layout.fillWidth: true
-                text: window.t("没有找到歌曲或操作")
-                color: VwaTheme.muted
-                font.pixelSize: 13
-                padding: 10
-            }
-            ListView {
-                id: spotlightList
-                objectName: "shellSpotlightResults"
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(344, Math.max(0, spotlight.matches.length * (rowHeight + spacing) + 52))
-                Layout.maximumHeight: 344
-                readonly property int rowHeight: 40
-                model: spotlight.matches
-                spacing: 2
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: UiScrollBar { theme: VwaTheme }
-                section.property: "group"
-                section.criteria: ViewSection.FullString
-                section.delegate: Item {
-                    required property string section
-                    width: ListView.view.width
-                    height: 24
-                    Text {
-                        anchors.left: parent.left; anchors.leftMargin: 8
-                        anchors.bottom: parent.bottom; anchors.bottomMargin: 3
-                        text: section
-                        color: VwaTheme.muted
-                        font.family: VwaTheme.uiFont
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 0.3
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(276, songRecentCol.implicitHeight)
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ColumnLayout {
+                        id: songRecentCol
+                        width: parent.width
+                        spacing: 2
+                        Repeater {
+                            model: window.controller.songs.recent.filter(song =>
+                                song.title.toLocaleLowerCase().includes(songSearch.text.trim().toLocaleLowerCase()))
+                            delegate: Item {
+                                id: songRowWrap
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 36
+                                HoverHandler { id: songRowHover }
+                                UiButton {
+                                    anchors.fill: parent
+                                    theme: VwaTheme
+                                    leftAligned: true
+                                    quiet: true
+                                    selected: songRowWrap.modelData.id === window.controller.songs.current.id
+                                    text: songRowWrap.modelData.title
+                                    explainTruncation: true
+                                    rightPadding: songRowHover.hovered ? 86 : 62
+                                    onClicked: {
+                                        if (window.controller.songs.switchSong(songRowWrap.modelData.id))
+                                            songPopoverPopup.close()
+                                    }
+                                }
+                                Row {
+                                    anchors.right: songFolderBtn.visible ? songFolderBtn.left : parent.right
+                                    anchors.rightMargin: songFolderBtn.visible ? 4 : 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 4
+                                    Repeater {
+                                        model: songRowWrap.modelData.stages || []
+                                        delegate: Rectangle {
+                                            required property string modelData
+                                            width: 6; height: 6; radius: 3
+                                            color: modelData === "ready" ? VwaTheme.success
+                                                : modelData === "error" ? VwaTheme.error
+                                                : "transparent"
+                                            border.width: modelData === "idle" ? 1 : 0
+                                            border.color: VwaTheme.muted
+                                            opacity: modelData === "idle" ? 0.45 : 0.92
+                                        }
+                                    }
+                                }
+                                UiButton {
+                                    id: songFolderBtn
+                                    visible: songRowHover.hovered
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    theme: VwaTheme
+                                    quiet: true
+                                    glyph: "folder"
+                                    padding: 0
+                                    implicitWidth: 26; implicitHeight: 26
+                                    text: window.t("打开歌曲目录")
+                                    onClicked: window.controller.songs.openSongFolder(songRowWrap.modelData.id)
+                                }
+                            }
+                        }
+                        Label {
+                            visible: window.controller.songs.recent.length === 0
+                            Layout.fillWidth: true
+                            padding: 8
+                            color: VwaTheme.muted
+                            font.pixelSize: 12
+                            text: window.t("暂无最近歌曲，可在准备页新建。")
+                        }
                     }
                 }
-                delegate: UiButton {
-                    required property var modelData
-                    required property int index
-                    width: ListView.view.width
-                    height: spotlightList.rowHeight
-                    theme: VwaTheme; leftAligned: true; quiet: true
-                    selected: ListView.isCurrentItem
-                    leadingGlyph: modelData.icon
-                    text: modelData.label
-                    explainTruncation: true
-                    detail: modelData.hint || ""
-                    rightPadding: modelData.key ? 78 : 12
-                    onHoveredChanged: if (hovered) spotlightList.currentIndex = index
-                    onClicked: spotlight.run(modelData)
-                    UiBadge {
-                        visible: !!text; text: modelData.key || ""
-                        theme: VwaTheme
-                        anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                Rectangle { Layout.fillWidth: true; height: 1; color: VwaTheme.glassBorderSubtle }
+                UiButton {
+                    theme: VwaTheme
+                    leftAligned: true
+                    quiet: true
+                    Layout.fillWidth: true
+                    leadingGlyph: "plus"
+                    text: window.t("新建歌曲（去准备）")
+                    onClicked: if (window.controller.songs.newSong()) window.go("processing")
+                }
+                UiButton {
+                    theme: VwaTheme
+                    leftAligned: true
+                    quiet: true
+                    Layout.fillWidth: true
+                    leadingGlyph: "arrow_right"
+                    text: window.t("查看全部历史工程")
+                    onClicked: window.go("results")
+                }
+            }
+        }
+    }
+
+    Loader {
+        id: spotlight
+        active: false
+        function open() { if (item) item.open(); else active = true }
+        onLoaded: item.open()
+        function close() { if (item) item.close() }
+        sourceComponent: Popup {
+            id: spotlightPopup
+            objectName: "shellSpotlight"
+            parent: Overlay.overlay
+            x: Math.max(16, Math.round(((parent ? parent.width : window.width) - width) / 2))
+            y: Math.max(24, Math.round(((parent ? parent.height : window.height) - height) * .26))
+            width: Math.min(620, (parent ? parent.width : window.width) - 48)
+            padding: 12
+            modal: true
+            focus: true
+            enter: Transition {
+                enabled: !VwaTheme.reduceMotion
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: .97; to: 1; duration: 110; easing.type: Easing.OutCubic }
+            }
+            background: UiGlassSurface {
+                theme: VwaTheme; elevated: true; highlighted: true; radius: 16
+                blurSource: shellBody
+                blurOffsetX: Math.max(0, spotlightPopup.x - shellBody.x)
+                blurOffsetY: Math.max(0, spotlightPopup.y - shellBody.y)
+            }
+            readonly property var actions: {
+                const nav = []
+                for (const group of window.navGroups) {
+                    for (const row of group.pages) {
+                        nav.push({
+                            group: window.t("工作区"),
+                            label: row.label, hint: window.t("打开工作区"), icon: row.icon,
+                            key: window.keyLabel(({audio_mixdown:"nav_mixdown", video_mixdown:"nav_delivery"})[row.route] || "nav_" + row.route),
+                            run: () => window.go(row.route)
+                        })
+                    }
+                }
+                const cmds = [
+                    {group: window.t("快捷命令"), label: window.t("打开风格卡片库"), icon: "palette",
+                        run: () => window.go("tuning_workshop")},
+                    {group: window.t("快捷命令"), label: window.t("新建歌曲（去准备）"), icon: "plus",
+                        run: () => { if (window.controller.songs.newSong()) window.go("processing") }},
+                    {group: window.t("快捷命令"), label: window.t("切换深色或浅色"), icon: VwaTheme.dark ? "sun" : "moon",
+                        run: () => window.controller.support.setSetting("theme", VwaTheme.dark ? "light" : "dark")},
+                    {group: window.t("快捷命令"), label: window.t("切换玻璃或纯色材质"), icon: "sparkles",
+                        run: () => window.controller.support.setSetting("material", VwaTheme.glassEnabled ? "solid" : "auto")},
+                    {group: window.t("快捷命令"), label: window.t("折叠或展开侧边栏"), icon: "panel_left", key: window.keyLabel("sidebar_toggle"),
+                        run: () => window.toggleSidebar()},
+                    {group: window.t("快捷命令"), label: window.t("专注画布模式"), icon: "expand", key: window.keyLabel("focus_mode"),
+                        run: () => window.toggleFocusMode()},
+                    {group: window.t("快捷命令"), label: window.t("模型与组件"), icon: "nav_components", run: () => {
+                        if (window.stageTool !== "components") window.setTool("components")
+                    }},
+                    {group: window.t("快捷命令"), label: window.t("检查更新"), icon: "refresh", run: () => {
+                        window.controller.openSettingsTab("about")
+                        window.controller.support.checkForUpdates()
+                    }},
+                    {group: window.t("快捷命令"), label: window.t("切换混音 A/B"), icon: "nav_mixdown",
+                        run: () => {
+                            window.go("audio_mixdown")
+                            // Wait until the mixdown page is ready & settled before toggling A/B.
+                            window.afterPageReady("audio_mixdown", () => {
+                                Qt.callLater(() => window.controller.mixdown.toggleStudioBypass())
+                            })
+                        }},
+                    {group: window.t("快捷命令"), label: window.t("跳到下一处待核对"), icon: "nav_chorus", key: window.keyLabel("chorus_review"),
+                        run: () => {
+                            window.go("chorus")
+                            // The page is created asynchronously now; run the command once it is ready.
+                            window.afterPageReady("chorus", () => {
+                                const item = chorusLoader.item
+                                if (item) item.nextIssue()
+                            })
+                        }},
+                    {group: window.t("快捷命令"), label: window.t("安全保存当前全部进度"), icon: "save", key: "Ctrl+Shift+S",
+                        run: () => window.controller.saveAllAndFlush()},
+                    {group: window.t("快捷命令"), label: window.t("安全保存并退出"), icon: "save",
+                        run: () => safeExitDialog.open()},
+                    {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
+                        run: () => window.controller.support.showDiagnostics()}
+                ].filter(cmd => window.showChorus || cmd.icon !== "nav_chorus")
+                if (window.controller.songs.current.id) {
+                    cmds.unshift({
+                        group: window.t("快捷命令"), label: window.t("打开当前歌曲目录"), icon: "folder",
+                        run: () => window.controller.songs.openSongFolder("")
+                    })
+                }
+                const help = window.spotlightHelpActions.map(row => Object.assign({group: window.t("快捷命令")}, row))
+                return nav.concat(cmds, help)
+            }
+            readonly property var matches: {
+                if (!spotlightPopup.visible) return []
+                const query = spotlightSearch.text.trim().toLocaleLowerCase()
+                const songs = window.controller.songs.recent.map(song => ({
+                    group: window.t("最近歌曲"),
+                    label: song.title, hint: window.t("最近歌曲"), icon: "music_note",
+                    run: () => window.controller.songs.switchSong(song.id)
+                }))
+                return songs.concat(actions).filter(row =>
+                    (row.label + " " + (row.hint || "") + " " + (row.group || "") + " " + (row.key || "")).toLocaleLowerCase().includes(query))
+            }
+            function run(row) {
+                if (!row) return
+                close()
+                row.run()
+            }
+            function move(step) {
+                if (!matches.length) return
+                spotlightList.currentIndex = (spotlightList.currentIndex + step + matches.length) % matches.length
+                spotlightList.positionViewAtIndex(spotlightList.currentIndex, ListView.Contain)
+            }
+            onAboutToShow: {
+                stagePeekPopover.close()
+                window.controller.songs.refreshRecent()
+            }
+            onOpened: spotlightSearch.forceActiveFocus()
+            onClosed: spotlightSearch.clear()
+            onMatchesChanged: if (spotlightList) spotlightList.currentIndex = matches.length ? 0 : -1
+            contentItem: ColumnLayout {
+                spacing: 8
+                UiTextField {
+                    id: spotlightSearch
+                    objectName: "shellSpotlightSearch"
+                    theme: VwaTheme
+                    leadingGlyph: "search"
+                    Layout.fillWidth: true
+                    placeholderText: window.t("搜索最近歌曲与快捷操作…")
+                    Keys.onDownPressed: event => { spotlightPopup.move(1); event.accepted = true }
+                    Keys.onUpPressed: event => { spotlightPopup.move(-1); event.accepted = true }
+                    Keys.onReturnPressed: event => { spotlightPopup.run(spotlightPopup.matches[spotlightList.currentIndex]); event.accepted = true }
+                    Keys.onEnterPressed: event => { spotlightPopup.run(spotlightPopup.matches[spotlightList.currentIndex]); event.accepted = true }
+                }
+                Label {
+                    visible: !spotlightPopup.matches.length
+                    Layout.fillWidth: true
+                    text: window.t("没有找到歌曲或操作")
+                    color: VwaTheme.muted
+                    font.pixelSize: 13
+                    padding: 10
+                }
+                ListView {
+                    id: spotlightList
+                    objectName: "shellSpotlightResults"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(344, Math.max(0, spotlightPopup.matches.length * (rowHeight + spacing) + 52))
+                    Layout.maximumHeight: 344
+                    readonly property int rowHeight: 40
+                    model: spotlightPopup.matches
+                    spacing: 2
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: UiScrollBar { theme: VwaTheme }
+                    section.property: "group"
+                    section.criteria: ViewSection.FullString
+                    section.delegate: Item {
+                        required property string section
+                        width: ListView.view.width
+                        height: 24
+                        Text {
+                            anchors.left: parent.left; anchors.leftMargin: 8
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: 3
+                            text: section
+                            color: VwaTheme.muted
+                            font.family: VwaTheme.uiFont
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 0.3
+                        }
+                    }
+                    delegate: UiButton {
+                        required property var modelData
+                        required property int index
+                        width: ListView.view.width
+                        height: spotlightList.rowHeight
+                        theme: VwaTheme; leftAligned: true; quiet: true
+                        selected: ListView.isCurrentItem
+                        leadingGlyph: modelData.icon
+                        text: modelData.label
+                        explainTruncation: true
+                        detail: modelData.hint || ""
+                        rightPadding: modelData.key ? 78 : 12
+                        onHoveredChanged: if (hovered) spotlightList.currentIndex = index
+                        onClicked: spotlightPopup.run(modelData)
+                        UiBadge {
+                            visible: !!text; text: modelData.key || ""
+                            theme: VwaTheme
+                            anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                        }
                     }
                 }
             }
@@ -1609,8 +1632,8 @@ ApplicationWindow {
                 text: window.controller.songs.current.title || window.t("选择或新建歌曲")
                 helpText: text + "\n" + window.withKey(window.t("搜索歌曲与操作"), "spotlight")
                 onClicked: {
-                    if (songPopover.visible) songPopover.close()
-                    else if ((Date.now() - songPopover._closedAtMs) > 120) songPopover.open()
+                    if (songPopover.item && songPopover.item.visible) songPopover.close()
+                    else if (!songPopover.item || Date.now() - songPopover.item._closedAtMs > 120) songPopover.open()
                 }
             }
 
@@ -2062,10 +2085,16 @@ ApplicationWindow {
                 }
             }
 
-            RecoveryBanner {
-                theme: window.tokens
-                controller: window.controller
+            Loader {
+                Layout.fillWidth: true
+                readonly property var recovery: window.controller.recovery
+                active: !!recovery && (recovery.hasChorusDraft || recovery.hasMixdownDraft)
                 visible: active && !window.stageTool
+                sourceComponent: RecoveryBanner {
+                    theme: window.tokens
+                    controller: window.controller
+                    visible: active && !window.stageTool
+                }
             }
 
             Item {
@@ -2100,7 +2129,8 @@ ApplicationWindow {
                     property bool first: true
                     property double lastActivityMs: Date.now()
                     property int cursor: 0
-                    // Only the two heaviest cold pages are pre-instantiated; never all pages.
+                    property bool warmed: false
+                    // Keep the QML prefetch budget at two pages. Studio panels only warm Python.
                     readonly property var prefetchRoutes: ["results", "updates"]
                     interval: first ? 3000 : 1200
                     repeat: true
@@ -2115,6 +2145,11 @@ ApplicationWindow {
                         if (c.loading || c.workBusy || c.componentBusy || c.taskLoading
                                 || (c.activeOperations || []).length > 0)
                             return
+                        if (!warmed) {
+                            warmed = true
+                            c.warmPanelModules()
+                            return
+                        }
                         // results first, then updates; wait for the previous prefetch to
                         // finish so both never compete for the UI thread at once.
                         while (cursor < prefetchRoutes.length) {
@@ -2142,24 +2177,24 @@ ApplicationWindow {
                     function onActiveFocusItemChanged() { pagePreloader.lastActivityMs = Date.now() }
                 }
 
+                readonly property var routeLoaders: ({
+                    processing: processingLoader,
+                    tuning: tuningLoader,
+                    chorus: chorusLoader,
+                    audio_mixdown: audiomixdownLoader,
+                    video_mixdown: videomixdownLoader,
+                    results: resultsLoader,
+                    updates: updatesLoader,
+                    components: componentsLoader,
+                    project_convert: projectconvertLoader
+                })
                 function loaderFor(route) {
-                    const children = pages.children
-                    for (let i = 0; i < children.length; ++i) {
-                        const child = children[i]
-                        if (child && typeof child.route === "string" && child.route === route
-                                && String(child.objectName || "").indexOf("shellLoader_") === 0)
-                            return child
-                    }
-                    return null
+                    return routeLoaders[route] || null
                 }
                 function hasLoadingPage(excludeRoute) {
-                    const children = pages.children
-                    for (let i = 0; i < children.length; ++i) {
-                        const child = children[i]
-                        if (child && typeof child.route === "string"
-                                && String(child.objectName || "").indexOf("shellLoader_") === 0
-                                && child.route !== excludeRoute
-                                && child.status === Loader.Loading)
+                    for (const route in routeLoaders) {
+                        const loader = routeLoaders[route]
+                        if (loader && route !== excludeRoute && loader.status === Loader.Loading)
                             return true
                     }
                     return false
@@ -2343,15 +2378,15 @@ ApplicationWindow {
                         }
                     }
                 }
-                PageLoader { route: "processing"; file: "PreparationPage.qml" }
-                PageLoader { route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
+                PageLoader { id: processingLoader; route: "processing"; file: "PreparationPage.qml" }
+                PageLoader { id: tuningLoader; route: "tuning"; file: "TuningPage.qml"; panel: "tuning" }
                 PageLoader { id: chorusLoader; route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
-                PageLoader { route: "audio_mixdown"; file: "MixdownPage.qml"; panel: "mixdown" }
-                PageLoader { route: "video_mixdown"; file: "DeliveryPage.qml"; panel: "delivery" }
-                PageLoader { route: "results"; file: "ResultsPage.qml" }
-                PageLoader { route: "updates"; file: "SettingsPage.qml"; panel: "support" }
-                PageLoader { route: "components"; file: "ComponentsPage.qml" }
-                PageLoader { route: "project_convert"; file: "ProjectConvertPage.qml"; panel: "converter" }
+                PageLoader { id: audiomixdownLoader; route: "audio_mixdown"; file: "MixdownPage.qml"; panel: "mixdown" }
+                PageLoader { id: videomixdownLoader; route: "video_mixdown"; file: "DeliveryPage.qml"; panel: "delivery" }
+                PageLoader { id: resultsLoader; route: "results"; file: "ResultsPage.qml" }
+                PageLoader { id: updatesLoader; route: "updates"; file: "SettingsPage.qml"; panel: "support" }
+                PageLoader { id: componentsLoader; route: "components"; file: "ComponentsPage.qml" }
+                PageLoader { id: projectconvertLoader; route: "project_convert"; file: "ProjectConvertPage.qml"; panel: "converter" }
             }
         }
 
@@ -2843,7 +2878,7 @@ ApplicationWindow {
         id: shortcutSheet
         objectName: "shellShortcutSheetLoader"
         active: false
-        sourceComponent: ShortcutSheetDialog { theme: window.tokens; controller: window.keyboard }
+        Component.onCompleted: setSource(Qt.resolvedUrl("ShortcutSheetDialog.qml"), {theme: window.tokens, controller: window.keyboard})
         onLoaded: item.open()
     }
     Loader {
@@ -2851,7 +2886,7 @@ ApplicationWindow {
         property bool showingGuide: false
         property bool showingUpdate: false
         active: showingGuide || showingUpdate
-        sourceComponent: StartupCards { theme: window.tokens; controller: window.controller }
+        Component.onCompleted: setSource(Qt.resolvedUrl("StartupCards.qml"), {theme: window.tokens, controller: window.controller})
         onLoaded: {
             if (showingGuide) item.openGuide()
             if (showingUpdate) item.openUpdate()
@@ -2860,15 +2895,15 @@ ApplicationWindow {
     Connections {
         target: window.controller
         function onQuickGuideRequested() {
-            startupCards.showingGuide = true
             if (startupCards.item) startupCards.item.openGuide()
+            else startupCards.showingGuide = true
         }
         function onUserManualRequested() {
             window.openUserManual()
         }
         function onUpdateReminderRequested() {
-            startupCards.showingUpdate = true
             if (startupCards.item) startupCards.item.openUpdate()
+            else startupCards.showingUpdate = true
         }
     }
     GlobalDropOverlay {
@@ -2955,14 +2990,12 @@ ApplicationWindow {
 
     Loader {
         id: diagnosticsLoader
-        property bool keepLoaded: false
-        active: window.controller.shellDiagnosticsOpen || keepLoaded
-        sourceComponent: DiagnosticsDialog {
-            theme: window.tokens
-            controller: window.controller.support
-            onAboutToShow: diagnosticsLoader.keepLoaded = true
-            onClosed: diagnosticsLoader.keepLoaded = false
-        }
+        active: window.controller.shellDiagnosticsOpen || visited
+        property bool visited: false
+        Component.onCompleted: setSource(Qt.resolvedUrl("DiagnosticsDialog.qml"), {
+            theme: window.tokens, controller: Qt.binding(() => window.controller.support)
+        })
+        onLoaded: visited = true
     }
 
     ParallelAnimation {

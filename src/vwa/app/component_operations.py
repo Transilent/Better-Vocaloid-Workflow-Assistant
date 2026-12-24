@@ -1105,6 +1105,7 @@ def preparation_catalog(core_ids, *, alternate=None, check=None):
     return rows
 
 
+@download_sources.catalog_snapshot()
 def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usage=False) -> list[dict]:
     """Return readiness rows, with optional on-disk totals for component management."""
     if runtime != 'auto':

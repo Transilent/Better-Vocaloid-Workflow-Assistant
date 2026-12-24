@@ -304,13 +304,6 @@ def _load_worker_runtime() -> None:
     """Load only the resident realtime runtime and its DSP dependencies."""
     import numpy  # noqa: F401 - loaded before graph construction
     import soundfile  # noqa: F401 - loaded before source preparation
-    # Pre-import scipy.signal on the main thread before _worker_thread starts.
-    # On Windows, lazy-importing scipy.linalg._fblas inside a background thread
-    # can deadlock the OS DLL loader lock during MixGraph initialization.
-    try:
-        import scipy.signal  # noqa: F401
-    except ImportError:
-        pass
     global _RUNTIME_GRAPH, _RUNTIME_SESSION, _RUNTIME_NATIVE_OUTPUT
     _RUNTIME_GRAPH = importlib.import_module('vwa.mixdown.graph_engine')
     _RUNTIME_SESSION = importlib.import_module('vwa.mixdown.mixdown_realtime_session')
@@ -517,6 +510,13 @@ class _RealtimeWorkerServer:
             autoplay=autoplay,
             volume=volume,
         )
+        # This is the resident audio subprocess command thread. Resolve Windows
+        # BLAS DLLs only for a real graph, before handing it to the DSP thread.
+        if self._graph_factory is None and _RUNTIME_GRAPH is not None:
+            try:
+                import scipy.signal  # noqa: F401
+            except ImportError:
+                pass
         replaced_generation = None
         with self._condition:
             if generation in self._seen_generations:

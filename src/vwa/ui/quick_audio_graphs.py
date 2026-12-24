@@ -3,27 +3,16 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from functools import cache, lru_cache
+from typing import TYPE_CHECKING
 from math import ceil, floor, log10
 
-import numpy as np
 from PySide6.QtCore import Property, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTextLayout
 from PySide6.QtQml import QJSValue, qmlRegisterType
 from PySide6.QtQuick import QQuickItem, QSGNode, QSGRendererInterface
 
-from vwa.ui.quick_gpu_geom import (
-    RectBatch,
-    color_rgba,
-    decimate_screen_curve,
-    extrude_aa_ribbon,
-    extrude_area_fill,
-    extrude_vertical_bars,
-    make_vertex_color_node,
-    slice_visible_segment,
-    split_curve_points,
-    upload_triangle_batches,
-    upload_vertex_chunks,
-)
+if TYPE_CHECKING:
+    import numpy as np
 
 
 @cache
@@ -96,12 +85,14 @@ class _AudioGraphItem(QQuickItem):
         self._owned_children = []
 
     def _build_chunks(self, dpr: float) -> list[np.ndarray]:
+        import numpy as np
         return []
 
     def _paint_software(self, painter: QPainter):
         pass
 
     def updatePaintNode(self, old_node, _data):
+        from vwa.ui.quick_gpu_geom import make_vertex_color_node, upload_triangle_batches
         window = self.window()
         if window is None or not self.width() or not self.height():
             return old_node
@@ -186,6 +177,8 @@ class MixdownSpectrumItem(_AudioGraphItem):
         self.update()
 
     def _screen_curve(self, name):
+        from vwa.ui.quick_gpu_geom import decimate_screen_curve
+        import numpy as np
         width, height = float(self.width()), float(self.height())
         limits = (self._minFreq, self._maxFreq, self._floorDb, width, height)
         if (not np.isfinite(limits).all() or self._minFreq <= 0
@@ -216,6 +209,7 @@ class MixdownSpectrumItem(_AudioGraphItem):
                 yield name, curve, ink, opacity, stroke, dash
 
     def _build_chunks(self, dpr):
+        from vwa.ui.quick_gpu_geom import color_rgba, extrude_aa_ribbon, extrude_area_fill
         chunks = []
         for name, (xs, ys), ink, opacity, stroke, dash in self._curves():
             chunks.append(extrude_aa_ribbon(xs, ys, stroke, color_rgba(ink, opacity),
@@ -250,6 +244,7 @@ class ChorusWaveformItem(_AudioGraphItem):
     sourceChanged = Signal()
 
     def __init__(self, parent=None):
+        import numpy as np
         super().__init__(parent)
         self._source = {}
         self._peaks_arr = np.empty(0, dtype=np.float32)
@@ -260,6 +255,7 @@ class ChorusWaveformItem(_AudioGraphItem):
 
     @source.setter
     def source(self, value):
+        import numpy as np
         raw = value.toVariant() if hasattr(value, 'toVariant') else value
         source = raw or {}
         if source != self._source:
@@ -270,6 +266,7 @@ class ChorusWaveformItem(_AudioGraphItem):
             self.update()
 
     def _sample_bars(self):
+        import numpy as np
         source = self._source
         peaks = self._peaks_arr
         width, height = float(self.width()), float(self.height())
@@ -336,6 +333,8 @@ class ChorusWaveformItem(_AudioGraphItem):
                 np.asarray(bot_list, dtype=np.float32))
 
     def _build_chunks(self, dpr: float) -> list[np.ndarray]:
+        from vwa.ui.quick_gpu_geom import color_rgba, extrude_vertical_bars
+        import numpy as np
         bars = self._sample_bars()
         if bars is None:
             return []
@@ -359,6 +358,7 @@ class ChorusGainWaveformItem(ChorusWaveformItem):
     """Screen-bounded gain waveform with destination-to-source timing projection."""
 
     def _sample_bars(self):
+        import numpy as np
         if len(self._viewport) != 2 or self.width() <= 0 or self.height() <= 0:
             return None
         first, span = self._viewport
@@ -391,6 +391,7 @@ class ChorusGainWaveformItem(ChorusWaveformItem):
         return xs, center - amplitudes * scale, center + amplitudes * scale
 
     def _build_chunks(self, dpr):
+        from vwa.ui.quick_gpu_geom import color_rgba, extrude_vertical_bars
         bars = self._sample_bars()
         if bars is None:
             return []
@@ -415,6 +416,7 @@ class ChorusGainCurveItem(_AudioGraphItem):
 
     @source.setter
     def source(self, value):
+        from vwa.ui.quick_gpu_geom import split_curve_points
         raw = value.toVariant() if hasattr(value, 'toVariant') else value
         source = raw or {}
         segments = []
@@ -428,6 +430,8 @@ class ChorusGainCurveItem(_AudioGraphItem):
         self.update()
 
     def _screen_curves(self):
+        from vwa.ui.quick_gpu_geom import decimate_screen_curve, slice_visible_segment
+        import numpy as np
         if len(self._viewport) != 2:
             return
         first, span = self._viewport
@@ -446,6 +450,7 @@ class ChorusGainCurveItem(_AudioGraphItem):
             yield sx, sy, self._strokeInk if live else self._ink
 
     def _build_chunks(self, dpr):
+        from vwa.ui.quick_gpu_geom import color_rgba, extrude_aa_ribbon
         return [extrude_aa_ribbon(xs, ys, 2., color_rgba(ink), feather=max(.65, 1. / max(1., dpr)))
                 for xs, ys, ink in self._screen_curves()]
 
@@ -463,6 +468,7 @@ class MixdownWaveformItem(_AudioGraphItem):
     segmentChanged = Signal()
 
     def __init__(self, parent=None):
+        import numpy as np
         super().__init__(parent)
         self._segment = {}
         self._lo = np.empty(0, dtype=np.float32)
@@ -474,6 +480,7 @@ class MixdownWaveformItem(_AudioGraphItem):
 
     @segment.setter
     def segment(self, value):
+        import numpy as np
         raw = value.toVariant() if hasattr(value, 'toVariant') else value
         self._segment = raw or {}
         samples = self._segment.get('peaks')
@@ -488,6 +495,7 @@ class MixdownWaveformItem(_AudioGraphItem):
         self.update()
 
     def _visible_envelope(self):
+        import numpy as np
         count = len(self._lo)
         if not count or len(self._viewport) != 4:
             return None
@@ -536,6 +544,8 @@ class MixdownWaveformItem(_AudioGraphItem):
         return xs, y_top, y_bot, bar_hw, extent
 
     def _build_chunks(self, dpr: float) -> list[np.ndarray]:
+        from vwa.ui.quick_gpu_geom import color_rgba, extrude_vertical_bars
+        import numpy as np
         env = self._visible_envelope()
         if env is None:
             return []
@@ -577,6 +587,7 @@ class PitchTimeGridItem(_AudioGraphItem):
         self.update()
 
     def _compute_grid(self):
+        from vwa.ui.quick_gpu_geom import RectBatch, color_rgba
         if not self._style or len(self._viewport) != 7:
             return None
         first, span, inset, right, origin, bpm, division = self._viewport
@@ -625,6 +636,7 @@ class PitchTimeGridItem(_AudioGraphItem):
         return rects, labels, muted, font, ruler
 
     def updatePaintNode(self, old_node, _data):
+        from vwa.ui.quick_gpu_geom import make_vertex_color_node, upload_vertex_chunks
         window = self.window()
         if window is None or not self.width() or not self.height():
             return old_node
@@ -706,6 +718,7 @@ class EqResponseItem(_AudioGraphItem):
     pointsChanged = Signal()
 
     def __init__(self, parent=None):
+        import numpy as np
         super().__init__(parent)
         self._ux = np.empty(0, dtype=np.float32)
         self._gy = np.empty(0, dtype=np.float32)
@@ -716,6 +729,7 @@ class EqResponseItem(_AudioGraphItem):
 
     @points.setter
     def points(self, value):
+        import numpy as np
         raw = value.toVariant() if hasattr(value, 'toVariant') else value
         pts = raw or ()
         if pts:
@@ -727,6 +741,8 @@ class EqResponseItem(_AudioGraphItem):
         self.update()
 
     def _build_chunks(self, dpr: float) -> list[np.ndarray]:
+        from vwa.ui.quick_gpu_geom import color_rgba, decimate_screen_curve, extrude_aa_ribbon, extrude_area_fill
+        import numpy as np
         if len(self._ux) < 2 or len(self._viewport) != 5:
             return []
         left, top, width, height, stroke = self._viewport

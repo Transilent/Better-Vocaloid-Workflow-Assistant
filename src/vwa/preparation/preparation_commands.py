@@ -12,7 +12,7 @@ from uuid import uuid4
 from vwa.preparation import workflow
 from vwa.state.ui_state import save_ui_state
 from vwa.app.common import ROOT, app_path, atomic_json, load_config, native_path, workspace_state
-from vwa.formats.project_io import PROJECT_FORMATS
+from vwa.formats.conversion_registry import PROJECT_FORMATS
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, LANGUAGES, PROFILES, QWEN_FEATURE, TIFA_MODEL, effective_preparation_options,
 )

@@ -3,13 +3,13 @@
 import os
 from functools import cached_property
 from pathlib import Path
+from threading import Event, Thread
 from time import monotonic
 from uuid import uuid4
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from vwa.app import component_operations as components
 from vwa.app.common import (
     DATA_ROOT,
     DEFAULT_JOBS_ROOT,
@@ -23,7 +23,6 @@ from vwa.app.common import (
     unregister_job_root,
     validate_job_root,
 )
-from vwa.preparation.download_sources import update_source_options
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import clock_text, describe, error_text, failure_fields, journal_for, operation_event, phase
 from vwa.preparation import preparation_commands as preparation
@@ -34,18 +33,15 @@ from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
 from vwa.ui.quick_audio_focus import AudioFocusCoordinator
 from vwa.ui.quick_piano_tone import PianoTonePreview
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
-from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_controller import WorkspaceController
-from vwa.state.workspace_settings import component_source_preferences, save_component_source_preferences
+from vwa.state.workspace_settings import ShellAccelerator, component_source_preferences, save_component_source_preferences
 from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_extended_prefix
 from vwa.preparation import workflow
 
 
-_CANCELLABLE_TUNING = _task_actions._CANCELLABLE_TUNING
-
-
 def _can_cancel(kind):
+    from vwa.state import task_actions_service as _task_actions
     return kind in ('lyrics', 'artifact-check', 'mixdown-handoff', 'preparation-log') or _task_actions.can_cancel(kind)
 
 
@@ -77,7 +73,9 @@ def _qurl_to_local(value):
     return None
 
 
-def _component_result(request, stop, send): return _task_actions.component_result(request, stop, send)
+def _component_result(request, stop, send):
+    from vwa.state import task_actions_service as _task_actions
+    return _task_actions.component_result(request, stop, send)
 def _preparation_style_result(view):
     job = view.get('job')
     done = bool(job and view.get('state') == 'done')
@@ -87,16 +85,43 @@ def _preparation_style_result(view):
 
 
 def _run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reuse_job='', reprocess=''):
+    from vwa.state import task_actions_service as _task_actions
     return _preparation_style_result(_task_actions.run_preparation(
         draft, existing, retry_cpu, stop, send, pause=pause, reuse_job=reuse_job, reprocess=reprocess,
     ))
-def _controller_view(controller): return _task_actions.controller_view(controller)
-def _reference_paths(values): return _task_actions.reference_paths(values, url_to_local_fn=_qurl_to_local)
-def _task_reference_groups(**kwargs): return _task_actions.task_reference_groups(**kwargs, url_to_local_fn=_qurl_to_local)
+def _controller_view(controller):
+    from vwa.state import task_actions_service as _task_actions
+    return _task_actions.controller_view(controller)
+def _reference_paths(values):
+    from vwa.state import task_actions_service as _task_actions
+    return _task_actions.reference_paths(values, url_to_local_fn=_qurl_to_local)
+def _task_reference_groups(**kwargs):
+    from vwa.state import task_actions_service as _task_actions
+    return _task_actions.task_reference_groups(**kwargs, url_to_local_fn=_qurl_to_local)
 
 
 from vwa.ui.quick_bridge_preparation import QuickBridgePreparationMixin
 from vwa.ui.quick_bridge_tasks import QuickBridgeTasksMixin
+
+
+def _warm_panel_modules(cancel):
+    """Import panel definitions serially. Panel construction stays on the GUI thread."""
+    import importlib
+    import logging
+
+    if os.name == 'nt':
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentThread.restype = ctypes.c_void_p
+        kernel.SetThreadPriority(ctypes.c_void_p(kernel.GetCurrentThread()), -1)
+    for name in ('quick_tuning', 'quick_mixdown', 'quick_chorus'):
+        if cancel.is_set():
+            return
+        try:
+            importlib.import_module('vwa.ui.' + name)
+        except (ImportError, OSError, RuntimeError):
+            logging.getLogger(__name__).debug('Panel warmup failed: %s', name, exc_info=True)
+
 
 class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     verify_task_artifact = staticmethod(verify_task_artifact)
@@ -180,7 +205,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._handoff_work = WorkerLane(self, 'vwa-handoffs', journal=self.journal)
         self._log_read = WorkerLane(self, 'vwa-preparation-log', journal=self.journal)
         self._tuning_work = WorkerLane(self, 'vwa-tuning', journal=self.journal, needs_scipy=True)
-        self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal, needs_scipy=True)
+        self._mixdown_work = WorkerLane(self, 'vwa-mixdown', journal=self.journal)
         self._delivery_work = WorkerLane(self, 'vwa-delivery', journal=self.journal)
         self._catalog = WorkerLane(self, 'vwa-components', journal=self.journal)
         self._read = WorkerLane(self, 'vwa-task-library', journal=self.journal)
@@ -219,8 +244,10 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._recovery.toastRequested.connect(self.toastRequested)
         self.preparationTaskChanged.connect(self._schedule_task_safety)
         self.preparationTaskChanged.connect(self._refresh_support_activity)
+        self._accelerator = ShellAccelerator()
         self.activityChanged.connect(self.shellStatusChanged)
         self.componentTaskPlanChanged.connect(self.shellStatusChanged)
+        self.componentCardsChanged.connect(self._accelerator.invalidate)
         self.componentCardsChanged.connect(self.shellStatusChanged)
         saved_workflow = workflow.read_state()
         self._legacy_workflow = saved_workflow
@@ -258,6 +285,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._tasks = RowsModel(self, tuple((key, key) for key in ('jobId', 'title', 'statusText', 'summary', 'sourceText')))
         self._exit_when_idle = False
         self._closed = False
+        self._warm_cancel = Event()
+        self._warm_thread = None
         self._notice = ''
         self._failure_detail = ''
         self._work_task_lock = None
@@ -310,9 +339,11 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @cached_property
     def _support(self):
+        from vwa.preparation.download_sources import update_source_options
         from vwa.ui.quick_support import QuickSupport
         panel = QuickSupport(self, self._update_work, update_source_options())
         panel.settingsChanged.connect(self.shellAppearanceChanged)
+        panel.settingsChanged.connect(self._accelerator.invalidate)
         panel.settingsChanged.connect(self.shellStatusChanged)
         panel.startupChanged.connect(self._offer_update_reminder)
         panel.startupChanged.connect(self.shellStatusChanged)
@@ -339,6 +370,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Property(str, notify=componentSourceChanged)
     def sharedDownloadSourceLabel(self):
+        from vwa.preparation.download_sources import update_source_options
         labels = {value: label for label, value in update_source_options()}
         return tr(labels.get(self.state.default_source, '自动选择'))
 
@@ -546,7 +578,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._observe_lane(panel.audio_release_lane)
         self._quiet_lanes.append(panel.audio_release_lane)
         self._observe_panel(panel.viewChanged, panel.tracksChanged)
-        panel.viewChanged.connect(self.shellStatusChanged)
+        panel.viewChanged.connect(self._mix_transport_changed)
         self._observe_lane(panel.support_lane)
         self._recovery.attach_mixdown(panel)
         self._observe_recent('mixdown', panel)
@@ -972,35 +1004,22 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         support = self.loaded_panel('support')
         return bool(support and support.diagnostics.get('open'))
 
+    @Slot()
+    def warmPanelModules(self):
+        if not self._closed and self._warm_thread is None:
+            self._warm_thread = Thread(target=_warm_panel_modules, args=(self._warm_cancel,),
+                                       name='vwa-panel-warmup', daemon=True)
+            self._warm_thread.start()
+
+    def _mix_transport_changed(self):
+        view = self._mixdown.view
+        transport = bool(view.get('playing')), bool(view.get('loading'))
+        if transport != getattr(self, '_last_mix_transport', (False, False)):
+            self._last_mix_transport = transport
+            self.shellStatusChanged.emit()
+
     def _shell_accelerator(self):
-        from vwa.app import gpu_backend
-        support = self.loaded_panel('support')
-        if support is not None:
-            gpu_pref = support.settings.get('gpu_backend', 'auto')
-        else:
-            try:
-                gpu_pref = load_config(False).get('gpu_backend', 'auto')
-            except (OSError, ValueError, TypeError):
-                gpu_pref = 'auto'
-        webgpu_ready = False
-        if self.state.rows:
-            webgpu_ready = any(
-                isinstance(row, dict)
-                and row.get('id') in ('duality_kara2', 'roformer_onnx')
-                and row.get('status') == 'ready'
-                for row in self.state.rows
-            )
-        else:
-            try:
-                from vwa.preparation import ort_webgpu_runtime
-                webgpu_ready = bool(ort_webgpu_runtime.status().get('ready'))
-            except (OSError, ValueError, TypeError, ImportError):
-                webgpu_ready = False
-        return gpu_backend.describe_shell_accelerator(
-            gpu_pref,
-            cuda_ready=(self.state.runtime == 'cuda'),
-            webgpu_runtime_ready=webgpu_ready,
-        )
+        return self._accelerator.get(self.state, self.loaded_panel('support'))
 
     @Property('QVariantMap', notify=shellStatusChanged)
     def shellStatus(self):
@@ -1182,6 +1201,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         return [dict(row) for row in self._dml_adapter_choices]
 
     def _refresh_dml_adapter_choices(self):
+        from vwa.state import task_actions_service as _task_actions
         if self._closed or self._dml_adapters_read.kind:
             return
 
@@ -1564,6 +1584,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         if self._closed:
             return False
         self._closed = True
+        self._warm_cancel.set()
         from vwa.app.process_control import set_app_closing
         set_app_closing(True)
         self.stopSeparationAudition()

@@ -20,7 +20,6 @@ from vwa.app.common import (
 from vwa.app.i18n import tr
 from vwa.preparation import preparation_commands as preparation
 from vwa.ui import quick_results
-from vwa.state import task_actions_service as _task_actions
 from vwa.preparation import workflow
 def _preparation_style_result(view):
     job = view.get('job')
@@ -29,6 +28,7 @@ def _preparation_style_result(view):
     diagnostics = quick_results.prepared_diagnostics(job) if done else {}
     return {**view, 'styleProfile': quick_results.prepared_style_view(job, profile), 'diagnostics': diagnostics}
 def _run_preparation(draft, existing, retry_cpu, stop, send, *, pause=None, reuse_job='', reprocess=''):
+    from vwa.state import task_actions_service as _task_actions
     return _preparation_style_result(_task_actions.run_preparation(
         draft, existing, retry_cpu, stop, send, pause=pause, reuse_job=reuse_job, reprocess=reprocess,
     ))

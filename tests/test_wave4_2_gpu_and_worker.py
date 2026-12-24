@@ -423,8 +423,8 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         self.assertIn('image://vwa-icon/', ui_icon)
         self.assertNotIn('Shape.CurveRenderer', ui_icon)
 
-        tuning_page = (SRC / 'quick_ui/TuningPage.qml').read_text(encoding='utf-8')
-        self.assertIn('objectName: "tuningExpressionGpuCurve"', tuning_page)
+        arrangement = (SRC / 'quick_ui/TuningArrangement.qml').read_text(encoding='utf-8')
+        self.assertIn('objectName: "tuningExpressionGpuCurve"', arrangement)
 
         param_lane = (SRC / 'quick_ui/TuningParameterLane.qml').read_text(encoding='utf-8')
         self.assertIn('objectName: "tuningParameterBeatGrid"', param_lane)

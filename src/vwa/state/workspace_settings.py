@@ -700,3 +700,50 @@ class SettingsState:
         self.update['update_open'] = False
         if self.release.get('version'):
             self.preferences = appearance_state.defer_reminder(DATA_ROOT, self.release['version'], seconds)
+
+
+class ShellAccelerator:
+    """Cache the GPU badge until settings, runtime or catalog change."""
+
+    def __init__(self):
+        self.invalidate()
+
+    def invalidate(self):
+        self._key = None
+        self._value = None
+
+    def get(self, state, support):
+        key = (state.runtime, id(state.rows), support is not None)
+        if self._key != key:
+            self._value = self._probe(state, support)
+            self._key = key
+        return self._value
+
+    def _probe(self, state, support):
+        from vwa.app import gpu_backend
+        if support is not None:
+            gpu_pref = support.settings.get('gpu_backend', 'auto')
+        else:
+            try:
+                gpu_pref = load_config(False).get('gpu_backend', 'auto')
+            except (OSError, ValueError, TypeError):
+                gpu_pref = 'auto'
+        webgpu_ready = False
+        if state.rows:
+            webgpu_ready = any(
+                isinstance(row, dict)
+                and row.get('id') in ('duality_kara2', 'roformer_onnx')
+                and row.get('status') == 'ready'
+                for row in state.rows
+            )
+        else:
+            try:
+                from vwa.preparation import ort_webgpu_runtime
+                webgpu_ready = bool(ort_webgpu_runtime.status().get('ready'))
+            except (OSError, ValueError, TypeError, ImportError):
+                webgpu_ready = False
+        return gpu_backend.describe_shell_accelerator(
+            gpu_pref,
+            cuda_ready=(state.runtime == 'cuda'),
+            webgpu_runtime_ready=webgpu_ready,
+        )

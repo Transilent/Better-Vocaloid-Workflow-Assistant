@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from functools import cache, lru_cache
+from typing import TYPE_CHECKING
 import math
 
-import numpy as np
 from PySide6.QtCore import Property, QObject, QPointF, QRectF, Qt, Signal, Slot
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTextLayout, QTransform,
@@ -16,20 +16,8 @@ from PySide6.QtQuick import (
 
 from vwa.tuning.timeline_scene import SCENE_KEYS, TRACK_COLORS, TimelineScene
 
-from vwa.ui.quick_gpu_geom import (
-    RectBatch,
-    color_rgba,
-    decimate_screen_curve,
-    extrude_aa_ribbon,
-    extrude_area_fill,
-    extrude_nodes,
-    make_vertex_color_node,
-    premultiplied_rgba_int,
-    slice_visible_segment,
-    split_curve_points,
-    upload_triangle_batches,
-    upload_vertex_chunks,
-)
+if TYPE_CHECKING:
+    import numpy as np
 
 
 @cache
@@ -76,6 +64,7 @@ class _ScoreBatch:
     """Record colored rectangles (vectorized via NumPy) and text for Qt Quick's hardware renderer."""
 
     def __init__(self):
+        from vwa.ui.quick_gpu_geom import RectBatch
         self.rects = RectBatch()
         self.labels = {}
         self._font = QFont()
@@ -102,6 +91,7 @@ class _ScoreBatch:
         self._clip = rect
 
     def fillRect(self, rect, color):
+        from vwa.ui.quick_gpu_geom import premultiplied_rgba_int
         if self._clip is not None:
             rect = rect.intersected(self._clip)
         if rect.isEmpty():
@@ -274,6 +264,7 @@ class TuningScorePaintItem(QQuickItem):
         self._owned_children = []
 
     def updatePaintNode(self, old_node, _data):
+        from vwa.ui.quick_gpu_geom import make_vertex_color_node, upload_vertex_chunks
         if (not self._scene or not self._palette
                 or not all(key in self._scene for key in _SCENE_KEYS)
                 or not all(self._palette.get(key) is not None for key in _PALETTE_KEYS)
@@ -508,6 +499,8 @@ class TuningScorePaintItem(QQuickItem):
 
 def _compile_layer(layer: dict) -> dict | None:
     """Compile a layer spec (dict from QML or direct Python handle) into GPU-ready NumPy segments."""
+    from vwa.ui.quick_gpu_geom import color_rgba, split_curve_points
+    import numpy as np
     if not isinstance(layer, dict):
         return None
     if 'highlight' in layer:
@@ -724,6 +717,8 @@ class TuningCurvePaintItem(QQuickItem):
         self._layers = compiled
 
     def _build_gpu_chunks(self, dpr: float) -> list[np.ndarray]:
+        from vwa.ui.quick_gpu_geom import RectBatch, decimate_screen_curve, extrude_aa_ribbon, extrude_area_fill, extrude_nodes, slice_visible_segment
+        import numpy as np
         if len(self._projection) < 6:
             return []
         first, span, left, width, y_origin, y_scale = self._projection[:6]
@@ -809,6 +804,7 @@ class TuningCurvePaintItem(QQuickItem):
         return chunks
 
     def _paint_software(self, painter: QPainter):
+        from vwa.ui.quick_gpu_geom import slice_visible_segment
         if len(self._projection) < 6:
             return
         first, span, left, width, y_origin, y_scale = self._projection[:6]
@@ -887,6 +883,7 @@ class TuningCurvePaintItem(QQuickItem):
                         painter.drawPoints(QPolygonF(pts))
 
     def updatePaintNode(self, old_node, _data):
+        from vwa.ui.quick_gpu_geom import make_vertex_color_node, upload_triangle_batches
         window = self.window()
         if window is None or not self.width() or not self.height():
             return old_node
@@ -921,6 +918,7 @@ class TuningCurvePaintItem(QQuickItem):
 
 def local_anchor_preview(lane, index, seconds, cents):
     """Sample only the changed pieces plus one tangent neighbor per side."""
+    import numpy as np
     from vwa.formats.edit_ir import SplineAnchor
     from vwa.formats.svp_curve_codec import evaluate_anchors
     clock, offset, mode, raw = lane

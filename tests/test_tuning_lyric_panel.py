@@ -134,6 +134,8 @@ class TuningLyricPanelTests(unittest.TestCase):
                     hits = list(visual_items(window.contentItem(), name))
                     self.assertEqual(len(hits), 1, name)
                     return hits[0]
+                self.assertTrue(wait(lambda: any(button.isVisible() for button in
+                                               visual_items(window.contentItem(), 'tuningLyricPanelOpen'))))
                 item('tuningLyricPanelOpen').clicked.emit()
                 self.assertTrue(wait(lambda: item('tuningLyricBatchDialog').property('visible')))
                 self.assertFalse(item('tuningInspectorPanel').property('visible'))

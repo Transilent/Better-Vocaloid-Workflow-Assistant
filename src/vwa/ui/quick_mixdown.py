@@ -111,10 +111,10 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._active_kind = ''
         self._support_lane = WorkerLane(self, 'vwa-mixdown-support', journal=getattr(parent, 'journal', None))
         self._match_lane = WorkerLane(self, 'vwa-mixdown-level-match',
-                                      journal=getattr(parent, 'journal', None), needs_scipy=True)
+                                      journal=getattr(parent, 'journal', None))
         self._alignment_lane = WorkerLane(self, 'vwa-mixdown-waveform',
-                                          journal=getattr(parent, 'journal', None), needs_scipy=True)
-        self._reverb_lane = WorkerLane(self, 'vwa-mixdown-room', needs_scipy=True)
+                                          journal=getattr(parent, 'journal', None))
+        self._reverb_lane = WorkerLane(self, 'vwa-mixdown-room')
         self._studio_id = ''
         self._studio_eq = {'bands': [], 'curve': []}
         self._studio_eq_rate = 0

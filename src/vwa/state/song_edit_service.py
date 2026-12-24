@@ -4,7 +4,6 @@ from uuid import uuid4
 
 from vwa.app.common import file_hash
 from vwa.app.vwa_io import replace_file
-from vwa.formats.project_io import clear_source_cache
 from vwa.tuning.edit_policy import HardBoundaryError
 from vwa.tuning.score_edit_engine import ScoreEditEngine
 from .project_state import resolve_paths
@@ -52,6 +51,7 @@ class SongEditService:
             if file_hash(path) != snap.sha256:
                 raise HardBoundaryError("SOURCE_CHANGED")
             replace_file(staged, path)
+            from vwa.formats.project_io import clear_source_cache
             clear_source_cache()
             current["tuning"]["active_project_path"] = str(path)
 

@@ -5,12 +5,10 @@ import sys
 import logging
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from vwa.app import component_operations as components
 from vwa.app.operation_diagnostics import clock_text, describe, error_text, failure_fields, journal_for, operation_event, phase
 from vwa.preparation import preparation_commands as preparation
 from vwa.ui import quick_results
 from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
-from vwa.state import task_actions_service as _task_actions
 from vwa.state.workspace_settings import component_source_preferences, save_component_source_preferences
 from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_extended_prefix
 from vwa.state.workspace_routes import resolve_route
@@ -25,7 +23,9 @@ _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
 _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'interrupted'))
 _COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'delivery', 'runtime')
-def _component_result(request, stop, send): return _task_actions.component_result(request, stop, send)
+def _component_result(request, stop, send):
+    from vwa.state import task_actions_service as _task_actions
+    return _task_actions.component_result(request, stop, send)
 def _preparation_style_result(view):
     job = view.get('job')
     done = bool(job and view.get('state') == 'done')
@@ -73,6 +73,7 @@ class QuickBridgeTasksMixin:
 
     @Slot(str)
     def copyComponentFailure(self, component_id):
+        from vwa.app import component_operations as components
         row = next((row for row in self.state.rows if row['id'] == component_id), None)
         if not row or component_id not in components.COMPONENT_IDS:
             return
@@ -106,6 +107,7 @@ class QuickBridgeTasksMixin:
 
     @Slot(str)
     def openComponentDirectory(self, component_id):
+        from vwa.app import component_operations as components
         try:
             path = components.component_directory(component_id, self.state.rows)
             if path is not None:
@@ -115,6 +117,7 @@ class QuickBridgeTasksMixin:
 
     @Slot(str)
     def uninstallComponent(self, component_id):
+        from vwa.app import component_operations as components
         if self.componentBusy or self.preparationBusy or self.loading or not any(row['id'] == component_id and row.get('can_remove')
                                                    for row in self.state.rows):
             return
@@ -255,16 +258,17 @@ class QuickBridgeTasksMixin:
             if error is None and not disk_usage and self.state.route == 'components':
                 self.refresh()
 
-        self._catalog.start(
-            'component-scan',
-            lambda stop, _send: components.catalog(runtime, check=stop.is_set, onnx_precision=precision,
-                                                    include_disk_usage=disk_usage),
-            finish,
-        )
+        def scan(stop, _send):
+            from vwa.app import component_operations as components
+            return components.catalog(runtime, check=stop.is_set, onnx_precision=precision,
+                                      include_disk_usage=disk_usage)
+
+        self._catalog.start('component-scan', scan, finish)
 
     @Slot(result='QVariantMap')
     def refreshPreparationPlan(self):
         """Ensure component readiness is populated synchronously before starting preparation."""
+        from vwa.app import component_operations as components
         if not self.state.rows and not self._closed:
             try:
                 rows = components.catalog(
@@ -334,6 +338,7 @@ class QuickBridgeTasksMixin:
         self._start_component('verify')
 
     def _start_component(self, action, *, force=False, source=None):
+        from vwa.app import component_operations as components
         if self.componentBusy or self.loading or self._closed:
             return
         request = self.state.begin(action, force=force)
@@ -749,6 +754,7 @@ class QuickBridgeTasksMixin:
 
     @Slot(str)
     def inspectTaskProgress(self, expected_job):
+        from vwa.state import task_actions_service as _task_actions
         if not expected_job or expected_job != self.state.selected_task_id:
             return
         if self.preparationBusy and self.state.preparation_task['job'] == expected_job:
@@ -1053,6 +1059,7 @@ class QuickBridgeTasksMixin:
     @Slot(str, str)
     def open_independent_mix(self, path, sha256):
         """Send one verified standalone WAV to Video without claiming a task."""
+        from vwa.state import task_actions_service as _task_actions
         if self.handoffBusy:
             return
         try:
@@ -1086,6 +1093,7 @@ class QuickBridgeTasksMixin:
         self._handoff_work.start('mixdown-handoff', work, finish)
 
     def _checked_artifact(self, artifact_id, *, route=None, expected_action=None, open_review=False):
+        from vwa.state import task_actions_service as _task_actions
         job = self.state.selected_task_id
         if self.handoffBusy or not job or self.route != 'results' or self._job_is_mutating(job):
             return

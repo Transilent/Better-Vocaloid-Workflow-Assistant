@@ -62,8 +62,8 @@ Rectangle {
     function exportDialog() {
         guards = controller.exportGuardWarnings()
         keepAudition = false
-        if (guards.has_solo_tracks || guards.global_bypass_active) guardDialog.open()
-        else exportSettings.open()
+        if (guards.has_solo_tracks || guards.global_bypass_active) guardDialogLoader.ensure().open()
+        else exportSettingsLoader.ensure().open()
     }
     function add() {
         const id = controller.addTrack()
@@ -110,11 +110,16 @@ Rectangle {
         onMoved: page.controller.setStudioTrack(page.selectedId, key, value / factor)
     }
 
-    PreparedImportDialog {
-        id: preparedImport
-        theme: page.theme
-        onAccepted: page.controller.importPreparedSong()
-        onRejected: page.controller.discardPreparedSongPreview()
+    Loader {
+        id: preparedImportLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: PreparedImportDialog {
+            id: preparedImport
+            theme: page.theme
+            onAccepted: page.controller.importPreparedSong()
+            onRejected: page.controller.discardPreparedSongPreview()
+        }
     }
 
     Shortcut { sequences: page.shortcut("mix_eq", ["Ctrl+1"]); enabled: page.visible; onActivated: page.setTab(0) }
@@ -154,7 +159,7 @@ Rectangle {
                     leadingGlyph: "music_note"; text: page.t("带入当前歌曲分轨")
                     enabled: !page.view.busy
                     helpText: page.t("从当前歌曲的准备或修音产物带入伴奏与人声分轨。")
-                    onClicked: preparedImport.showPlan(page.controller.previewPreparedSong())
+                    onClicked: preparedImportLoader.ensure().showPlan(page.controller.previewPreparedSong())
                 }
                 Button {
                     objectName: "mixdownPresetButton"
@@ -183,7 +188,7 @@ Rectangle {
                             }
                         }
                         UiMenuSeparator {}
-                        UiMenuItem { text: page.t("保存当前整套混音为新预设…"); onTriggered: presetSave.open() }
+                        UiMenuItem { text: page.t("保存当前整套混音为新预设…"); onTriggered: presetSaveLoader.ensure().open() }
                         UiMenuItem { text: page.t("导入混音预设…"); onTriggered: presetImport.open() }
                         UiMenuItem { text: page.t("打开混音预设目录"); onTriggered: page.controller.openStudioPresetFolder() }
                     }
@@ -459,7 +464,7 @@ Rectangle {
                                 glyph: "refresh"
                                 text: page.t("重置本轨")
                                 helpText: page.t("恢复这一轨的音量、声像和效果设置。")
-                                onClicked: resetTrack.open()
+                                onClicked: resetTrackLoader.ensure().open()
                             }
                         }
                     }
@@ -497,7 +502,7 @@ Rectangle {
                                 theme: page.theme; controller: page.controller; trackId: page.selectedId
                                 selectedBand: page.view.activeEqBand !== undefined ? page.view.activeEqBand : 0
                                 bands: page.controller.studioEq.bands
-                                eqCurve: page.drawingActive ? page.controller.studioEq.curve : []
+                                eqCurve: page.controller.studioEq.curve
                                 spectrum: page.drawingActive ? page.controller.spectrum : ({})
                                 spectrumWaitingText: !page.view.hasMedia ? page.t("添加音轨后可查看实测频谱。")
                                     : page.view.state === "error" ? page.t(page.view.message || "实时试听未能启动。")
@@ -512,221 +517,236 @@ Rectangle {
                                 showBandDetails: true
                             }
                         }
-                        ScrollView {
-                            id: dynamics
-                            Layout.fillWidth: true; Layout.fillHeight: true
-                            clip: true; contentWidth: availableWidth
-                            RowLayout {
-                                width: Math.max(dynamics.availableWidth, dynamics.width)
-                                objectName: "mixDynamicsSplit"
-                                spacing: 12
-                                UiGroupedSection {
-                                    objectName: "mixCompressionCard"
-                                    clip: true
-                                    theme: page.theme; Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.minimumWidth: 0
-                                    Layout.alignment: Qt.AlignTop
-                                    title: page.t("压缩")
-                                    UiSettingRow {
-                                        Layout.fillWidth: true; Layout.minimumWidth: 0
-                                        theme: page.theme
-                                        title: page.t("启用压缩")
-                                        action: UiCheckBox {
-                                            theme: page.theme; checked: !!page.fx.compression
-                                            onToggled: page.controller.setStudioTrack(page.selectedId,"compression",checked)
-                                        }
-                                    }
-                                    FxSlider { key: "threshold"; fieldLabel: page.t("阈值"); from: -60; to: 0; stepSize: 1; resetValue: -18; suffix: " dB" }
-                                    FxSlider { key: "ratio"; fieldLabel: page.t("压缩比"); from: 1; to: 12; stepSize: .1; resetValue: 2; suffix: " : 1" }
-                                    UiInspectorSection {
-                                        objectName: "mixCompressionAdvanced"
-                                        Layout.fillWidth: true
-                                        theme: page.theme
-                                        title: page.t("进阶时间参数（启动 / 释放）")
-                                        expanded: false
-                                        FxSlider { key: "attack"; fieldLabel: page.t("启动"); from: 1; to: 100; stepSize: 1; resetValue: 20; suffix: " ms" }
-                                        FxSlider { key: "release"; fieldLabel: page.t("释放"); from: 30; to: 600; stepSize: 1; resetValue: 160; suffix: " ms" }
-                                    }
-                                    Small {
-                                        Layout.margins: 8
-                                        font.features: ({"tnum": 1})
-                                        text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
-                                    }
-                                    AnalysisCanvas {
-                                        id: compressorHistory
-                                        Layout.fillWidth: true
-                                        Layout.margins: 8
-                                        Layout.preferredHeight: 52
-                                        readonly property var history: page.controller.grHistory || ({})
-                                        readonly property var points: history.compressor || []
-                                        onHistoryChanged: invalidate()
-                                        onWidthChanged: invalidate()
-                                        onHeightChanged: invalidate()
-                                        Accessible.name: page.t("近 30 秒压缩衰减")
-                                        onPaint: {
-                                            if (!paintActive) { dirty = true; return }
-                                            const ctx = getContext("2d")
-                                            ctx.clearRect(0, 0, width, height)
-                                            ctx.strokeStyle = page.theme.line
-                                            ctx.strokeRect(0, 0, width, height)
-                                            if (!points.length) return
-                                            const start = history.positionMs - history.windowMs
-                                            ctx.strokeStyle = page.theme.accent
-                                            ctx.lineWidth = 2
-                                            ctx.beginPath()
-                                            points.forEach((point, index) => {
-                                                const x = (point.ms - start) / history.windowMs * width
-                                                const y = Math.min(1, point.db / 24) * (height - 4) + 2
-                                                if (index && point.ms - points[index - 1].ms <= 150) ctx.lineTo(x, y)
-                                                else ctx.moveTo(x, y)
-                                            })
-                                            ctx.stroke()
-                                        }
-                                    }
-                                }
-                                UiGroupedSection {
-                                    objectName: "mixDeesserCard"
-                                    clip: true
-                                    theme: page.theme; Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.minimumWidth: 0
-                                    Layout.alignment: Qt.AlignTop
-                                    title: page.t("去齿音与门限")
-                                    UiSettingRow {
-                                        Layout.fillWidth: true; Layout.minimumWidth: 0
-                                        theme: page.theme; title: page.t("柔化齿音")
-                                        action: UiCheckBox {
-                                            theme: page.theme; checked: !!page.selected.deess_enabled
-                                            enabled: page.selectedId !== "instrumental"
-                                            onToggled: page.controller.setTrack(page.selectedId,"deess_enabled",checked)
-                                        }
-                                    }
-                                    UiSlider {
-                                        theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.leftMargin: 8; Layout.rightMargin: 8
-                                        fieldLabel: page.t("去齿音强度")
-                                        from: 0; to: 1; stepSize: .01; resetValue: .4
-                                        value: page.selected.deess_strength || 0
-                                        valueText: Math.round(value * 100) + "%"
-                                        enabled: page.selectedId !== "instrumental"
-                                        onMoved: page.controller.setTrack(page.selectedId,"deess_strength",value)
-                                    }
-                                    UiSettingRow {
-                                        Layout.fillWidth: true; Layout.minimumWidth: 0
-                                        theme: page.theme
-                                        helpText: page.t("单独检查被削掉的声音，确认没有伤到正常咬字。")
-                                        title: page.t("只听削掉的齿音")
-                                        action: UiCheckBox {
+                        Loader {
+                            active: page.tab === 1 || visited
+                            property bool visited: false
+                            onLoaded: visited = true
+                            sourceComponent: ScrollView {
+                                id: dynamics
+                                Layout.fillWidth: true; Layout.fillHeight: true
+                                clip: true; contentWidth: availableWidth
+                                RowLayout {
+                                    width: Math.max(dynamics.availableWidth, dynamics.width)
+                                    objectName: "mixDynamicsSplit"
+                                    spacing: 12
+                                    UiGroupedSection {
+                                        objectName: "mixCompressionCard"
+                                        clip: true
+                                        theme: page.theme; Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.minimumWidth: 0
+                                        Layout.alignment: Qt.AlignTop
+                                        title: page.t("压缩")
+                                        UiSettingRow {
+                                            Layout.fillWidth: true; Layout.minimumWidth: 0
                                             theme: page.theme
-                                            checked: page.view.listenReductionTrack === page.selectedId
-                                            enabled: checked || (page.view.canPlay && page.selectedId !== "instrumental"
-                                                && !!page.selected.deess_enabled && page.selected.deess_strength > 0)
-                                            onToggled: page.controller.setReductionListen(page.selectedId, checked)
+                                            title: page.t("启用压缩")
+                                            action: UiCheckBox {
+                                                theme: page.theme; checked: !!page.fx.compression
+                                                onToggled: page.controller.setStudioTrack(page.selectedId,"compression",checked)
+                                            }
+                                        }
+                                        FxSlider { key: "threshold"; fieldLabel: page.t("阈值"); from: -60; to: 0; stepSize: 1; resetValue: -18; suffix: " dB" }
+                                        FxSlider { key: "ratio"; fieldLabel: page.t("压缩比"); from: 1; to: 12; stepSize: .1; resetValue: 2; suffix: " : 1" }
+                                        UiInspectorSection {
+                                            objectName: "mixCompressionAdvanced"
+                                            Layout.fillWidth: true
+                                            theme: page.theme
+                                            title: page.t("进阶时间参数（启动 / 释放）")
+                                            expanded: false
+                                            FxSlider { key: "attack"; fieldLabel: page.t("启动"); from: 1; to: 100; stepSize: 1; resetValue: 20; suffix: " ms" }
+                                            FxSlider { key: "release"; fieldLabel: page.t("释放"); from: 30; to: 600; stepSize: 1; resetValue: 160; suffix: " ms" }
+                                        }
+                                        Small {
+                                            Layout.margins: 8
+                                            font.features: ({"tnum": 1})
+                                            text: page.t("当前压低") + "  " + page.valueText(page.lane(page.selectedId).gr, 1) + " dB"
+                                        }
+                                        AnalysisCanvas {
+                                            id: compressorHistory
+                                            Layout.fillWidth: true
+                                            Layout.margins: 8
+                                            Layout.preferredHeight: 52
+                                            readonly property var history: page.controller.grHistory || ({})
+                                            readonly property var points: history.compressor || []
+                                            onHistoryChanged: invalidate()
+                                            onWidthChanged: invalidate()
+                                            onHeightChanged: invalidate()
+                                            Accessible.name: page.t("近 30 秒压缩衰减")
+                                            onPaint: {
+                                                if (!paintActive) { dirty = true; return }
+                                                const ctx = getContext("2d")
+                                                ctx.clearRect(0, 0, width, height)
+                                                ctx.strokeStyle = page.theme.line
+                                                ctx.strokeRect(0, 0, width, height)
+                                                if (!points.length) return
+                                                const start = history.positionMs - history.windowMs
+                                                ctx.strokeStyle = page.theme.accent
+                                                ctx.lineWidth = 2
+                                                ctx.beginPath()
+                                                points.forEach((point, index) => {
+                                                    const x = (point.ms - start) / history.windowMs * width
+                                                    const y = Math.min(1, point.db / 24) * (height - 4) + 2
+                                                    if (index && point.ms - points[index - 1].ms <= 150) ctx.lineTo(x, y)
+                                                    else ctx.moveTo(x, y)
+                                                })
+                                                ctx.stroke()
+                                            }
                                         }
                                     }
-                                    FxSlider { key: "gate"; fieldLabel: page.t("门限"); from: -80; to: -24; stepSize: 1; resetValue: -80; suffix: " dB" }
+                                    UiGroupedSection {
+                                        objectName: "mixDeesserCard"
+                                        clip: true
+                                        theme: page.theme; Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.minimumWidth: 0
+                                        Layout.alignment: Qt.AlignTop
+                                        title: page.t("去齿音与门限")
+                                        UiSettingRow {
+                                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                                            theme: page.theme; title: page.t("柔化齿音")
+                                            action: UiCheckBox {
+                                                theme: page.theme; checked: !!page.selected.deess_enabled
+                                                enabled: page.selectedId !== "instrumental"
+                                                onToggled: page.controller.setTrack(page.selectedId,"deess_enabled",checked)
+                                            }
+                                        }
+                                        UiSlider {
+                                            theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.leftMargin: 8; Layout.rightMargin: 8
+                                            fieldLabel: page.t("去齿音强度")
+                                            from: 0; to: 1; stepSize: .01; resetValue: .4
+                                            value: page.selected.deess_strength || 0
+                                            valueText: Math.round(value * 100) + "%"
+                                            enabled: page.selectedId !== "instrumental"
+                                            onMoved: page.controller.setTrack(page.selectedId,"deess_strength",value)
+                                        }
+                                        UiSettingRow {
+                                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                                            theme: page.theme
+                                            helpText: page.t("单独检查被削掉的声音，确认没有伤到正常咬字。")
+                                            title: page.t("只听削掉的齿音")
+                                            action: UiCheckBox {
+                                                theme: page.theme
+                                                checked: page.view.listenReductionTrack === page.selectedId
+                                                enabled: checked || (page.view.canPlay && page.selectedId !== "instrumental"
+                                                    && !!page.selected.deess_enabled && page.selected.deess_strength > 0)
+                                                onToggled: page.controller.setReductionListen(page.selectedId, checked)
+                                            }
+                                        }
+                                        FxSlider { key: "gate"; fieldLabel: page.t("门限"); from: -80; to: -24; stepSize: 1; resetValue: -80; suffix: " dB" }
+                                    }
                                 }
                             }
                         }
 
-                        ScrollView {
-                            id: ambience
-                            Layout.fillWidth: true; Layout.fillHeight: true
-                            contentWidth: availableWidth; clip: true
-                            ColumnLayout {
-                                width: Math.max(ambience.availableWidth, ambience.width)
-                                spacing: 10
-                                UiGroupedSection {
-                                    theme: page.theme; Layout.fillWidth: true
-                                    title: page.t("混响空间")
-                                    RowLayout {
-                                        Layout.fillWidth: true; Layout.margins: 10
-                                        UiSegmentedControl {
-                                            theme: page.theme
-                                            labels: [page.t("房间"), page.t("大厅"), page.t("板式")]
-                                            currentIndex: Math.max(0, ["small","wide","plate"].indexOf(page.fx.room))
-                                            onActivated: index => page.controller.setStudioTrack(page.selectedId,"room",["small","wide","plate"][index])
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                        Small { text: page.t("设置当前轨的空间和湿声比例") }
-                                    }
-                                    AnalysisCanvas {
-                                        id: decayGraph
-                                        objectName: "mixReverbCurve"
-                                        Layout.fillWidth: true; Layout.margins: 12
-                                        Layout.preferredHeight: 142
-                                        readonly property var points: page.controller.reverbCurve
-                                        readonly property color ink: page.theme.accent
-                                        onPointsChanged: invalidate()
-                                        onInkChanged: invalidate()
-                                        onWidthChanged: invalidate()
-                                        onHeightChanged: invalidate()
-                                        Accessible.name: page.t("混响脉冲衰减")
-                                        onPaint: {
-                                            if (!paintActive) { dirty = true; return }
-                                            const ctx = getContext("2d")
-                                            const top = 8, bottom = height - 8
-                                            ctx.clearRect(0, 0, width, height)
-                                            ctx.strokeStyle = page.theme.line
-                                            for (let i = 0; i <= 3; i++) {
-                                                const y = top + (bottom - top) * i / 3
-                                                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+                        Loader {
+                            active: page.tab === 2 || visited
+                            property bool visited: false
+                            onLoaded: visited = true
+                            sourceComponent: ScrollView {
+                                id: ambience
+                                Layout.fillWidth: true; Layout.fillHeight: true
+                                contentWidth: availableWidth; clip: true
+                                ColumnLayout {
+                                    width: Math.max(ambience.availableWidth, ambience.width)
+                                    spacing: 10
+                                    UiGroupedSection {
+                                        theme: page.theme; Layout.fillWidth: true
+                                        title: page.t("混响空间")
+                                        RowLayout {
+                                            Layout.fillWidth: true; Layout.margins: 10
+                                            UiSegmentedControl {
+                                                theme: page.theme
+                                                labels: [page.t("房间"), page.t("大厅"), page.t("板式")]
+                                                currentIndex: Math.max(0, ["small","wide","plate"].indexOf(page.fx.room))
+                                                onActivated: index => page.controller.setStudioTrack(page.selectedId,"room",["small","wide","plate"][index])
                                             }
-                                            if (!points.length) return
-                                            ctx.strokeStyle = ink
-                                            ctx.lineWidth = 2
-                                            ctx.beginPath()
-                                            points.forEach((point, i) => {
-                                                const x = point.x * width
-                                                const y = top + Math.max(0, Math.min(1, -point.db / 60)) * (bottom - top)
-                                                if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y)
-                                            })
-                                            ctx.stroke()
+                                            Item { Layout.fillWidth: true }
+                                            Small { text: page.t("设置当前轨的空间和湿声比例") }
                                         }
-                                    }
-                                    Small {
-                                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
-                                        font.features: ({"tnum": 1})
-                                        text: decayGraph.points.length
-                                            ? page.t("混响尾音 · 0 至 −60 dB") + " · " + decayGraph.points[decayGraph.points.length - 1].seconds.toFixed(2) + " s"
-                                            : page.t("提高干湿比后，这里会显示当前轨混响的实测衰减。")
-                                    }
-                                    FxSlider { key: "wet"; fieldLabel: page.t("干湿比"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 0; suffix: "%" }
-                                    FxSlider { key: "decay"; fieldLabel: page.t("衰减"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 58; suffix: "%" }
-                                    UiInspectorSection {
-                                        objectName: "mixReverbAdvanced"
-                                        Layout.fillWidth: true
-                                        theme: page.theme
-                                        title: page.t("进阶空间微调（预延迟 / 低切 / 高切）")
-                                        expanded: false
-                                        FxSlider { key: "predelay"; fieldLabel: page.t("预延迟"); from: 0; to: 120; stepSize: 1; resetValue: 0; suffix: " ms" }
-                                        FxSlider { key: "lowCut"; fieldLabel: page.t("低切"); from: 20; to: 500; stepSize: 5; resetValue: 20; suffix: " Hz" }
-                                        FxSlider { key: "highCut"; fieldLabel: page.t("高切"); from: 1500; to: 20000; stepSize: 100; resetValue: 20000; suffix: " Hz" }
+                                        AnalysisCanvas {
+                                            id: decayGraph
+                                            objectName: "mixReverbCurve"
+                                            Layout.fillWidth: true; Layout.margins: 12
+                                            Layout.preferredHeight: 142
+                                            readonly property var points: page.controller.reverbCurve
+                                            readonly property color ink: page.theme.accent
+                                            onPointsChanged: invalidate()
+                                            onInkChanged: invalidate()
+                                            onWidthChanged: invalidate()
+                                            onHeightChanged: invalidate()
+                                            Accessible.name: page.t("混响脉冲衰减")
+                                            onPaint: {
+                                                if (!paintActive) { dirty = true; return }
+                                                const ctx = getContext("2d")
+                                                const top = 8, bottom = height - 8
+                                                ctx.clearRect(0, 0, width, height)
+                                                ctx.strokeStyle = page.theme.line
+                                                for (let i = 0; i <= 3; i++) {
+                                                    const y = top + (bottom - top) * i / 3
+                                                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+                                                }
+                                                if (!points.length) return
+                                                ctx.strokeStyle = ink
+                                                ctx.lineWidth = 2
+                                                ctx.beginPath()
+                                                points.forEach((point, i) => {
+                                                    const x = point.x * width
+                                                    const y = top + Math.max(0, Math.min(1, -point.db / 60)) * (bottom - top)
+                                                    if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y)
+                                                })
+                                                ctx.stroke()
+                                            }
+                                        }
+                                        Small {
+                                            Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
+                                            font.features: ({"tnum": 1})
+                                            text: decayGraph.points.length
+                                                ? page.t("混响尾音 · 0 至 −60 dB") + " · " + decayGraph.points[decayGraph.points.length - 1].seconds.toFixed(2) + " s"
+                                                : page.t("提高干湿比后，这里会显示当前轨混响的实测衰减。")
+                                        }
+                                        FxSlider { key: "wet"; fieldLabel: page.t("干湿比"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 0; suffix: "%" }
+                                        FxSlider { key: "decay"; fieldLabel: page.t("衰减"); factor: 100; from: 0; to: 100; stepSize: 1; resetValue: 58; suffix: "%" }
+                                        UiInspectorSection {
+                                            objectName: "mixReverbAdvanced"
+                                            Layout.fillWidth: true
+                                            theme: page.theme
+                                            title: page.t("进阶空间微调（预延迟 / 低切 / 高切）")
+                                            expanded: false
+                                            FxSlider { key: "predelay"; fieldLabel: page.t("预延迟"); from: 0; to: 120; stepSize: 1; resetValue: 0; suffix: " ms" }
+                                            FxSlider { key: "lowCut"; fieldLabel: page.t("低切"); from: 20; to: 500; stepSize: 5; resetValue: 20; suffix: " Hz" }
+                                            FxSlider { key: "highCut"; fieldLabel: page.t("高切"); from: 1500; to: 20000; stepSize: 100; resetValue: 20000; suffix: " Hz" }
+                                        }
                                     }
                                 }
                             }
                         }
-                        ColumnLayout {
-                            id: align
-                            Layout.fillWidth: true; Layout.fillHeight: true
-                            spacing: 8
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Button {
-                                    leadingGlyph: "align_tracks"
-                                    text: page.t("自动对齐")
-                                    enabled: page.selectedId !== "instrumental" && !!page.selected.path
-                                    onClicked: page.controller.alignStudioTrack(page.selectedId)
-                                }
-                                Small {
+                        Loader {
+                            active: page.tab === 3 || visited
+                            property bool visited: false
+                            onLoaded: visited = true
+                            sourceComponent: ColumnLayout {
+                                id: align
+                                Layout.fillWidth: true; Layout.fillHeight: true
+                                spacing: 8
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照，请先在左侧选择一条人声轨。")
-                                        : page.t("可直接拖动歌声波形，或在下方毫秒框输入精确偏移（正值向后，负值向前）。")
+                                    Button {
+                                        leadingGlyph: "align_tracks"
+                                        text: page.t("自动对齐")
+                                        enabled: page.selectedId !== "instrumental" && !!page.selected.path
+                                        onClicked: page.controller.alignStudioTrack(page.selectedId)
+                                    }
+                                    Small {
+                                        Layout.fillWidth: true
+                                        text: page.selectedId === "instrumental" ? page.t("伴奏是对齐参照，请先在左侧选择一条人声轨。")
+                                            : page.t("可直接拖动歌声波形，或在下方毫秒框输入精确偏移（正值向后，负值向前）。")
+                                    }
                                 }
-                            }
-                            MixdownAlignment {
-                                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 260
-                                theme: page.theme; controller: page.controller
-                                tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
-                                selectedId: page.selectedId
-                                positionMs: page.controller.position; canSeek: page.view.canPlay
-                                canEdit: !page.view.busy
+                                MixdownAlignment {
+                                    Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 260
+                                    theme: page.theme; controller: page.controller
+                                    tracks: page.tracks.filter(row => row.id === "instrumental" || row.id === page.selectedId)
+                                    selectedId: page.selectedId
+                                    positionMs: page.controller.position; canSeek: page.view.canPlay
+                                    canEdit: !page.view.busy
+                                }
                             }
                         }
                     }
@@ -790,7 +810,7 @@ Rectangle {
                 }
                 Tool {
                     glyph: "sliders"; text: page.t("试听范围、总音量与目标响度")
-                    onClicked: monitorControls.open()
+                    onClicked: monitorControlsLoader.ensure().open()
                 }
                 Tool {
                     objectName: "mixdownGlobalCompare"
@@ -837,124 +857,149 @@ Rectangle {
         }
     }
 
-    UiDialog {
-        id: monitorControls
-        objectName: "mixMonitorControls"
-        theme: page.theme
-        parent: Overlay.overlay; anchors.centerIn: parent
-        width: 440
-        title: page.t("试听设置")
-        standardButtons: Dialog.Close
-        contentItem: ColumnLayout {
-            spacing: 8
-            UiSettingRow {
-                theme: page.theme; Layout.fillWidth: true
-                title: page.t("循环开始（秒）")
-                action: UiSpinBox {
-                    theme: page.theme
-                    from: 0; to: Math.min(86400, Math.max(1, Math.floor(page.view.duration / 1000)))
-                    value: Math.round(page.view.previewStart || 0); editable: true
-                    onValueModified: page.controller.setPreviewRange(value, page.view.previewDuration)
+    Loader {
+        id: monitorControlsLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiDialog {
+            id: monitorControls
+            objectName: "mixMonitorControls"
+            theme: page.theme
+            parent: Overlay.overlay; anchors.centerIn: parent
+            width: 440
+            title: page.t("试听设置")
+            standardButtons: Dialog.Close
+            contentItem: ColumnLayout {
+                spacing: 8
+                UiSettingRow {
+                    theme: page.theme; Layout.fillWidth: true
+                    title: page.t("循环开始（秒）")
+                    action: UiSpinBox {
+                        theme: page.theme
+                        from: 0; to: Math.min(86400, Math.max(1, Math.floor(page.view.duration / 1000)))
+                        value: Math.round(page.view.previewStart || 0); editable: true
+                        onValueModified: page.controller.setPreviewRange(value, page.view.previewDuration)
+                    }
                 }
-            }
-            UiSettingRow {
-                theme: page.theme; Layout.fillWidth: true
-                title: page.t("循环时长（秒）")
-                action: UiSpinBox {
-                    objectName: "mixdownLoopDuration"
-                    theme: page.theme
-                    from: 2; to: 30; value: Math.round(page.view.previewDuration || 12); editable: true
-                    onValueModified: page.controller.setPreviewRange(page.view.previewStart, value)
+                UiSettingRow {
+                    theme: page.theme; Layout.fillWidth: true
+                    title: page.t("循环时长（秒）")
+                    action: UiSpinBox {
+                        objectName: "mixdownLoopDuration"
+                        theme: page.theme
+                        from: 2; to: 30; value: Math.round(page.view.previewDuration || 12); editable: true
+                        onValueModified: page.controller.setPreviewRange(page.view.previewStart, value)
+                    }
                 }
-            }
-            Button { text: page.t("重置为 0–12 秒"); onClicked: page.controller.setPreviewRange(0, 12) }
-            UiSlider {
-                theme: page.theme; Layout.fillWidth: true
-                fieldLabel: page.t("试听总音量")
-                from: -60; to: 0; stepSize: 1; resetValue: 0
-                value: page.view.masterGain || 0; valueText: value.toFixed(0) + " dB"
-                helpText: page.t("调节耳机或扬声器上的试听音量。")
-                onMoved: page.controller.setOption("masterGain", value)
-            }
-            UiSettingRow {
-                theme: page.theme; Layout.fillWidth: true
-                title: page.t("目标响度")
-                detail: page.t("以目标值对照已测响度，方便决定是否调整混音。")
-                action: UiSegmentedControl {
-                    theme: page.theme; labels: ["-14 LUFS", "-16 LUFS"]
-                    currentIndex: page.view.targetLufs === -16 ? 1 : 0
-                    onActivated: index => page.controller.setTargetLoudness(index === 1 ? -16 : -14)
+                Button { text: page.t("重置为 0–12 秒"); onClicked: page.controller.setPreviewRange(0, 12) }
+                UiSlider {
+                    theme: page.theme; Layout.fillWidth: true
+                    fieldLabel: page.t("试听总音量")
+                    from: -60; to: 0; stepSize: 1; resetValue: 0
+                    value: page.view.masterGain || 0; valueText: value.toFixed(0) + " dB"
+                    helpText: page.t("调节耳机或扬声器上的试听音量。")
+                    onMoved: page.controller.setOption("masterGain", value)
+                }
+                UiSettingRow {
+                    theme: page.theme; Layout.fillWidth: true
+                    title: page.t("目标响度")
+                    detail: page.t("以目标值对照已测响度，方便决定是否调整混音。")
+                    action: UiSegmentedControl {
+                        theme: page.theme; labels: ["-14 LUFS", "-16 LUFS"]
+                        currentIndex: page.view.targetLufs === -16 ? 1 : 0
+                        onActivated: index => page.controller.setTargetLoudness(index === 1 ? -16 : -14)
+                    }
                 }
             }
         }
     }
 
-    UiDialog {
-        id: guardDialog
-        objectName: "mixdownExportGuard"
-        theme: page.theme
-        parent: Overlay.overlay; anchors.centerIn: parent
-        title: page.t("确认导出的声音")
-        modal: true
-        contentItem: ColumnLayout {
-            spacing: 8
-            Small {
-                Layout.preferredWidth: 460
-                wrapMode: Text.Wrap; elide: Text.ElideNone
-                text: (page.guards.has_solo_tracks ? page.t("有轨道处于独奏，按当前试听导出会省去其他轨。") + "\n" : "")
-                    + (page.guards.global_bypass_active ? page.t("当前正在对比原声，按当前试听导出会绕过效果。") : "")
-            }
-            RowLayout {
-                Button {
-                    text: page.t("取消")
-                    onClicked: guardDialog.close()
+    Loader {
+        id: guardDialogLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiDialog {
+            id: guardDialog
+            objectName: "mixdownExportGuard"
+            theme: page.theme
+            parent: Overlay.overlay; anchors.centerIn: parent
+            title: page.t("确认导出的声音")
+            modal: true
+            contentItem: ColumnLayout {
+                spacing: 8
+                Small {
+                    Layout.preferredWidth: 460
+                    wrapMode: Text.Wrap; elide: Text.ElideNone
+                    text: (page.guards.has_solo_tracks ? page.t("有轨道处于独奏，按当前试听导出会省去其他轨。") + "\n" : "")
+                        + (page.guards.global_bypass_active ? page.t("当前正在对比原声，按当前试听导出会绕过效果。") : "")
                 }
-                Button {
-                    text: page.t("仍按当前试听导出")
-                    onClicked: { page.keepAudition = true; guardDialog.openAfterClosed(() => exportSettings.open()) }
-                }
-                Button {
-                    primary: true
-                    text: page.t("恢复完整效果并导出")
-                    onClicked: { page.keepAudition = false; guardDialog.openAfterClosed(() => exportSettings.open()) }
+                RowLayout {
+                    Button {
+                        text: page.t("取消")
+                        onClicked: guardDialog.close()
+                    }
+                    Button {
+                        text: page.t("仍按当前试听导出")
+                        onClicked: { page.keepAudition = true; guardDialog.openAfterClosed(() => exportSettingsLoader.ensure().open()) }
+                    }
+                    Button {
+                        primary: true
+                        text: page.t("恢复完整效果并导出")
+                        onClicked: { page.keepAudition = false; guardDialog.openAfterClosed(() => exportSettingsLoader.ensure().open()) }
+                    }
                 }
             }
         }
     }
-    UiDialog {
-        id: exportSettings
-        theme: page.theme
-        parent: Overlay.overlay; anchors.centerIn: parent
-        modal: true
-        title: page.t("导出混音 WAV")
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: UiSegmentedControl {
-            theme: page.theme; labels: [page.t("24-bit（推荐，无损）"), page.t("16-bit（体积较小）")]
-            currentIndex: page.bits === 24 ? 0 : 1
-            onActivated: index => page.bits = index === 0 ? 24 : 16
+    Loader {
+        id: exportSettingsLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiDialog {
+            id: exportSettings
+            theme: page.theme
+            parent: Overlay.overlay; anchors.centerIn: parent
+            modal: true
+            title: page.t("导出混音 WAV")
+            standardButtons: Dialog.Ok | Dialog.Cancel
+            contentItem: UiSegmentedControl {
+                theme: page.theme; labels: [page.t("24-bit（推荐，无损）"), page.t("16-bit（体积较小）")]
+                currentIndex: page.bits === 24 ? 0 : 1
+                onActivated: index => page.bits = index === 0 ? 24 : 16
+            }
+            onAccepted: exportSettings.openAfterClosed(() => {
+                outputPicker.selectedFile = page.controller.suggestedStudioOutput()
+                outputPicker.open()
+            })
         }
-        onAccepted: exportSettings.openAfterClosed(() => {
-            outputPicker.selectedFile = page.controller.suggestedStudioOutput()
-            outputPicker.open()
-        })
     }
-    UiDialog {
-        id: resetTrack
-        theme: page.theme
-        parent: Overlay.overlay; anchors.centerIn: parent
-        title: page.t("重置当前轨？")
-        modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Small { text: page.t("恢复这一轨的音量、声像和效果设置。") }
-        onAccepted: page.controller.resetStudioTrack(page.selectedId)
+    Loader {
+        id: resetTrackLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiDialog {
+            id: resetTrack
+            theme: page.theme
+            parent: Overlay.overlay; anchors.centerIn: parent
+            title: page.t("重置当前轨？")
+            modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
+            contentItem: Small { text: page.t("恢复这一轨的音量、声像和效果设置。") }
+            onAccepted: page.controller.resetStudioTrack(page.selectedId)
+        }
     }
-    UiDialog {
-        id: presetSave
-        theme: page.theme
-        parent: Overlay.overlay; anchors.centerIn: parent
-        title: page.t("保存混音预设")
-        modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: UiTextField { id: presetName; theme: page.theme; placeholderText: page.t("预设名称") }
-        onAccepted: if (presetName.text.trim()) page.controller.savePreset(presetName.text.trim(), true)
+    Loader {
+        id: presetSaveLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiDialog {
+            id: presetSave
+            theme: page.theme
+            parent: Overlay.overlay; anchors.centerIn: parent
+            title: page.t("保存混音预设")
+            modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
+            contentItem: UiTextField { id: presetName; theme: page.theme; placeholderText: page.t("预设名称") }
+            onAccepted: if (presetName.text.trim()) page.controller.savePreset(presetName.text.trim(), true)
+        }
     }
     VwaFileDialog {
         id: presetImport

@@ -387,7 +387,7 @@ Item {
                 renderTarget: Canvas.Image
                 onWidthChanged: root.schedulePaint(gridCanvas)
                 onHeightChanged: root.schedulePaint(gridCanvas)
-                onVisibleChanged: if (visible) root.schedulePaint(gridCanvas)
+                onVisibleChanged: if (visible && dirty) root.schedulePaint(gridCanvas)
                 onAvailableChanged: if (available && visible) root.schedulePaint(gridCanvas)
 
                 onPaint: {
@@ -484,7 +484,7 @@ Item {
                 viewport: [geometry.left, geometry.top, geometry.width, geometry.height,
                     Math.max(2, 2.4 * root.theme.scale)]
                 ink: root.responseInk
-                points: visible ? root.eqCurve : []
+                points: root.eqCurve
             }
 
             Repeater {

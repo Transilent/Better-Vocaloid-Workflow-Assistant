@@ -259,7 +259,7 @@ Rectangle {
                     enabled: !page.locked
                     text: page.t("快捷预设")
                     helpText: page.t("按本机硬件一键选用快速/均衡/精细预设，或保存与切换常用配置。")
-                    onClicked: recommendationDialog.open()
+                    onClicked: recommendationDialogLoader.ensure().open()
                 }
             }
             UiDivider { theme: page.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom }
@@ -325,37 +325,42 @@ Rectangle {
                         }
                     }
                 }
-                Group {
-                    visible: page.injecting
-                    title: page.t("已有工程")
-                    Setting {
-                        objectName: "preparationScoreSlot"
-                        title: page.name(page.draft.score_path) || page.t("拖入工程或选择文件")
-                        detail: "SVP · USTX · ACEP · VPR · VPRX · VSQX"
-                        helpText: page.draft.score_path || ""
-                        action: Action {
-                            text: page.t("选择工程…")
-                            leadingGlyph: "folder"
-                            enabled: !page.locked && !page.controller.handoffBusy
-                            onClicked: scoreDialog.open()
-                        }
-                        DropArea {
-                            anchors.fill: parent
-                            enabled: !page.locked && !page.controller.handoffBusy
-                            onDropped: drop => {
-                                if (drop.hasUrls && drop.urls.length === 1) {
-                                    page.controller.chooseInjectionScore(drop.urls[0])
-                                    drop.acceptProposedAction()
+                Loader {
+                    Layout.fillWidth: true
+                    active: page.injecting
+                    visible: active
+                    sourceComponent: Group {
+                        visible: page.injecting
+                        title: page.t("已有工程")
+                        Setting {
+                            objectName: "preparationScoreSlot"
+                            title: page.name(page.draft.score_path) || page.t("拖入工程或选择文件")
+                            detail: "SVP · USTX · ACEP · VPR · VPRX · VSQX"
+                            helpText: page.draft.score_path || ""
+                            action: Action {
+                                text: page.t("选择工程…")
+                                leadingGlyph: "folder"
+                                enabled: !page.locked && !page.controller.handoffBusy
+                                onClicked: scoreDialog.open()
+                            }
+                            DropArea {
+                                anchors.fill: parent
+                                enabled: !page.locked && !page.controller.handoffBusy
+                                onDropped: drop => {
+                                    if (drop.hasUrls && drop.urls.length === 1) {
+                                        page.controller.chooseInjectionScore(drop.urls[0])
+                                        drop.acceptProposedAction()
+                                    }
                                 }
                             }
                         }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        Layout.margins: 12
-                        wrapMode: Text.Wrap
-                        color: page.theme.muted
-                        text: page.t("100% 保留你的原音符与歌词，仅自动对齐偏移与移调并写入原唱白盒参数")
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.margins: 12
+                            wrapMode: Text.Wrap
+                            color: page.theme.muted
+                            text: page.t("100% 保留你的原音符与歌词，仅自动对齐偏移与移调并写入原唱白盒参数")
+                        }
                     }
                 }
                 Group {
@@ -587,179 +592,199 @@ Rectangle {
                         }
                     }
                 }
-                Group {
-                    objectName: "preparationQueue"
-                    visible: page.queue.length > 0
-                    title: page.t("等待处理")
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 12; Layout.rightMargin: 12
-                        Caption { text: page.t("{0} 首待处理").replace("{0}", page.queue.length) }
-                        Action {
-                            objectName: "clearPreparationQueue"
-                            quiet: true
-                            text: page.t("清空队列")
-                            helpText: page.t("移除所有等待歌曲，保留正在处理的歌曲。")
-                            onClicked: page.controller.ux.clearPrepQueue()
-                        }
-                    }
-                    Repeater {
-                        model: page.queue.length
-                        delegate: RowLayout {
-                            id: queued
-                            required property int index
-                            readonly property var entry: page.queue[index] || ({})
+                Loader {
+                    Layout.fillWidth: true
+                    active: page.queue.length > 0
+                    visible: active
+                    sourceComponent: Group {
+                        objectName: "preparationQueue"
+                        visible: page.queue.length > 0
+                        title: page.t("等待处理")
+                        RowLayout {
                             Layout.fillWidth: true
                             Layout.leftMargin: 12; Layout.rightMargin: 12
-                            Layout.preferredHeight: 39
-                            spacing: 5
-                            Caption {
-                                fullText: queued.entry.music_path
-                                text: queued.entry.fileName || queued.entry.title
-                                color: page.theme.text
-                            }
+                            Caption { text: page.t("{0} 首待处理").replace("{0}", page.queue.length) }
                             Action {
-                                objectName: "preparationQueueUp_" + queued.index
-                                quiet: true; glyph: "chevron_up"; text: page.t("上移")
-                                enabled: queued.index > 0
-                                onClicked: page.controller.ux.moveQueuedPreparation(queued.entry.id, -1)
+                                objectName: "clearPreparationQueue"
+                                quiet: true
+                                text: page.t("清空队列")
+                                helpText: page.t("移除所有等待歌曲，保留正在处理的歌曲。")
+                                onClicked: page.controller.ux.clearPrepQueue()
                             }
-                            Action {
-                                objectName: "preparationQueueDown_" + queued.index
-                                quiet: true; glyph: "chevron_down"; text: page.t("下移")
-                                enabled: queued.index + 1 < page.queue.length
-                                onClicked: page.controller.ux.moveQueuedPreparation(queued.entry.id, 1)
-                            }
-                            Action {
-                                objectName: "preparationQueueRemove_" + queued.index
-                                quiet: true; glyph: "close"; text: page.t("移出队列")
-                                onClicked: page.controller.ux.removeQueuedPreparation(queued.entry.id)
+                        }
+                        Repeater {
+                            model: page.queue.length
+                            delegate: RowLayout {
+                                id: queued
+                                required property int index
+                                readonly property var entry: page.queue[index] || ({})
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 12; Layout.rightMargin: 12
+                                Layout.preferredHeight: 39
+                                spacing: 5
+                                Caption {
+                                    fullText: queued.entry.music_path
+                                    text: queued.entry.fileName || queued.entry.title
+                                    color: page.theme.text
+                                }
+                                Action {
+                                    objectName: "preparationQueueUp_" + queued.index
+                                    quiet: true; glyph: "chevron_up"; text: page.t("上移")
+                                    enabled: queued.index > 0
+                                    onClicked: page.controller.ux.moveQueuedPreparation(queued.entry.id, -1)
+                                }
+                                Action {
+                                    objectName: "preparationQueueDown_" + queued.index
+                                    quiet: true; glyph: "chevron_down"; text: page.t("下移")
+                                    enabled: queued.index + 1 < page.queue.length
+                                    onClicked: page.controller.ux.moveQueuedPreparation(queued.entry.id, 1)
+                                }
+                                Action {
+                                    objectName: "preparationQueueRemove_" + queued.index
+                                    quiet: true; glyph: "close"; text: page.t("移出队列")
+                                    onClicked: page.controller.ux.removeQueuedPreparation(queued.entry.id)
+                                }
                             }
                         }
                     }
                 }
-                Group {
-                    objectName: "preparationStages"
-                    visible: page.stages.length > 0 && (page.busy || page.task.can_retry)
-                    title: page.t("准备进度")
-                    Repeater {
-                        model: page.stages
-                        delegate: RowLayout {
-                            required property var modelData
-                            readonly property string tone: page.stepState(modelData)
-                            objectName: "preparationStage_" + modelData.key
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 12; Layout.rightMargin: 12
-                            Layout.preferredHeight: 31
-                            spacing: 8
-                            UiStatusDot { theme: page.theme; state: parent.tone }
-                            Caption { text: parent.modelData.label; color: page.theme.text }
-                            UiBadge {
-                                theme: page.theme
-                                text: page.stepStatus(parent.modelData)
-                                ink: parent.tone === "error" ? page.theme.error : parent.tone === "ready" ? page.theme.success : parent.tone === "warning" ? page.theme.warning : page.theme.muted
+                Loader {
+                    Layout.fillWidth: true
+                    active: page.stages.length > 0 && (page.busy || page.task.can_retry)
+                    visible: active
+                    sourceComponent: Group {
+                        objectName: "preparationStages"
+                        visible: page.stages.length > 0 && (page.busy || page.task.can_retry)
+                        title: page.t("准备进度")
+                        Repeater {
+                            model: page.stages
+                            delegate: RowLayout {
+                                required property var modelData
+                                readonly property string tone: page.stepState(modelData)
+                                objectName: "preparationStage_" + modelData.key
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 12; Layout.rightMargin: 12
+                                Layout.preferredHeight: 31
+                                spacing: 8
+                                UiStatusDot { theme: page.theme; state: parent.tone }
+                                Caption { text: parent.modelData.label; color: page.theme.text }
+                                UiBadge {
+                                    theme: page.theme
+                                    text: page.stepStatus(parent.modelData)
+                                    ink: parent.tone === "error" ? page.theme.error : parent.tone === "ready" ? page.theme.success : parent.tone === "warning" ? page.theme.warning : page.theme.muted
+                                }
                             }
                         }
-                    }
-                    RowLayout {
-                        visible: page.busy
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8; Layout.topMargin: 2
-                        spacing: 7
-                        Caption {
-                            text: page.task.state === "pausing" ? page.t("正在等待当前安全断点并暂停，已完成步骤将保留…")
-                                : page.task.state === "cancelling" ? page.t("正在取消，已完成步骤将保留…")
-                                : page.t("可随时安全暂停并保留中间结果，稍后从断点继续。")
-                        }
-                        Action {
-                            objectName: "pausePreparation"
-                            enabled: page.task.state === "running"
-                            text: page.task.state === "pausing" ? page.t("正在暂停…") : page.t("安全暂停")
-                            helpText: page.t("在当前安全断点暂停并保留已完成步骤，后续可直接继续处理。")
-                            onClicked: page.controller.pausePreparation()
-                        }
-                        Action {
-                            objectName: "cancelPreparation"
-                            quiet: true
-                            enabled: page.task.state === "running" || page.task.state === "pausing"
-                            text: page.t("取消")
-                            onClicked: page.controller.cancelPreparation()
+                        RowLayout {
+                            visible: page.busy
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 8; Layout.topMargin: 2
+                            spacing: 7
+                            Caption {
+                                text: page.task.state === "pausing" ? page.t("正在等待当前安全断点并暂停，已完成步骤将保留…")
+                                    : page.task.state === "cancelling" ? page.t("正在取消，已完成步骤将保留…")
+                                    : page.t("可随时安全暂停并保留中间结果，稍后从断点继续。")
+                            }
+                            Action {
+                                objectName: "pausePreparation"
+                                enabled: page.task.state === "running"
+                                text: page.task.state === "pausing" ? page.t("正在暂停…") : page.t("安全暂停")
+                                helpText: page.t("在当前安全断点暂停并保留已完成步骤，后续可直接继续处理。")
+                                onClicked: page.controller.pausePreparation()
+                            }
+                            Action {
+                                objectName: "cancelPreparation"
+                                quiet: true
+                                enabled: page.task.state === "running" || page.task.state === "pausing"
+                                text: page.t("取消")
+                                onClicked: page.controller.cancelPreparation()
+                            }
                         }
                     }
                 }
                 Group {
                     title: page.injecting ? page.t("原唱曲线与分离") : page.t("目标与输出")
-                    Setting {
-                        visible: !page.injecting
-                        title: page.t("任务目标")
-                        action: UiSegmentedControl {
-                            objectName: "preparationTarget"
-                            theme: page.theme
-                            implicitWidth: 385
-                            enabled: !page.locked
-                            labels: ["分离 + 扒谱生成工程", "仅分离干声与伴奏"].map(page.t)
-                            tooltips: ["同时生成可编辑的虚拟歌手工程。", "只生成独立的干声与伴奏文件。"].map(page.t)
-                            currentIndex: page.projectMode ? 0 : 1
-                            onActivated: index => page.set("target", index === 0 ? "midi" : "separation")
+                    Loader {
+                        Layout.fillWidth: true
+                        active: !page.injecting
+                        visible: active
+                        sourceComponent: Setting {
+                            visible: !page.injecting
+                            title: page.t("任务目标")
+                            action: UiSegmentedControl {
+                                objectName: "preparationTarget"
+                                theme: page.theme
+                                implicitWidth: 385
+                                enabled: !page.locked
+                                labels: ["分离 + 扒谱生成工程", "仅分离干声与伴奏"].map(page.t)
+                                tooltips: ["同时生成可编辑的虚拟歌手工程。", "只生成独立的干声与伴奏文件。"].map(page.t)
+                                currentIndex: page.projectMode ? 0 : 1
+                                onActivated: index => page.set("target", index === 0 ? "midi" : "separation")
+                            }
                         }
                     }
-                    ColumnLayout {
-                        objectName: "preparationProjectFormats"; visible: page.projectMode
-                        Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: 8; spacing: 8
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Label { text: page.t("工程格式"); color: page.theme.text; font.pixelSize: 13; font.weight: Font.Medium }
-                            Label {
-                                objectName: "preparationSelectedFormatsSummary"
+                    Loader {
+                        Layout.fillWidth: true
+                        active: page.projectMode
+                        visible: active
+                        sourceComponent: ColumnLayout {
+                            objectName: "preparationProjectFormats"; visible: page.projectMode
+                            Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: 8; spacing: 8
+                            RowLayout {
                                 Layout.fillWidth: true
-                                elide: Text.ElideRight
-                                font.pixelSize: 12
-                                color: page.selectedFormats.length > 0 ? page.theme.muted : page.theme.warningInk
-                                text: page.selectedFormats.length > 0
-                                    ? page.t("已选 {0} 项（可多选）：{1}")
-                                        .replace("{0}", page.selectedFormats.length)
-                                        .replace("{1}", page.selectedFormats.map(id => page.formatShortName(id)).join(" · "))
-                                    : page.t("未选择工程格式")
-                            }
-                            Toggle {
-                                theme: page.theme; enabled: !page.locked; text: page.t("附带 LRC/SRT 歌词")
-                                helpText: page.t("同时生成可在播放器和剪辑软件中使用的歌词文件。")
-                                checked: page.draft.target === "subtitles"
-                                onToggled: page.set("target", checked ? "subtitles" : "midi")
-                            }
-                        }
-                        Flow {
-                            Layout.fillWidth: true; spacing: 6
-                            Repeater {
-                                model: page.coreProjectFormats
-                                delegate: Action {
-                                    required property var modelData; checkable: true; selected: checked; enabled: !page.locked
-                                    checked: page.selectedFormats.includes(modelData.id)
-                                    text: modelData.label; helpText: page.t(modelData.tip)
-                                    onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
+                                spacing: 8
+                                Label { text: page.t("工程格式"); color: page.theme.text; font.pixelSize: 13; font.weight: Font.Medium }
+                                Label {
+                                    objectName: "preparationSelectedFormatsSummary"
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 12
+                                    color: page.selectedFormats.length > 0 ? page.theme.muted : page.theme.warningInk
+                                    text: page.selectedFormats.length > 0
+                                        ? page.t("已选 {0} 项（可多选）：{1}")
+                                            .replace("{0}", page.selectedFormats.length)
+                                            .replace("{1}", page.selectedFormats.map(id => page.formatShortName(id)).join(" · "))
+                                        : page.t("未选择工程格式")
+                                }
+                                Toggle {
+                                    theme: page.theme; enabled: !page.locked; text: page.t("附带 LRC/SRT 歌词")
+                                    helpText: page.t("同时生成可在播放器和剪辑软件中使用的歌词文件。")
+                                    checked: page.draft.target === "subtitles"
+                                    onToggled: page.set("target", checked ? "subtitles" : "midi")
                                 }
                             }
-                            Action {
-                                objectName: "preparationMoreFormatsToggle"
-                                quiet: true
-                                disclosure: page.showMoreFormats ? 1 : 0
-                                text: page.extraSelectedCount > 0
-                                    ? page.t("更多格式（已选 {0}）").replace("{0}", page.extraSelectedCount)
-                                    : page.t("更多格式")
-                                onClicked: page.showMoreFormats = !page.showMoreFormats
+                            Flow {
+                                Layout.fillWidth: true; spacing: 6
+                                Repeater {
+                                    model: page.coreProjectFormats
+                                    delegate: Action {
+                                        required property var modelData; checkable: true; selected: checked; enabled: !page.locked
+                                        checked: page.selectedFormats.includes(modelData.id)
+                                        text: modelData.label; helpText: page.t(modelData.tip)
+                                        onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
+                                    }
+                                }
+                                Action {
+                                    objectName: "preparationMoreFormatsToggle"
+                                    quiet: true
+                                    disclosure: page.showMoreFormats ? 1 : 0
+                                    text: page.extraSelectedCount > 0
+                                        ? page.t("更多格式（已选 {0}）").replace("{0}", page.extraSelectedCount)
+                                        : page.t("更多格式")
+                                    onClicked: page.showMoreFormats = !page.showMoreFormats
+                                }
                             }
-                        }
-                        Flow {
-                            Layout.fillWidth: true; spacing: 6
-                            visible: page.showMoreFormats
-                            Repeater {
-                                model: page.extraProjectFormats
-                                delegate: Action {
-                                    required property var modelData; checkable: true; selected: checked; enabled: !page.locked
-                                    checked: page.selectedFormats.includes(modelData.id)
-                                    text: modelData.label; helpText: page.t(modelData.tip)
-                                    onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
+                            Flow {
+                                Layout.fillWidth: true; spacing: 6
+                                visible: page.showMoreFormats
+                                Repeater {
+                                    model: page.extraProjectFormats
+                                    delegate: Action {
+                                        required property var modelData; checkable: true; selected: checked; enabled: !page.locked
+                                        checked: page.selectedFormats.includes(modelData.id)
+                                        text: modelData.label; helpText: page.t(modelData.tip)
+                                        onToggled: page.controller.setPreparationExportFormat("project_formats", modelData.id, checked)
+                                    }
                                 }
                             }
                         }
@@ -1138,7 +1163,7 @@ Rectangle {
                             text: page.t("搜网易云歌词")
                             onClicked: {
                                 page.showReference = true
-                                sourceDialog.openPane("lyrics", page.draft.lyrics_lookup || page.preview.title
+                                sourceDialogLoader.ensure().openPane("lyrics", page.draft.lyrics_lookup || page.preview.title
                                     || page.controller.songs.current.title || page.draft.music_name.replace(/\.[^.]+$/, ""))
                             }
                         }
@@ -1239,6 +1264,7 @@ Rectangle {
                 }
                 Group {
                     UiInspectorSection {
+                        id: advancedOptions
                         objectName: "preparationAdvancedOptions"
                         Layout.fillWidth: true
                         theme: page.theme
@@ -1256,179 +1282,186 @@ Rectangle {
                                 onToggled: page.set("stabilize_pitch_intonation", checked)
                             }
                         }
-                        Setting {
-                            visible: !page.injecting
-                            title: page.t("手动指定 BPM")
-                            detail: page.t("留空自动测速。")
-                            action: UiTextField {
-                                theme: page.theme; implicitWidth: 150; enabled: !page.locked
-                                placeholderText: page.t("自动")
-                                text: page.draft.bpm || ""
-                                onEditingFinished: page.set("bpm", text)
-                            }
-                        }
-                        Setting {
-                            visible: !page.importing && page.draft.voice_mode !== "single"
-                                && ["roformer", "roformer_onnx"].includes(page.draft.separator_model)
-                            title: page.t("独立主唱精修")
-                            action: UiCheckBox {
-                                theme: page.theme; enabled: !page.locked
-                                checked: page.draft.separation_flow === "independent"
-                                onToggled: page.set("separation_flow", checked ? "independent" : "cascade")
-                            }
-                        }
-                        Setting {
-                            visible: !page.importing && page.draft.voice_mode !== "single"
-                            title: page.t("和声串音处理")
-                            detail: page.t("原始保留分离结果，轻度减少重复人声，强化进一步清理串音。齐唱时可保留叠音。")
-                            action: Choice {
-                                objectName: "preparationPartitionPolicy"
-                                fieldLabel: page.t("和声串音处理")
-                                enabled: !page.locked
-                                model: [{label: page.t("保留原始分离"), value: "raw"},
-                                        {label: page.t("轻度串音修复"), value: "limited"},
-                                        {label: page.t("强化串音修复（默认）"), value: "repair"},
-                                        {label: page.t("保留齐唱叠音"), value: "keep_unison"}]
-                                currentIndex: page.indexOf(model, page.draft.partition_policy || "repair")
-                                onActivated: page.controller.switchSeparationAuditionPolicy(currentValue)
-                            }
-                        }
-                        Setting {
-                            visible: !page.injecting && !page.importing && page.draft.voice_mode !== "single"
-                            title: page.t("扒谱时过滤与和声重叠音符")
-                            detail: page.t("只影响 MIDI 扒谱，不改变导出的音频分轨。")
-                            action: UiCheckBox {
-                                objectName: "preparationSuppressSharedNotes"
-                                theme: page.theme
-                                Accessible.name: page.t("扒谱时过滤与和声重叠音符")
-                                checked: page.draft.suppress_shared_notes ?? true
-                                enabled: !page.locked
-                                onToggled: page.set("suppress_shared_notes", checked)
-                            }
-                        }
-                        ColumnLayout {
-                            id: audition
-                            objectName: "preparationSeparationAudition"
+                        Loader {
                             Layout.fillWidth: true
-                            visible: !page.importing && page.draft.voice_mode !== "single"
-                                && page.draft.input_mode === "local" && !!page.draft.music_path
-                            readonly property var view: page.controller.separationAudition
-                            readonly property var times: view.timings || ({})
-                            RowLayout {
-                                Caption { text: page.t("15 秒片段对比试听") }
-                                UiTextField {
-                                    id: auditionStart
-                                    objectName: "preparationAuditionStart"
-                                    theme: page.theme
-                                    implicitWidth: 114
-                                    placeholderText: page.t("起点（秒）")
-                                    Accessible.name: placeholderText
-                                    validator: RegularExpressionValidator { regularExpression: /[0-9]+([.][0-9]+)?/ }
-                                    enabled: !page.locked
-                                }
-                                Action {
-                                    objectName: "preparationAuditionRun"
-                                    leadingGlyph: "headphones"
-                                    text: page.t("15 秒试听分离")
-                                    enabled: !page.locked && (!auditionStart.text || auditionStart.acceptableInput)
-                                    onClicked: page.controller.runSeparationAudition(Number(auditionStart.text), 15)
-                                }
-                            }
-                            Flow {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: implicitHeight
-                                spacing: 4
-                                visible: audition.view.state === "ready"
-                                Repeater {
-                                    model: [{key: "lead", label: page.t("主唱")}, {key: "backing", label: page.t("和声")},
-                                            {key: "vocals", label: page.t("总人声")}, {key: "raw_lead", label: page.t("原始主唱")},
-                                            {key: "raw_backing", label: page.t("原始和声")}, {key: "source", label: page.t("原曲")}]
-                                    delegate: Action {
-                                        required property var modelData
-                                        text: modelData.label
-                                        enabled: audition.view.playingStem !== modelData.key
-                                        onClicked: page.controller.playSeparationAuditionStem(modelData.key)
-                                    }
-                                }
-                                Action {
-                                    text: page.t("停止")
-                                    enabled: !!audition.view.playingStem
-                                    onClicked: page.controller.stopSeparationAudition()
-                                }
-                            }
-                            Caption {
-                                visible: !!text
-                                text: audition.view.error || (audition.view.state === "ready"
-                                    ? audition.view.message + " · " + (audition.times.reused_separation
-                                        ? page.t("已复用分离结果") : page.t("分离耗时") + " " + Number(audition.times.inference_sec).toFixed(2) + " s")
-                                        + " · " + page.t("处理耗时") + " " + Number(audition.times.postprocess_sec).toFixed(2) + " s"
-                                    : audition.view.message)
-                            }
-                        }
-                        Setting {
-                            objectName: "preparationAnalysisDereverbRow"
-                            visible: page.projectMode
-                            title: page.t("扒谱前自动去混响（不影响导出干声）")
-                            detail: page.t("高混响人声自动生成干声供扒谱与音高提取，不改变导出的干声音频。")
-                            action: RowLayout {
+                            active: advancedOptions.expanded
+                            sourceComponent: ColumnLayout {
                                 spacing: 8
-                                Action {
-                                    objectName: "preparationInstallDereverb"
-                                    visible: (page.draft.analysis_dereverb ?? true) && page.dereverb.installable
-                                    enabled: !page.locked
-                                    quiet: true; leadingGlyph: "plus"
-                                    text: page.t("安装去混响模型") + (page.dereverb.bytes
-                                        ? " (" + Math.ceil(page.dereverb.bytes / 1048576) + " MB)" : "")
-                                    onClicked: page.controller.installPreparationComponent("dereverb_foxjoy")
-                                }
-                                UiCheckBox {
-                                    objectName: "preparationAnalysisDereverb"
-                                    theme: page.theme; enabled: !page.locked
-                                    Accessible.name: page.t("扒谱前自动去混响（仅分析）")
-                                    checked: page.draft.analysis_dereverb ?? true
-                                    onToggled: page.set("analysis_dereverb", checked)
-                                }
-                            }
-                        }
-                        Setting {
-                            visible: !page.injecting
-                            title: page.t("分轨导出格式")
-                            action: RowLayout {
-                                implicitWidth: 155
-                                Repeater {
-                                    model: ["wav", "flac"]
-                                    delegate: Action {
-                                        required property string modelData
-                                        text: modelData.toUpperCase()
-                                        enabled: !page.locked
-                                        checkable: true
-                                        checked: (page.draft.audio_formats || []).includes(modelData)
-                                        selected: checked
-                                        onToggled: page.controller.setPreparationExportFormat("audio_formats", modelData, checked)
+                                Setting {
+                                    visible: !page.injecting
+                                    title: page.t("手动指定 BPM")
+                                    detail: page.t("留空自动测速。")
+                                    action: UiTextField {
+                                        theme: page.theme; implicitWidth: 150; enabled: !page.locked
+                                        placeholderText: page.t("自动")
+                                        text: page.draft.bpm || ""
+                                        onEditingFinished: page.set("bpm", text)
                                     }
                                 }
-                            }
-                        }
-                        Setting {
-                            title: page.t("本次单独指定输出目录")
-                            helpText: page.draft.output_directory || ""
-                            detail: page.draft.output_directory || page.t("使用设置中的默认工程目录")
-                            action: RowLayout {
-                                spacing: 6
-                                Action {
-                                    objectName: "resetPreparationOutputButton"
-                                    visible: !!page.draft.output_directory
-                                    quiet: true; enabled: !page.locked
-                                    glyph: "refresh"
-                                    padding: 0
-                                    implicitWidth: 32; implicitHeight: 32
-                                    text: page.t("恢复默认")
-                                    onClicked: page.controller.resetPreparationOutput()
+                                Setting {
+                                    visible: !page.importing && page.draft.voice_mode !== "single"
+                                        && ["roformer", "roformer_onnx"].includes(page.draft.separator_model)
+                                    title: page.t("独立主唱精修")
+                                    action: UiCheckBox {
+                                        theme: page.theme; enabled: !page.locked
+                                        checked: page.draft.separation_flow === "independent"
+                                        onToggled: page.set("separation_flow", checked ? "independent" : "cascade")
+                                    }
                                 }
-                                Action {
-                                    leadingGlyph: "folder"; enabled: !page.locked
-                                    text: page.t("更改目录…")
-                                    onClicked: output.open()
+                                Setting {
+                                    visible: !page.importing && page.draft.voice_mode !== "single"
+                                    title: page.t("和声串音处理")
+                                    detail: page.t("原始保留分离结果，轻度减少重复人声，强化进一步清理串音。齐唱时可保留叠音。")
+                                    action: Choice {
+                                        objectName: "preparationPartitionPolicy"
+                                        fieldLabel: page.t("和声串音处理")
+                                        enabled: !page.locked
+                                        model: [{label: page.t("保留原始分离"), value: "raw"},
+                                                {label: page.t("轻度串音修复"), value: "limited"},
+                                                {label: page.t("强化串音修复（默认）"), value: "repair"},
+                                                {label: page.t("保留齐唱叠音"), value: "keep_unison"}]
+                                        currentIndex: page.indexOf(model, page.draft.partition_policy || "repair")
+                                        onActivated: page.controller.switchSeparationAuditionPolicy(currentValue)
+                                    }
+                                }
+                                Setting {
+                                    visible: !page.injecting && !page.importing && page.draft.voice_mode !== "single"
+                                    title: page.t("扒谱时过滤与和声重叠音符")
+                                    detail: page.t("只影响 MIDI 扒谱，不改变导出的音频分轨。")
+                                    action: UiCheckBox {
+                                        objectName: "preparationSuppressSharedNotes"
+                                        theme: page.theme
+                                        Accessible.name: page.t("扒谱时过滤与和声重叠音符")
+                                        checked: page.draft.suppress_shared_notes ?? true
+                                        enabled: !page.locked
+                                        onToggled: page.set("suppress_shared_notes", checked)
+                                    }
+                                }
+                                ColumnLayout {
+                                    id: audition
+                                    objectName: "preparationSeparationAudition"
+                                    Layout.fillWidth: true
+                                    visible: !page.importing && page.draft.voice_mode !== "single"
+                                        && page.draft.input_mode === "local" && !!page.draft.music_path
+                                    readonly property var view: page.controller.separationAudition
+                                    readonly property var times: view.timings || ({})
+                                    RowLayout {
+                                        Caption { text: page.t("15 秒片段对比试听") }
+                                        UiTextField {
+                                            id: auditionStart
+                                            objectName: "preparationAuditionStart"
+                                            theme: page.theme
+                                            implicitWidth: 114
+                                            placeholderText: page.t("起点（秒）")
+                                            Accessible.name: placeholderText
+                                            validator: RegularExpressionValidator { regularExpression: /[0-9]+([.][0-9]+)?/ }
+                                            enabled: !page.locked
+                                        }
+                                        Action {
+                                            objectName: "preparationAuditionRun"
+                                            leadingGlyph: "headphones"
+                                            text: page.t("15 秒试听分离")
+                                            enabled: !page.locked && (!auditionStart.text || auditionStart.acceptableInput)
+                                            onClicked: page.controller.runSeparationAudition(Number(auditionStart.text), 15)
+                                        }
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: implicitHeight
+                                        spacing: 4
+                                        visible: audition.view.state === "ready"
+                                        Repeater {
+                                            model: [{key: "lead", label: page.t("主唱")}, {key: "backing", label: page.t("和声")},
+                                                    {key: "vocals", label: page.t("总人声")}, {key: "raw_lead", label: page.t("原始主唱")},
+                                                    {key: "raw_backing", label: page.t("原始和声")}, {key: "source", label: page.t("原曲")}]
+                                            delegate: Action {
+                                                required property var modelData
+                                                text: modelData.label
+                                                enabled: audition.view.playingStem !== modelData.key
+                                                onClicked: page.controller.playSeparationAuditionStem(modelData.key)
+                                            }
+                                        }
+                                        Action {
+                                            text: page.t("停止")
+                                            enabled: !!audition.view.playingStem
+                                            onClicked: page.controller.stopSeparationAudition()
+                                        }
+                                    }
+                                    Caption {
+                                        visible: !!text
+                                        text: audition.view.error || (audition.view.state === "ready"
+                                            ? audition.view.message + " · " + (audition.times.reused_separation
+                                                ? page.t("已复用分离结果") : page.t("分离耗时") + " " + Number(audition.times.inference_sec).toFixed(2) + " s")
+                                                + " · " + page.t("处理耗时") + " " + Number(audition.times.postprocess_sec).toFixed(2) + " s"
+                                            : audition.view.message)
+                                    }
+                                }
+                                Setting {
+                                    objectName: "preparationAnalysisDereverbRow"
+                                    visible: page.projectMode
+                                    title: page.t("扒谱前自动去混响（不影响导出干声）")
+                                    detail: page.t("高混响人声自动生成干声供扒谱与音高提取，不改变导出的干声音频。")
+                                    action: RowLayout {
+                                        spacing: 8
+                                        Action {
+                                            objectName: "preparationInstallDereverb"
+                                            visible: (page.draft.analysis_dereverb ?? true) && page.dereverb.installable
+                                            enabled: !page.locked
+                                            quiet: true; leadingGlyph: "plus"
+                                            text: page.t("安装去混响模型") + (page.dereverb.bytes
+                                                ? " (" + Math.ceil(page.dereverb.bytes / 1048576) + " MB)" : "")
+                                            onClicked: page.controller.installPreparationComponent("dereverb_foxjoy")
+                                        }
+                                        UiCheckBox {
+                                            objectName: "preparationAnalysisDereverb"
+                                            theme: page.theme; enabled: !page.locked
+                                            Accessible.name: page.t("扒谱前自动去混响（仅分析）")
+                                            checked: page.draft.analysis_dereverb ?? true
+                                            onToggled: page.set("analysis_dereverb", checked)
+                                        }
+                                    }
+                                }
+                                Setting {
+                                    visible: !page.injecting
+                                    title: page.t("分轨导出格式")
+                                    action: RowLayout {
+                                        implicitWidth: 155
+                                        Repeater {
+                                            model: ["wav", "flac"]
+                                            delegate: Action {
+                                                required property string modelData
+                                                text: modelData.toUpperCase()
+                                                enabled: !page.locked
+                                                checkable: true
+                                                checked: (page.draft.audio_formats || []).includes(modelData)
+                                                selected: checked
+                                                onToggled: page.controller.setPreparationExportFormat("audio_formats", modelData, checked)
+                                            }
+                                        }
+                                    }
+                                }
+                                Setting {
+                                    title: page.t("本次单独指定输出目录")
+                                    helpText: page.draft.output_directory || ""
+                                    detail: page.draft.output_directory || page.t("使用设置中的默认工程目录")
+                                    action: RowLayout {
+                                        spacing: 6
+                                        Action {
+                                            objectName: "resetPreparationOutputButton"
+                                            visible: !!page.draft.output_directory
+                                            quiet: true; enabled: !page.locked
+                                            glyph: "refresh"
+                                            padding: 0
+                                            implicitWidth: 32; implicitHeight: 32
+                                            text: page.t("恢复默认")
+                                            onClicked: page.controller.resetPreparationOutput()
+                                        }
+                                        Action {
+                                            leadingGlyph: "folder"; enabled: !page.locked
+                                            text: page.t("更改目录…")
+                                            onClicked: output.open()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1519,7 +1552,7 @@ Rectangle {
                         enabled: !page.locked
                         leadingGlyph: "sparkles"
                         text: page.t("收藏原唱风格…")
-                        onClicked: preparedStyleDialog.showProfile(page.preparedStyle)
+                        onClicked: preparedStyleDialogLoader.ensure().showProfile(page.preparedStyle)
                     }
                     Action {
                         visible: page.projectMode || page.injected
@@ -1639,7 +1672,12 @@ Rectangle {
             UiDivider { theme: page.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top }
         }
     }
-    PreparedStyleDialog { id: preparedStyleDialog; theme: page.theme; actions: page.controller }
+    Loader {
+        id: preparedStyleDialogLoader
+        active: false
+        function ensure() { active = true; return item }
+        Component.onCompleted: setSource(Qt.resolvedUrl("PreparedStyleDialog.qml"), {theme: page.theme, actions: page.controller})
+    }
     VwaFileDialog {
         id: localLyrics; objectName: "preparationLocalLyricsDialog"; property string voice: "lead"; title: page.t("选择歌词文件")
         nameFilters: [page.t("歌词文件") + " (*.lrc *.txt *.yrc)"]
@@ -1679,387 +1717,397 @@ Rectangle {
     }
     FolderDialog { id: output; title: page.t("选择本次输出目录"); onAccepted: { const d = selectedFolder; Qt.callLater(() => page.controller.chooseOutput(d)) } }
     readonly property QtObject dialogTheme: page.theme
-    PreparationSourcesDialog { id: sourceDialog; theme: dialogTheme; controller: page.sources }
-    UiDialog {
-        id: recommendationDialog
-        objectName: "preparationRecommendationDialog"
-        readonly property var plan: page.sources.recommendation
-        property var displayedCards: []
-        onPlanChanged: {
-            if (plan.cards?.length || !plan.busy)
-                displayedCards = plan.cards || []
-        }
-        theme: dialogTheme
-        title: page.t("准备方案")
-        width: Math.min(parent ? parent.width - 36 : 740, Math.round(740 * theme.scale))
-        height: Math.min(parent ? parent.height - 28 : 680, Math.round(680 * theme.scale))
-        onOpened: page.sources.recommendCards(page.draft.language)
-        onClosed: page.sources.clearRecommendation()
-        contentItem: ColumnLayout {
-            spacing: 10
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: contextRow.implicitHeight + 14
-                radius: dialogTheme.radiusMd
-                color: dialogTheme.glassPill
-                border.width: 1
-                border.color: dialogTheme.glassBorderSubtle
-                RowLayout {
-                    id: contextRow
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 10
-                    anchors.topMargin: 7
-                    anchors.bottomMargin: 7
-                    spacing: 10
-                    UiIcon {
-                        width: 15; height: 15
-                        glyph: "activity"
-                        tint: dialogTheme.accent
-                    }
-                    Label {
-                        objectName: "preparationRecommendationHardware"
-                        Layout.fillWidth: true
-                        text: recommendationDialog.plan.busy
-                            ? page.t("正在检测本机显卡、内存与已装组件…")
-                            : (recommendationDialog.plan.error
-                                || recommendationDialog.plan.hardware
-                                || page.t("已按本机配置与所选语言生成方案"))
-                        color: recommendationDialog.plan.error ? dialogTheme.error : dialogTheme.text
-                        font.pixelSize: 12
-                        font.features: ({"tnum": 1})
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                    }
-                    Label {
-                        text: page.t("演唱语言")
-                        color: dialogTheme.muted
-                        font.pixelSize: 12
-                        textFormat: Text.PlainText
-                    }
-                    Choice {
-                        id: preferredLanguage
-                        theme: dialogTheme
-                        objectName: "recommendationLanguage"
-                        fieldLabel: page.t("演唱语言")
-                        implicitWidth: 136
-                        enabled: !page.locked
-                        model: page.controller.preparationLanguages
-                        currentIndex: page.indexOf(model, page.draft.language)
-                        onActivated: page.set("language", currentValue)
-                    }
-                }
+    Loader {
+        id: sourceDialogLoader
+        active: false
+        function ensure() { active = true; return item }
+        Component.onCompleted: setSource(Qt.resolvedUrl("PreparationSourcesDialog.qml"), {theme: page.theme, controller: page.sources})
+    }
+    Loader {
+        id: recommendationDialogLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiDialog {
+            id: recommendationDialog
+            objectName: "preparationRecommendationDialog"
+            readonly property var plan: page.sources.recommendation
+            property var displayedCards: []
+            onPlanChanged: {
+                if (plan.cards?.length || !plan.busy)
+                    displayedCards = plan.cards || []
             }
-            Flickable {
-                id: recommendationDetails
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                contentWidth: width
-                contentHeight: recommendationCardsCol.implicitHeight + 6
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: UiScrollBar { theme: dialogTheme; policy: ScrollBar.AsNeeded }
-                ColumnLayout {
-                    id: recommendationCardsCol
-                    width: recommendationDetails.width - 4
-                    x: 2
-                    y: 2
-                    spacing: 8
-                    Item {
-                        visible: !!recommendationDialog.plan.busy && !recommendationDialog.displayedCards.length
-                        Layout.fillWidth: true
-                        implicitHeight: 140
-                        RowLayout {
-                            anchors.centerIn: parent
-                            spacing: 8
-                            UiIcon { width: 16; height: 16; glyph: "sparkles"; tint: dialogTheme.accent }
-                            Label {
-                                text: page.t("正在读取本机组件和硬件…")
-                                color: dialogTheme.muted
-                                font.pixelSize: 13
-                                textFormat: Text.PlainText
-                            }
+            theme: dialogTheme
+            title: page.t("准备方案")
+            width: Math.min(parent ? parent.width - 36 : 740, Math.round(740 * theme.scale))
+            height: Math.min(parent ? parent.height - 28 : 680, Math.round(680 * theme.scale))
+            onOpened: page.sources.recommendCards(page.draft.language)
+            onClosed: page.sources.clearRecommendation()
+            contentItem: ColumnLayout {
+                spacing: 10
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: contextRow.implicitHeight + 14
+                    radius: dialogTheme.radiusMd
+                    color: dialogTheme.glassPill
+                    border.width: 1
+                    border.color: dialogTheme.glassBorderSubtle
+                    RowLayout {
+                        id: contextRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 10
+                        anchors.topMargin: 7
+                        anchors.bottomMargin: 7
+                        spacing: 10
+                        UiIcon {
+                            width: 15; height: 15
+                            glyph: "activity"
+                            tint: dialogTheme.accent
+                        }
+                        Label {
+                            objectName: "preparationRecommendationHardware"
+                            Layout.fillWidth: true
+                            text: recommendationDialog.plan.busy
+                                ? page.t("正在检测本机显卡、内存与已装组件…")
+                                : (recommendationDialog.plan.error
+                                    || recommendationDialog.plan.hardware
+                                    || page.t("已按本机配置与所选语言生成方案"))
+                            color: recommendationDialog.plan.error ? dialogTheme.error : dialogTheme.text
+                            font.pixelSize: 12
+                            font.features: ({"tnum": 1})
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        Label {
+                            text: page.t("演唱语言")
+                            color: dialogTheme.muted
+                            font.pixelSize: 12
+                            textFormat: Text.PlainText
+                        }
+                        Choice {
+                            id: preferredLanguage
+                            theme: dialogTheme
+                            objectName: "recommendationLanguage"
+                            fieldLabel: page.t("演唱语言")
+                            implicitWidth: 136
+                            enabled: !page.locked
+                            model: page.controller.preparationLanguages
+                            currentIndex: page.indexOf(model, page.draft.language)
+                            onActivated: page.set("language", currentValue)
                         }
                     }
-                    Repeater {
-                        model: recommendationDialog.displayedCards.length
-                        delegate: UiCard {
-                            id: recCard
-                            required property int index
-                            readonly property var modelData: recommendationDialog.displayedCards[index] || ({})
-                            objectName: "recommendationCard_" + modelData.key
+                }
+                Flickable {
+                    id: recommendationDetails
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: recommendationCardsCol.implicitHeight + 6
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: UiScrollBar { theme: dialogTheme; policy: ScrollBar.AsNeeded }
+                    ColumnLayout {
+                        id: recommendationCardsCol
+                        width: recommendationDetails.width - 4
+                        x: 2
+                        y: 2
+                        spacing: 8
+                        Item {
+                            visible: !!recommendationDialog.plan.busy && !recommendationDialog.displayedCards.length
                             Layout.fillWidth: true
-                            implicitHeight: cardBody.implicitHeight + 22
-                            theme: dialogTheme
-                            elevated: !!modelData.recommended
-                            highlighted: !!modelData.recommended || !!modelData.alreadyMatched
+                            implicitHeight: 140
+                            RowLayout {
+                                anchors.centerIn: parent
+                                spacing: 8
+                                UiIcon { width: 16; height: 16; glyph: "sparkles"; tint: dialogTheme.accent }
+                                Label {
+                                    text: page.t("正在读取本机组件和硬件…")
+                                    color: dialogTheme.muted
+                                    font.pixelSize: 13
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                        }
+                        Repeater {
+                            model: recommendationDialog.displayedCards.length
+                            delegate: UiCard {
+                                id: recCard
+                                required property int index
+                                readonly property var modelData: recommendationDialog.displayedCards[index] || ({})
+                                objectName: "recommendationCard_" + modelData.key
+                                Layout.fillWidth: true
+                                implicitHeight: cardBody.implicitHeight + 22
+                                theme: dialogTheme
+                                elevated: !!modelData.recommended
+                                highlighted: !!modelData.recommended || !!modelData.alreadyMatched
 
-                            ColumnLayout {
-                                id: cardBody
-                                anchors.fill: parent
-                                anchors.leftMargin: 13
-                                anchors.rightMargin: 13
-                                anchors.topMargin: 11
-                                anchors.bottomMargin: 11
-                                spacing: 6
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    Rectangle {
-                                        width: 26; height: 26
-                                        radius: 7
-                                        color: recCard.modelData.recommended ? dialogTheme.glassSelected : dialogTheme.glassPill
-                                        border.width: 1
-                                        border.color: recCard.modelData.recommended ? dialogTheme.selectedLine : dialogTheme.glassBorderSubtle
-                                        UiIcon {
-                                            anchors.centerIn: parent
-                                            width: 14; height: 14
-                                            glyph: recCard.modelData.glyph || "sparkles"
-                                            tint: recCard.modelData.recommended ? dialogTheme.accent : dialogTheme.text
+                                ColumnLayout {
+                                    id: cardBody
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 13
+                                    anchors.rightMargin: 13
+                                    anchors.topMargin: 11
+                                    anchors.bottomMargin: 11
+                                    spacing: 6
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Rectangle {
+                                            width: 26; height: 26
+                                            radius: 7
+                                            color: recCard.modelData.recommended ? dialogTheme.glassSelected : dialogTheme.glassPill
+                                            border.width: 1
+                                            border.color: recCard.modelData.recommended ? dialogTheme.selectedLine : dialogTheme.glassBorderSubtle
+                                            UiIcon {
+                                                anchors.centerIn: parent
+                                                width: 14; height: 14
+                                                glyph: recCard.modelData.glyph || "sparkles"
+                                                tint: recCard.modelData.recommended ? dialogTheme.accent : dialogTheme.text
+                                            }
+                                        }
+                                        Label {
+                                            text: recCard.modelData.title || ""
+                                            color: dialogTheme.text
+                                            font.pixelSize: 14
+                                            font.weight: Font.DemiBold
+                                            textFormat: Text.PlainText
+                                        }
+                                        UiBadge {
+                                            visible: !!recCard.modelData.recommended
+                                            theme: dialogTheme
+                                            text: page.t("本机推荐")
+                                            ink: dialogTheme.accent
+                                            fill: dialogTheme.glassSelected
+                                        }
+                                        UiBadge {
+                                            visible: !!recCard.modelData.alreadyMatched
+                                            theme: dialogTheme
+                                            text: page.t("当前已采用")
+                                            ink: dialogTheme.success
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        UiBadge {
+                                            theme: dialogTheme
+                                            text: recCard.modelData.engine || ""
+                                            ink: recCard.modelData.bsInstalled ? dialogTheme.accent : dialogTheme.muted
+                                            fill: recCard.modelData.bsInstalled ? dialogTheme.glassSelected : dialogTheme.glassPill
+                                        }
+                                        Rectangle {
+                                            id: bsInstallBanner
+                                            objectName: "recommendInstallBs_" + recCard.modelData.key
+                                            visible: !recCard.modelData.bsInstalled && !!recCard.modelData.bsInstallId
+                                            implicitHeight: 22
+                                            implicitWidth: bsBannerRow.implicitWidth + 14
+                                            radius: 6
+                                            color: bsBannerHover.hovered ? dialogTheme.accent : dialogTheme.glassSelected
+                                            border.width: 1
+                                            border.color: dialogTheme.selectedLine
+                                            HoverHandler {
+                                                id: bsBannerHover
+                                                enabled: !page.locked && !recommendationDialog.plan.busy
+                                                cursorShape: Qt.PointingHandCursor
+                                            }
+                                            TapHandler {
+                                                enabled: !page.locked
+                                                onTapped: {
+                                                    const bundleId = recCard.modelData.bsBundleId
+                                                    const targetId = recCard.modelData.bsInstallId
+                                                    recommendationDialog.close()
+                                                    if (bundleId && recCard.modelData.bsSpaceOk) {
+                                                        page.controller.openStageTool("components", "processing")
+                                                        page.controller.installPreparationBundle(bundleId)
+                                                    } else {
+                                                        page.controller.openStageTool("components", "processing")
+                                                        page.controller.setQuery("")
+                                                        page.controller.selectComponent(targetId)
+                                                    }
+                                                }
+                                            }
+                                            ToolTip.visible: bsBannerHover.hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: recCard.modelData.bsSpaceOk
+                                                ? page.t("点击一键安装「高质分离与去混响套装」（魔搭镜像加速）；未安装前暂用内置轻量。")
+                                                : page.t("安装盘可用空间不足或未确认，点击前往组件页查看空间要求。")
+                                            RowLayout {
+                                                id: bsBannerRow
+                                                anchors.centerIn: parent
+                                                spacing: 4
+                                                UiIcon {
+                                                    width: 11; height: 11
+                                                    glyph: "sparkles"
+                                                    tint: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
+                                                }
+                                                Label {
+                                                    text: recCard.modelData.bsBannerText || ""
+                                                    color: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Medium
+                                                    font.features: ({"tnum": 1})
+                                                    textFormat: Text.PlainText
+                                                }
+                                                UiIcon {
+                                                    width: 10; height: 10
+                                                    glyph: "arrow_right"
+                                                    tint: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
+                                                }
+                                            }
                                         }
                                     }
                                     Label {
-                                        text: recCard.modelData.title || ""
-                                        color: dialogTheme.text
-                                        font.pixelSize: 14
-                                        font.weight: Font.DemiBold
+                                        Layout.fillWidth: true
+                                        text: recCard.modelData.subtitle || ""
+                                        color: dialogTheme.muted
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
                                         textFormat: Text.PlainText
                                     }
-                                    UiBadge {
-                                        visible: !!recCard.modelData.recommended
-                                        theme: dialogTheme
-                                        text: page.t("本机推荐")
-                                        ink: dialogTheme.accent
-                                        fill: dialogTheme.glassSelected
-                                    }
-                                    UiBadge {
-                                        visible: !!recCard.modelData.alreadyMatched
-                                        theme: dialogTheme
-                                        text: page.t("当前已采用")
-                                        ink: dialogTheme.success
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    UiBadge {
-                                        theme: dialogTheme
-                                        text: recCard.modelData.engine || ""
-                                        ink: recCard.modelData.bsInstalled ? dialogTheme.accent : dialogTheme.muted
-                                        fill: recCard.modelData.bsInstalled ? dialogTheme.glassSelected : dialogTheme.glassPill
-                                    }
-                                    Rectangle {
-                                        id: bsInstallBanner
-                                        objectName: "recommendInstallBs_" + recCard.modelData.key
-                                        visible: !recCard.modelData.bsInstalled && !!recCard.modelData.bsInstallId
-                                        implicitHeight: 22
-                                        implicitWidth: bsBannerRow.implicitWidth + 14
-                                        radius: 6
-                                        color: bsBannerHover.hovered ? dialogTheme.accent : dialogTheme.glassSelected
-                                        border.width: 1
-                                        border.color: dialogTheme.selectedLine
-                                        HoverHandler {
-                                            id: bsBannerHover
-                                            enabled: !page.locked && !recommendationDialog.plan.busy
-                                            cursorShape: Qt.PointingHandCursor
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        UiIcon {
+                                            width: 13; height: 13
+                                            glyph: ((recCard.modelData.missingCore || []).length > 0 || recCard.modelData.lyricMissing)
+                                                ? "issues" : "check_circle"
+                                            tint: (recCard.modelData.missingCore || []).length > 0
+                                                ? dialogTheme.error
+                                                : (recCard.modelData.lyricMissing ? dialogTheme.warning : dialogTheme.success)
                                         }
-                                        TapHandler {
-                                            enabled: !page.locked
-                                            onTapped: {
-                                                const bundleId = recCard.modelData.bsBundleId
-                                                const targetId = recCard.modelData.bsInstallId
+                                        Label {
+                                            objectName: "recommendationLyricStatus_" + recCard.modelData.key
+                                            Layout.fillWidth: true
+                                            text: recCard.modelData.lyricStatus || ""
+                                            color: recCard.modelData.lyricMissing ? dialogTheme.warning : dialogTheme.text
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                            textFormat: Text.PlainText
+                                        }
+                                        Action {
+                                            theme: dialogTheme
+                                            objectName: "installRecommendation_" + recCard.modelData.key
+                                            visible: !!recCard.modelData.installId
+                                            quiet: true
+                                            leadingGlyph: "nav_components"
+                                            text: recCard.modelData.installLabel || ""
+                                            enabled: !page.locked && !recommendationDialog.plan.busy
+                                            onClicked: {
+                                                const bundleId = recCard.modelData.installBundle
+                                                const targetId = recCard.modelData.installId
                                                 recommendationDialog.close()
-                                                if (bundleId && recCard.modelData.bsSpaceOk) {
-                                                    page.controller.openStageTool("components", "processing")
+                                                page.controller.openStageTool("components", "processing")
+                                                if (bundleId) {
                                                     page.controller.installPreparationBundle(bundleId)
                                                 } else {
-                                                    page.controller.openStageTool("components", "processing")
                                                     page.controller.setQuery("")
                                                     page.controller.selectComponent(targetId)
                                                 }
                                             }
                                         }
-                                        ToolTip.visible: bsBannerHover.hovered
-                                        ToolTip.delay: 400
-                                        ToolTip.text: recCard.modelData.bsSpaceOk
-                                            ? page.t("点击一键安装「高质分离与去混响套装」（魔搭镜像加速）；未安装前暂用内置轻量。")
-                                            : page.t("安装盘可用空间不足或未确认，点击前往组件页查看空间要求。")
-                                        RowLayout {
-                                            id: bsBannerRow
-                                            anchors.centerIn: parent
-                                            spacing: 4
-                                            UiIcon {
-                                                width: 11; height: 11
-                                                glyph: "sparkles"
-                                                tint: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
-                                            }
-                                            Label {
-                                                text: recCard.modelData.bsBannerText || ""
-                                                color: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
-                                                font.pixelSize: 11
-                                                font.weight: Font.Medium
-                                                font.features: ({"tnum": 1})
-                                                textFormat: Text.PlainText
-                                            }
-                                            UiIcon {
-                                                width: 10; height: 10
-                                                glyph: "arrow_right"
-                                                tint: bsBannerHover.hovered ? dialogTheme.accentInk : dialogTheme.accent
-                                            }
+                                        Action {
+                                            theme: dialogTheme
+                                            objectName: "applyRecommendation_" + recCard.modelData.key
+                                            primary: !!recCard.modelData.recommended && !recCard.modelData.alreadyMatched
+                                            leadingGlyph: recCard.modelData.alreadyMatched ? "check" : "sparkles"
+                                            text: recCard.modelData.alreadyMatched ? page.t("当前已采用") : page.t("应用此方案")
+                                            enabled: !!recCard.modelData.canApply && !recCard.modelData.alreadyMatched
+                                                && !page.locked && !recommendationDialog.plan.busy
+                                            onClicked: if (page.sources.applyRecommendationCard(recCard.modelData.key)) recommendationDialog.close()
                                         }
                                     }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: recCard.modelData.subtitle || ""
-                                    color: dialogTheme.muted
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                    textFormat: Text.PlainText
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    UiIcon {
-                                        width: 13; height: 13
-                                        glyph: ((recCard.modelData.missingCore || []).length > 0 || recCard.modelData.lyricMissing)
-                                            ? "issues" : "check_circle"
-                                        tint: (recCard.modelData.missingCore || []).length > 0
-                                            ? dialogTheme.error
-                                            : (recCard.modelData.lyricMissing ? dialogTheme.warning : dialogTheme.success)
-                                    }
                                     Label {
-                                        objectName: "recommendationLyricStatus_" + recCard.modelData.key
+                                        visible: (recCard.modelData.missingCore || []).length > 0
                                         Layout.fillWidth: true
-                                        text: recCard.modelData.lyricStatus || ""
-                                        color: recCard.modelData.lyricMissing ? dialogTheme.warning : dialogTheme.text
-                                        font.pixelSize: 12
+                                        text: (recCard.modelData.missingCore || []).join(" · ")
+                                        color: dialogTheme.error
+                                        font.pixelSize: 11
                                         wrapMode: Text.Wrap
                                         textFormat: Text.PlainText
                                     }
-                                    Action {
-                                        theme: dialogTheme
-                                        objectName: "installRecommendation_" + recCard.modelData.key
-                                        visible: !!recCard.modelData.installId
-                                        quiet: true
-                                        leadingGlyph: "nav_components"
-                                        text: recCard.modelData.installLabel || ""
-                                        enabled: !page.locked && !recommendationDialog.plan.busy
-                                        onClicked: {
-                                            const bundleId = recCard.modelData.installBundle
-                                            const targetId = recCard.modelData.installId
-                                            recommendationDialog.close()
-                                            page.controller.openStageTool("components", "processing")
-                                            if (bundleId) {
-                                                page.controller.installPreparationBundle(bundleId)
-                                            } else {
-                                                page.controller.setQuery("")
-                                                page.controller.selectComponent(targetId)
-                                            }
-                                        }
+                                    Label {
+                                        visible: (recCard.modelData.changes || []).length > 0
+                                        Layout.fillWidth: true
+                                        text: (recCard.modelData.changes || []).join(" · ")
+                                        color: dialogTheme.muted
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                        textFormat: Text.PlainText
                                     }
-                                    Action {
-                                        theme: dialogTheme
-                                        objectName: "applyRecommendation_" + recCard.modelData.key
-                                        primary: !!recCard.modelData.recommended && !recCard.modelData.alreadyMatched
-                                        leadingGlyph: recCard.modelData.alreadyMatched ? "check" : "sparkles"
-                                        text: recCard.modelData.alreadyMatched ? page.t("当前已采用") : page.t("应用此方案")
-                                        enabled: !!recCard.modelData.canApply && !recCard.modelData.alreadyMatched
-                                            && !page.locked && !recommendationDialog.plan.busy
-                                        onClicked: if (page.sources.applyRecommendationCard(recCard.modelData.key)) recommendationDialog.close()
-                                    }
-                                }
-                                Label {
-                                    visible: (recCard.modelData.missingCore || []).length > 0
-                                    Layout.fillWidth: true
-                                    text: (recCard.modelData.missingCore || []).join(" · ")
-                                    color: dialogTheme.error
-                                    font.pixelSize: 11
-                                    wrapMode: Text.Wrap
-                                    textFormat: Text.PlainText
-                                }
-                                Label {
-                                    visible: (recCard.modelData.changes || []).length > 0
-                                    Layout.fillWidth: true
-                                    text: (recCard.modelData.changes || []).join(" · ")
-                                    color: dialogTheme.muted
-                                    font.pixelSize: 11
-                                    wrapMode: Text.Wrap
-                                    textFormat: Text.PlainText
                                 }
                             }
                         }
                     }
                 }
-            }
-            UiDivider { theme: dialogTheme; Layout.fillWidth: true }
-            ColumnLayout {
-                id: customPresetsSection
-                objectName: "preparationCustomPresetsSection"
-                Layout.fillWidth: true
-                spacing: 8
-                readonly property var customPresets: (page.controller.preparationPresets || []).filter(row => !row.builtin)
+                UiDivider { theme: dialogTheme; Layout.fillWidth: true }
+                ColumnLayout {
+                    id: customPresetsSection
+                    objectName: "preparationCustomPresetsSection"
+                    Layout.fillWidth: true
+                    spacing: 8
+                    readonly property var customPresets: (page.controller.preparationPresets || []).filter(row => !row.builtin)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        UiIcon { width: 14; height: 14; glyph: "layers"; tint: dialogTheme.muted }
+                        Label {
+                            Layout.fillWidth: true
+                            text: page.t("我的自定义方案")
+                            color: dialogTheme.text
+                            font.pixelSize: 13; font.bold: true
+                        }
+                        Action {
+                            objectName: "saveCurrentPreparationPlan"
+                            quiet: true; leadingGlyph: "plus"
+                            enabled: !page.locked
+                            text: page.t("将当前设置存为方案…")
+                            onClicked: { recommendationDialog.close(); savePreset.open() }
+                        }
+                        Action {
+                            objectName: "resetPreparationPlansDefault"
+                            quiet: true; leadingGlyph: "refresh"
+                            enabled: !page.locked
+                            text: page.t("恢复默认设置")
+                            onClicked: { page.controller.resetPreparationOptions(); recommendationDialog.close() }
+                        }
+                    }
+                    Caption {
+                        visible: customPresetsSection.customPresets.length === 0
+                        text: page.t("暂无自定义方案；如需复用特定格式或参数，可点击右侧按钮保存当前页面设置。")
+                    }
+                    Flow {
+                        visible: customPresetsSection.customPresets.length > 0
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: customPresetsSection.customPresets
+                            delegate: Action {
+                                required property var modelData
+                                theme: dialogTheme
+                                enabled: !page.locked
+                                text: modelData.name
+                                onClicked: {
+                                    page.controller.applyPreparationPreset(modelData.key)
+                                    recommendationDialog.close()
+                                }
+                            }
+                        }
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
-                    UiIcon { width: 14; height: 14; glyph: "layers"; tint: dialogTheme.muted }
-                    Label {
-                        Layout.fillWidth: true
-                        text: page.t("我的自定义方案")
-                        color: dialogTheme.text
-                        font.pixelSize: 13; font.bold: true
+                    Caption {
+                        text: page.t("切换演唱语言会同步更新准备页与上方方案的歌词组件检测。")
                     }
                     Action {
-                        objectName: "saveCurrentPreparationPlan"
-                        quiet: true; leadingGlyph: "plus"
-                        enabled: !page.locked
-                        text: page.t("将当前设置存为方案…")
-                        onClicked: { recommendationDialog.close(); savePreset.open() }
+                        quiet: true
+                        leadingGlyph: "refresh"
+                        text: page.t("重新检测")
+                        enabled: !page.locked && !recommendationDialog.plan.busy
+                        onClicked: page.sources.recommendCards(page.draft.language)
                     }
                     Action {
-                        objectName: "resetPreparationPlansDefault"
-                        quiet: true; leadingGlyph: "refresh"
-                        enabled: !page.locked
-                        text: page.t("恢复默认设置")
-                        onClicked: { page.controller.resetPreparationOptions(); recommendationDialog.close() }
+                        text: page.t("关闭")
+                        onClicked: recommendationDialog.close()
                     }
-                }
-                Caption {
-                    visible: customPresetsSection.customPresets.length === 0
-                    text: page.t("暂无自定义方案；如需复用特定格式或参数，可点击右侧按钮保存当前页面设置。")
-                }
-                Flow {
-                    visible: customPresetsSection.customPresets.length > 0
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Repeater {
-                        model: customPresetsSection.customPresets
-                        delegate: Action {
-                            required property var modelData
-                            theme: dialogTheme
-                            enabled: !page.locked
-                            text: modelData.name
-                            onClicked: {
-                                page.controller.applyPreparationPreset(modelData.key)
-                                recommendationDialog.close()
-                            }
-                        }
-                    }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Caption {
-                    text: page.t("切换演唱语言会同步更新准备页与上方方案的歌词组件检测。")
-                }
-                Action {
-                    quiet: true
-                    leadingGlyph: "refresh"
-                    text: page.t("重新检测")
-                    enabled: !page.locked && !recommendationDialog.plan.busy
-                    onClicked: page.sources.recommendCards(page.draft.language)
-                }
-                Action {
-                    text: page.t("关闭")
-                    onClicked: recommendationDialog.close()
                 }
             }
         }

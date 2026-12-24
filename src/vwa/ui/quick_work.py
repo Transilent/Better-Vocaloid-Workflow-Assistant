@@ -329,7 +329,8 @@ class WorkerLane(QObject):
         # Load SciPy on the main thread strictly on-demand when a DSP lane first
         # starts: importing scipy.linalg._fblas on a background thread on Windows
         # can deadlock the OS DLL loader lock against Qt/OpenBLAS threads.
-        if self._needs_scipy or kind == 'preparation':
+        # Reading a tuning score and its draft is independent of audio DSP.
+        if (self._needs_scipy and kind != 'tuning-loading') or kind == 'preparation':
             ensure_scipy_loaded()
         observed_kind = self._namespace + kind
         stamp = monotonic()

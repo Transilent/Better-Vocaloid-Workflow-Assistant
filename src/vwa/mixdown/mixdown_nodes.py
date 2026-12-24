@@ -278,10 +278,13 @@ def _sos_response_db(
     if not sos_rows:
         return [0.0 for _ in frequencies]
     import numpy as np
-    from scipy.signal import sosfreqz
 
-    sos = np.asarray(sos_rows, dtype=np.float64)
-    _, response = sosfreqz(sos, worN=np.asarray(frequencies, dtype=np.float64), fs=rate)
+    # Evaluate each section at z^-1 in Horner order, preserving cascade phase.
+    omega = 2 * np.pi * np.asarray(frequencies, dtype=np.float64) / rate
+    delay = np.exp(-1j * omega)
+    response = np.ones_like(delay)
+    for b0, b1, b2, a0, a1, a2 in sos_rows:
+        response *= ((b2 * delay + b1) * delay + b0) / ((a2 * delay + a1) * delay + a0)
     magnitudes = np.maximum(np.abs(response), 1e-15)
     return (20.0 * np.log10(magnitudes)).tolist()
 
@@ -307,7 +310,7 @@ def frequency_response_db(
     bands: Iterable[Mapping[str, Any]], frequencies_hz: Iterable[float],
     sample_rate: float = DEFAULT_SAMPLE_RATE, enabled_only: bool = True,
 ) -> list[float]:
-    """Sum the magnitude responses of enabled bands at each frequency via scipy.signal.sosfreqz."""
+    """Sum the magnitude responses of enabled bands at each frequency in decibels."""
     rate = _valid_sample_rate(sample_rate)
     frequencies = list(frequencies_hz)
     sos_rows = []

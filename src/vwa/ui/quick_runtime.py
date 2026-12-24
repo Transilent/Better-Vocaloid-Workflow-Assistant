@@ -11,6 +11,11 @@ from types import ModuleType
 from typing import Any
 
 
+# Respect explicit launch settings before any GUI panel loads NumPy.
+for _variable in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
+    os.environ.setdefault(_variable, str(min(4, os.cpu_count() or 4)))
+
+
 QT6_VERSION = "6.10.3"
 DEFAULT_RUNTIME = Path("runtime/qt6")
 _QT5_PREFIX = 'dependencies/vocal2midi/python/lib/site-packages/'

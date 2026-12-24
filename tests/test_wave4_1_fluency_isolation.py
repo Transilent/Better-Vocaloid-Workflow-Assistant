@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from PySide6.QtCore import QObject, QThread
+from PySide6.QtCore import QObject, QThread, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QSignalSpy, QTest
 
@@ -330,6 +330,12 @@ class QuickIsolationTests(unittest.TestCase):
             return loader.property('item')
 
         tuning = show('tuning')
+        self.assertIsNone(tuning.findChild(QObject, 'tuningTimelineCanvas'))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
+        source = root / 'source.vsqx'
+        source.write_bytes(score_xml())
+        bridge.tuning.chooseProject(QUrl.fromLocalFile(str(source)))
+        self.wait_for(lambda: tuning.findChild(QObject, 'tuningTimelineCanvas') is not None)
         timeline = tuning.findChild(QObject, 'tuningTimelineCanvas')
         self.assertIsNotNone(timeline)
         self.assertTrue(timeline.property('drawingActive'))

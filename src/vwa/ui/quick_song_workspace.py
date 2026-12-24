@@ -13,7 +13,6 @@ from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state import legacy_reader
 from vwa.formats.score_contract import SCORE_SUFFIXES
 from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, SPECS_BY_ID
-from vwa.formats.project_io import TUNING_SUFFIXES
 from vwa.state.project_state import (
     PREPARATION_SCORE_SUFFIXES, PROJECT_FILE, existing_song_directory, read_project, resolve_paths, update_project,
 )
@@ -60,6 +59,7 @@ _HANDOFF_SCORES = frozenset(SCORE_SUFFIXES)
 def _file_handoff_actions(path: Path) -> list[dict[str, str]]:
     suffix = path.suffix.casefold()
     actions: list[dict[str, str]] = []
+    from vwa.formats.project_io import TUNING_SUFFIXES
     if suffix in TUNING_SUFFIXES:
         actions.append({'id': 'tuning', 'label': tr('前往校对与快速调教')})
     if suffix in _HANDOFF_SCORES:
