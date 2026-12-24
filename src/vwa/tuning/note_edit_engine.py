@@ -8,7 +8,7 @@ from vwa.formats.edit_bindings import extract_editable_score
 from vwa.formats.svp_adapter import visible_local_range
 from vwa.formats.svp_curve_codec import transform_pitch_controls
 from .curve_follow import Interval, follow_native_group
-from .edit_policy import HardBoundaryError as Boundary, LOCK_KEYS
+from .edit_policy import HardBoundaryError as Boundary, explicit_lock_violated
 from .edit_plan import number, validate_note_patch
 from .note_field_specs import SPECS, apply_note_patch, classify_lyric_token, take_ids
 from .tuning_clock import TempoMap
@@ -159,12 +159,17 @@ class NoteEditEngine:
     def span(self, n):
         return n[self.on], n[self.on] + n[self.dur]
 
-    def placement(self, pid, detach=False, temp=None):
+    def placement(self, pid, detach=False, temp=None, *, fields=(), structural=False):
         if pid not in self.groups:
             raise Boundary("AMBIGUOUS_TARGET", target_id=pid)
         g = self.groups[pid]
         refs = [i for i, v in self.groups.items() if v is g]
-        if self.policy.respect_explicit_locks and any(obj.get(k) for obj in (g, self.refs[pid]) for k in LOCK_KEYS):
+        if self.policy.respect_explicit_locks and any(
+            explicit_lock_violated(
+                obj, fields, structural=structural, legacy_protection=self.policy.legacy_protection
+            )
+            for obj in (g, self.refs[pid])
+        ):
             raise Boundary("EXPLICIT_LOCK", target_id=pid)
         if g.get("pitchControls") and len(g["pitchControls"]) > 250000:
             raise Boundary("RESOURCE_LIMIT")
@@ -186,7 +191,12 @@ class NoteEditEngine:
                     if owner == pid:
                         self.notes[key] = (pid, memo[id(n)])
             elif self.policy.shared_scope == "linked":
-                if self.policy.respect_explicit_locks and any(self.refs[i].get(k) for i in refs for k in LOCK_KEYS):
+                if self.policy.respect_explicit_locks and any(
+                    explicit_lock_violated(
+                        self.refs[i], fields, structural=structural, legacy_protection=self.policy.legacy_protection
+                    )
+                    for i in refs
+                ):
                     raise Boundary("EXPLICIT_LOCK", target_id=pid)
                 self.touched.update(refs)
             else:
@@ -208,12 +218,12 @@ class NoteEditEngine:
         self.touched.add(pid)
         return g
 
-    def check(self, pid, n, fields=()):
+    def check(self, pid, n, fields=(), *, structural=False):
         self.bounds(pid, *self.span(n))
-        if self.policy.respect_explicit_locks:
-            locks = set(n.get("lockedFields", ()))
-            if any(n.get(k) for k in LOCK_KEYS) or locks and (not fields or locks.intersection(fields)):
-                raise Boundary("EXPLICIT_LOCK", target_id=pid)
+        if self.policy.respect_explicit_locks and explicit_lock_violated(
+            n, fields, structural=structural, legacy_protection=self.policy.legacy_protection
+        ):
+            raise Boundary("EXPLICIT_LOCK", target_id=pid)
         if self.policy.legacy_protection and (
             n.get("phonemes") or self.groups[pid].get("pitchControls") or self.groups[pid].get("parameters")
         ):
@@ -286,7 +296,7 @@ class NoteEditEngine:
             return
         if op == "add":
             pid = p["placement_id"]
-            self.placement(pid)
+            self.placement(pid, structural=True)
             patch = dict(validate_note_patch(p["note"]))
             after = p.get("after_note_id")
             if after:
@@ -329,20 +339,21 @@ class NoteEditEngine:
                 raise Boundary("AMBIGUOUS_TARGET", "Select distinct native notes.")
             self.run_across_placements(op, p, keys)
             return
-        g = self.placement(pid)
-        notes = [self.notes[k][1] for k in keys]
-        if len({id(n) for n in notes}) != len(notes):
-            raise Boundary("AMBIGUOUS_TARGET")
-        self.changed.update(keys)
         fields = {
             "transpose": ["pitch"],
             "quantize": ["onset", "duration"],
             "fill_lyrics": ["lyric"],
             "assign_takes": ["expression"],
         }.get(op, p.get("patch", {}))
+        structural = op in ("delete", "split", "merge", "duplicate", "move_to_track")
+        g = self.placement(pid, fields=fields, structural=structural)
+        notes = [self.notes[k][1] for k in keys]
+        if len({id(n) for n in notes}) != len(notes):
+            raise Boundary("AMBIGUOUS_TARGET")
+        self.changed.update(keys)
         for n in notes:
             if op != "set_lock":
-                self.check(pid, n, fields)
+                self.check(pid, n, fields, structural=structural)
             else:
                 self.bounds(pid, *self.span(n))
         if op == "set_lock":
@@ -413,7 +424,7 @@ class NoteEditEngine:
             return
         if op == "duplicate":
             target = p.get("target_placement_id", pid)
-            dest = self.placement(target)
+            dest = self.placement(target, structural=True)
             temps = p.get("temp_ids", [None] * len(notes))
             if len(temps) != len(notes):
                 raise Boundary("AMBIGUOUS_TARGET")
@@ -557,13 +568,13 @@ class NoteEditEngine:
                 continue
             if mode == "delete_chain":
                 for n in chain:
-                    self.check(pid, n)
+                    self.check(pid, n, structural=True)
                     if id(n) not in selected:
                         notes.append(n)
             if mode == "reattach" and id(chain[0]) in selected:
                 child = next((n for n in chain if id(n) not in selected), None)
                 if child:
-                    self.check(pid, child)
+                    self.check(pid, child, ("lyric", "pronunciation", "phonemes"))
                     child[self.lyric] = chain[0][self.lyric]
                     for k in ("phonemes", "pron", "phoneme", "phoneme_overrides"):
                         if k in chain[0]:

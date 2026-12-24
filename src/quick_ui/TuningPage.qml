@@ -240,6 +240,13 @@ Rectangle {
                     onClicked: page.controller.dismissReviewItem(reviewCard.reviewId)
                 }
             }
+            Caption {
+                objectName: "tuningReviewCardError"
+                visible: !!(reviewCard.modelData.lastError || reviewCard.modelData.fixBlockReason)
+                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                color: page.theme.error
+                text: reviewCard.modelData.lastError || reviewCard.modelData.fixBlockReason || ""
+            }
             RowLayout {
                 visible: reviewCard.modelData.editLyric
                 Layout.fillWidth: true
@@ -731,7 +738,7 @@ Rectangle {
                     }
                 }
                 Rectangle {
-                    visible: page.hasProject && !!page.controller.reviewNotice
+                    visible: page.hasProject && !page.reviewOpen && !!page.controller.reviewNotice
                     Layout.fillWidth: true
                     Layout.preferredHeight: noticeBarRow.implicitHeight + 10
                     color: page.theme.bgRaised
@@ -1566,10 +1573,18 @@ Rectangle {
                             onClicked: page.controller.cleanAllHighConfidenceGhosts()
                         }
                     }
-                    Caption {
-                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                    Rectangle {
                         visible: !!page.controller.reviewNotice
-                        text: page.controller.reviewNotice; wrapMode: Text.Wrap; elide: Text.ElideNone
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                        Layout.preferredHeight: reviewNoticeCaption.implicitHeight + 10
+                        radius: 6
+                        color: page.theme.bgRaised
+                        Caption {
+                            id: reviewNoticeCaption
+                            anchors.fill: parent; anchors.margins: 5
+                            color: page.theme.warning
+                            text: page.controller.reviewNotice; wrapMode: Text.Wrap; elide: Text.ElideNone
+                        }
                     }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
                     ScrollView {
@@ -1659,7 +1674,7 @@ Rectangle {
         }
         Caption {
             Layout.fillWidth: true; Layout.leftMargin: 10; Layout.bottomMargin: 3
-            text: (page.view.state === "failed" || page.view.busy ? page.view.message : (page.workspaceTab ? page.controller.reviewNotice : "") || page.controller.studioNotice) || ""
+            text: (page.view.state === "failed" || page.view.busy ? page.view.message : page.controller.studioNotice) || ""
             visible: text.length > 0
             wrapMode: Text.Wrap
         }

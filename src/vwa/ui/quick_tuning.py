@@ -1917,32 +1917,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
 
     @Property('QVariantList', notify=reviewChanged)
     def reviewItems(self):
-        rows = []
-        for row in self._pending_reviews(filtered=True):
-            note = self.project.notes.get(row['note_id'], {})
-            kind = row['action'].get('type')
-            track = self.project.tracks.get(row['trackId'], {})
-            minutes, tenths = divmod(round(row['start'] * 10), 600)
-            can_fix = kind in _REVIEW_FIXES and (
-                (kind == 'insert_note' and bool(track))
-                or (kind == 'merge_next' and bool(note) and bool(row['partner']) and row['partner'] in self.project.notes)
-                or (kind not in ('insert_note', 'merge_next') and bool(note))
-            )
-            blocked = note.get('pitchReason') if kind == 'set_pitch' else ''
-            if blocked and self.project.score_editor and self.project.score_editor.policy.legacy_protection:
-                blocked = ''
-            if blocked:
-                can_fix = False
-            rows.append({**row, 'note_id': note.get('id', ''), 'reason': tr(blocked or row['reason']),
-                         'label': tr(row['label']), 'tags': [tr(label) for label in row['tags']],
-                         'trackName': track.get('name') or tr('声部未匹配'),
-                         'timeText': f'{minutes:02d}:{tenths / 10:04.1f}',
-                         'lyric': note.get('lyric', row['lyric']), 'canLocate': bool(track),
-                         'canFix': can_fix,
-                         'fixLabel': self._review_fix_label(row['action'], note.get('pitch', row['pitch'])),
-                         'hasDry': bool(self._review_sources.get(row['voice'], {}).get('dry')),
-                         'editLyric': kind == 'edit_lyric' and bool(note)})
-        return rows
+        return [self._review_item_row(row) for row in self._pending_reviews(filtered=True)]
 
     @Property('QVariantMap', notify=reviewChanged)
     def reviewMarkers(self):

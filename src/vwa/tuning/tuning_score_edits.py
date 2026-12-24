@@ -9,7 +9,7 @@ import re
 import unicodedata
 
 from vwa.preparation.preparation_languages import lyric_continuation, normalize_english_punctuation
-from vwa.tuning.edit_policy import EditPolicy, HardBoundaryError, LOCK_KEYS
+from vwa.tuning.edit_policy import EditPolicy, HARD_LOCK_KEYS, HardBoundaryError, LOCK_KEYS
 from vwa.tuning.vocal_expression import SV_QUARTER
 from vwa.tuning.tuning_native import at_path as _native, native_group_path
 from vwa.tuning.tuning_note_detail import DETAILS, field_views, integer_field, read_fields, valid_value
@@ -314,8 +314,12 @@ def _adapted_target(format, group, index, old, *, allow_curve_edits=False):
         skill = note.get('singingSkill')
         if isinstance(skill, dict) and type(skill.get('duration')) is int:
             minimum_duration = max(minimum_duration, min(old['duration'], skill['duration']))
-        pitched = (not allow_curve_edits and bool(note.get('directPitches'))) or (format == 'vprx' and locked)
-        timed = timed or pitched or locked or positions is None or (not allow_curve_edits and _authored_vibrato(note))
+        pitched = (not allow_curve_edits and bool(note.get('directPitches'))) or (
+            not allow_curve_edits and format == 'vprx' and locked
+        )
+        timed = timed or pitched or (not allow_curve_edits and locked) or positions is None or (
+            not allow_curve_edits and _authored_vibrato(note)
+        )
         if format == 'vsqx' and start < group.minimum:
             timed = True
     elif format == 'acep':
@@ -517,11 +521,10 @@ class ScoreEdits:
                     pitched = group.pitch_absolute and curve_overlaps
                 if _special_lyric(old['lyric']) or not row['singing']:
                     lyric_reason = PHONEMES
-                    # A VSQX melisma carries its own MIDI key. Preserve its
-                    # phonemes and timing, but allow pitch-only corrections.
+                    # Melisma/hold notes carry their own MIDI key. Preserve their
+                    # phonemes and timing, while allowing pitch-only corrections in modern edit mode.
                     timed = True
-                    if not (format == 'vsqx' and self.allow_curve_edits
-                            and lyric_continuation(old['lyric']) == 'hold'):
+                    if not (self.allow_curve_edits and lyric_continuation(old['lyric']) is not None):
                         pitched = True
                 if format in VOCALOID_FORMATS and language == 0:
                     self.japanese_tracks.add(row['track_id'])
@@ -533,7 +536,12 @@ class ScoreEdits:
             else:
                 lyric_reason = PHONEMES if (not self.allow_curve_edits and manual_phones) or _special_lyric(old['lyric'], extended=False) else ''
             structural_reason = ''
-            if self.policy.respect_explicit_locks and any(note.get(key) for key in LOCK_KEYS):
+            if self.policy.respect_explicit_locks and any(note.get(key) for key in HARD_LOCK_KEYS):
+                self.locked_ids.add(row['note_id'])
+                structural_reason = TIMING
+            elif self.policy.respect_explicit_locks and self.policy.legacy_protection and any(
+                note.get(key) for key in LOCK_KEYS
+            ):
                 self.locked_ids.add(row['note_id'])
                 structural_reason = TIMING
             if not self.allow_curve_edits and format == 'ustx' and (anchor := note.get('pitch')):

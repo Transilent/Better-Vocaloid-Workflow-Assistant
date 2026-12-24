@@ -9,6 +9,7 @@ from time import monotonic, sleep
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 import numpy as np
 import soundfile as sf
@@ -330,15 +331,47 @@ class ReviewWorkspaceTests(unittest.TestCase):
             tuning.undoRegions()
             self.assertEqual(score()[0][2], 72)
 
-            # Interactive mode (allow_curve_edits=True) unlocks SVP phonemes; use VPR isProtected to verify protection.
-            protected = fixture(job / 'protected.vpr', 'vpr', protected=True)
+            # VSQX phoneme lock (<p lock="1">) and part timingProtected (<sCtrl>) must NOT block set_pitch fixes.
+            locked_vsqx = fixture(job / 'phoneme_locked.vsqx', 'vsqx4', protected=True)
+            locked_vsqx.write_text(
+                locked_vsqx.read_text('utf8').replace('<note ', '<sCtrl><t>0</t></sCtrl><note ', 1),
+                encoding='utf8',
+            )
+            write_json(job / 'midi/report.json', {'review_items': [
+                finding('vsqx-pitch', 'octave_or_pitch', 0, .5, 72, {'type': 'set_pitch', 'pitch': 64}),
+                finding('vsqx-del', 'ghost_note', 0, .5, 72, {'type': 'delete_note', 'high_confidence': True}),
+            ]})
+            tuning.load_song_project(locked_vsqx, job)
+            self.wait_for(lambda: tuning.view['source'] == str(locked_vsqx) and not tuning.worker.kind)
+            tuning.setReviewPanelOpen(True)
+            items_by_id = {row['id']: row for row in tuning.reviewItems}
+            self.assertTrue(items_by_id['vsqx-pitch']['canFix'], items_by_id['vsqx-pitch'])
+            self.assertFalse(items_by_id['vsqx-del']['canFix'], items_by_id['vsqx-del'])
+            self.assertTrue(items_by_id['vsqx-del']['fixBlockReason'])
+            self.assertTrue(tuning.applyReviewFix('vsqx-pitch'), tuning.reviewNotice)
+            self.assertEqual(score()[0][2], 64)
+            tuning.undoRegions()
+            self.assertEqual(score()[0][2], 72)
+
+            # Explicit hard note lock (`locked=True`) still blocks review deletion cleanly and surfaces card error.
+            protected = fixture(job / 'protected.vpr', 'vpr', protected=False)
+            with ZipFile(protected) as archive:
+                seq = json.loads(archive.read('Project/sequence.json').decode('utf-8'))
+                extra = archive.read('Project/Additional/opaque.bin')
+            seq['tracks'][0]['parts'][0]['notes'][0]['locked'] = True
+            with ZipFile(protected, 'w') as archive:
+                archive.writestr('Project/sequence.json', json.dumps(seq))
+                archive.writestr('Project/Additional/opaque.bin', extra)
             write_json(job / 'midi/report.json', {'review_items': [finding(
                 'protected', 'ghost_note', 0, .5, 72, {'type': 'delete_note', 'high_confidence': True})]})
             tuning.load_song_project(protected, job)
             self.wait_for(lambda: tuning.view['source'] == str(protected) and not tuning.worker.kind)
             tuning.setReviewPanelOpen(True)
+            self.assertFalse(tuning.reviewItems[0]['canFix'])
+            self.assertTrue(tuning.reviewItems[0]['fixBlockReason'])
             self.assertFalse(tuning.applyReviewFix('protected'))
             self.assertTrue(tuning.reviewNotice)
+            self.assertTrue(tuning.reviewItems[0]['lastError'])
             self.assertFalse(tuning.project.note_edits)
             self.assertNotIn('protected', tuning.reviewResolvedIds)
             self.assertTrue(tuning.editingIssues()['rows'])

@@ -19,7 +19,44 @@ _HINTS = {
     "RESOURCE_LIMIT": ("Reduce the selection or split the transaction.",),
 }
 HARD_BOUNDARY_CODES = frozenset(_HINTS)
-LOCK_KEYS = ("locked", "isLocked", "isProtected", "timingProtected")
+HARD_LOCK_KEYS = ("locked", "isLocked")
+PHONEME_LOCK_KEYS = ("isProtected",)
+TIMING_LOCK_KEYS = ("timingProtected",)
+LOCK_KEYS = HARD_LOCK_KEYS + PHONEME_LOCK_KEYS + TIMING_LOCK_KEYS
+PHONEME_LOCKED_FIELDS = frozenset(("lyric", "pronunciation", "phonemes"))
+TIMING_LOCKED_FIELDS = frozenset(("onset", "duration"))
+
+
+def explicit_lock_violated(
+    obj: Mapping[str, Any],
+    fields: Any = (),
+    *,
+    structural: bool = False,
+    legacy_protection: bool = False,
+) -> bool:
+    """Return True only when an object's explicit lock forbids the requested fields/operation."""
+    if not isinstance(obj, Mapping):
+        return False
+    if any(obj.get(k) for k in HARD_LOCK_KEYS):
+        return True
+    field_set = set(fields) if fields else set()
+    if any(obj.get(k) for k in TIMING_LOCK_KEYS):
+        if structural or not field_set or bool(field_set & TIMING_LOCKED_FIELDS):
+            return True
+    if any(obj.get(k) for k in PHONEME_LOCK_KEYS):
+        if (field_set & PHONEME_LOCKED_FIELDS) or (legacy_protection and (structural or not field_set)):
+            return True
+    locked_fields = obj.get("lockedFields") or ()
+    if locked_fields:
+        if structural or not field_set:
+            return True
+        if any(
+            k == field or k.startswith(field + ".") or field.startswith(k + ".")
+            for field in locked_fields
+            for k in field_set
+        ):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

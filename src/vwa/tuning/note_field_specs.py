@@ -6,7 +6,7 @@ import math
 import re
 from vwa.formats.host_capabilities import inspect_project_capabilities
 from .edit_plan import number, validate_note_patch
-from .edit_policy import EditPolicy, HardBoundaryError, LOCK_KEYS
+from .edit_policy import EditPolicy, HardBoundaryError, explicit_lock_violated
 
 
 @dataclass(frozen=True)
@@ -361,10 +361,8 @@ def apply_note_patch(note_dict, fmt, host_variant, patch, *, policy=EditPolicy()
     caps = capabilities or replace(inspect_project_capabilities({}, fmt), writable_container=None)
     if fmt == "acep2" or capabilities and caps.writable_container is False:
         raise HardBoundaryError("UNSAFE_CONTAINER_WRITE")
-    locked = note_dict.get("lockedFields", ())
-    if policy.respect_explicit_locks and (
-        any(note_dict.get(k) for k in LOCK_KEYS)
-        or any(k == field or k.startswith(field + ".") or field.startswith(k + ".") for field in locked for k in patch)
+    if policy.respect_explicit_locks and explicit_lock_violated(
+        note_dict, tuple(patch.keys()), legacy_protection=policy.legacy_protection
     ):
         raise HardBoundaryError("EXPLICIT_LOCK")
     validate_note_patch(patch)

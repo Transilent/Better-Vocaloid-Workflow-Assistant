@@ -246,6 +246,7 @@ class QuickTuningReviewMixin:
         self._review_sources, self._review_items = sources, {}
         self._review_panel_open = False
         self._review_filter, self._review_active, self._review_notice = 'all', '', ''
+        self._review_item_errors = {}
         self._review_audio_mode = 'dry'
         summary = report.get('review_summary')
         self._review_summary = summary if isinstance(summary, dict) else {}
@@ -379,10 +380,97 @@ class QuickTuningReviewMixin:
                 self._review_active = ''
                 self.stepReviewItem(1)
 
-    def _review_blocked(self, text):
+    def _review_blocked(self, text, *, item_id=''):
         self._review_notice = text
+        if item_id:
+            errors = getattr(self, '_review_item_errors', None)
+            if errors is None:
+                errors = self._review_item_errors = {}
+            errors[item_id] = text
+            self.reviewChanged.emit()
         self.reviewFocusChanged.emit()
+        if text and hasattr(self.parent(), 'pushToast'):
+            self.parent().pushToast(text, 'warning')
         return False
+
+    def _review_fix_block_reason(self, row):
+        if not self.project:
+            return '请先载入调音工程。'
+        kind = row['action'].get('type')
+        if kind not in _REVIEW_FIXES:
+            return '核对建议缺少有效的修正数据。'
+        track = self.project.tracks.get(row['trackId'], {})
+        if not track:
+            return '找不到对应的工程声部。'
+        editor = self.project.score_editor
+        if editor is None:
+            return '此工程格式暂不支持改词或改音符。'
+        if kind == 'insert_note':
+            return ''
+        note = self.project.notes.get(row['note_id'])
+        if not note:
+            return '找不到对应的工程音符。'
+        target = editor.targets.get(row['note_id'])
+        if target is None:
+            return note.get('pitchReason') or note.get('timingReason') or '此音符不能修改。'
+        if kind == 'set_pitch':
+            if row['note_id'] in editor.locked_ids or 'pitch' in editor.field_locks.get(row['note_id'], ()):
+                return target.pitch_reason or target.timing_reason or '此音符已锁定，无法修改音高。'
+            blocked = note.get('pitchReason') or ''
+            if blocked and editor.policy.legacy_protection:
+                blocked = ''
+            return blocked
+        if kind == 'merge_next':
+            partner = row.get('partner') or ''
+            if not partner or partner not in self.project.notes:
+                return '找不到可合并的相邻音符。'
+            for nid in (row['note_id'], partner):
+                try:
+                    editor._structural_target(nid)
+                except ValueError as err:
+                    return str(err)
+            return ''
+        if kind == 'delete_note':
+            try:
+                editor._structural_target(row['note_id'], deleting=True)
+            except ValueError as err:
+                return str(err)
+            return ''
+        if kind == 'split_note':
+            if self.project.note_patches.get(row['note_id'], {}).get('split'):
+                return '请先撤销已有的音符拆分。'
+            try:
+                editor._structural_target(row['note_id'])
+            except ValueError as err:
+                return str(err)
+            return ''
+        return ''
+
+    def _review_item_row(self, row):
+        note = self.project.notes.get(row['note_id'], {})
+        kind = row['action'].get('type')
+        track = self.project.tracks.get(row['trackId'], {})
+        minutes, tenths = divmod(round(row['start'] * 10), 600)
+        block_reason = self._review_fix_block_reason(row) if kind in _REVIEW_FIXES else ''
+        can_fix = kind in _REVIEW_FIXES and not block_reason
+        last_error = getattr(self, '_review_item_errors', {}).get(row['id'], '')
+        return {
+            **row,
+            'note_id': note.get('id', ''),
+            'reason': tr(block_reason or row['reason']),
+            'label': tr(row['label']),
+            'tags': [tr(label) for label in row['tags']],
+            'trackName': track.get('name') or tr('声部未匹配'),
+            'timeText': f'{minutes:02d}:{tenths / 10:04.1f}',
+            'lyric': note.get('lyric', row['lyric']),
+            'canLocate': bool(track),
+            'canFix': can_fix,
+            'fixBlockReason': tr(block_reason) if block_reason else '',
+            'lastError': last_error,
+            'fixLabel': self._review_fix_label(row['action'], note.get('pitch', row['pitch'])),
+            'hasDry': bool(self._review_sources.get(row['voice'], {}).get('dry')),
+            'editLyric': kind == 'edit_lyric' and bool(note),
+        }
 
     def _flush_pending_review_focus(self):
         if self._pending_review_focus and not self.worker.kind:
@@ -699,6 +787,10 @@ class QuickTuningReviewMixin:
     def _resolve_review(self, identities, current):
         before = [row['id'] for row in self._pending_reviews(filtered=True)]
         self._review_resolved = self._review_resolved.union(identities)
+        errors = getattr(self, '_review_item_errors', None)
+        if errors:
+            for key in identities:
+                errors.pop(key, None)
         self.stopReviewAudio()
         self._review_notice = ''
         self._review_active = ''
@@ -720,10 +812,19 @@ class QuickTuningReviewMixin:
             elif self._review_active not in pending:
                 self.stepReviewItem(1)
 
-    def _review_error(self, identity, error):
-        self._review_notice = tr(str(error)) or tr('核对建议缺少有效的修正数据。')
+    def _review_error(self, identity, error, *, item_id=''):
+        text = tr(str(error)) or tr('核对建议缺少有效的修正数据。')
+        self._review_notice = text
+        if item_id:
+            errors = getattr(self, '_review_item_errors', None)
+            if errors is None:
+                errors = self._review_item_errors = {}
+            errors[item_id] = text
         self._remember_edit_issue(identity, error)
+        self.reviewChanged.emit()
         self.reviewFocusChanged.emit()
+        if hasattr(self.parent(), 'pushToast'):
+            self.parent().pushToast(text, 'warning')
 
     @staticmethod
     def _deleted_review_notes(edits, notes):
@@ -759,7 +860,7 @@ class QuickTuningReviewMixin:
     def applyReviewFix(self, item_id):
         row = self._review_items.get(item_id)
         if not row or item_id in self._review_resolved or row['action'].get('type') not in _REVIEW_FIXES:
-            return self._review_blocked(tr('核对建议缺少有效的修正数据。'))
+            return self._review_blocked(tr('核对建议缺少有效的修正数据。'), item_id=item_id)
         if not self._review_ready():
             return False
         self.setMode('single')
@@ -773,7 +874,7 @@ class QuickTuningReviewMixin:
             return True
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:
             notice = error if isinstance(error, ValueError) else '核对建议缺少有效的修正数据。'
-            self._review_error(row['note_id'], notice)
+            self._review_error(row['note_id'], notice, item_id=item_id)
             return False
 
     def _commit_review_score(self, project, identities, current):
@@ -802,7 +903,8 @@ class QuickTuningReviewMixin:
             self._commit_review_score(self._review_project(base, edits), [item_id], item_id)
             return True
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError) as error:
-            self._review_error(row['note_id'], error if isinstance(error, ValueError) else '找不到对应的工程音符。')
+            self._review_error(row['note_id'], error if isinstance(error, ValueError) else '找不到对应的工程音符。',
+                               item_id=item_id)
             return False
 
     @Slot(str, result=bool)

@@ -142,29 +142,40 @@ def _xml(raw):
                 continue
             controls = defaultdict(list)
             notes = []
+            singer_ticks = []
+            has_sctrl = False
             for row in part:
                 if tag(row) == "note":
+                    phoneme_node = next((c for c in row if tag(c) in ("phnms", "p")), None)
+                    lock = phoneme_node.get("lock", "") if phoneme_node is not None else ""
                     notes.append(
                         dict(
                             pos=pos(row),
                             duration=dur(row),
                             number=int(get(row, "noteNum", "n")),
                             lyric=get(row, "lyric", "y", default=""),
+                            isProtected=lock not in ("", "0"),
                             _xml=row,
                         )
                     )
+                elif tag(row) == "singer":
+                    singer_ticks.append(pos(row))
+                elif tag(row) == "sCtrl":
+                    has_sctrl = True
                 elif tag(row) in ("cc", "mCtrl"):
                     for field in row:
                         if tag(field) in ("v", "attr"):
                             controls[field.get("id")].append(
                                 dict(pos=pos(row), value=int(field.text), _xml=row)
                             )
+            singer_changes = bool(singer_ticks and sorted(singer_ticks) != [0])
             parts.append(
                 dict(
                     pos=pos(part) - origin,
                     duration=dur(part),
                     notes=notes,
                     controllers=[dict(name=k, events=v) for k, v in controls.items()],
+                    timingProtected=singer_changes or has_sctrl,
                     _xml=part,
                 )
             )

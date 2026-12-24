@@ -25,8 +25,9 @@ def _curve(work, op, p):
         if pid is not None and pid != work.notes[note_id][0]:
             raise Boundary("AMBIGUOUS_TARGET")
         pid = work.notes[note_id][0]
-    group = work.placement(pid)
     channel = p.get("channel", binding.parameter if binding else "pitchDelta")
+    curve_field = "pitch" if channel in ("pitchDelta", "pitd", "PIT", "P", "pitchBend") else channel
+    group = work.placement(pid, fields=[curve_field])
     if binding and p.get("value_basis", binding.basis) != binding.basis:
         raise Boundary("UNREPRESENTABLE_CURVE")
     if "curve_id" in p and (not binding or binding.placement_id != pid or binding.parameter != channel):
