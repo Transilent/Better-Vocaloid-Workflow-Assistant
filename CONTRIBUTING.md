@@ -6,27 +6,22 @@ Chinese, English, and Japanese are welcome in issues and pull requests.
 
 ---
 
-## High-Impact Contribution Tracks (White-Box Vocal Pivot · v4.2+)
+## High-Impact Contribution Tracks (v4.2 Real-Host Polish & v4.3 Research)
 
-VWA 4.1–4.2 completed Stage 1 separation reliability, declarative ONNX separation, 15s audition, full 6-host lossless sparse codecs, offline Song-Level MCP 2.0, and the lightweight `vwa-mcp` package on PyPI and the Official MCP Registry. Per [ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md), the Stage 5 GUI mailbox bridge has been **retired** so VWA stays focused on white-box vocal capabilities that external editors and text-only LLMs cannot do alone (full context in [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)):
+VWA 4.2 completed the White-Box Vocal Pivot ([ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)): shared Chorus acoustic/score-matching core in `src/vwa/analysis/`, 3-tier authoritative phrase segmentation with Hanzi-attachment & Pinyin spacing, dual-mode Preparation ("Inject Reference Vocal into Existing Score"), the 3-tab Review & Quick Tune workbench (Review & Lyrics / Style & Export / Render QA, retiring fullscreen `StyleWorkshop.qml`), **`vwa-mcp 4.3.1`** on PyPI & Official MCP Registry, and P0+P1 cold-start/navigation/memory optimization. The highest-leverage tracks for contributors right now are (full context in [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)):
 
-1. **Phase A · Shared Chorus Acoustic Core, Authoritative Phrases, Review Fixes & Score Vocal Injection (Top Priority)**
-   - Extract pure-NumPy score matching and music-theory/structure kernels from `chorus_score_match.py` and `chorus_analysis.py` down into `src/vwa/analysis/` (preserving zero core-to-Chorus imports) to upgrade transcription pitch stability, local-scale awareness, harmony phrase protection, and score anomaly checks;
-   - Preserve NetEase `YRC` word/line timestamps, `LRC` cues, and punctuation/newlines in Preparation lyric inputs to drive authoritative-first phrase segmentation;
-   - Route review fixes through lossless `ScoreEditEngine` to eliminate silent click/edit failures, and ship the **"Inject Reference Vocal into Existing Score"** backend (keeping original notes/lyrics 100% untouched).
-2. **Phase B · Dual-Mode Preparation, Phrase-Focused Review & White-Box Multi-Style Arrangement**
-   - Add dual top-level Preparation tabs (`Auto-Transcribe from Audio` / `Inject Reference Vocal into Existing Score`) with punctuation-preserving lyric input;
-   - Consolidate the tuning workspace into a **phrase-focused review workbench** (left phrase/issue list + right 4–8s focused mini-roll + Reference / Reference+Soft-Piano / Piano audition without pitch-shifted vocals + re-lyric alignment + one-click external editor handoff);
-   - Upgrade StyleWorkshop into **distillable white-box Style Cards + phrase-capsule multi-style arrangement** readable and editable by both humans and text-only LLMs.
-3. **Phase C · Rendered-vs-Reference Acoustic Diff & White-Box Vocal MCP Upgrade**
-   - Reuse `chorus_precision.py` dual-audio phoneme alignment for word/phrase-level acoustic diff diagnostics between reference vocals and editor-rendered stems;
-   - Evolve `vwa-mcp` (`song_ops`) toward white-box vocal analysis, existing-score reference injection, style distillation/phrase arrangement, and render-diff critique rather than generic editor CRUD.
-4. **Format Fidelity & Ecosystem Interop**
+1. **Real-Host Round-Trip Feedback & Render QA Calibration (Top Priority)**
+   - Open VWA's sparse exports in Synthesizer V, VOCALOID, OpenUtau, TuneLab, or ACE Studio and report editing ergonomics (including whole-song USTX dynamics density, SV2 curve behavior, and VSQX/VPR edge cases);
+   - Contribute real rendered-vocal vs reference-vocal pairs to refine `src/vwa/analysis/vocal_render_diff.py` issue ranking and host-aware suggestions.
+2. **Format Fidelity & Ecosystem Interop**
    - Real-host round-trip verification and edge-case fixes across VWA's 16+ project formats (`SVP`, `USTX`, `VPR`/`VPRX`, `VSQX`, `ACEP`, `TLPX`, etc.), `commonnote` companion scripts, and REAPER `.rpp` workflows.
-5. **Cross-Vendor GPU (AMD / Intel) & ONNX Model Qualification**
+3. **Cross-Vendor GPU (AMD / Intel) & ONNX Model Qualification**
    - Real-hardware RDNA2/3/4 or Intel Arc WebGPU/DirectML benchmarks, `llama.cpp` Vulkan checks for Qwen3-ASR, or license-clean (no `CC BY-NC-SA` / GPL) ONNX separation candidates verified under `separation_onnx.py` (see [AMD/Intel GPU Guide](docs/AmdGpuAdaptation.zh-CN.md) & [M4 Report](docs/SeparationM4QualificationReport.zh-CN.md)).
-6. **Localization (EN / JA), Docs & Walkthrough Videos**
-   - Improve English/Japanese UI catalogs (`assets/i18n/{en,ja}/*.json`) and user docs, contribute Mandarin/Cantonese phoneme gold samples, or create short end-to-end tutorials.
+4. **Mandarin/Cantonese Phoneme Benchmarks & v4.3 White-Box Research**
+   - Expand M6C Mandarin/Cantonese human phoneme gold benchmarks & external SOFA comparisons;
+   - Explore strict correlation-gated official-instrumental sub-sample inversion, Mandarin/Cantonese tone-melody ("倒字协音") QA, continuous curve-driven PV/mouth sync, and cross-engine auto-harmony.
+5. **Localization (EN / JA), Docs & Walkthrough Videos**
+   - Improve English/Japanese UI catalogs (`assets/i18n/{en,ja}/*.json`) and user docs, or create short end-to-end tutorials.
 
 > **Mandatory Scout-Before-Build Gate (`ADR-0006` & `ADR-0007`)**: Before building a new feature, algorithm/model, format parser, or editor bridge, follow [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) (15-minute upstream & license check) and record an explicit **Adopt / Wrap / Port Algorithm / Build** decision. Check the **Won't-Do** boundaries in [ROADMAP.md](docs/ROADMAP.md) (no black-box voice cloning, no silent full-featured DAW piano roll, no middleman editor-CRUD proxy, no PyTorch/CUDA in production separation).
 

@@ -1,6 +1,6 @@
 # VWA 路线图（Roadmap）
 
-> 最后更新：2026-12-23（已完成阶段一 v4.1 收口、阶段二 v4.2 Stage 1–4B 及 [ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md) 白盒人声转向中的 **Phase A**、**Phase B1** 与 **Phase B2/B2-R**；下一主线为 **Phase B3 轻量收口 → Phase C 渲染干声声学 Diff 与白盒声学 MCP 升级 → Phase D v4.2.0-beta/stable 发版**）。本页记录 VWA 的产品定位、演进主线与取舍边界，不承诺固定发布日期。
+> 最后更新：2026-12-24（已完成阶段一 v4.1 收口、阶段二 v4.2 Stage 1–4B、[ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md) 白盒人声转向 **Phase A / B1 / B2-R / B3 / C1 / C2**、**Phase D1–D3 真实素材深度评测与调优**、**`vwa-mcp 4.3.1`** 上架 PyPI 与官方 MCP Registry，以及 **P0+P1 冷启动/切页/内存优化**；下一步为 **Phase D4 真机整曲试听与外部宿主核验 → Phase D5 `v4.2.0-beta.1` → `v4.2.0` 稳定版发版**）。本页记录 VWA 的产品定位、演进主线与取舍边界，不承诺固定发布日期。
 >
 > **产品定位**：VWA 定位为以 **「白盒人声声学处理与跨引擎稀疏编译」** 为不可替代护城河的术力口与翻唱 **「全歌曲制片中枢（Song Production Hub）」**——聚焦外部专业编辑器与纯文本大模型都做不到的三层白盒能力：**音频物理层**（拆轨、音高/气口/响度/气声/张力/真假声/音素提取与修音）→ **表演语义与风格基因层**（权威分句骨架、稀疏控制点、可蒸馏复用的白盒风格卡片 JSON，让无音频多模态的大模型也能理解与编排唱腔）→ **宿主编译与听觉质检层**（按目标软件能力透明协商生成可手修工程，并对编辑器渲染出的干声做逐字声学 Diff 质检）；并贯通混音/REAPER 导出与轻量 PV 交付。
 >
@@ -51,13 +51,13 @@
   - **Wave 1 + Stage 1–3A**：建立 Qt-free `EditIR` / `NativeBinding` / `ScoreEditEngine` 与目标宿主插值回评引擎；默认导出由 5 ms 密点切换为可手修稀疏控制点（`expression_density='editable'`，中位数 2–6 点/音符）；修复 SV2 `pitchControls` `type:"curve"` 拍平缺陷；以 `EditPolicy` + 12 条硬边界取代旧版一刀切保护锁；保持离线 MCP 2.0 稳定 10 工具、版本检查、幂等日志与检查点撤销。
   - **Stage 3B + Wave A + Wave H**：上线 M6A 能力协商回执卡片、设置页「本地 AI 助手（MCP）」一键配置面板、根目录 `llms.txt` / `skills/vwa-tuning/SKILL.md` / `Setup-AgentMCP.ps1`；收敛全仓 16 种工程格式至 `conversion_registry` 单一真相源，隔离 `midi/*` 中间底稿与 `exports/` 成品，补齐本地 CI-L0 架构守卫。
   - **Stage 4（已完成）**：补齐 `acep`、`ustx`、`vocaloid`（VPR/VPRX/VSQX）全 6 宿主原生稀疏无损 Codec；在 `song_ops` 上线 `edit_notes` / `edit_curves` / `batch` / `preview_edits`（仍守住 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行）。
-  - **Stage 4B（已完成并正式上架）**：打包跨平台纯 Python 瘦包 `vwa-mcp`（576 KiB，支持 `uvx vwa-mcp`），打通 GitHub Actions OIDC 免密钥自动发布流水线，**已上架 PyPI（`vwa-mcp 4.2.1`）与官方 MCP Registry（`io.github.Transilent/vwa-mcp`）**。
+  - **Stage 4B（已完成并正式上架）**：打包跨平台纯 Python 瘦包 `vwa-mcp`（约 650 KiB，支持 `uvx vwa-mcp`），打通 GitHub Actions OIDC 免密钥自动发布流水线，**已上架 PyPI 与官方 MCP Registry（`io.github.Transilent/vwa-mcp`，最新 `4.3.1`）**。
 - **架构止损（[ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)）**：
   - **正式取消原 Stage 5（Desktop Single-Writer GUI Command Bridge 本地文件邮箱遥控旧钢琴卷帘）**：不再为无发声闭环的旧内置卷帘堆砌遥控基建，也不做“Agent → VWA → 编辑器”的二道贩子 CRUD 中间层。
 
 ---
 
-### 阶段二白盒人声中枢演进（Phase A / B 已落地，推进 Phase C / D）
+### 阶段二白盒人声中枢演进（Phase A / B / C / D1–D3 + 性能优化已落地，推进 D4–D5 发版）
 
 - **Phase A（已完成 · 共享 Chorus 声学底座、权威分句、核对根治与已有工程注入）**
   - **共享声学与谱面匹配底座下沉**：已从 `src/vwa/chorus/chorus_score_match.py` 与 `chorus_analysis.py` 抽提零耦合纯 NumPy 内核下沉至 `src/vwa/analysis/`（`score_matching.py`、`vocal_structure.py`），Chorus 保留薄壳兼容并严守核心域零反向导入与 `SCC == 0`；
@@ -79,11 +79,15 @@
 
 - **Phase C（已完成 · 成品质检闭环与白盒声学 MCP 升级）**
   - **C1「原唱干声 vs 编辑器渲染干声」成品质检（已完成）**：将 `chorus_precision.py` 的 `ordered_phone_matches` 共享原语下沉至 `src/vwa/analysis/vocal_render_diff.py`，落地全局时间偏移校准、响度自动匹配、八度/移调检测、逐句与逐音发音准/颤音/抢拖拍/响度/气声诊断及带宿主通道名与具体字眼的拟人实操建议；并在「校对与快速调教」顶部第 3 个一级 Tab **`成品质检`** 上线（支持汉字+拼音双层展示、响度匹配时间对齐 A/B 对比试听与 JSON 报告导出）；
-  - **C2 白盒声学 MCP 升级（已完成）**：严守 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行红线，在 `song_ops`（`src/vwa/state/song_whitebox_ops.py`）上线 `inspect_phrases`（含拼音空格化与挂汉字不改拼音）、`arrange_phrase_styles`（跨句多风格稀疏编译）、`distill_style_card`（批量蒸馏白盒风格卡）、`inject_reference_to_score`（100% 保音符注入原唱）与 `diff_rendered_vocal`（成品质检）；同步将轻量瘦包 `vwa-mcp` 升级至 `4.3.0`（跨平台 `lightweight_score` 原生支持 `inspect_phrases` 与 `arrange_phrase_styles`），贯通「白盒编排 → 编辑器渲染 → 成品质检 → 精准微调」Agent 闭环；
+  - **C2 白盒声学 MCP 升级（已完成）**：严守 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行红线，在 `song_ops`（`src/vwa/state/song_whitebox_ops.py`）上线 `inspect_phrases`（含拼音空格化与挂汉字不改拼音）、`arrange_phrase_styles`（跨句多风格稀疏编译）、`distill_style_card`（批量蒸馏白盒风格卡）、`inject_reference_to_score`（100% 保音符注入原唱）与 `diff_rendered_vocal`（成品质检）；同步通过 OIDC 发布跨平台轻量瘦包 **`vwa-mcp 4.3.1`**（PyPI & 官方 MCP Registry，`lightweight_score` 原生支持 `inspect_phrases` 与 `arrange_phrase_styles`），贯通「白盒编排 → 编辑器渲染 → 成品质检 → 精准微调」Agent 闭环；
   - **轻量外部编辑器接力（按需）**：保留 `commonnote`、REAPER `.rpp`、TuneLab 只读探针与外部宿主启动/文件回流监听。
 
-- **Phase D（v4.2.0-beta → v4.2.0 稳定版收口）**
-  - 遵循发版通道原则，先通过两阶段 ModelScope 镜像发布 **`v4.2.0-beta.1`** 完成真机与社区验证，再转正 **`v4.2.0` stable** 并同步全仓用户/开发者/Agent 文档。
+- **Phase D（真实素材调优、性能收口与 `v4.2.0-beta.1` → `v4.2.0` 发版）**
+  - **D1 真实素材定量评测与调优（已完成）**：在 6 组真实多语种/多宿主/367s 长曲与 G5-A 可控真声扰动集上根治 9 项真实问题（776 音符长曲汉字分句漂移归零、6 宿主稀疏控制点收敛至 3–6 点/音符、错配音频置信度门控拦截、VSQX 尾部敏感度锁死蒸馏只读解耦、长曲成品质检峰值内存直降 80% 与 ±12st 误报收敛）；
+  - **D2 旧页彻底退场、全仓错页清扫与七态视觉门禁（已完成）**：彻底移除旧全屏 `StyleWorkshop.qml`（-1281 行），统一收拢至内嵌 `TuningInlineDistillCard.qml`；清扫全仓错页/旧别名/残留旧命名，通过 1440×900 真实中文七态截图自审与 `heavy_8mb.svp` 零警告压测；
+  - **D3 `vwa-mcp` 双档位闭环加固（已完成）**：干净虚拟环境实测修复 PyPI `4.3.0` VSQX 缺依赖与重放缺陷，强化路径沙箱与文档契约一致，已发布 **`vwa-mcp 4.3.1`**；
+  - **冷启动、切页与内存 P0+P1 优化（已完成）**：混音 EQ 频响改纯 NumPy 解析式彻底移出主线程 `scipy`（混音冷切快 3.3 倍）、三大重页按需 `Loader` 拆分、启动零 `numpy` + OpenBLAS 限流与 `ShellAccelerator` 缓存（全 9 页访问后 Commit 内存直降 81.5%、RSS 降 34.9%）；
+  - **D4–D5（下一步）**：完成真人整曲试听与外部宿主实机核验后，遵循发版通道原则通过两阶段 ModelScope 镜像发布 **`v4.2.0-beta.1`**，经真机与社区回归后转正 **`v4.2.0` stable**。
 
 ---
 

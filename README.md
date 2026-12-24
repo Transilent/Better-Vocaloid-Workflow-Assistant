@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Open-source desktop companion workbench for singing-voice synthesis on Windows</strong><br>
-  Separation &amp; Transcription · Tuning &amp; Lyrics · Vocal Repair · Multitrack Mixdown · PV Delivery · Format Conversion
+  Separation &amp; Reference Injection · Review &amp; Quick Tune · Render QA · Vocal Repair · Multitrack Mixdown · PV Delivery · Format Conversion · MCP
 </p>
 
 <p align="center">
@@ -54,16 +54,15 @@ VWA (Vocaloid Workflow Assistant) is a song-centric Windows desktop tool that gr
 
 ## Features
 
-- **Preparation (Separation, Transcription & Lyrics)**
-  - Import local audio/video files or paste Bilibili BV IDs/URLs, with a batch queue for multiple songs.
+- **Preparation (Separation, Transcription & Reference Injection)**
+  - Dual top-level modes: **Auto-Transcribe from Audio** (local audio/video or Bilibili URLs, batch queue, arbitrary N-stem dry vocal import) and **Inject Reference Vocal into Existing Score** (keeps existing notes & lyrics 100% untouched while aligning and injecting sparse white-box vocal curves with a capability negotiation receipt).
   - Lead / backing vocal / instrumental separation (single- or dual-vocal modes) with immutable stage checkpoints, **4 selectable harmony-repair policies** (raw / light / strong / keep-unison — zero model rerun when switching), a **15-second loudness-matched A/B excerpt audition**, plus optional analysis-only dereverb that leaves exported stems untouched.
-  - Automatic tempo estimation, note transcription, reference pitch extraction, independent MIDI shared-note suppression, format-aware vocal expression parameter toggles (loudness, breathiness, tension, voicing, falsetto), and **Mandarin / Cantonese / Japanese / English** lyric recognition or reference alignment.
+  - Automatic tempo estimation, note transcription, reference pitch extraction, independent MIDI shared-note suppression, format-aware expression toggles, punctuation-preserving lyrics input, and **Mandarin / Cantonese / Japanese / English** lyric recognition or reference alignment.
   - Open the output folder directly or send exported projects straight to **TuneLab** or **ACE Studio**.
-- **Vocal Synth Tuning & Batch Lyrics**
-  - Non-destructive 3-layer editing (notes, style/reference regions, drawn pitch curves) with optional vocal pitch and openness references.
-  - **`commonnote` open clipboard JSON** copy/paste across singing editors with single-step Undo/Redo.
-  - Batch lyric fill (up to 4,096 notes) supporting whole-track, forward-from-selection, multi-selection, loop fill, and flexible split modes (auto, space-separated, Chinese Pinyin, etc.).
-  - **Toneless Chinese Pinyin** mode (`ü→v` and common polyphone disambiguation) for importing into VOCALOID editors.
+- **Review & Quick Tune (3-Tab Workbench: Review & Lyrics · Style & Export · Render QA)**
+  - **Review & Lyrics**: 3-tier authoritative phrase segmentation (NetEase YRC/LRC → punctuated text → breath/rest fallback), automatic Pinyin spacing & **Attach Hanzi Reference** (dual-line display without mutating score Pinyin notes), banded-DP Hanzi↔Pinyin lyric comparison & in-place fill (up to 4,096 notes), soft-piano fallback audition (never pitch-shifted vocals), lossless `ScoreEditEngine` review fixes, and **`commonnote` open clipboard JSON** copy/paste.
+  - **Style & Export**: **Sparse human-editable native control points** by default (median 3–6 pts/note), read-only auto-zoom white-box curve preview (manual drawing collapsed by default), multi-phrase checkboxes for **batch multi-style arrangement** and inline **batch style card distillation**.
+  - **Render QA**: compare an external editor's rendered vocal WAV against the original reference vocal with automatic offset/loudness alignment, octave/transpose detection, loudness-matched A/B audition, and natural host-aware suggestions naming exact target channels (`pitchDelta` / `pitd` / `PIT` / `pitchBend`).
 - **Vocal Repair (Chorus Workbench)**
   - Continuous-pitch piano roll for adjusting pitch, timing, and gain of recorded vocal stems, plus region cleanup, take comping, and A/B auditioning.
   - Optional **Show Vocal Repair workspace** toggle under Settings so virtual-singer-only users can hide the Chorus entry anytime.
@@ -104,7 +103,7 @@ Visit the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-W
 
 ## For AI Agents & MCP Integration
 
-VWA ships with a local **stdio MCP server** (`src/vwa/mcp/server.py`, 10 tools including song-level `song_ops`, `convert_score_project`, `run_preparation`, `chorus_ops`, and `export_mixdown`) with checkpoints, optimistic revision guards, and undo — so Claude Code, Codex, Cursor, Antigravity, or other MCP-compatible agents can inspect, convert, tune, mix, and verify vocal projects safely on Windows.
+VWA ships both a cross-platform pure-Python package **`vwa-mcp`** on [PyPI](https://pypi.org/project/vwa-mcp/) and the Official MCP Registry (`io.github.Transilent/vwa-mcp`, latest `4.3.1` — run directly via `uvx vwa-mcp` for phrase inspection, Hanzi attachment, multi-style sparse compilation, and 16+ format conversion) and a full Windows desktop runtime (`src/vwa/mcp/server.py`, 10 stable tools, 23 `song_ops` actions covering reference injection, batch style distillation, render-diff QA, separation/transcription, `chorus_ops`, mixdown export, checkpoints, and undo).
 
 - **Machine-readable index**: [llms.txt](llms.txt)
 - **Installable Agent Skill**: [skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)
@@ -125,7 +124,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -
 ## Docs & Contributing
 
 - **Documentation**: [Documentation Hub](docs/README.md) · [User Guide](docs/UserGuide.en.md) · [Roadmap](docs/ROADMAP.md) · [Portable Guide](docs/Portable.en.md) · [Architecture](docs/Architecture.en.md) · [Changelog](CHANGELOG.md)
-- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [Developer Guide (ZH)](docs/DeveloperGuide.zh-CN.md) for local setup, CI guardrails, and high-impact next tracks (**M6 White-Box Vocal Mimicry**, **M7 Song-Level MCP 2.0 & GUI Bridge**, **M8 SynthV 2 Pro live bridge**, format fidelity, and AMD/Intel WebGPU benchmarks).
+- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [Developer Guide (ZH)](docs/DeveloperGuide.zh-CN.md) for local setup, CI guardrails, and high-impact next tracks (**v4.2 real-host round-trip & Render QA feedback**, **16+ format fidelity**, **AMD/Intel WebGPU & ONNX model qualification**, **Mandarin/Cantonese phoneme gold benchmarks**, and **v4.3 white-box vocal research**).
 
 ## License & Credits
 

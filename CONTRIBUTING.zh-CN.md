@@ -6,28 +6,23 @@
 
 ---
 
-## 最值得参与的贡献方向（v4.2+ 白盒人声中枢赛道）
+## 最值得参与的贡献方向（v4.2 实机收口 & v4.3 研究赛道）
 
-VWA 4.1–4.2 已收口分离可靠性、声明式 ONNX 架构、15s 对比试听、全 6 宿主无损稀疏 Codec、Song-Level MCP 2.0 离线工具以及 `vwa-mcp` 轻量包（PyPI / 官方 MCP Registry）。按 [ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)，我们已**取消原 Stage 5 桌面 GUI 邮箱桥**，聚焦外部专业编辑器与纯文本大模型做不到的白盒人声核心。如果你打算为 VWA 写代码或贡献测试素材，以下赛道收益最高（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
+VWA 4.2 已完成白盒人声中枢转型（[ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)）：包括共享 Chorus 纯声学/谱面匹配底座下沉、权威三档分句与拼音/汉字双层对照、准备页「已有工程注入原唱」、重构后的「校对与快速调教」三 Tab（核对与灌词 / 风格与导出 / 成品质检，旧全屏 `StyleWorkshop.qml` 已彻底退场）、**`vwa-mcp 4.3.1`**（PyPI & 官方 MCP Registry）以及 P0+P1 冷启动/切页/内存优化。如果你打算为 VWA 写代码或贡献真实素材，以下赛道收益最高（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
 
-1. **Phase A · 共享声学底座、权威分句、核对根治与已有工程注入（最高优先级）**
-   - 将 `chorus_score_match.py` 与 `chorus_analysis.py` 的纯声学/乐理/谱面匹配算法下沉至 `src/vwa/analysis/`（严守核心域零反向导入 `vwa.chorus`），用局部调式、稳态主体定音与和声乐句保护升级扒谱和核对准确率；
-   - 保留网易云 `YRC` 逐行/逐字时间戳、本地 `LRC` 时间戳与准备页填词标点符号，落地“权威源优先、算法作辅助”的分句器；
-   - 将核对修正统一切入无损 `ScoreEditEngine` 根治静默吞点击，并落地**「已有干净工程 + 原唱音频 → 对齐注入白盒参数（原音符与歌词 100% 不动）」**引擎。
-2. **Phase B · 准备页双模式、乐句聚焦校对台与白盒多风格编排**
-   - 准备页新增顶部双模式 Tab（`从音频自动扒谱` / `已有工程注入原唱`）并保留填词标点；
-   - 将臃肿的旧调音页瘦身为**乐句聚焦校对台**（左侧乐句与问题对照 + 右侧 4–8s 聚焦微卷帘 + 原唱/轻钢琴对照不做变调试听 + 二次灌词重对齐 + 一键交棒外部编辑器）；
-   - 将风格工坊升级为**白盒风格卡片蒸馏 + 按乐句贴风格胶囊**（支持一首歌多风格编排与纯文本 LLM 语义读写）。
-3. **Phase C · 渲染干声声学 Diff 质检与白盒声学 MCP 升级**
-   - 复用 `chorus_precision.py` 逐音素双轨对齐，打造「原唱干声 vs 编辑器渲染干声」逐字声学 Diff 质检台；
-   - 升级 `vwa-mcp` 聚焦白盒声学分析、已有工程注入、风格蒸馏/乐句编排与听觉质检（远离通用 CRUD 二道贩子）。
-4. **格式保真与跨软件生态互通**
+1. **真实外部宿主回开与成品质检校准（高优先级）**
+   - 在真实 Synthesizer V / VOCALOID / OpenUtau / TuneLab / ACE Studio 中打开 VWA 导出的稀疏工程并反馈手修观感（尤其是整曲 USTX 力度轨稀疏度、SV2 曲线与 VSQX/VPR 边界）；
+   - 提供真实合成渲染干声 WAV 与对应原唱干声案例，持续打磨 `src/vwa/analysis/vocal_render_diff.py` 的诊断排序与宿主实操建议。
+2. **格式保真与跨软件生态互通**
    - 16+ 工程格式边界案例修复与真实宿主回开验证（`SVP`、`USTX`、`VPR`/`VPRX`、`VSQX`、`ACEP`、`TLPX` 等）；
    - 扩展 `commonnote` 配套宿主脚本指南与 REAPER `.rpp` 导出选项。
-5. **跨厂商 GPU（AMD / Intel）与新 ONNX 分离模型评测**
+3. **跨厂商 GPU（AMD / Intel）与新 ONNX 分离模型评测**
    - 在已有 `separation_onnx.py` 声明式架构下提供真实 RDNA2/3/4 或 Intel Arc 的 WebGPU / DirectML 实机基准、Qwen3-ASR `llama.cpp` Vulkan 验证，或经许可证审查（拒 `CC BY-NC-SA`/GPL）与无 NaN 检验的高质 ONNX 候选模型（见 [AMD/Intel GPU 指南](docs/AmdGpuAdaptation.zh-CN.md) 与 [M4 实测报告](docs/SeparationM4QualificationReport.zh-CN.md)）。
-6. **三语翻译、教程与真实评测素材**
-   - 完善 `en` / `ja` 界面文案与文档、补充中粤人工音素金标、制作 3–4 分钟闭环演示视频与脱敏多语种测试案例。
+4. **中粤人工音素金标与 v4.3 白盒研究储备**
+   - 补齐 M6C 中粤人工音素金标与 SOFA 外部对照评测；
+   - 探索官方伴奏亚采样反相提取（严格相关性自检前提）、华语/粤语「倒字协音」声调质检、以及连续曲线直驱 PV/口型与跨引擎轻量自动和声。
+5. **三语翻译、教程与真实评测素材**
+   - 完善 `en` / `ja` 界面文案与文档、制作 3–4 分钟闭环演示视频与脱敏多语种测试案例。
 
 > **立项前必读（防反复造轮子门禁）**：新增功能、算法/模型、格式解析器或编辑器桥接前，请先按 [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) 完成 15 分钟上游调研，并在 Issue / PR 中写明 **Adopt / Wrap / Port Algorithm / Build** 决策。明确不做的边界（不做黑盒真人声纹克隆、不自研无发声闭环的重型内置钢琴卷帘/DAW、不做二道贩子 CRUD 代理、不把 PyTorch/CUDA 引入生产分离主线）见 [ROADMAP.md](docs/ROADMAP.md#明确不做wont)。
 

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### 白盒人声中枢转型（v4.2 研发主线，对应 ADR-0007）
+- **共享声学底座、权威三档分句与「已有工程注入原唱」（Phase A / B1 / D1）**：
+  - 将 `chorus_score_match`、`chorus_analysis` 与 `chorus_precision` 的通用声学/谱面匹配原语下沉至零耦合 `src/vwa/analysis/`（`score_matching.py`、`vocal_structure.py`、`phrase_segmenter.py`、`vocal_render_diff.py`），严守核心域零反向导入 `vwa.chorus`；
+  - 准备页升级顶部双模式 Tab（**`从音频扒谱`** / **`已有工程注入原唱`**），填词框完整保留标点与换行；`已有工程注入原唱` 在 100% 保留原有音符与歌词不动的前提下，自动对齐原唱干声并注入稀疏可手修白盒参数（全 6 宿主中位密度 3–6 点/音符，内置错配/超短音频置信度门控与能力协商回执）；
+  - 权威三档分句器优先消费网易云 `YRC` 逐字时间戳 / `LRC` 时间戳 → 带标点歌词 → 声学换气谷兜底，经 776 音符真实中文长曲调优将多/少字边界漂移收敛至 `0` 音符，并支持 `nü/hái/ài` 声调拼音空格排版与 `br/rest` 过滤。
+- **「校对与快速调教」三 Tab 重构、内嵌风格蒸馏与「成品质检」（Phase B2 / B2-R / B3 / C1 / D2）**：
+  - 彻底移除旧全屏 `StyleWorkshop.qml`（-1,281 行），统一收拢为 **「核对与灌词 | 风格与导出 | 成品质检」** 三一级 Tab 与全新空状态启动引导页；清扫全仓旧别名、错页跳转与残留前朝命名；
+  - **核对与灌词**：拼音工程自动按空格排版，灌词抽屉默认提供 **「挂汉字对照」**（双行展示汉字与空格拼音而不改动工程音符拼音）；无原唱干声时自动切为柔和轻钢琴兜底试听（绝不做变调试听），核对修正全部切入无损 `ScoreEditEngine` 消除静默点击失败；
+  - **风格与导出**：上方为自动纵向放大的只读白盒曲线预览台（应用卡片 0ms 即时刷新，`手绘微调` 默认收起按需开启），左侧支持多选乐句复选框 + `全选 / 反选 / 仅当前` 批量套用多风格与原地内嵌批量蒸馏风格卡（`TuningInlineDistillCard.qml`，并修复 VSQX 尾部敏感度重置锁死蒸馏读取问题）；
+  - **成品质检（Tab 3）**：导入外部编辑器渲染干声对比原唱干声，自动校准全局时间偏移、匹配响度、识别 ±12 半音移调与逐句/逐字偏差，提供响度匹配 A/B 对比试听与结合目标宿主原生通道（`pitchDelta` / `pitd` / `PIT` / `pitchBend`）的拟人实操建议；经 367s 全曲调优峰值内存由 2.76 GB 压降至 548 MB（-80%）。
+- **白盒声学 MCP 升级与 `vwa-mcp 4.3.1` 上架（Stage 4B / Phase C2 / D3）**：
+  - 严守 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行红线，在 `song_ops` 上线 `inspect_phrases`、`arrange_phrase_styles`、`distill_style_card`、`inject_reference_to_score`、`diff_rendered_vocal` 五大白盒动作（共 23 项歌曲动作），配齐 `if_revision` 并发锁、`command_id` 幂等重放与全路径沙箱；
+  - 通过 GitHub Actions OIDC 免密钥发布跨平台纯 Python 瘦包 **`vwa-mcp 4.3.1`**（约 650 KiB，支持 `uvx vwa-mcp`）至 PyPI 与官方 MCP Registry（`io.github.Transilent/vwa-mcp`），同步更新 `llms.txt`、`skills/vwa-tuning/SKILL.md`、`Setup-AgentMCP.ps1` 与 MCP 文档。
+- **冷启动、切页与内存架构优化（P0 + P1）**：
+  - 混音 EQ 频响改用纯 NumPy 解析式替换主线程 `scipy.signal.sosfreqz`（精度 `<= 1e-10`），`scipy` 仅在真正起音频 DSP Worker 时加载，混音页冷切提速 **3.3 倍**（`2,103 ms → 639 ms`，QML 创建快 13.7 倍）；
+  - 对 `TuningPage`（`QObject` 降 77.3%）、`MixdownPage`（降 61.9%）、`PreparationPage`（降 45.5%）与 `Main.qml` 隐藏浮层做安全按需 `Loader` 拆分，结合首屏零 `numpy` 懒导入、OpenBLAS 线程限流与 `ShellAccelerator` 缓存，全 9 页访问后 Commit 虚拟内存直降 **81.5%**（`1.85 GB → 341 MB`）、RSS 物理内存直降 **34.9%**（`437 MB → 285 MB`）。
 - **扒谱速度与精度调优、N 轨自定义干声导入与带状 DP 歌词对照/原位翻填（特别致谢 `@茉茶旷世奇才`）**：
   - **GAME 默认 8 步 + 模式自适应解码阈值 + 保守 RMVPE 精修**：经 GTSinger 多语种金标与真实中文干声消融验证，默认扒谱步数由 16 优化为 8（提速约 41% 且起音/尾音精度提升）；带歌词对齐保持 `0.20/0.20`、无歌词纯音符模式自适应切换为 `0.10/0.15`；新增保守释放尾音裁剪与同音高 RMS 能量谷重起音检测（带歌词进复核清单，无歌词自动切分且不盲目覆写原音符音高）；
   - **任意 N 轨干声导入与音程自动角色标注**：准备页「使用已有分轨」支持动态添加多条人声干声 WAV（`vocal_1..N`），按与主唱的重叠音程中位数自动归类为主唱 / 上和声 / 下和声 / 八度 / 叠唱并命名，打通全宿主多轨导出与缓存；
