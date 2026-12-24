@@ -12,11 +12,11 @@ import tempfile
 
 
 SHARED_DIRECTORIES = ('dependencies', 'models', 'vendor', 'components')
-PROGRAM_DIRECTORIES = ('src', 'tests', 'tools', 'assets', 'docs', 'packaging', '.github')
+PROGRAM_DIRECTORIES = ('src', 'tests', 'tools', 'assets', 'docs', 'packaging', 'skills', '.github')
 PROGRAM_FILES = {'VWA.exe', 'LICENSE', 'README.md', 'README.zh-CN.md', 'README.ja.md',
                  'CHANGELOG.md', 'CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md', 'SECURITY.md',
                  'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.zh-CN.md',
-                 'pyproject.toml', '.editorconfig', 'CMakePresets.json', 'server.json'}
+                 'pyproject.toml', '.editorconfig', 'CMakePresets.json', 'server.json', 'llms.txt'}
 
 
 def _native(path):
