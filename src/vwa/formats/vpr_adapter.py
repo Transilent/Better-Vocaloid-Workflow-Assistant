@@ -625,26 +625,68 @@ def _write_step_grid(original, grid, values, baseline, default, *, prune_redunda
 
 
 def apply_manual_pitch(original, dest, _format, spans, *, cancel):
-    """Compose in cents and quantize back to PIT at the unchanged local PBS."""
+    """Compose in cents and quantize back to PIT, auto-raising PBS when needed."""
     import numpy as np
     from vwa.tuning.tuning_pitch_math import CAPACITY, PROTECTED, mix_pitch_samples, pitch_tick_grid
 
     idx, styled = _curve(dest, PIT)
     _, base = _curve(original, PIT)
-    _, sensitivity = _curve(original, PBS)
-    if styled is None or base is None or sensitivity is None or sensitivity != _curve(dest, PBS)[1]:
+    pbs_idx, sensitivity = _curve(original, PBS)
+    dest_pbs_idx, dest_sensitivity = _curve(dest, PBS)
+    if styled is None or base is None or sensitivity is None or sensitivity != dest_sensitivity:
         raise ValueError(PROTECTED)
     grid = pitch_tick_grid(spans, MAX_EDIT_TICKS)
     default, low, high = PIT_SPEC
-    quantum = 100 * step_values(grid, sensitivity['events'], PBS_SPEC[0]) / 8192.
+    old_pbs_grid = step_values(grid, sensitivity['events'], PBS_SPEC[0])
+    quantum = 100. * old_pbs_grid / 8192.
     old = step_values(grid, styled['events'], default)
     baseline = step_values(grid, base['events'], default) * quantum
-    target = mix_pitch_samples(grid, baseline, old * quantum, spans, -math.inf, math.inf, cancel=cancel) / quantum
-    # The positive limit is one quantum short of the nominal sensitivity.
-    if np.any(target < low - 1e-7) or np.any(target > high + 1.0000001):
-        raise ValueError('手绘超出现有 VOCALOID 弯音灵敏度范围，请缩小偏移。')
+    target_cents = mix_pitch_samples(grid, baseline, old * quantum, spans, -math.inf, math.inf, cancel=cancel)
+    max_abs_cents = float(np.max(np.abs(target_cents))) if target_cents.size else 0.0
+    pbs_events = list(sensitivity['events'])
+    need_raise = bool(target_cents.size and np.any(
+        (target_cents / quantum < low - 1e-7) | (target_cents / quantum > high + 1.0000001)
+    ))
+    pbs_raised = False
+    if need_raise:
+        existing_max = max((int(ev['value']) for ev in pbs_events), default=PBS_SPEC[0])
+        needed_pbs = min(PBS_SPEC[2], max(PBS_SPEC[0], existing_max, int(math.ceil(max_abs_cents / 100.0 + 1e-9))))
+        if needed_pbs > existing_max or not pbs_events or any(int(ev['value']) < needed_pbs for ev in pbs_events):
+            # Rescale existing PIT events proportionally so untouched regions preserve their exact pitch in cents.
+            if styled['events']:
+                ev_xs = np.asarray([int(ev['pos']) for ev in styled['events']], dtype=np.int64)
+                ev_old_pbs = step_values(ev_xs, pbs_events, PBS_SPEC[0])
+                styled = {
+                    **styled,
+                    'events': [
+                        {
+                            **ev,
+                            'value': int(max(low, min(high, round(int(ev['value']) * float(op) / float(needed_pbs))))),
+                        }
+                        for ev, op in zip(styled['events'], ev_old_pbs)
+                    ],
+                }
+            anchor_pos = min(
+                [int(ev['pos']) for ev in pbs_events] + [int(grid[0])] + [int(ev['pos']) for ev in styled['events']]
+            )
+            anchor_pos = min(0, anchor_pos) if pbs_events else min(0, int(grid[0]))
+            new_pbs_curve = {'name': PBS, 'events': [{'pos': max(0, anchor_pos), 'value': needed_pbs}]}
+            if dest.get('controllers') is None:
+                dest['controllers'] = []
+            if dest_pbs_idx is None:
+                dest['controllers'].append(new_pbs_curve)
+            else:
+                dest['controllers'][dest_pbs_idx] = new_pbs_curve
+            pbs_events = new_pbs_curve['events']
+            pbs_raised = True
+            quantum = np.full(grid.shape, 100. * needed_pbs / 8192., dtype=float)
+            old = step_values(grid, styled['events'], default)
+    max_cents = float(PBS_SPEC[2]) * 100.0
+    if max_abs_cents > max_cents:
+        target_cents = np.clip(target_cents, -max_cents, max_cents)
+    target = target_cents / quantum
     values = np.clip(np.rint(target), low, high).astype(np.int64)
-    if np.array_equal(values, old):
+    if np.array_equal(values, old) and not pbs_raised:
         return False, PIT
     replacement = _write_step_grid(styled, grid, values, old, default)
     if replacement is None:

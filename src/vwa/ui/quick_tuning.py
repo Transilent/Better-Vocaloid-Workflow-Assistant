@@ -126,6 +126,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     reviewAudioChanged = Signal()
     referenceTransportChanged = Signal()
     gpuCurveRevisionChanged = Signal()
+    acepRedirectRequested = Signal(str, str)
 
     @cached_property
     def _timeline_controller(self):

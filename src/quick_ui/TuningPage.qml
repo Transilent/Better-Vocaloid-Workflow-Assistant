@@ -135,6 +135,11 @@ Rectangle {
             if (secondaryItems.model.some(row => row.id === active)) secondaryReview.expanded = true
             Qt.callLater(page.scrollReviewCard)
         }
+        function onAcepRedirectRequested(targetPath, fileName) {
+            acepRedirectDialog.targetPath = targetPath
+            acepRedirectDialog.fileName = fileName
+            acepRedirectDialog.open()
+        }
     }
     readonly property bool referencePanel: controller.studioPanelMode === "reference"
     readonly property bool referenceActive: controller.studioModeKey === "reference"
@@ -182,6 +187,7 @@ Rectangle {
     }
     function exportProject() {
         destination.nameFilters = [view.projectSuffix.toUpperCase() + " (*." + view.projectSuffix + ")"]
+        destination.currentFolder = controller.suggestedProjectExportFolder()
         destination.selectedFile = controller.suggestedProjectExport()
         destination.open()
     }
@@ -1779,6 +1785,45 @@ Rectangle {
         title: page.t("选择参考原唱")
         nameFilters: [page.t("音频") + " (*.wav *.mp3 *.flac)"]
         onChosen: f => page.controller.setStudioReference(f)
+    }
+    UiDialog {
+        id: acepRedirectDialog
+        objectName: "tuningAcepRedirectDialog"
+        property string targetPath: ""
+        property string fileName: ""
+        theme: page.theme
+        width: Math.min(500, page.width - 32)
+        title: page.t("ACEP 需保存在原工程目录")
+        contentItem: ColumnLayout {
+            spacing: 10
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                color: page.theme.text
+                text: page.t("ACEP 工程依赖原目录的 Samples 与音频引用，不能直接保存到其他文件夹。")
+            }
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone
+                text: acepRedirectDialog.targetPath
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: page.t("取消")
+                    onClicked: acepRedirectDialog.close()
+                }
+                Button {
+                    objectName: "tuningAcepRedirectConfirm"
+                    primary: true
+                    text: page.t("一键改存到原工程目录")
+                    onClicked: {
+                        const target = acepRedirectDialog.targetPath
+                        acepRedirectDialog.close()
+                        if (target) page.controller.exportStudioProjectPath(target)
+                    }
+                }
+            }
+        }
     }
     VwaFileDialog {
         id: destination

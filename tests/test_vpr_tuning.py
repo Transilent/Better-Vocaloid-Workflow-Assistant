@@ -298,22 +298,30 @@ class VprTuningTests(unittest.TestCase):
             self.assertNotEqual(underlying[0], underlying[1])
             self.assertEqual(source.read_bytes(), source_bytes)
 
-    def test_manual_pitch_does_not_raise_pbs_to_fit(self):
+    def test_manual_pitch_auto_raises_pbs_and_preserves_untouched_cents(self):
         data = project()
         data['tracks'][1]['parts'][0]['notes'][0]['isProtected'] = False
         part = data['tracks'][1]['parts'][0]
-        curve(part, PBS)['events'] = [{'pos':0, 'value':1}]
+        curve(part, PBS)['events'] = [{'pos': 0, 'value': 1}]
+        curve(part, PIT)['events'] = [{'pos': 1200, 'value': 4096}]  # +50 cents at PBS=1, outside stroke
         with tempfile.TemporaryDirectory(prefix='vpr-ink-pbs-', dir=APP) as root:
             root = Path(root)
-            source = write_source(root/'source.vpr', data)
+            source = write_source(root / 'source.vpr', data)
             timeline = ProjectNotes.load(source)
             note, *_ = timeline.visible([timeline.editable[0]], 0, 50)
             a = note['start']
-            strokes = timeline.pitch_layer.gesture([], {}, note['id'], 'draw', [[a+.04, 180], [a+.1, 180]])
-            session = workflow.create_session(source, root/'session')
-            with self.assertRaisesRegex(ValueError, '弯音灵敏度'):
-                workflow.run_session(session, {'pitch_strokes':strokes})
-            self.assertFalse(list((session.parent/'outputs').glob('*.vpr')))
+            strokes = timeline.pitch_layer.gesture([], {}, note['id'], 'draw', [[a + .04, 180], [a + .1, 180]])
+            session = workflow.create_session(source, root / 'session')
+            result = workflow.run_session(session, {'pitch_strokes': strokes})
+            self.assertTrue(result['receipt_verified'])
+            exported = workflow.read_project(Path(result['output']))
+            out_part = exported['tracks'][1]['parts'][0]
+            out_pbs = curve(out_part, PBS)['events']
+            self.assertGreaterEqual(out_pbs[0]['value'], 2)
+            # Untouched tick at 1200 keeps ~+50 cents after rescaling to raised PBS.
+            new_pbs = out_pbs[0]['value']
+            untouched_pit = sampled(out_part, PIT, 1200)
+            self.assertAlmostEqual(untouched_pit * (new_pbs * 100.0 / 8192.0), 50.0, delta=0.5)
     def test_session_keeps_audio_and_non_selected_samples(self):
         data = project()
         with tempfile.TemporaryDirectory(prefix='vpr-qa-', dir=APP) as root:

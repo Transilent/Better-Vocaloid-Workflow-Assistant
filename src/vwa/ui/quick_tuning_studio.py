@@ -432,6 +432,13 @@ class QuickTuningStudioMixin:
         source = Path(self._display_source)
         return QUrl.fromLocalFile(strip_extended_prefix(source.with_stem(source.stem + '_已调音')))
 
+    @Slot(result=QUrl)
+    def suggestedProjectExportFolder(self):
+        if not self.project:
+            return QUrl()
+        source = Path(self._display_source)
+        return QUrl.fromLocalFile(strip_extended_prefix(source.parent))
+
     def _studio_options(self, *, preview=False):
         has_edits = self.project.note_edits if preview else self.project.has_score_changes
         if not self._targets and not has_edits:
@@ -448,16 +455,19 @@ class QuickTuningStudioMixin:
         self._apply_review_reference_options(options, indices)
         if options['expression_mode'] == 'reference':
             bindings = {**self._reference_bindings(), **{row['track_index']: row for row in options['reference_sources']}}
-            if not bindings:
+            bound_indices = [index for index in indices if index in bindings]
+            if not bound_indices:
                 options.update(expression_mode='preserve', **dict.fromkeys(_REFERENCE_FLAGS, False))
+                options['reference_sources'] = []
             else:
-                if reason := self._studio_reference_reason(indices):
+                if reason := self._studio_reference_reason(bound_indices):
                     raise ValueError(reason)
-                controls = set(self.project.reference_controls(indices))
+                controls = set(self.project.reference_controls(bound_indices))
                 for name in engine.REFERENCE:
                     key = 'reference_' + name
                     options[key] = name in controls and options[key]
-            options['reference_sources'] = [bindings[index] for index in indices if index in bindings]
+                options['track_indices'] = bound_indices
+                options['reference_sources'] = [bindings[index] for index in bound_indices]
         brush = {**self._brush(), 'preset': style_catalog.merged_style(self._brush()['preset'])}
         if (preserve and not any('source' in row['recipe'] for row in active_regions) and (
                 brush['preset'] != style_catalog.DEFAULT_STYLE_ID
@@ -486,26 +496,67 @@ class QuickTuningStudioMixin:
         if 'mouthOpening' in applied:
             controls.add('mouth_opening')
         flags = {'reference_' + name: native_names.get(name, name) in applied for name in controls}
-        if any(flags.values()):
+        bound_indices = [index for index in indices if index in bindings]
+        if any(flags.values()) and bound_indices:
             options.update(expression_mode='reference', **flags,
-                           reference_sources=[bindings[index] for index in indices if index in bindings])
+                           track_indices=bound_indices,
+                           reference_sources=[bindings[index] for index in bound_indices])
+
+    def _export_toast(self, text, kind='info'):
+        if text and hasattr(self.parent(), 'pushToast'):
+            self.parent().pushToast(text, kind)
+
+    def _export_fail(self, text):
+        self._studio_notice = text
+        self.changed.emit()
+        self._export_toast(text, 'warning')
+
+    @Slot(str)
+    def exportStudioProjectPath(self, path):
+        if not path:
+            self._export_fail(tr('请选择本机保存路径。'))
+            return
+        self.exportStudioProject(QUrl.fromLocalFile(str(path)))
 
     @Slot(QUrl)
     def exportStudioProject(self, url, *, after_export=None):
-        if not (self.project and url.isLocalFile() and not self.worker.kind and self._flush_draft()):
+        if not self.project:
+            self._export_fail(tr('请先载入调音工程。'))
+            return
+        if not url.isLocalFile():
+            self._export_fail(tr('请选择本机保存路径。'))
+            return
+        if self.worker.kind:
+            _LOG.info('Project export deferred because worker is busy: %s', self.worker.kind)
+            self._export_fail(tr('当前有任务正在进行，请等待完成后再导出。'))
+            return
+        if not self._flush_draft():
+            _LOG.warning('Project export blocked because draft flush returned False')
+            self._export_fail(tr('自动保存尚未完成，请稍后重试导出。'))
             return
         try:
             project, source = self.project, self._display_source
             options = self._studio_options()
             destination = url.toLocalFile()
-            if Path(source).resolve() == Path(destination).resolve():
+            source_path, dest_path = Path(source).resolve(), Path(destination).absolute()
+            if source_path == dest_path.resolve():
                 raise ValueError('请选择新文件名，原来的工程会保留。')
+            if project.project.get('format') == 'acep' and dest_path.parent.resolve() != source_path.parent:
+                suggested_name = dest_path.name
+                if (source_path.parent / suggested_name).resolve() == source_path:
+                    suggested_name = f'{source_path.stem}_已调音{source_path.suffix}'
+                redirect_target = str(source_path.parent / suggested_name)
+                notice = tr('请把新工程保存在原工程同一目录，以保留音频引用。')
+                self._studio_notice = notice
+                self.changed.emit()
+                self.acepRedirectRequested.emit(redirect_target, suggested_name)
+                return
         except (OSError, ValueError) as error:
-            self._studio_notice = tr(str(error))
-            self.changed.emit()
+            self._export_fail(tr(str(error)))
             return
 
         self._studio_notice = tr('正在导出虚拟歌手工程…')
+        self.changed.emit()
         amounts = dict(self._studio_amounts)
         gestures, job = self._expression_gestures, self.job
 
@@ -517,11 +568,16 @@ class QuickTuningStudioMixin:
         def finish(value, error):
             if error:
                 _LOG.warning('Project export failed: %s', error)
-                self._studio_notice = tr('未能导出虚拟歌手工程。请确认文件名和保存目录，或重新打开工程。')
+                if isinstance(error, ValueError) and str(error).strip():
+                    msg = tr(str(error))
+                else:
+                    msg = tr('未能导出虚拟歌手工程。请确认文件名和保存目录，或重新打开工程。')
+                self._export_fail(msg)
             else:
                 exported = str(Path(value).resolve())
                 self._saved_copy = exported
-                self._studio_notice = tr('已导出虚拟歌手工程') + ' · ' + Path(exported).name
+                msg = tr('已导出虚拟歌手工程') + ' · ' + Path(exported).name
+                self._studio_notice = msg
                 songs = getattr(self.parent(), 'songs', None)
                 if songs is not None and hasattr(songs, 'record_stage_output'):
                     songs.record_stage_output(
@@ -530,9 +586,10 @@ class QuickTuningStudioMixin:
                         job=self.job or None,
                         source=source,
                     )
+                self._export_toast(msg, 'success')
                 if after_export:
                     after_export(Path(exported))
-            self.changed.emit()
+                self.changed.emit()
 
         self.worker.start('tuning-exporting', work, finish)
 

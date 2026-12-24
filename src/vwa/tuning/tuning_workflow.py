@@ -1034,6 +1034,15 @@ def _publish_new_file(pending,destination):
         os.link(pending,native_path(destination))
 
 
+def _publish_file(pending, destination, *, overwrite=False):
+    if overwrite:
+        from vwa.app.vwa_io import replace_file
+
+        replace_file(pending, destination)
+    else:
+        _publish_new_file(pending, destination)
+
+
 EXPRESSION_CHANNELS = ('loudness', 'tension', 'breathiness')
 _USTX_EXPRESSION = {
     'loudness': ('dyn', -240, 120), 'tension': ('tenc', -100, 100),
@@ -1380,7 +1389,7 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
     format = snapshot.format
     if project_format(destination) != format or destination.resolve() == source:
         raise ValueError('请选择同格式的新工程文件名。')
-    if format in ('acep', 'ufdata') and destination.parent.resolve() != source.parent:
+    if format == 'acep' and destination.parent.resolve() != source.parent:
         raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
     handoff = prepared_reference_handoff(job, source)
     baseline = reference_snapshot(snapshot, options or {}, handoff)
@@ -1414,7 +1423,7 @@ def export_processed_project(snapshot, output, destination, *, cancel=lambda: No
         cancel()
         if file_hash(source) != expected_sha:
             raise ValueError('导出时检测到原工程改动，请刷新后重试。')
-        _publish_new_file(pending, destination)
+        _publish_file(pending, destination, overwrite=True)
         return str(destination)
     finally:
         if pending is not None:

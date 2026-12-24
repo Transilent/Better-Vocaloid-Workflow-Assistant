@@ -439,13 +439,14 @@ Rectangle {
             }
         }
         Rectangle {
-            readonly property real first: editor.dragging ? editor.dragFirst : editor.view.rangeFirst
-            readonly property real last: editor.dragging ? editor.dragLast : editor.view.rangeLast
+            readonly property bool hasRange: editor.dragging || (editor.view.rangeFirst !== undefined && editor.view.rangeFirst !== null && editor.view.rangeLast !== undefined && editor.view.rangeLast !== null)
+            readonly property real first: editor.dragging ? editor.dragFirst : Number(editor.view.rangeFirst || 0)
+            readonly property real last: editor.dragging ? editor.dragLast : Number(editor.view.rangeLast || 0)
             x: editor.toX(Math.min(first, last))
             width: editor.toX(Math.max(first, last)) - x
             y: Math.round((editor.view.mode === "all" ? 56 : 46) * editor.theme.scale)
             height: Math.max(0, parent.height - y)
-            visible: editor.view.count > 0 && width < editor.plotWidth && width > 1
+            visible: hasRange && editor.view.count > 0 && width < editor.plotWidth && width > 1
             color: editor.theme.accent
             opacity: .14
         }

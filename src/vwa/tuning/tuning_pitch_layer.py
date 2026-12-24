@@ -641,7 +641,7 @@ def _reference_native_pitch(data, format, part, raw, segments):
     from vwa.formats.vpr_adapter import MAX_EDIT_TICKS, PBS, PBS_SPEC, PIT, PIT_SPEC, _curve as controller
 
     slot, original = controller(raw, PIT)
-    _, sensitivity = controller(raw, PBS)
+    pbs_slot, sensitivity = controller(raw, PBS)
     if original is None or original['events'] or sensitivity is None or part.direct_pitch_spans:
         raise ValueError(PROTECTED)
     if not points:
@@ -652,16 +652,23 @@ def _reference_native_pitch(data, format, part, raw, segments):
     pbs = step_values(np.asarray(xs), sensitivity['events'], PBS_SPEC[0])
     cents = np.asarray(values, dtype=float)
     if np.any(np.abs(cents) > pbs * 100):
-        if sensitivity['events']:
-            raise ValueError('参考音高超出此片段原有的弯音灵敏度。')
-        # Establish sufficient sensitivity when the project still uses the default,
-        # and clamp stray F0 outliers beyond VOCALOID's ±24-semitone PBS ceiling.
-        pbs = min(PBS_SPEC[2], max(PBS_SPEC[0], math.ceil(max(abs(cents)) / 100.)))
+        # Auto-raise PBS (up to VOCALOID's ±24-semitone ceiling) so existing default PBS=2
+        # events never hard-fail reference pitch export; clamp only extreme F0 outliers.
+        existing_max = max((int(ev['value']) for ev in sensitivity['events']), default=PBS_SPEC[0])
+        raised_pbs = min(PBS_SPEC[2], max(PBS_SPEC[0], existing_max, int(math.ceil(max(abs(cents)) / 100.))))
+        pbs = np.full(cents.shape, float(raised_pbs), dtype=float)
         if np.any(np.abs(cents) > pbs * 100):
             cents = np.clip(cents, -pbs * 100.0, pbs * 100.0)
         if raw.get('controllers') is None:
             raw['controllers'] = []
-        raw['controllers'].append({'name': PBS, 'events': [{'pos': xs[0], 'value': pbs}]})
+        anchor = min(
+            ([int(ev['pos']) for ev in sensitivity['events']] or [int(xs[0])]) + [int(xs[0])]
+        )
+        pbs_curve = {'name': PBS, 'events': [{'pos': max(0, anchor), 'value': raised_pbs}]}
+        if pbs_slot is None:
+            raw['controllers'].append(pbs_curve)
+        else:
+            raw['controllers'][pbs_slot] = pbs_curve
     encoded = np.clip(np.rint(cents * 8192 / (pbs * 100.)), PIT_SPEC[1], PIT_SPEC[2]).astype(int)
     curve = {**original, 'events': [{'pos': tick, 'value': int(value)} for tick, value in zip(xs, encoded)]}
     if slot is None:
