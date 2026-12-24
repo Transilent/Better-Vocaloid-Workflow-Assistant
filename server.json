@@ -6,12 +6,12 @@
     "url": "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant",
     "source": "github"
   },
-  "version": "4.3.0",
+  "version": "4.3.1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "vwa-mcp",
-      "version": "4.3.0",
+      "version": "4.3.1",
       "transport": {"type": "stdio"}
     }
   ]
