@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 4.2.0-beta.1 — 2026-12-24
 
-### 白盒人声中枢转型（v4.2 研发主线，对应 ADR-0007）
+### 公测版亮点与核心改进（v4.0.0–v4.1.0 用户切至测试通道可在应用内一键增量热更）
+### 白盒人声中枢转型（对应 ADR-0007）
 - **共享声学底座、权威三档分句与「已有工程注入原唱」（Phase A / B1 / D1）**：
   - 将 `chorus_score_match`、`chorus_analysis` 与 `chorus_precision` 的通用声学/谱面匹配原语下沉至零耦合 `src/vwa/analysis/`（`score_matching.py`、`vocal_structure.py`、`phrase_segmenter.py`、`vocal_render_diff.py`），严守核心域零反向导入 `vwa.chorus`；
   - 准备页升级顶部双模式 Tab（**`从音频扒谱`** / **`已有工程注入原唱`**），填词框完整保留标点与换行；`已有工程注入原唱` 在 100% 保留原有音符与歌词不动的前提下，自动对齐原唱干声并注入稀疏可手修白盒参数（全 6 宿主中位密度 3–6 点/音符，内置错配/超短音频置信度门控与能力协商回执）；
