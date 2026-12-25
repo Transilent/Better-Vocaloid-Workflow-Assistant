@@ -124,3 +124,17 @@ Before editing code for any bug report:
 ### PM-020 — Hot `+5 dBFS` float32 mixdowns exceeded `-1.0 dBTP` inter-sample peak & MCP state omitted tracks
 - **Root Cause**: Sample-peak `-1.0 dBFS` limiting allowed inter-sample peaks up to `-0.2 dBTP`, and MCP `export_mixdown` only persisted `last_export_path` without track metadata.
 - **Fix & Guard**: Added 4× polyphase oversampled `_guard_true_peak()` in `mixdown_export.py` and `mixdown_export_state()` sync in `mixdown_request.py`/`server.py` (keeping `src/vwa/mcp/*.py <= 500` lines). Guarded by `tests/test_wave2_audit_improvements.py`.
+
+### PM-021 — Score inspection and edits disagreed about native data
+
+Inspection projected only selected SVP channels and repeated field lists. The note writer
+treated misspellings like known host limitations and converted seconds without placement
+offsets. Use native anchors, validate against the shared field registry and convert both
+ends with the tempo map. Wave 3 tests cover summaries, audit proposals and edit round trips.
+
+### PM-022 — Desktop selection and preparation receipts lost execution context
+
+Checkout identity gated desktop tools, saved stage state obscured skips, and style writes
+ignored job isolation. Match the bundled executable, report actual pipeline decisions and
+share the scoped library resolver. Wave 3 tests cover cross-tree discovery, stem scope,
+resume receipts and library selection.

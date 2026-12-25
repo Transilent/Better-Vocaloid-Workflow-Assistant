@@ -138,6 +138,27 @@ class NoteEditEngine:
         resolution = self.plan.ppq or (QUARTER if self.plan.timebase == "music" else self.ppq)
         return music_time_to_ticks(ticks_to_music_time(value, resolution), self.ppq)
 
+    def timed_patch(self, pid, values, start=None):
+        patch = dict(validate_note_patch(values))
+        offset = self.score.placements[pid].time_offset
+        for key in ("onset", "duration"):
+            alias = key + "_s"
+            if alias in patch or (key in patch and self.plan.timebase == "seconds"):
+                seconds = patch.pop(alias if alias in patch else key)
+                if key == "onset":
+                    pos = self.clock.to_position(seconds) - offset
+                    patch[key] = music_time_to_ticks(pos, self.ppq)
+                else:
+                    origin = patch.get("onset", start)
+                    if origin is None:
+                        raise Boundary("INVALID_GEOMETRY", "Missing onset.")
+                    pos = offset + ticks_to_music_time(origin, self.ppq)
+                    end = self.clock.to_position(self.clock.to_seconds(pos) + seconds)
+                    patch[key] = music_time_to_ticks(end - pos, self.ppq)
+            elif key in patch:
+                patch[key] = self.tick(patch[key])
+        return patch
+
     def register(self, temp, key):
         if temp is not None:
             name = "$" + temp.lstrip("$")
@@ -301,14 +322,17 @@ class NoteEditEngine:
         if op == "add":
             pid = p["placement_id"]
             self.placement(pid, structural=True)
-            patch = dict(validate_note_patch(p["note"]))
             after = p.get("after_note_id")
             if after:
                 owner, prev = self.notes[self.created.get(after, after)]
                 if owner != pid:
                     raise Boundary("AMBIGUOUS_TARGET")
-            start = self.span(prev)[1] if after and "onset" not in patch else self.tick(patch.pop("onset"))
-            dur = self.tick(patch.pop("duration"), start)
+            start = self.span(prev)[1] if after else None
+            patch = self.timed_patch(pid, p["note"], start)
+            start = patch.pop("onset", start)
+            if start is None:
+                raise Boundary("INVALID_GEOMETRY", "Missing onset.")
+            dur = patch.pop("duration")
             pitch = patch.pop("pitch")
             lyric = patch.pop("lyric", "la")
             if self.fmt == "svp":
@@ -350,6 +374,8 @@ class NoteEditEngine:
                 raise Boundary("AMBIGUOUS_TARGET", "Select distinct native notes.")
             self.run_across_placements(op, p, keys)
             return
+        if op == "update":
+            p = dict(p, patch=self.timed_patch(pid, p["patch"], self.span(self.notes[keys[0]][1])[0]))
         fields = {
             "transpose": ["pitch"],
             "quantize": ["onset", "duration"],
@@ -462,10 +488,6 @@ class NoteEditEngine:
                 patch = dict(p["patch"])
                 if "phoneme_policy" in patch:
                     policy = replace(policy, phoneme_policy=patch.pop("phoneme_policy"))
-                if "onset" in patch:
-                    patch["onset"] = self.tick(patch["onset"])
-                if "duration" in patch:
-                    patch["duration"] = self.tick(patch["duration"], patch.get("onset", a))
             elif op == "transpose":
                 patch = {"pitch": pitch + number(p["semitones"], -127, 127)}
             else:

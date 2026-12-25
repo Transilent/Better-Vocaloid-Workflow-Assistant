@@ -91,31 +91,9 @@ def list_projects(scope, *, project=None):
     return {'projects': rows}
 
 
-def run_preparation(scope, *, source=None, project=None, language='zh', lyrics='', separation_only=False, **options):
-    from vwa.preparation.pipeline import create_job, run
-    from vwa.preparation.preparation_commands import graph_for
-    from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
-    from vwa.state.project_state import read_preparation_status
-
-    if bool(source) == bool(project):
-        raise ValueError('请提供一个新素材，或指定一首已有工程继续处理。')
-    if project:
-        job = scope.job(project)
-    else:
-        reject_unsupported_bilibili_subpage(source)
-        try:
-            bv = common.extract_bv(source)
-        except ValueError:
-            job = create_job(local_music=str(scope.asset(source)), lyrics=lyrics, language=language, parent=scope.jobs_dir,
-                             remember=False, workflow_graph=graph_for('separation') if separation_only else None, **options)
-        else:
-            job = create_job(bv, lyrics=lyrics, language=language, parent=scope.jobs_dir, remember=False,
-                             workflow_graph=graph_for('separation') if separation_only else None, **options)
-    run(job, until='separation' if separation_only else None)
-    status = read_preparation_status(job)
-    if status.get('state') in ('failed', 'cancelled'):
-        raise RuntimeError('准备未完成，请在历史工程中查看原因。')
-    return {'project': str(job), 'state': status.get('state', ''), 'stage': status.get('current_step', '')}
+def run_preparation(scope, **args):
+    from vwa.state.song_ops_service import prepare_song
+    return prepare_song(scope, **args)
 
 
 def convert_score_project(scope, *, source, target_format, output_dir=None, project=None):
@@ -239,17 +217,11 @@ def package_delivery(scope, *, project):
 
 
 def get_diagnostics(scope):
-    if scope.tier == runtime_tier.LIGHT:
-        return dict(scope.capabilities(), version=SERVER_INFO['version'], operations=[])
-    from vwa.app.operation_diagnostics import journal_for, support_lines
-    from vwa.app.updater import current_version
-
-    journal = journal_for()
-    return {**scope.capabilities(), 'version': current_version(), 'operations': list(support_lines(journal.history()))}
+    return runtime_tier.diagnostics_summary(scope, SERVER_INFO['version'])
 
 
 EDIT_ACTIONS = ['edit_notes', 'edit_curves', 'batch', 'preview_edits']
-WHITEBOX_ACTIONS = ['inspect_phrases', 'arrange_phrase_styles', 'distill_style_card',
+WHITEBOX_ACTIONS = ['audit_score', 'inspect_phrases', 'arrange_phrase_styles', 'distill_style_card',
                     'inject_reference_to_score', 'diff_rendered_vocal']
 SONG_ACTIONS = [*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'describe_capabilities', 'inspect_song', 'inspect_tuning',
                 'compare_lyrics', 'apply_tuning', 'inspect_mixdown', 'diff_mixdown',
@@ -331,7 +303,7 @@ PROJECT = {'project': STRING}
 TOOLS = (
     (list_projects, '列出歌曲工程，或传入 project 查看一首歌的详情。', PROJECT, []),
     (run_preparation, '准备本地素材或 B 站视频，也可继续已有工程。',
-     {**PROJECT, 'source': STRING, 'language': STRING, 'lyrics': TEXT, 'separation_only': BOOL,
+     {**PROJECT, 'source': STRING, 'imported_stems': OBJECT, 'language': STRING, 'lyrics': TEXT, 'separation_only': BOOL,
       'voice_mode': {'enum': ['dual', 'single']},
       'partition_policy': {'enum': ['raw', 'repair', 'limited', 'keep_unison', 'light_repair', 'strong_repair', 'preserve_unison']},
       'expression_tier': {'enum': ['notes_only', 'pitch_only', 'full_reference']},
@@ -362,6 +334,7 @@ TOOLS = (
     (get_diagnostics, '读取 VWA 版本和近期处理摘要。', {}, []),
     (song_ops, '检查、修改或撤销歌曲工程操作。',
      {**PROJECT, 'action': {'enum': SONG_ACTIONS}, 'args': {**OBJECT, 'description': (
+         'audit_score accepts source, track_index and reference_text. inspect_tuning supports compact and curve_summary_only. '
          'inspect_phrases accepts attach_reference_lyrics as text. '
          'arrange_phrase_styles uses assignments [{phrase_indices, source, card}] (zero-based). '
          'distill_style_card requires name. inject_reference_to_score uses audio_path or voice_sources. '

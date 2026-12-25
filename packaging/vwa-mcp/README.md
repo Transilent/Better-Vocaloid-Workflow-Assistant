@@ -40,7 +40,23 @@ Desktop actions also include `apply_tuning`, `inspect_mixdown`, `update_mixdown_
 
 ## White-box song arguments
 
-Call `song_ops` with `project`, `action` and an `args` object. Discover the 23 actions with
+Use `inspect_tuning` with `compact=true` and `curve_summary_only=true` for paged notes
+and per-channel density without anchor payloads. Read `bpm`, `ticks_per_second` (initial tempo),
+`track_name`, `editable_fields` and track `placement_ids` once. For a first pass, call
+`audit_score` with optional `source`, `track_index` and `reference_text`. Review its estimated
+key, sparse secondary tracks, note anomalies and `curve_density`. Treat these as suggestions.
+Pass selected `ready_operations` as `operations` to `preview_edits` before `edit_notes` on the same source.
+
+Read `describe_capabilities.op_schemas` for note and curve operations. Use absolute `onset_s`
+and elapsed `duration_s` in an update patch or add note, or supply `timebase="seconds"`
+with `onset` and `duration`. Unknown fields and conflicting units fail validation.
+On desktop, give `run_preparation` exactly one of `source`, `project` or `imported_stems`
+(exchange paths for lead or vocals plus optional backing and instrumental). Check `stages`
+and `artifact_changed` on resume. With `VWA_JOBS_DIR`, saved style cards use its `_style_library`.
+Use the bundled Python from `VWA_DESKTOP_ROOT` and inspect `get_diagnostics` for effective
+roots, `world_ready`, `export_runtime_ready` and `writable_check`.
+
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 24 actions with
 `describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
 Relative paths start at the song directory. Absolute inputs must stay in that directory or the
 exchange root. Use a fresh song-local `output` with the source extension.

@@ -8,7 +8,9 @@ optimistic concurrency, idempotency, and checkpoint/undo guarantees.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -26,7 +28,9 @@ from vwa.state.project_state import (
     resolve_paths,
 )
 from vwa.state.song_commands import commit_song_mutation, prepare_mutation
-from vwa.state.song_ops_service import _assets, _destination, _request, _source, _track_curves
+from vwa.state.song_ops_service import (
+    _assets, _curve_stats, _destination, _note_targets, _request, _source, _track_curves,
+)
 from vwa.tuning import style_catalog
 from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning.style_patch import recipe_has_pitch
@@ -76,6 +80,116 @@ def _load_review_issues(job: Path) -> list[dict[str, Any]]:
         return []
     raw = data.get('review_items')
     return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
+
+
+def _estimated_key(notes):
+    from vwa.analysis.vocal_structure import DIATONIC_SCALES
+
+    weights = Counter()
+    for n in notes:
+        weights[n.pitch % 12] += max(0, n.end_sec - n.start_sec)
+    if not weights.total():
+        return dict(tonic=None, mode=None, scale_pcs=[], confidence=0)
+    # Relative major/minor share the same scale. Break ties by tonic and dominant duration.
+    coverage, _, root, mode, scale = max(
+        (sum(weights[pc] for pc in pcs), weights[r] + .5 * weights[(r + 7) % 12], r, mode, pcs)
+        for major, pcs in DIATONIC_SCALES for r, mode in ((major, 'major'), ((major + 9) % 12, 'minor')))
+    return dict(tonic='C C# D D# E F F# G G# A A# B'.split()[root], mode=mode, scale_pcs=sorted(scale),
+                confidence=round(coverage / weights.total() * min(1, len(weights) / 7), 3))
+
+
+def _audit_notes(notes, targets, scale, anomalies, operations, reference):
+    from vwa.tuning.lyric_alignment_diff import compare_score_lyrics
+
+    previous = active = chain = None
+    lyrics = []
+    for n in sorted(notes, key=lambda row: row.start_sec):
+        target = targets.get(n.id)
+        nid = target.note_id if target else None
+        duration = round((n.end_sec - n.start_sec) * 1000, 6)
+        lyric = (n.lyric or '').strip()
+        if reference:
+            lyrics.append(dict(id=nid, lyric=lyric, start=n.start_sec, end=n.end_sec, pitch=n.pitch))
+        if scale and n.pitch % 12 not in scale:
+            nearest = min((p for p in range(128) if p % 12 in scale), key=lambda p: abs(p - n.pitch))
+            anomalies['out_of_key'].append(dict(note_id=nid, pitch=n.pitch, nearest_in_key_pitch=nearest))
+        if duration < 70:
+            anomalies['micro_notes'].append(dict(note_id=nid, duration_ms=round(duration, 2)))
+            if nid and duration < 40 and not lyric:
+                operations.append(dict(op='delete', note_id=nid))
+        if active and active.end_sec > n.start_sec + 1e-9:
+            owner = targets.get(active.id)
+            anomalies['overlaps'].append(dict(note_id=nid, prev_note_id=owner.note_id if owner else None))
+        if not active or active.end_sec < n.end_sec:
+            active = n
+        prev = targets.get(previous.id) if previous else None
+        pair = dict(note_id=nid, prev_note_id=prev.note_id if prev else None)
+        if previous and abs(n.pitch - previous.pitch) > 9:
+            anomalies['large_leaps'].append(dict(pair, semitones=n.pitch - previous.pitch))
+        if lyric == '-':
+            same = bool(previous and previous.pitch == n.pitch)
+            anomalies['hold_dash_notes'].append(dict(pair, same_pitch_as_prev=same))
+            if (same and target and prev and target.placement_id == prev.placement_id
+                    and prev.end == target.start and (previous.lyric or '').strip()):
+                if chain and chain[-1] == prev.note_id:
+                    chain.append(nid)
+                else:
+                    chain = [prev.note_id, nid]
+                    operations.append(dict(op='merge', note_ids=chain))
+        previous = n
+    if reference and lyrics:
+        edits = compare_score_lyrics(lyrics, reference)['suggested_edits']
+        operations.extend(dict(op='update', note_id=k, patch={'lyric': v}) for k, v in edits.items())
+
+
+def audit_score(job, *, source=None, track_index=None, reference_text=None, _asset=Path):
+    """Inspect native note identities without mutating the score or its journal."""
+    doc = resolve_paths(job, read_project(job))
+    snap = _source(job, doc, source, _asset)
+    score = snap.score
+    if track_index is not None and not 0 <= track_index < len(score.tracks):
+        raise ValueError('Invalid track_index.')
+    indices = range(len(score.tracks)) if track_index is None else [track_index]
+    lead = max(range(len(score.tracks)), key=lambda i: len(score.tracks[i].notes), default=None)
+    key = _estimated_key(n for i in indices for n in score.tracks[i].notes)
+    ir = score.to_editable_score()
+    anomalies = {name: [] for name in ('out_of_key', 'hold_dash_notes', 'micro_notes', 'overlaps', 'large_leaps')}
+    tracks, density, operations = [], [], []
+    for i in indices:
+        track = score.tracks[i]
+        pitches = [n.pitch for n in track.notes]
+        sparse = len(pitches) <= max(2, len(score.tracks[lead].notes) * .05)
+        tracks.append(dict(track_index=i, name=track.name, role=track.role, note_count=len(pitches),
+                           pitch_range=[min(pitches), max(pitches)] if pitches else [],
+                           suspected_bleed_track=i != lead and sparse))
+        placements = ir.tracks[i].placements
+        _audit_notes(track.notes, _note_targets(score, i, placements), key['scale_pcs'], anomalies, operations,
+                     reference_text if track_index is not None or i == lead else None)
+        for row in _curve_stats(score, i, placements, len(pitches)):
+            density.append(dict(track_index=i, parameter=row['parameter'], points=row['point_count'],
+                                pts_per_note=row['pts_per_note'], median_dt_ms=row['median_dt_ms'],
+                                dense_warning=row['pts_per_note'] > 16))
+    issues = _load_review_issues(job)
+    counts = Counter(str(item.get('kind') or item.get('code') or 'other') for item in issues)
+    report = dict(source=str(snap.path), format=snap.format, bpm=score.geometry[1].clock.bpms[0],
+                  total_tracks=len(score.tracks), song_revision=doc.get('song_revision', 0), estimated_key=key,
+                  tracks=tracks, anomalies=anomalies, curve_density=density,
+                  review_summary=dict(total=len(issues), by_kind=dict(counts.most_common(10))),
+                  anomaly_counts={k: len(v) for k, v in anomalies.items()}, ready_operations=operations)
+    # Preserve totals and whole executable operations while bounding examples by encoded size.
+    examples = [*anomalies.values(), operations]
+    for rows in examples:
+        if len(rows) > 30:
+            del rows[30:]
+            report['truncated'] = True
+    while len(json.dumps(report).encode()) >= 8000:
+        candidates = [rows for rows in examples if len(rows) > 1] or [*examples, density, tracks]
+        rows = max(candidates, key=lambda r: len(json.dumps(r)))
+        if not rows:
+            break
+        rows.pop()
+        report['truncated'] = True
+    return report
 
 
 def _build_phrases(job: Path, snap, track_index: int, *, attachment=None,
@@ -217,6 +331,13 @@ def inspect_phrases(
     return result
 
 
+def _library_root(override):
+    if override is not None:
+        return Path(override)
+    jobs = os.getenv('VWA_JOBS_DIR')
+    return Path(jobs).expanduser() / '_style_library' if jobs else DATA_ROOT / 'user-presets'
+
+
 def _resolve_style_card(card: str | None, *, asset, presets_root: Path) -> tuple[str, dict | None, bool]:
     """Resolve a built-in style ID, user library ``id@version``, or ``.vwastyle``/``.json`` file."""
     if not card or card == 'none':
@@ -283,16 +404,8 @@ def _curve_summary(before, after, index, note_count):
     def collect(snapshot):
         lanes = {}
         layout = snapshot.score.geometry[1]
-        if snapshot.format == 'svp':
-            for part in layout.tracks[index].placements:
-                for name, curve in part.group.get('parameters', {}).items():
-                    points = curve.get('points', []) if isinstance(curve, dict) else []
-                    if points:
-                        lanes.setdefault(name, []).extend((layout.clock.to_seconds(part.offset+x), y)
-                                                          for x, y in zip(points[::2], points[1::2]))
-        else:
-            for name, points in _track_curves(snapshot.score, index):
-                lanes.setdefault(name, []).extend((layout.clock.to_seconds(x), y) for x, y in points)
+        for name, points in _track_curves(snapshot.score, index):
+            lanes.setdefault(name, []).extend((layout.clock.to_seconds(x), y) for x, y in points)
         return lanes
 
     old, new = collect(before), collect(after)
@@ -347,7 +460,7 @@ def arrange_phrase_styles(
     phrases, notes, _ = _build_phrases(Path(job), snap, track_idx)
     if not notes:
         raise ValueError('当前轨道没有可编排的音符。')
-    presets_root = Path(_presets_root) if _presets_root else (DATA_ROOT / 'user-presets')
+    presets_root = _library_root(_presets_root)
 
     base_rows: list[dict[str, Any]] = []
     override_rows: list[dict[str, Any]] = []
@@ -563,7 +676,7 @@ def distill_style_card(
     card_id = f"{document['id']}@{document['version']}"
     saved_library = False
     if save_to_library:
-        store = PresetStore(Path(_presets_root) if _presets_root else (DATA_ROOT / 'user-presets'))
+        store = PresetStore(_library_root(_presets_root))
         snap_lib = store.snapshot()
         store.put_document(document, expected_revision=snap_lib['revision'])
         saved_library = True

@@ -3,15 +3,57 @@ from dataclasses import asdict
 from datetime import datetime
 import json
 from pathlib import Path
+from statistics import median
 from uuid import uuid4
 
 from vwa.formats import project_io
 from vwa.formats.host_capabilities import inspect_project_capabilities, requested_expression
 from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, job_state_lock, read_project, resolve_paths
 from vwa.state.song_commands import commit_song_mutation, prepare_mutation, read_journal
+from vwa.tuning.tuning_clock import SV_QUARTER
 from vwa.tuning.tuning_pitch_math import simplify
 from vwa.tuning.note_field_specs import SPECS
 from .song_edit_service import SongEditService
+
+
+def prepare_song(scope, *, source=None, project=None, imported_stems=None, language='zh',
+                 lyrics='', separation_only=False, **options):
+    from vwa.app.common import extract_bv
+    from vwa.preparation.pipeline import create_job, run
+    from vwa.preparation.preparation_commands import graph_for
+    from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
+    from vwa.state.project_state import read_preparation_status
+
+    if sum(x is not None for x in (source, project, imported_stems)) != 1:
+        raise ValueError('Specify exactly one of source, project or imported_stems.')
+    if project is not None:
+        job = scope.job(project)
+    else:
+        if imported_stems is not None:
+            if (not isinstance(imported_stems, dict)
+                    or imported_stems.keys() - {'lead', 'vocals', 'backing', 'instrumental'}
+                    or len(imported_stems.keys() & {'lead', 'vocals'}) != 1):
+                raise ValueError('Expected lead or vocals and optional backing and instrumental.')
+            stems = {('lead' if voice == 'vocals' else voice): str(scope.asset(path))
+                     for voice, path in imported_stems.items()}
+            options.update(voice_mode='import', imported_stems=stems, local_music=stems['lead'])
+        else:
+            reject_unsupported_bilibili_subpage(source)
+            try:
+                options['source'] = extract_bv(source)
+            except ValueError:
+                options['local_music'] = str(scope.asset(source))
+        job = create_job(lyrics=lyrics, language=language, parent=scope.jobs_dir, remember=False,
+                         workflow_graph=graph_for('separation') if separation_only else None, **options)
+    executed = run(job, until='separation' if separation_only else None)
+    status = read_preparation_status(job)
+    if status.get('state') in ('failed', 'cancelled'):
+        raise RuntimeError('Preparation failed or was cancelled. Check the project history.')
+    steps = status.get('steps', {})
+    stages = {key: dict(status='executed' if ran else 'skipped', state=steps.get(key, {}).get('state'))
+              for key, ran in (executed or {}).items()}
+    return dict(project=str(job), state=status.get('state', ''), stage=status.get('current_step', ''),
+                stages=stages, artifact_changed=any(row['status'] == 'executed' for row in stages.values()))
 
 
 def _assets(job, doc):
@@ -130,9 +172,17 @@ def _preview(points, maximum):
     return [points[round(i * (len(points) - 1) / (maximum - 1))] for i in range(maximum)]
 
 
-def _track_curves(score, index):
+def _track_curves(score, index, placements=None):
     """Expose native controller units where the common score has no projected curves."""
     track = score.tracks[index]
+    if score.format_id == 'svp':
+        if placements is None:
+            placements = score.to_editable_score().tracks[index].placements
+        for part in placements:
+            for lane in part.curves:
+                yield lane.parameter, ((point.time, point.native_coord.raw_value)
+                                       for segment in lane.segments for point in segment.anchors)
+        return
     yield from (('pitchDelta', track.pitch_points), ('loudness', track.dynamics_points),
                 ('tension', track.tension_points), ('breathiness', track.breathiness_points))
     layout = score.geometry[1]
@@ -161,8 +211,50 @@ def _track_curves(score, index):
                                      if type(y) in (int, float))
 
 
+def _note_targets(score, index, placements):
+    return {f'{index}:{part.key}:{n.binding.native_path[-1]}': n
+            for part, placement in zip(score.geometry[1].tracks[index].placements, placements)
+            for n in placement.notes}
+
+
+def _curve_stats(score, index, placements, note_count, start=-float('inf'), end=float('inf'), preview=False):
+    clock = score.geometry[1].clock
+    lanes = {}
+    for name, raw in _track_curves(score, index, placements):
+        lanes.setdefault(name, []).extend((t, v) for x, v in raw if start <= (t := clock.to_seconds(x)) <= end)
+    if not preview and score.format_id != 'svp':
+        # Include native lanes without a common projection, e.g. USTX expression curves.
+        native = {}
+        for part in placements:
+            for lane in part.curves:
+                native.setdefault(lane.parameter, []).extend(
+                    (t, point.native_coord.raw_value) for segment in lane.segments for point in segment.anchors
+                    if start <= (t := clock.to_seconds(point.time)) <= end)
+            for segment in part.pitch_segments:
+                if segment.kind == 'note_pitch':
+                    native.setdefault('note.pitch.data', []).extend(
+                        (t, point.native_coord.raw_value) for point in segment.anchors
+                        if start <= (t := clock.to_seconds(segment.origin_time + point.time)) <= end)
+        lanes.update({name: points for name, points in native.items() if points})
+    for name, points in lanes.items():
+        if not points:
+            continue
+        points.sort()
+        values = [v for _, v in points]
+        gaps = [(b[0] - a[0]) * 1000 for a, b in zip(points, points[1:])]
+        row = dict(track_index=index, parameter=name, point_count=len(points),
+                   pts_per_note=round(len(points) / max(1, note_count), 3),
+                   median_dt_ms=round(median(gaps), 3) if gaps else None,
+                   min=min(values), max=max(values), mean=sum(values) / len(values),
+                   variation=max(values) != min(values))
+        if preview:
+            row['preview'] = _preview(simplify(_preview(list(dict(points).items()), 1024)), 32)
+        yield row
+
+
 def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=None,
-                   offset=0, limit=50, include_curves=True, anchor_offset=None, anchor_limit=None, _asset=Path):
+                   offset=0, limit=50, include_curves=True, anchor_offset=None, anchor_limit=None,
+                   compact=False, curve_summary_only=False, _asset=Path):
     doc = resolve_paths(job, read_project(job))
     snap = _source(job, doc, source, _asset)
     score = snap.score
@@ -188,9 +280,8 @@ def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=No
         tracks[-1]['placement_ids'] = [p.placement_id for p in placements]
         if track_index is not None and track_index != index:
             continue
-        identities = {f'{index}:{part.key}:{n.binding.native_path[-1]}': n
-                      for part, placement in zip(score.geometry[1].tracks[index].placements, placements)
-                      for n in placement.notes}
+        identities = _note_targets(score, index, placements)
+        first = len(notes)
         for n in track.notes:
             if n.start_sec > end or n.end_sec < start:
                 continue
@@ -199,6 +290,9 @@ def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=No
                               duration_s=n.end_sec - n.start_sec, pitch=n.pitch, lyric=n.lyric,
                               note_id=target.note_id if target else None, editable_fields=editable if target else [],
                               placement_id=target.placement_id if target else None))
+            if compact:
+                notes[-1].pop('end_s')
+                notes[-1].pop('editable_fields')
         if not include_curves:
             continue
         for placement in placements:
@@ -208,7 +302,7 @@ def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=No
                         seconds = clock.to_seconds(point.time)
                         if not start <= seconds <= end:
                             continue
-                        if anchor_offset <= count < anchor_offset + anchor_limit:
+                        if not curve_summary_only and anchor_offset <= count < anchor_offset + anchor_limit:
                             page.append(dict(track_index=index, placement_id=placement.placement_id,
                                              curve_id=curve.curve_id, channel=curve.parameter, value_basis=curve.basis,
                                              anchor_id=point.anchor_id, time_s=seconds,
@@ -223,26 +317,25 @@ def inspect_tuning(job, *, source=None, track_index=None, start_s=None, end_s=No
                     seconds = clock.to_seconds(segment.origin_time + point.time)
                     if not start <= seconds <= end:
                         continue
-                    if anchor_offset <= count < anchor_offset + anchor_limit:
+                    if not curve_summary_only and anchor_offset <= count < anchor_offset + anchor_limit:
                         page.append(dict(track_index=index, placement_id=placement.placement_id,
                                          note_id=segment.owner_ids[0], channel='note.pitch.data',
                                          anchor_id=point.anchor_id, time_s=seconds, time_unit='ms',
                                          time=point.native_coord.native_tick, value=point.native_coord.raw_value,
                                          shape=point.role))
                     count += 1
-        for name, raw in _track_curves(score, index):
-            points = [(t, v) for x, v in raw if start <= (t := clock.to_seconds(x)) <= end]
-            if points:
-                values = [v for _, v in points]
-                anchors = simplify(_preview(sorted(dict(points).items()), 1024))
-                curves.append(dict(track_index=index, parameter=name, point_count=len(points),
-                                   min=min(values), max=max(values), mean=sum(values) / len(values),
-                                   variation=max(values) != min(values), preview=_preview(anchors, 32)))
+        curves.extend(_curve_stats(score, index, placements, len(notes) - first, start, end,
+                                   preview=not curve_summary_only))
+    singing = [track.name for track in score.tracks if track.notes]
+    name = score.tracks[track_index].name if track_index is not None else singing[0] if len(singing) == 1 else None
+    bpm = clock.bpms[0]
     notes.sort(key=lambda row: row['onset_s'])
     return dict(source=str(snap.path), format=snap.format, host_variant=caps.host_variant,
                 source_sha256=snap.sha256, anchors=page, total_anchors=count,
                 anchor_offset=anchor_offset, anchor_limit=anchor_limit,
-                host_capabilities=asdict(caps), tracks=tracks, notes=notes[offset:offset + limit],
+                bpm=bpm, ticks_per_second=SV_QUARTER * bpm / (60 * clock.step), track_name=name,
+                editable_fields=editable, tracks=tracks, notes=notes[offset:offset + limit],
+                **({} if compact else {'host_capabilities': asdict(caps)}),
                 offset=offset, limit=limit, total_notes=len(notes), curves=curves,
                 song_revision=doc.get('song_revision', 0))
 

@@ -1712,7 +1712,7 @@ def run(job, until=None, *, retry_cpu=False):
             if retry_cpu and not cancellation_requested(job):
                 from vwa.app.error_recovery import retry_with_cpu
                 retry_with_cpu(job)
-            _run(job, until)
+            return _run(job, until)
         finally:
             if re.fullmatch(r'[a-f0-9]{32}', token):
                 for kind in ('cancel', 'pause'):
@@ -1813,6 +1813,7 @@ def _run(job, until):
             for key in ("chorus_model", "chorus_metadata"):
                 if not config.get(key) or not resolve_component_path(config[key]).is_file():
                     raise FileNotFoundError(f"主唱/和声分离模型路径不存在：{config.get(key, key)}")
+        executed = set()
         for key, title, function in steps:
             if request.get("source_kind") == "local":
                 title = {"metadata": "准备本地音乐资料", "download": "导入本地音乐",
@@ -1875,6 +1876,7 @@ def _run(job, until):
                 status["steps"][key] = {"state": "running", 'started': time.time()}
                 save_preparation_status(job, status)
                 begin_stage(job, key)
+                executed.add(key)
                 publish(job, key, title)
                 print(f"\n正在{title}……", flush=True)
                 started = time.monotonic()
@@ -1900,6 +1902,7 @@ def _run(job, until):
         save_preparation_status(job, status)
         reconcile(job)
         print(f"\n本轮处理完成：{job}", flush=True)
+        return {key: key in executed for key, _, _ in steps}
     except Exception as exc:
         if isinstance(exc, PausedError):
             status["state"] = "paused"

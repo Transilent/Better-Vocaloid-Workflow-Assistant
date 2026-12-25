@@ -137,7 +137,7 @@ class StdioContracts(unittest.TestCase):
         self.assertIn(ROOT / 'src/vwa/app/runtime_deps.py', set(build_vwa_mcp_wheel.sources()))
         self.scope.tier = 'lightweight_score'
         actions = self.call('describe_capabilities')
-        self.assertEqual(len(actions['actions']), 23)
+        self.assertEqual(len(actions['actions']), 24)
         for action in actions['desktop_required_song_actions']:
             result = self.call(action, error='RUNTIME_REQUIRED')
             self.assertIn('Setup-AgentMCP.ps1 -Check', result['install_guidance'])

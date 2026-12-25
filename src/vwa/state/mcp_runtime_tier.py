@@ -23,6 +23,11 @@ PYTHONS = ('dependencies/vocal2midi/python/python.exe', 'runtime/python/python.e
 def desktop_root():
     explicit = os.getenv('VWA_DESKTOP_ROOT')
     roots = [Path(explicit).expanduser()] if explicit else [APP_ROOT]
+    if not explicit:
+        exe = Path(sys.executable).resolve()
+        for name in PYTHONS:
+            if exe.match(name):
+                roots.insert(0, exe.parents[len(Path(name).parts) - 1])
     if not explicit and os.name == 'nt':
         roots.extend(Path(os.environ[key]) / 'VWA' for key in ('LOCALAPPDATA', 'ProgramFiles')
                      if os.getenv(key))
@@ -38,8 +43,8 @@ def desktop_root():
 def detect_runtime_tier():
     # An adjacent installation cannot supply modules to an isolated uvx process.
     root = desktop_root()
-    if root == APP_ROOT and any((root / name).resolve() == Path(sys.executable).resolve()
-                                for name in PYTHONS):
+    if root and any((root / name).is_file() and (root / name).resolve() == Path(sys.executable).resolve()
+                    for name in PYTHONS):
         return FULL
     return LIGHT
 
@@ -72,6 +77,35 @@ def require(tier, name, action=None):
         raise RuntimeRequiredError(component)
 
 
+def diagnostics_summary(scope, server_version):
+    from vwa.app.common import output_directory
+
+    jobs = scope.jobs_dir or output_directory()
+    exchange = scope.exchange_root
+    root = desktop_root()
+    operations = []
+    world = False
+    if scope.tier == FULL:
+        from vwa.analysis.expression_component import status
+        from vwa.app.operation_diagnostics import journal_for, support_lines
+        from vwa.app.updater import current_version
+
+        world = bool(status().get('ready'))
+        operations = list(support_lines(journal_for().history()))
+        server_version = current_version()
+
+    def writable(path):
+        while path and not path.exists() and path != path.parent:
+            path = path.parent
+        return bool(path and path.is_dir() and os.access(path, os.W_OK))
+
+    return dict(scope.capabilities(), version=server_version, operations=operations,
+                effective_jobs_dir=str(jobs), effective_exchange_root=str(exchange) if exchange else None,
+                app_root=str(APP_ROOT), desktop_root=str(root) if root else None,
+                world_ready=world, export_runtime_ready=export_runtime(APP_ROOT) is not None,
+                writable_check=dict(jobs_dir=writable(jobs), exchange_root=writable(exchange)))
+
+
 def capabilities(tier, tools, actions):
     from vwa.tuning.note_edit_engine import NOTE_OPERATIONS
     from vwa.tuning.score_edit_engine import CURVES
@@ -82,5 +116,20 @@ def capabilities(tier, tools, actions):
                 desktop_required_tools=blocked,
                 available_song_actions=[a for a in actions if not required_component(tier, 'song_ops', a)],
                 desktop_required_song_actions=sorted(DESKTOP_ACTIONS) if tier == LIGHT else [],
+                op_schemas=dict(edit_notes={
+                    'update': 'note_id, patch {onset_s?, duration_s?, pitch?, lyric?, ...editable_fields}',
+                    'add': 'placement_id, note {onset_s, duration_s, pitch, lyric?}',
+                    'delete': 'note_ids', 'split': 'note_id, at', 'merge': 'note_ids, pitch_policy?',
+                    'duplicate': 'note_ids, offset', 'transpose': 'note_ids, semitones',
+                    'quantize': 'note_ids, grid', 'fill_lyrics': 'note_ids, tokens',
+                    'assign_takes': 'note_ids, take_ids', 'set_lock': 'note_ids, locked, fields?',
+                    'detach_group': 'placement_id',
+                }, edit_curves={
+                    op: 'curve_id or placement_id + channel, ' + (
+                        'start, end, clear_mode?' if op == 'clear_region' else
+                        'start?, end?, tolerance?, max_points_per_note?' if op == 'decimate_curve' else
+                        'start, end, scale?, delta?' if op in ('nudge_region', 'shape_phrase', 'refit_sparse') else
+                        'anchors [{time, value}], start?, end?') for op in sorted(CURVES)
+                }),
                 edit_note_ops=sorted(NOTE_OPERATIONS),
                 edit_curve_ops=sorted(CURVES))

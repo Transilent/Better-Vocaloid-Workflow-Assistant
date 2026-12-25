@@ -131,6 +131,7 @@ for key, path in dict(
         creatable=False,
     )
 NOTE_FIELD_SPECS = tuple(dict.fromkeys(SPECS.values()))
+_FIELD_NAMES = frozenset(key for _, key in SPECS)
 
 TOKENS = {"-": "melisma", "+": "continuation", "br": "breath", "sil": "rest", "pau": "rest", "r": "rest"}
 
@@ -397,6 +398,10 @@ def apply_note_patch(note_dict, fmt, host_variant, patch, *, policy=EditPolicy()
             fields.update({k + "." + name: x for name, x in v.items()})
         else:
             fields[k] = v
+    unknown = fields.keys() - _FIELD_NAMES
+    if unknown:
+        names = ", ".join(sorted(_FIELD_NAMES | {"onset_s", "duration_s"}))
+        raise HardBoundaryError("INVALID_GEOMETRY", f"Unknown note fields: {', '.join(sorted(unknown))}. Supported: {names}")
     if {"vibrato.frequency_hz", "vibrato.period_ms"} <= fields.keys():
         raise HardBoundaryError("INVALID_GEOMETRY")
     rows = []

@@ -84,6 +84,9 @@ def validate_vibrato_patch(patch):
 def validate_note_patch(patch):
     if not isinstance(patch, Mapping):
         raise HardBoundaryError("INVALID_GEOMETRY")
+    for key in ("onset", "duration"):
+        if key in patch and key + "_s" in patch:
+            raise HardBoundaryError("INVALID_GEOMETRY", f"Choose either {key} or {key}_s.")
     flat_vibrato = {k.removeprefix("vibrato."): v for k, v in patch.items() if k.startswith("vibrato.")}
     if flat_vibrato:
         if not isinstance(patch.get("vibrato", {}), Mapping):
@@ -98,8 +101,8 @@ def validate_note_patch(patch):
             for item in value.values():
                 if type(item) is float:
                     number(item)
-        if key in ("pitch", "duration", "onset"):
-            number(value, 1e-12 if key == "duration" else 0, 127 if key == "pitch" else 2**52)
+        if key in ("pitch", "duration", "onset", "duration_s", "onset_s"):
+            number(value, 1e-12 if key in ("duration", "duration_s") else 0, 127 if key == "pitch" else 2**52)
             if key == "pitch" and type(value) is not int:
                 raise HardBoundaryError("INVALID_GEOMETRY", key)
         elif key == "vibrato":
@@ -119,6 +122,10 @@ def validate_note_patch(patch):
             for phone in value:
                 if not isinstance(phone, Mapping) or not isinstance(phone.get("symbol", ""), str):
                     raise HardBoundaryError("INVALID_GEOMETRY")
+                allowed = {"symbol", "start_ms", "end_ms", "duration_ratio", "strength", "brLen", "consonant"}
+                if unknown := phone.keys() - allowed:
+                    raise HardBoundaryError("INVALID_GEOMETRY", f"Unknown phoneme fields: {sorted(unknown)}. "
+                                            f"Supported: {sorted(allowed)}")
                 for k, v in phone.items():
                     if k != "symbol":
                         number(v, 1e-9 if k == "duration_ratio" else -1e8)
