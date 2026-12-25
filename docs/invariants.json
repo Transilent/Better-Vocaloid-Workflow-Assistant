@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-23",
+  "updated_at": "2026-12-25",
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
@@ -156,6 +156,34 @@
       "severity": "must",
       "rule": "src/vwa/mcp/ MUST stay at exactly 10 tools and <= 500 total lines across src/vwa/mcp/*.py; keep domain services under src/vwa/state/ or src/vwa/analysis/ and do not reintroduce the retired Stage 5 desktop GUI mailbox bridge (ADR-0007).",
       "anchor": "tests/test_architecture_guards.py"
+    },
+    {
+      "id": "tuning.field_level_explicit_locks",
+      "area": ["tuning", "formats", "review"],
+      "severity": "must",
+      "rule": "Explicit locks MUST be enforced at field granularity via explicit_lock_violated(): isProtected (VOCALOID phoneme lock) locks only lyric/pronunciation/phonemes and timingProtected locks only timing/structural ops—neither may block pitch-only edits. Review card canFix and applyReviewFix MUST share _review_fix_block_reason() as single source of truth.",
+      "anchor": "src/vwa/tuning/edit_policy.py"
+    },
+    {
+      "id": "tuning.export_explicit_feedback_and_atomic_replace",
+      "area": ["tuning", "export", "ui"],
+      "severity": "must",
+      "rule": "Tuning project exports MUST overwrite existing copies via vwa_io.replace_file (never bare os.rename/os.replace), MUST set FileDialog currentFolder alongside selectedFile, MUST never silently return from exportStudioProject(), and MUST surface concrete ValueError reasons via toast/dialog (including one-click original-folder redirect for cross-dir ACEP).",
+      "anchor": "src/vwa/ui/quick_tuning_studio.py"
+    },
+    {
+      "id": "ui.qml_loader_layout_integrity",
+      "area": ["ui", "qml", "performance"],
+      "severity": "must",
+      "rule": "Wrapping QML subtrees in lazy Loaders MUST preserve every inner Layout.* property (never bulk-strip Layout.fillWidth) and MUST be guarded by both static stripped-layout detection and offscreen geometry non-overlap assertions.",
+      "anchor": "src/quick_ui/TuningArrangement.qml"
+    },
+    {
+      "id": "engineering.root_cause_and_scar_capture",
+      "area": ["engineering", "process", "quality"],
+      "severity": "must",
+      "rule": "Every real user or developer bug fix MUST follow the Root-Cause-First 3-Question SOP (root cause, same-family blast radius, permanent automated guard) and record a concise scar entry in docs/bug-postmortems.md.",
+      "anchor": "docs/bug-postmortems.md"
     }
   ]
 }

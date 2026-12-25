@@ -6,3 +6,4 @@
 4. **UiSlider & binding integrity**: Never imperatively overwrite bound slider `value` properties in a way that breaks live QML bindings after track switches or drags; test continuous drag behavior.
 5. **Continuous curve rendering**: `TuningParameterLane.qml` and `ChorusPitchLane.qml` must render continuous curves (never regress to disconnected scatter dots).
 6. **UI responsiveness**: Never run blocking file I/O, FFmpeg, DSP, or model inference on the UI thread; delegate through controller slots backed by domain `WorkerLane`s.
+7. **Loader & bulk-layout integrity**: When wrapping QML blocks in `Loader` or refactoring layouts, never bulk-strip `Layout.fillWidth` / `Layout.*` properties; verify stripped-indent `Layout.*` parity, keep `FileDialog.currentFolder` paired with `selectedFile`, and guard key views with offscreen geometry non-overlap assertions.

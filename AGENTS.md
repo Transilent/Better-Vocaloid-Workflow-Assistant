@@ -42,6 +42,7 @@ Sentinel tests are alarms, not obstacles. When one fires, fix the root cause (or
    - Publish via `python -B tools/release_orchestrator.py` (never fabricate mirrors or skip Stage 2 `rev_meta` pinning).
 6. **No secrets or personal data**: Never commit tokens, `config.json`, `jobs/`, models, songs, or local memory files.
 7. **Scout-Before-Build (anti-NIH gate)**: Before adding a new feature, algorithm/model, format parser, or editor bridge, load `.agents/skills/vwa-tech-scout/SKILL.md`, spend 15 minutes checking mature upstream solutions, and record an explicit **Adopt / Wrap / Port Algorithm / Build** decision. Do not hand-roll new per-model separation runners or duplicate upstream format/bridge ecosystems; keep adapters thin and retire superseded glue code.
+8. **Root-Cause-First & Anti-Recurrence SOP (`docs/bug-postmortems.md`)**: On any user or developer bug report, never stop at a symptom patch. Before editing, answer three questions: (a) what is the architectural root cause, (b) what sibling files/formats/UI surfaces share the same failure family, and (c) what automated sentinel or regression test prevents recurrence. After landing the fix, append a concise entry to `docs/bug-postmortems.md` (and `docs/invariants.json` when architectural).
 
 ## Verification commands (aligned with `.github/workflows/ci.yml`)
 

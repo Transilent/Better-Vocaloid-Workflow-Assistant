@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -521,6 +522,63 @@ def test_ci_l0_tests_have_no_top_level_qt_imports():
     )
 
 
+def test_qml_no_stripped_layout_double_indent():
+    """Catch accidental bulk-stripping of Layout.fillWidth/Layout.* lines (PM-003)."""
+    prop_re = re.compile(r'^(?:Layout\.)?[a-z][A-Za-z0-9_.]*\s*:')
+    cont_end = ('?', ':', '(', '[', '+', '-', '*', '/', '||', '&&', ',', '=')
+    offenders = []
+    for path in sorted((SRC / 'quick_ui').rglob('*.qml')):
+        lines = path.read_text(encoding='utf-8').splitlines()
+        for idx in range(1, len(lines)):
+            cur, prev = lines[idx], lines[idx - 1]
+            s_cur, s_prev = cur.strip(), prev.strip()
+            if not s_cur or not s_prev or s_cur.startswith('//') or s_prev.startswith('//'):
+                continue
+            prev_ind = len(prev) - len(prev.lstrip(' '))
+            cur_ind = len(cur) - len(cur.lstrip(' '))
+            if prev_ind == 0 or s_prev.endswith(cont_end):
+                continue
+            if cur_ind - prev_ind >= 8 and prop_re.match(s_cur):
+                offenders.append(f'{path.relative_to(SRC / "quick_ui").as_posix()}:{idx + 1}')
+    assert not offenders, (
+        'Suspicious >=8-space indentation jump on QML property lines (possible stripped Layout.* line): '
+        + ', '.join(offenders[:10])
+    )
+
+
+def test_export_processed_project_uses_replace_file():
+    """Ensure tuning export overwrites existing copies atomically via vwa_io.replace_file (PM-002)."""
+    workflow_src = (SRC / 'vwa' / 'tuning' / 'tuning_workflow.py').read_text(encoding='utf-8')
+    tree = ast.parse(workflow_src, filename='tuning_workflow.py')
+    fn = next(
+        (node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'export_processed_project'),
+        None,
+    )
+    assert fn is not None, 'export_processed_project() missing in tuning_workflow.py'
+    calls = {
+        node.func.id for node in ast.walk(fn)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert '_publish_file' in calls, 'export_processed_project() must publish via _publish_file(..., overwrite=True)'
+    assert '_publish_new_file' not in calls, (
+        'export_processed_project() must not call _publish_new_file() directly (WinError 183 on overwrite)'
+    )
+
+
+def test_i18n_json_lf_and_postmortem_registry():
+    """Enforce LF line endings on all i18n JSON catalogs (PM-004) and scar registry integrity."""
+    crlf_files = []
+    for lang in ('en', 'ja'):
+        for path in sorted((ROOT / 'assets' / 'i18n' / lang).glob('*.json')):
+            if b'\r\n' in path.read_bytes():
+                crlf_files.append(path.relative_to(ROOT).as_posix())
+    assert not crlf_files, f'i18n JSON files must use LF line endings (newline="\\n"): {crlf_files}'
+    registry = ROOT / 'docs' / 'bug-postmortems.md'
+    assert registry.is_file(), 'Missing scar registry docs/bug-postmortems.md'
+    text = registry.read_text(encoding='utf-8')
+    assert re.search(r'^### PM-\d{3}\b', text, re.MULTILINE), 'docs/bug-postmortems.md must contain PM-NNN entries'
+
+
 def main():
     test_core_domains_do_not_import_chorus()
     test_no_qt_in_domain_modules()
@@ -541,6 +599,9 @@ def main():
     test_preset_schema_in_sync()
     test_wave3c_controller_facade_line_bounds()
     test_ci_l0_tests_have_no_top_level_qt_imports()
+    test_qml_no_stripped_layout_double_indent()
+    test_export_processed_project_uses_replace_file()
+    test_i18n_json_lf_and_postmortem_registry()
     print('PASS test_architecture_guards')
 
 
