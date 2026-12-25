@@ -138,3 +138,7 @@ Checkout identity gated desktop tools, saved stage state obscured skips, and sty
 ignored job isolation. Match the bundled executable, report actual pipeline decisions and
 share the scoped library resolver. Wave 3 tests cover cross-tree discovery, stem scope,
 resume receipts and library selection.
+
+### PM-023 — Agent-exported host projects lacked voicebank bindings and portable audio refs
+- **Root Cause**: Exported SVP/USTX projects had empty voicebank/singer bindings, VSQX/VPR carried auto-filled default placeholders (`Tianyi_CHN`, `Luo_Tianyi_Wan`), and ACEP/SVP/USTX could carry absolute or silent instrumental paths, leaving no honest final readiness gate before handoff.
+- **Fix & Guard**: Added `src/vwa/state/host_finalizer.py` and `song_ops(action="finalize_host_project")` (registered in `WHITEBOX_ACTIONS`, `tools/build_vwa_mcp_wheel.py`, and all 4 MCP docs) to validate voicebank bindings, audio portability/silence, curve density, and unresolved high reviews, support voicebank binding + relative `package_dir` bundling, and honestly emit `host_ready: false` with exact blockers whenever any prerequisite is unmet. Guarded by `tests/test_wave4_host_finalizer.py`, `tests/test_m7_song_commands_and_mcp2.py`, and `tests/test_phase_d3_mcp_e2e_contracts.py`.

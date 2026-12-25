@@ -64,7 +64,7 @@ class RuntimeRequiredError(RuntimeError):
 
 
 def required_component(tier, name, action=None):
-    if name == 'convert_score_project' and export_runtime(APP_ROOT) is None:
+    if name == 'convert_score_project' and export_runtime(desktop_root() or APP_ROOT) is None:
         return 'LibreSVIP'
     if tier == LIGHT and (name in DESKTOP_TOOLS or name == 'song_ops' and action in DESKTOP_ACTIONS):
         return FULL
@@ -102,11 +102,12 @@ def diagnostics_summary(scope, server_version):
     return dict(scope.capabilities(), version=server_version, operations=operations,
                 effective_jobs_dir=str(jobs), effective_exchange_root=str(exchange) if exchange else None,
                 app_root=str(APP_ROOT), desktop_root=str(root) if root else None,
-                world_ready=world, export_runtime_ready=export_runtime(APP_ROOT) is not None,
+                world_ready=world, export_runtime_ready=export_runtime(root or APP_ROOT) is not None,
                 writable_check=dict(jobs_dir=writable(jobs), exchange_root=writable(exchange)))
 
 
 def capabilities(tier, tools, actions):
+    from vwa.tuning import style_catalog
     from vwa.tuning.note_edit_engine import NOTE_OPERATIONS
     from vwa.tuning.score_edit_engine import CURVES
 
@@ -116,6 +117,7 @@ def capabilities(tier, tools, actions):
                 desktop_required_tools=blocked,
                 available_song_actions=[a for a in actions if not required_component(tier, 'song_ops', a)],
                 desktop_required_song_actions=sorted(DESKTOP_ACTIONS) if tier == LIGHT else [],
+                built_in_styles=list(style_catalog.VISIBLE_STYLES),
                 op_schemas=dict(edit_notes={
                     'update': 'note_id, patch {onset_s?, duration_s?, pitch?, lyric?, ...editable_fields}',
                     'add': 'placement_id, note {onset_s, duration_s, pitch, lyric?}',

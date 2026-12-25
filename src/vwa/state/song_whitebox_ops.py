@@ -22,6 +22,7 @@ from vwa.app.vwa_paths import DATA_ROOT
 from vwa.formats import project_io
 from vwa.formats.host_capabilities import inspect_project_capabilities, negotiate_expression
 from vwa.preparation import lyrics_sources
+from vwa.state.host_finalizer import finalize_host_project  # noqa: F401
 from vwa.state.project_state import (
     load_confirmed_phrases,
     read_project,
@@ -71,15 +72,26 @@ def _is_pinyin_dominant(notes: list[dict[str, Any]]) -> bool:
 
 
 def _load_review_issues(job: Path) -> list[dict[str, Any]]:
-    report_path = Path(job) / 'exports' / 'report.json'
-    if not report_path.is_file():
-        return []
-    try:
-        data = json.loads(report_path.read_text(encoding='utf-8-sig'))
-    except (OSError, ValueError):
-        return []
-    raw = data.get('review_items')
-    return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
+    items: list[dict[str, Any]] = []
+    seen: set[tuple] = set()
+    for rel in ('exports/report.json', 'midi/report.json'):
+        report_path = Path(job) / rel
+        if not report_path.is_file():
+            continue
+        try:
+            data = json.loads(report_path.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        raw = data.get('review_items')
+        if not isinstance(raw, list):
+            continue
+        for row in raw:
+            if isinstance(row, dict):
+                key = (row.get('id'), row.get('start'), row.get('reason'))
+                if key not in seen:
+                    seen.add(key)
+                    items.append(row)
+    return items
 
 
 def _estimated_key(notes):
@@ -650,6 +662,7 @@ def distill_style_card(
             measured = analyze_reference(
                 snap.path, track_idx, sp,
                 audio=audio_path, pitch=True, timbre=bool(audio_path),
+                feature_cache=Path(job) / 'tuning' / '.ref_analysis_cache',
                 snapshot=snap, cancel=lambda: None, progress=lambda _m: None,
             )
         for key, matches in (('loudness', 'points'), ('pitch', 'gestures')):

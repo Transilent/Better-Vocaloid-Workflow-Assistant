@@ -288,17 +288,18 @@ class SongTests(unittest.TestCase):
 
     def test_sandbox(self):
         actions = self.call('describe_capabilities')['actions']
-        self.assertEqual(len(actions), 24)
+        self.assertEqual(len(actions), 25)
         for name in ('compare_lyrics', 'inspect_phrases', 'arrange_phrase_styles',
                      'distill_style_card', 'inject_reference_to_score', 'diff_rendered_vocal',
-                     'audit_score'):
+                     'audit_score', 'finalize_host_project'):
             self.assertIn(name, actions)
         for args in (dict(request=dict(vocals=[dict(path='../escape')])),
                      dict(track_updates={'lead': dict(path='../escape')}),
                      dict(request=dict(output_path='../escape.wav')), dict(vocal_paths=['../escape']),
                      dict(ffmpeg='../escape.exe'), dict(style_path='../escape'), dict(source='../escape'),
                      dict(reference_audio='../escape.wav'), dict(rendered_audio='../escape.wav'),
-                     dict(output_json='../escape.json')):
+                     dict(output_json='../escape.json'),
+                     dict(backing_audio='../escape.wav'), dict(package_dir='../escape_dir')):
             self.assertEqual(self.call('update_mixdown_and_render', render=False, **args)['code'], 'invalid_input')
         self.assertEqual(self.call('restore_checkpoint', checkpoint_id='../escape')['code'], 'invalid_input')
         outside = write_svp(self.job.parent / 'outside.svp')

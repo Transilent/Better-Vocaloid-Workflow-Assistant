@@ -1394,6 +1394,10 @@
       "source": "src/vwa/state/draft_recovery.py"
     },
     {
+      "file": "src/vwa/state/host_finalizer.py",
+      "source": "src/vwa/state/host_finalizer.py"
+    },
+    {
       "file": "src/vwa/state/legacy_reader.py",
       "source": "src/vwa/state/legacy_reader.py"
     },

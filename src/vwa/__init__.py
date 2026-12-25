@@ -48,6 +48,12 @@ def resolve_layout_roots(app_root: Path | str | None = None,
     explicit_data = _env_get(env_map, 'VWA_DATA_DIR')
     explicit_comp = _env_get(env_map, 'VWA_COMPONENTS_DIR')
     explicit_jobs = _env_get(env_map, 'VWA_JOBS_DIR')
+    explicit_desktop = _env_get(env_map, 'VWA_DESKTOP_ROOT')
+    desktop = Path(os.path.abspath(Path(explicit_desktop).expanduser())) if explicit_desktop else None
+    py_markers = ('dependencies/vocal2midi/python/python.exe', 'runtime/python/python.exe')
+    cross_tree = bool(desktop and desktop != base
+                      and not any((base / m).is_file() for m in py_markers)
+                      and any((desktop / m).is_file() for m in py_markers))
 
     is_velopack = base.name.lower() == 'current' and (base.parent / 'Update.exe').is_file()
     is_velopack_portable = is_velopack and (base.parent / '.portable').is_file()
@@ -65,12 +71,17 @@ def resolve_layout_roots(app_root: Path | str | None = None,
         local_app = _env_get(env_map, 'LOCALAPPDATA')
         local_base = Path(os.path.abspath(local_app)) if local_app else (Path.home() / 'AppData' / 'Local')
         data_root = local_base / 'VWA-Data'
+    elif cross_tree:
+        mode = 'split'
+        data_root = desktop
     else:
         mode = 'flat'
         data_root = base
 
     if explicit_comp:
         components_root = Path(os.path.abspath(Path(explicit_comp).expanduser()))
+    elif cross_tree:
+        components_root = desktop
     elif data_root != base:
         components_root = data_root / 'components-data'
     else:

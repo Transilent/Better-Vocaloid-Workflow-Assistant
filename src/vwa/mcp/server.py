@@ -46,7 +46,7 @@ class Scope:
             raise ValueError('找不到唯一对应的工程，请使用列表里显示的完整目录。')
         return matches[0]
 
-    def asset(self, value, job=None):
+    def asset(self, value, job=None, *, fallback_exchange=True):
         if not value:
             raise ValueError('请指定文件路径。')
         path = Path(value)
@@ -54,7 +54,12 @@ class Scope:
             base = job or self.exchange_root
             if base is None:
                 raise ValueError('相对路径需要工程目录或交换目录。')
-            path = base / path
+            cand = (base / path).resolve()
+            if (fallback_exchange and job is not None and self.exchange_root is not None
+                    and not cand.exists() and (self.exchange_root / path).exists()):
+                path = self.exchange_root / path
+            else:
+                path = base / path
         path = path.resolve()
         roots = [item for item in (job, self.exchange_root) if item is not None]
         if not any(path.is_relative_to(root) for root in roots):
@@ -62,7 +67,7 @@ class Scope:
         return path
 
     def new_file(self, value, job=None):
-        path = self.asset(value, job)
+        path = self.asset(value, job, fallback_exchange=False)
         if path.exists() or path.is_symlink():
             raise FileExistsError('目标已经存在，请指定新文件名。')
         return path
@@ -222,7 +227,7 @@ def get_diagnostics(scope):
 
 EDIT_ACTIONS = ['edit_notes', 'edit_curves', 'batch', 'preview_edits']
 WHITEBOX_ACTIONS = ['audit_score', 'inspect_phrases', 'arrange_phrase_styles', 'distill_style_card',
-                    'inject_reference_to_score', 'diff_rendered_vocal']
+                    'inject_reference_to_score', 'diff_rendered_vocal', 'finalize_host_project']
 SONG_ACTIONS = [*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'describe_capabilities', 'inspect_song', 'inspect_tuning',
                 'compare_lyrics', 'apply_tuning', 'inspect_mixdown', 'diff_mixdown',
                 'update_mixdown_and_render', 'preview_contact_sheet', 'get_journal',
@@ -253,7 +258,8 @@ def song_ops(scope, *, action, project=None, args=None):
         if key == 'output_json' and value is not None:
             return str(scope.new_file(value, job))
         if key.endswith('_path') or key in ('output', 'path', 'source_audio',
-                                            'reference_audio', 'rendered_audio'):
+                                            'reference_audio', 'rendered_audio',
+                                            'backing_audio', 'package_dir'):
             return str(scope.asset(value, job)) if value is not None else None
         if key == 'source':
             if value in ('style', 'reference', 'blend'):
@@ -338,7 +344,9 @@ TOOLS = (
          'inspect_phrases accepts attach_reference_lyrics as text. '
          'arrange_phrase_styles uses assignments [{phrase_indices, source, card}] (zero-based). '
          'distill_style_card requires name. inject_reference_to_score uses audio_path or voice_sources. '
-         'diff_rendered_vocal requires rendered_audio. Pass if_revision and command_id for song mutations.')}},
+         'diff_rendered_vocal requires rendered_audio. '
+         'finalize_host_project validates host_ready and accepts target_host, voicebank_name, backing_audio, package_dir, dry_run. '
+         'Pass if_revision and command_id for song mutations.')}},
      ['action']),
 )
 

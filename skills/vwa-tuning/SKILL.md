@@ -76,7 +76,7 @@ and `artifact_changed` on resume. With `VWA_JOBS_DIR`, saved style cards use its
 Use the bundled Python from `VWA_DESKTOP_ROOT` and inspect `get_diagnostics` for effective
 roots, `world_ready`, `export_runtime_ready` and `writable_check`.
 
-Call `song_ops` with `project`, `action` and an `args` object. Discover the 24 actions with
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 25 actions with
 `describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
 Relative paths start at the song directory. Absolute inputs must stay in that directory or the
 exchange root. Use a fresh song-local `output` with the source extension.
@@ -88,6 +88,7 @@ exchange root. Use a fresh song-local `output` with the source extension.
 | `inject_reference_to_score` | `source`, `output`, `audio_path` or `voice_sources` (voice to path), `strength`, `expression_options`, `expression_density` |
 | `distill_style_card` | Required `name`, optional `source`, `reference_audio`, `track_index`, `phrase_indices`, `spans` (seconds), `tags`, `output_json`, `save_to_library` |
 | `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
+| `finalize_host_project` | Optional `source`, `target_host`, `voicebank_name`, `backing_audio`, `package_dir`, `output`, `strip_silent_audio`, `strip_empty_vocal_tracks`, `max_pts_per_note`, `dry_run`, plus `actor`, `if_revision`, `command_id`, `note` |
 
 The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
 Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.

@@ -1407,10 +1407,10 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
     return export_processed_project(snapshot, output, destination, cancel=cancel)
 
 
-def export_processed_project(snapshot, output, destination, *, cancel=lambda: None):
+def export_processed_project(snapshot, output, destination, *, cancel=lambda: None, relocate_media=True):
     """Publish an already processed native document with the same readback checks."""
     source, format, expected_sha = snapshot.path, snapshot.format, snapshot.sha256
-    if destination.parent.resolve() != source.parent:
+    if relocate_media and destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)
         _relocate_media(output, source, format)
     pending = None

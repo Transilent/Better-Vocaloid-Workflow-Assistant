@@ -44,6 +44,7 @@
 | distill_style_card | 从选定 `phrase_indices` / `spans` 与可选原唱干声批量蒸馏白盒风格卡片 JSON（返回 8 项白盒手感特征与 `card_id`，并可保存至用户风格库供 `arrange_phrase_styles` 复用，需 `desktop_full`）。 |
 | inject_reference_to_score | 对已有干净工程无损注入原唱白盒参数（100% 保留原音符与歌词不动，三级自动对齐），导出新工程副本与 `<output-stem>.injection_receipt.json`（需 `desktop_full`）。 |
 | diff_rendered_vocal | 成品质检（原唱 vs 外部编辑器渲染干声）：自动完成全局偏移校准与响度匹配，逐句/逐音符诊断音准、颤音、抢拖拍、响度与气声偏差，返回带目标宿主通道名与具体音节的拟人可实操修复建议并保存 `render_diff_report.json`（需 `desktop_full`）。 |
+| finalize_host_project | 宿主工程就绪门禁与便携打包：校验声库绑定（识别未绑定与 `Tianyi_CHN` 等默认占位）、音频引用便携性与静音伴奏轨、曲线密度与高危待核对项；支持绑定 `voicebank_name`、替换 `backing_audio` 并打包至相对目录 `package_dir`，诚实返回 `host_ready` 与阻断清单（跨平台轻量版支持同格式校验打包）。 |
 | inspect_tuning | 可用 anchor_offset 和 anchor_limit 控制锚点分页。默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves，返回 `note_id`、`placement_id`、`editable_fields`、分页稀疏锚点与 `source_sha256`。 |
 | edit_notes / edit_curves / batch / preview_edits | 通过无损 `ScoreEditEngine` 预览或提交稀疏音符/曲线编辑（覆盖 `svp`/`acep`/`ustx`/`vpr`/`vprx`/`vsqx` 原生稀疏 Codec；写操作建议传 `if_revision` 与 `command_id`）。 |
 | apply_tuning | mode 选 reference、style 或 preserve。参考音频 source_audio 默认主唱或人声，双轨另需和声。风格需 style_path。可传 output、strength（0–1）及下列开关。 |
@@ -73,7 +74,7 @@ and `artifact_changed` on resume. With `VWA_JOBS_DIR`, saved style cards use its
 Use the bundled Python from `VWA_DESKTOP_ROOT` and inspect `get_diagnostics` for effective
 roots, `world_ready`, `export_runtime_ready` and `writable_check`.
 
-Call `song_ops` with `project`, `action` and an `args` object. Discover the 24 actions with
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 25 actions with
 `describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
 Relative paths start at the song directory. Absolute inputs must stay in that directory or the
 exchange root. Use a fresh song-local `output` with the source extension.
@@ -85,6 +86,7 @@ exchange root. Use a fresh song-local `output` with the source extension.
 | `inject_reference_to_score` | `source`, `output`, `audio_path` or `voice_sources` (voice to path), `strength`, `expression_options`, `expression_density` |
 | `distill_style_card` | Required `name`, optional `source`, `reference_audio`, `track_index`, `phrase_indices`, `spans` (seconds), `tags`, `output_json`, `save_to_library` |
 | `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
+| `finalize_host_project` | Optional `source`, `target_host`, `voicebank_name`, `backing_audio`, `package_dir`, `output`, `strip_silent_audio`, `strip_empty_vocal_tracks`, `max_pts_per_note`, `dry_run`, plus `actor`, `if_revision`, `command_id`, `note` |
 
 The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
 Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
