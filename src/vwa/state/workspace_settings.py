@@ -30,8 +30,8 @@ _CHOICES = {
     'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
 }
-_BOOL = {'mcp_live_bridge_enabled', 'show_chorus_workspace', 'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates'}
-_CONFIG = {'mcp_live_bridge_enabled', 'mcp_exchange_dir', 'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates',
+_BOOL = {'show_chorus_workspace', 'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates'}
+_CONFIG = {'mcp_exchange_dir', 'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates',
            'auto_download_updates', 'auto_restart_updates', 'proxy_url', 'gpu_backend', 'cpu_threads',
            'alignment_engine', 'update_channel'}
 _UPDATE_RECEIPT_LIMIT = 64 * 1024
@@ -178,7 +178,6 @@ class SettingsState:
         self.values = appearance_state.normalize_appearance(config)
         directory = config.get('mcp_exchange_dir')
         self.values['mcp_exchange_dir'] = directory if isinstance(directory, str) else ''
-        self.values['mcp_live_bridge_enabled'] = config.get('mcp_live_bridge_enabled') is True
         theme = config.get('theme')
         self.values['theme'] = theme if theme in _CHOICES['theme'] else 'dark'
         workers = config.get('download_workers', 4)

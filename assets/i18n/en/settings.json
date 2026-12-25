@@ -68,7 +68,6 @@
   "修音、混音与交付": "Vocal edits, mixes and delivery",
   "修音工作台有未保存修改，请先保存或放弃后再打开其他工程": "Pitch & Timing has unsaved changes; save or discard them before opening another project.",
   "修音工作台正在处理，请稍候再试": "Pitch & Timing is busy; please try again shortly.",
-  "允许本地 AI 实时联动当前打开窗口": "Allow local AI to interact with this window in real time",
   "全局预设库": "Preset library",
   "关于与交流": "About and community",
   "关闭其他占用内存的程序后重试。": "Close other programs using memory and retry.",
@@ -492,6 +491,5 @@
   "高质三轨人声分离（Mel-Band RoFormer）": "High-Quality 3-Stem Separation (Mel-Band RoFormer)",
   "高质分离与去混响套装": "High-Quality Separation & De-reverb Pack",
   "默认保存": "Default save",
-  "默认关闭，无后台开销。第 5 阶段才会启用由当前窗口统一执行的写入操作。": "Off by default, with no background activity. In Stage 5, this window will handle all writes.",
   "默认工程目录": "Default project folder"
 }

@@ -171,11 +171,6 @@ Rectangle {
                         Action { text: page.t("重置"); onClicked: page.controller.setMcpExchangeDir("") }
                     }
                 }
-                Setting {
-                    title: page.t("允许本地 AI 实时联动当前打开窗口")
-                    detail: page.t("默认关闭，无后台开销。第 5 阶段才会启用由当前窗口统一执行的写入操作。")
-                    action: Check { key: "mcp_live_bridge_enabled" }
-                }
             }
             RowLayout {
                 UiComboBox {
@@ -196,7 +191,7 @@ Rectangle {
                 wrapMode: TextEdit.WrapAnywhere
                 color: page.theme.text
                 background: Rectangle { color: page.theme.base; radius: 8 }
-                text: agent.info.exchangeDir && agent.info.liveBridge !== undefined
+                text: agent.info.exchangeDir
                       ? page.controller.mcpConfigSnippet(client.currentText) : ""
             }
             Action {

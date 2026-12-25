@@ -1093,13 +1093,13 @@ class QuickSupport(QObject):
     def mcpInfo(self):
         values = self.state.values
         return dict(defaultDir=str(mcp.DEFAULT_DIR), exchangeDir=values['mcp_exchange_dir'] or str(mcp.DEFAULT_DIR),
-                    liveBridge=values['mcp_live_bridge_enabled'], clients=list(mcp.CLIENTS),
+                    clients=list(mcp.CLIENTS),
                     busy=bool(self._mcp_lane.kind), result=self._mcp_result)
 
     @Slot(str, result=str)
     def mcpConfigSnippet(self, client):
         info = self.mcpInfo
-        return mcp.config_snippet(client, info['exchangeDir'], info['liveBridge'])
+        return mcp.config_snippet(client, info['exchangeDir'])
 
     @Slot(str)
     def copyMcpConfig(self, client):
