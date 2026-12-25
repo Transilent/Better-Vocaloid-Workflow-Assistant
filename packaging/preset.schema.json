@@ -354,6 +354,14 @@
                     "duality_karaoke"
                   ]
                 },
+                "single_separator": {
+                  "enum": [
+                    "dual",
+                    "roformer",
+                    "roformer_onnx",
+                    "duality"
+                  ]
+                },
                 "midi_steps": {
                   "enum": [
                     8,

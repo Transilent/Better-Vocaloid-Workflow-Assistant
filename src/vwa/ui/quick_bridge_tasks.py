@@ -118,11 +118,9 @@ class QuickBridgeTasksMixin:
     def uninstallComponent(self, component_id):
         from vwa.app import component_operations as components
         delivery_busy = bool(getattr(self._delivery_work, 'kind', '')) if hasattr(self, '_delivery_work') else False
-        audition_busy = bool(getattr(self, '_audition_work', None) and getattr(self._audition_work, 'kind', ''))
         if (self.componentBusy or self.preparationBusy or self.loading
-                or (component_id == 'jizura_pv' and delivery_busy)
-                or (component_id in ('roformer', 'roformer_onnx', 'duality_kara2') and audition_busy)):
-            self.pushToast('当前有任务正在使用该组件，请等待完成后再卸载。', 'warning')
+                or (component_id == 'jizura_pv' and delivery_busy)):
+            self.pushToast(tr('当前有任务正在使用该组件，请等待完成后再卸载。'), 'warning')
             return
         if not any(row['id'] == component_id and row.get('can_remove') for row in self.state.rows):
             return
@@ -1199,14 +1197,24 @@ class QuickBridgeTasksMixin:
     @Slot(str)
     def deleteSelectedTask(self, expected_id):
         if expected_id:
-            self._mutate_task('canDelete', expected_id, quick_results.delete, '删除任务')
+            self._mutate_task('canDelete', expected_id, quick_results.delete, '删除任务', release_idle=True)
 
-    def _mutate_task(self, capability, expected_id, command, action):
+    def _mutate_task(self, capability, expected_id, command, action, *, release_idle=False):
         job = self._mutation_job(expected_id, capability, action)
         if job is None:
             return
+        if release_idle:
+            self._release_idle_references([job])
 
         def finish(_value, error):
+            if release_idle and error is None:
+                current = self.songs.current.get('id', '')
+                try:
+                    if current and Path(current).resolve() == Path(job).resolve() and not Path(current).is_dir():
+                        self.songs._set_job(None, persist=False)
+                except OSError:
+                    pass
+                self.songs.refreshRecent()
             if error is not None:
                 self._error(error)
             if not self._exit_when_idle:

@@ -125,6 +125,7 @@ _GRAPH = _object({
 _PREPARATION_OPTIONS = _object({
     'language': _enum(*LANGUAGES), 'recognize_lyrics': _BOOL,
     'zh_lyric_mode': _enum('hanzi', 'pinyin'), 'voice_mode': _enum('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
+    'single_separator': _enum('dual', 'roformer', 'roformer_onnx', 'duality'),
     'midi_steps': _enum(8, 16, 32), 'midi_backend': _enum('v1', 'v2'),
     'alignment_engine': _enum('hfa', 'tifa'),
     'project_formats': _array(_enum(*PROJECT_FORMATS), 0, len(PROJECT_FORMATS), unique=True),

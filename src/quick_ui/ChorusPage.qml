@@ -1378,13 +1378,13 @@ Rectangle {
                 Layout.fillWidth: true
                 Action {
                     text: page.t("按此语言识别")
-                    enabled: page.selectedRange && !page.activeLyric.confirmed
+                    enabled: !page.view.busy && page.selectedRange && !page.activeLyric.confirmed
                     onClicked: { lyricDialog.close(); page.controller.recognizeLyrics(page.lyricLanguage, false) }
                 }
                 Item { Layout.fillWidth: true }
                 Action {
                     text: page.t("确认歌词"); primary: true
-                    enabled: page.selectedRange && !!lyricText.text.trim()
+                    enabled: !page.view.busy && page.selectedRange && !!lyricText.text.trim()
                     onClicked: { page.controller.setLyrics("track", lyricText.text, page.lyricLanguage, true); lyricDialog.close() }
                 }
             }

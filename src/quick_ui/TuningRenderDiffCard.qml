@@ -79,7 +79,7 @@ ScrollView {
                         objectName: "tuningCloseRenderDiff"
                         quiet: true
                         leadingGlyph: "arrow_left"
-                        text: card.t("返回风格编排")
+                        text: card.t("返回风格与导出")
                         onClicked: {
                             card.diff.stopAudition()
                             card.closeRequested()

@@ -350,11 +350,11 @@ class QuickUxHub(QObject):
             chorus = self._bridge._chorus
             if getattr(chorus, 'dirty', False):
                 self._bridge.navigate('chorus')
-                self._bridge.pushToast('修音工作台有未保存修改，请先保存或放弃后再打开其他工程', 'warning')
+                self._bridge.pushToast(tr('真人人声修音有未保存修改，请先保存或放弃后再打开其他工程'), 'warning')
                 return
             if getattr(getattr(chorus, 'worker', None), 'kind', ''):
                 self._bridge.navigate('chorus')
-                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
+                self._bridge.pushToast(tr('真人人声修音正在处理，请稍候再试'), 'warning')
                 return
             self._bridge.navigate('chorus', skip_song_apply=True)
             chorus.openProject(url, False)
@@ -365,7 +365,7 @@ class QuickUxHub(QObject):
             conv = self._bridge._converter
             if getattr(getattr(conv, 'worker', None), 'kind', ''):
                 self._bridge.navigate('project_convert')
-                self._bridge.pushToast('工程互转正在处理，请稍候再试', 'warning')
+                self._bridge.pushToast(tr('格式互转正在处理，请稍候再试'), 'warning')
                 return
             self._bridge.navigate('project_convert', skip_song_apply=True)
             conv.loadSource(url)
@@ -378,7 +378,7 @@ class QuickUxHub(QObject):
         else:
             self._bridge.navigate('processing', skip_song_apply=True)
             self._bridge.chooseMusic(url)
-        self._bridge.pushToast(f'已打开：{Path(local).name}', 'info')
+        self._bridge.pushToast(tr('已打开：{0}', Path(local).name), 'info')
 
     @Slot('QVariantList', result='QVariantMap')
     def inspectDropUrls(self, urls):
@@ -387,6 +387,11 @@ class QuickUxHub(QObject):
             return {'category': 'singing_style', 'paths': paths, 'primaryName': Path(paths[0]).name,
                     'targets': [{'id': 'style_import', 'label': tr('导入唱腔风格')}]}
         info = recent_items.classify_dropped_files(paths)
+        if not getattr(self._bridge, 'showChorusWorkspace', True):
+            filtered = [row for row in info.get('targets', ()) if not str(row.get('id', '')).startswith('chorus')]
+            info['targets'] = filtered
+            if info.get('defaultTarget') and not any(row['id'] == info['defaultTarget'] for row in filtered):
+                info['defaultTarget'] = filtered[0]['id'] if filtered else ''
         preferred = {'processing': 'prep_audio', 'chorus': 'chorus_audio',
                      'audio_mixdown': 'mixdown_vocal', 'video_mixdown': 'video_source',
                      'publishing': 'video_source'}.get(getattr(self._bridge, 'route', ''))
@@ -622,10 +627,13 @@ class QuickUxHub(QObject):
             return False
         draft = getattr(getattr(self._bridge, 'state', None), 'draft', None)
         music_path = str(getattr(draft, 'music_path', '') or '').strip() if draft is not None else ''
-        input_mode = str(getattr(draft, 'input_mode', 'local') or 'local') if draft is not None else 'local'
+        input_mode = str(draft.fields.get('input_mode', 'local') or 'local') if draft is not None else 'local'
+        injecting = bool(getattr(draft, 'injecting', False)) if draft is not None else False
+        voice_mode = str(getattr(draft, 'voice_mode', 'dual') or 'dual') if draft is not None else 'dual'
         task_state = str((getattr(self._bridge, 'preparationTask', None) or {}).get('state') or '')
         queued = self._prep_queue.list_items()
-        if input_mode == 'local' and music_path and Path(music_path).is_file() and task_state != 'done':
+        if (input_mode == 'local' and not injecting and voice_mode != 'import'
+                and music_path and Path(music_path).is_file() and task_state != 'done'):
             current_key = str(Path(music_path).resolve()).casefold()
             queued_keys = {str(Path(row.get('music_path') or '').resolve()).casefold()
                            for row in queued if row.get('music_path')}
@@ -687,6 +695,13 @@ class QuickUxHub(QObject):
                     self._bridge.pushToast(tr('已跳过缺失的队列文件') + f'：{"、".join(skipped[:3])}', 'warning')
                 opts = nxt.get('options') if isinstance(nxt.get('options'), dict) else {}
                 if hasattr(self._bridge, 'setPreparationField'):
+                    state_obj = getattr(self._bridge, 'state', None)
+                    cur_draft = getattr(state_obj, 'draft', None)
+                    if cur_draft is not None and getattr(cur_draft, 'injecting', False):
+                        self._bridge.setPreparationField('preparation_mode', 'audio')
+                    if cur_draft is not None and getattr(cur_draft, 'voice_mode', '') == 'import':
+                        target_vm = opts.get('voice_mode') if opts.get('voice_mode') in ('dual', 'single') else 'dual'
+                        self._bridge.setPreparationField('voice_mode', target_vm)
                     self._bridge.setPreparationField('input_mode', 'local')
                     self._bridge.setPreparationField('lyrics', str(opts.get('lyrics') or ''))
                     self._bridge.setPreparationField('backing_lyrics', str(opts.get('backing_lyrics') or ''))

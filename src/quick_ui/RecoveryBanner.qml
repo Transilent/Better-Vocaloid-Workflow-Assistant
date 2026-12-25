@@ -86,10 +86,8 @@ Rectangle {
             text: banner.controller.text("恢复草稿")
             onClicked: {
                 if (banner.chorusTarget) {
-                    banner.controller.navigate("chorus")
                     banner.recovery.restoreChorusDraft()
                 } else if (banner.mixdownTarget) {
-                    banner.controller.navigate("audio_mixdown")
                     banner.recovery.restoreMixdownDraft()
                 }
             }

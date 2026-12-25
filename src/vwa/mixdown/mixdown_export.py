@@ -462,12 +462,13 @@ def _install_new_file(staged: Path, destination: Path) -> None:
 
 def _guard_true_peak(path, measured, cancel):
     """Measure across block edges and trim the entire stereo master by one gain."""
+    import math
     import numpy as np
     import soundfile as sf
     from scipy.signal import resample_poly
     from vwa.mixdown.mixdown_nodes import PEAK_CEILING
 
-    peak = 10 ** (measured / 20) if measured is not None else 0.
+    peak = 10 ** (measured / 20) if (measured is not None and math.isfinite(measured)) else 0.
     # Overlap exceeds the 10 input frames on either side of SciPy's default FIR.
     with sf.SoundFile(str(path), mode='r+') as stream:
         for start in range(0, len(stream), 65536):
@@ -477,8 +478,10 @@ def _guard_true_peak(path, measured, cancel):
             block = stream.read(start-first+65536+16, always_2d=True)
             left = (start-first)*4
             oversampled = resample_poly(block, 4, 1, axis=0)[left:left+65536*4]
-            peak = max(peak, float(np.max(np.abs(oversampled))))
-        if peak <= PEAK_CEILING:
+            block_peak = float(np.max(np.abs(oversampled))) if oversampled.size else 0.0
+            if math.isfinite(block_peak):
+                peak = max(peak, block_peak)
+        if not math.isfinite(peak) or peak <= PEAK_CEILING:
             return 1.
         # Leave room for PCM16 quantization after the linked gain change.
         gain = (PEAK_CEILING - .0002) / peak

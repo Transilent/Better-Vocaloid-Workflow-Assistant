@@ -82,6 +82,8 @@ def make_preset_document(draft, name):
     label = _preset_label(name)
     values = effective_preparation_options(draft.preferences())
     options = {key: deepcopy(values[key]) for key in PREPARATION_KEYS}
+    if values.get('voice_mode') == 'single' and values.get('single_separator') in ('dual', 'roformer', 'roformer_onnx', 'duality'):
+        options['single_separator'] = values['single_separator']
     if values.get('expression_tier') == 'full_reference' and not all(values.get(k) for k in workflow.REFERENCE_FLAGS):
         for key in workflow.REFERENCE_FLAGS:
             options[key] = bool(values.get(key))
@@ -131,6 +133,8 @@ def apply_preset(draft, payload):
         raise ValueError('准备预设工作流格式无效。')
     preset_options = deepcopy(payload['options'])
     values = {**draft.preferences(), **preset_options, **workflow.expression_options(preset_options)}
+    if preset_options.get('voice_mode') == 'single' and 'single_separator' not in preset_options:
+        values.pop('single_separator', None)
     return draft.with_options(workflow.validate_options(values), graph)
 
 
@@ -367,6 +371,10 @@ class PreparationDraft:
     def preferences(self):
         values = self.view
         values['voice_mode'] = self.separator_model if self.voice_mode == 'dual' else self.voice_mode
+        if self.voice_mode == 'single' and self.separator_model in ('dual', 'roformer', 'roformer_onnx', 'duality'):
+            values['single_separator'] = self.separator_model
+        else:
+            values.pop('single_separator', None)
         values['separation_flow'] = values['separation_flow'] if values['voice_mode'] in ('roformer', 'roformer_onnx') else 'cascade'
         separator = self.separator_model if self.voice_mode in ('single', 'dual') else values['voice_mode']
         if separator in ('roformer_onnx', 'duality', 'duality_karaoke') and values['roformer_device'] == 'cuda':

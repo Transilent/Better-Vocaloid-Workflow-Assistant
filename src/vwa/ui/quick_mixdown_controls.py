@@ -538,6 +538,10 @@ class QuickMixdownControlsMixin:
         self._recompute_and_emit()
 
     @Slot(result=QUrl)
+    def suggestedStudioOutputFolder(self):
+        return QUrl.fromLocalFile(strip_extended_prefix(Path(self._state.output).parent))
+
+    @Slot(result=QUrl)
     def suggestedStudioOutput(self):
         path = Path(self._state.output)
         if path.exists():

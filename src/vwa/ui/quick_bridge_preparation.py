@@ -422,9 +422,11 @@ class QuickBridgePreparationMixin:
     @Slot(str, 'QVariant')
     def setPreparationField(self, name, value):
         session_field = name in ('preparation_mode', 'score_path') or name.startswith('injection_')
-        if session_field and not self.preparationBusy and self.state.preparation_task.get('state') != 'idle':
+        source_reset = session_field or name in ('input_mode', 'source')
+        if source_reset and not self.preparationBusy and self.state.preparation_task.get('state') != 'idle':
             self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
                                                injection_receipt={}, styleProfile={}, diagnostics={})
+            self.state.completed_draft_revision = -1
             self.preparationTaskChanged.emit()
         self._update_draft(lambda: self.state.set_preparation_field(name, value), persist=not session_field)
 
@@ -436,6 +438,12 @@ class QuickBridgePreparationMixin:
     @Slot(str)
     def setPreparationMusicPath(self, path):
         value = str(path).strip().strip('"')
+        if (value != self.state.draft.music_path and not self.preparationBusy
+                and self.state.preparation_task.get('state') != 'idle'):
+            self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
+                                               injection_receipt={}, styleProfile={}, diagnostics={})
+            self.state.completed_draft_revision = -1
+            self.preparationTaskChanged.emit()
         self._update_draft(lambda: self.state.set_music(value))
 
     @Slot(str)
@@ -460,7 +468,7 @@ class QuickBridgePreparationMixin:
     @Slot(str, result=bool)
     def savePreparationPreset(self, name):
         if self.workBusy:
-            self.pushToast('当前有任务正在运行，请等待完成后再保存方案。', 'warning')
+            self.pushToast(tr('当前有任务正在运行，请等待完成后再保存方案。'), 'warning')
             return False
         try:
             preparation.append_preset(self._preparation_preset_library, self.state.draft, name)
@@ -501,7 +509,7 @@ class QuickBridgePreparationMixin:
         except Exception as exc:
             self._error(exc)
             return False
-        self.pushToast('自定义准备预设已移除；本机历史文件仍保留。', 'success')
+        self.pushToast(tr('自定义准备预设已移除；本机历史文件仍保留。'), 'success')
         return True
 
     @Slot(str, QUrl)

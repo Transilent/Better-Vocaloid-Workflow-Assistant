@@ -148,7 +148,8 @@ Rectangle {
         && (!missingSeparator || componentPlan.builtinReady)
         && missingItems.every(row =>
             (missingSeparator && separatorComponentIds.includes(row.id))
-            || lyricsComponentIds.includes(row.id))
+            || lyricsComponentIds.includes(row.id)
+            || (row.id === "expression" && (injecting || fullReference)))
     readonly property bool canOfferQuickInstall: missingItems.every(row =>
         separatorComponentIds.includes(row.id) || row.id === "chinese" || row.id === "expression")
     readonly property bool needsComponents: !done && !task.can_retry && (hasInput || queue.length > 0)

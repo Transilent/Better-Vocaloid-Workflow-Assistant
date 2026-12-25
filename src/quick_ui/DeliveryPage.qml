@@ -928,8 +928,8 @@ Item {
             }
             Label {
                 Layout.fillWidth: true
-                visible: !!page.draft.message && !page.busy
-                text: page.draft.message || ""
+                visible: !!page.draft.frame_error && !page.busy
+                text: page.draft.frame_error || ""
                 color: page.theme.error
                 font.pixelSize: 12
                 wrapMode: Text.Wrap

@@ -117,6 +117,7 @@ class QuickDelivery(QObject):
         self.prepared_bv = ""
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
         self._probe_error = ''
+        self._frame_error = ''
         self.lyric_sources = []
         self._jizura_server = None
         self._jizura_ready_cache = None
@@ -163,6 +164,7 @@ class QuickDelivery(QObject):
                 'busy': bool(self.worker.kind), 'job': self.job,
                 'probing': bool(self._probe_worker.kind),
                 'video_probe_error': self._probe_error,
+                'frame_error': self._frame_error,
                 'pack_blocker': tr(blocker) if blocker else '',
                 'suggested_offset_ms': suggestion[1] if suggestion and suggestion[0] == media[:2] else None,
                 'preview_ready': self._preview_input == media,
@@ -214,6 +216,23 @@ class QuickDelivery(QObject):
             QTimer.singleShot(0, self.inspect)
 
     @Slot()
+    def clearProject(self):
+        """Release idle delivery references when the bound song is deleted."""
+        if self.worker.kind:
+            return
+        self._save.stop()
+        self.job = ''
+        self.draft, self.pending, self.info = {}, {}, {}
+        self.audio_options = []
+        self._suggested_offset = self._preview_input = None
+        self.prepared_bv = ''
+        self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
+        self._probe_error = ''
+        self._frame_error = ''
+        self.lyric_sources = []
+        self.changed.emit()
+
+    @Slot(result=bool)
     def flush(self):
         self._save.stop()
         record = self._async_flush
@@ -227,7 +246,7 @@ class QuickDelivery(QObject):
                 # The worker is still writing; do not race it from the UI thread.
                 if self.pending and self.job:
                     self._save.start()
-                return
+                return False
         if record is not None:
             if record['job'] == self.job:
                 # Include the async snapshot so a worker failure cannot leave those
@@ -240,8 +259,10 @@ class QuickDelivery(QObject):
             try:
                 update_project(self.job, {'delivery': self.pending})
             except (OSError, ValueError):
-                self.bridge.pushToast('交付资料未能保存，请检查工程目录是否可写。', 'warning')
+                self.bridge.pushToast(tr('交付资料未能保存，请检查工程目录是否可写。'), 'warning')
+                return False
         self.pending = {}
+        return True
 
     def flush_async(self, lane):
         """Persist the pending delivery patch on *lane*, off the navigation click frame.
@@ -442,15 +463,21 @@ class QuickDelivery(QObject):
         job = self.job
         if self.worker.kind:
             return
+        if action == 'cover':
+            self._frame_error = ''
         self.message = '' if quiet else tr(label) + '…'
         def done(value, error):
             if job != self.job:
                 return
             if error is None:
                 self.message = ''
+                if action == 'cover':
+                    self._frame_error = ''
                 finish(value)
             elif not isinstance(error, InterruptedError) and not quiet:
                 self.message = tr(failure)
+                if action == 'cover':
+                    self._frame_error = tr(failure)
             else:
                 self.message = ''
             self.changed.emit()
@@ -464,7 +491,7 @@ class QuickDelivery(QObject):
             reject_unsupported_bilibili_subpage(source)
             return extract_bv(source)
         except ValueError:
-            self.bridge.pushToast('请输入有效的本家 BV 号或 B 站视频链接。', 'warning')
+            self.bridge.pushToast(tr('请输入有效的本家 BV 号或 B 站视频链接。'), 'warning')
             return ''
 
     @Slot(str)
@@ -832,7 +859,7 @@ class QuickDelivery(QObject):
     @Slot()
     def copy(self):
         QGuiApplication.clipboard().setText(publication.publication_text(self.view))
-        self.bridge.pushToast('发布文案已复制。', 'success')
+        self.bridge.pushToast(tr('发布文案已复制。'), 'success')
 
     @Slot()
     def pack(self):

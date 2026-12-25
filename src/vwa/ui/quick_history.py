@@ -843,7 +843,7 @@ class QuickHistory(QObject):
         if not job or job != bridge.selectedTaskId or not name.strip():
             return False
         if bridge.workBusy or bridge.taskMutationBusy:
-            bridge.pushToast('当前有后台处理正在进行，请稍后再重命名。', 'warning')
+            bridge.pushToast(tr('当前有后台处理正在进行，请稍后再重命名。'), 'warning')
             return False
 
         def finish(_value, error):
@@ -851,9 +851,9 @@ class QuickHistory(QObject):
                 bridge.songs.refreshFiles()
                 bridge.songs.refreshRecent()
                 self.refresh()
-                bridge.pushToast('已保存歌名。', 'success')
+                bridge.pushToast(tr('已保存歌名。'), 'success')
             else:
-                bridge.pushToast('无法更改歌名，请确认工程未在处理且目录可写。', 'warning')
+                bridge.pushToast(tr('无法更改歌名，请确认工程未在处理且目录可写。'), 'warning')
 
         return bool(bridge._start_task_mutation('task-edit', job, tr('正在保存歌名…'),
                                                 lambda _stop, _send: task_store.rename(job, name), finish))
@@ -879,6 +879,27 @@ class QuickHistory(QObject):
         if bridge.workBusy or bridge.taskMutationBusy:
             return {'ok': False, 'error': tr('当前有其他处理正在进行，请等待完成后再清理。'), 'blocked': [], 'clearable': []}
         rows_by_id = {row['jobId']: row for row in bridge.state.task_rows}
+        cross_refs = {}
+        if not clean_only:
+            try:
+                known = set(job_directories())
+                ref_rows = _references(known)
+                target_paths = []
+                for j in jobs:
+                    try:
+                        target_paths.append((j, Path(j).resolve()))
+                    except OSError:
+                        continue
+                for path, owner, _ in ref_rows:
+                    for raw_job, target_path in target_paths:
+                        if owner == target_path:
+                            continue
+                        if (path == target_path
+                                or path.is_relative_to(target_path)
+                                or target_path.is_relative_to(path)):
+                            cross_refs.setdefault(raw_job, tr('其他歌曲仍在使用这首歌的文件'))
+            except (OSError, ValueError):
+                pass
         blocked = []
         clearable = []
         for job in jobs:
@@ -892,6 +913,8 @@ class QuickHistory(QObject):
                     label = str(item.get('label') or tr('正在使用中'))
                     if label not in reasons:
                         reasons.append(label)
+                if job in cross_refs and cross_refs[job] not in reasons:
+                    reasons.append(cross_refs[job])
             if reasons:
                 blocked.append({'jobId': job, 'title': row.get('title') or Path(job).name, 'reasons': reasons})
             else:
@@ -922,9 +945,9 @@ class QuickHistory(QObject):
             if not clean_only and current in jobs and not Path(current).is_dir():
                 bridge.songs._set_job(None, persist=False)
             if error is None:
-                bridge.pushToast('已清除中间缓存。' if clean_only else '已删除选中的工程目录。', 'success')
+                bridge.pushToast(tr('已清除中间缓存。') if clean_only else tr('已删除选中的工程目录。'), 'success')
             elif not isinstance(error, InterruptedError):
-                bridge.pushToast('有目录未能清理，请确认文件未被使用、目录可写。', 'warning')
+                bridge.pushToast(tr('有目录未能清理，请确认文件未被使用、目录可写。'), 'warning')
             self.refresh()
             bridge.songs.refreshRecent()
 

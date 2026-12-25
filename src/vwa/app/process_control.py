@@ -3,7 +3,6 @@ plus zero-dependency ctypes Win32 Job Object lifecycle management, shared job
 lock, and cancellable subprocess runner."""
 from contextlib import contextmanager
 import ctypes
-from ctypes import wintypes
 import os
 from pathlib import Path
 import re
@@ -31,13 +30,13 @@ class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
     _fields_ = [
         ("PerProcessUserTimeLimit", ctypes.c_int64),
         ("PerJobUserTimeLimit", ctypes.c_int64),
-        ("LimitFlags", wintypes.DWORD),
+        ("LimitFlags", ctypes.c_uint32),
         ("MinimumWorkingSetSize", ctypes.c_size_t),
         ("MaximumWorkingSetSize", ctypes.c_size_t),
-        ("ActiveProcessLimit", wintypes.DWORD),
+        ("ActiveProcessLimit", ctypes.c_uint32),
         ("Affinity", ctypes.c_size_t),
-        ("PriorityClass", wintypes.DWORD),
-        ("SchedulingClass", wintypes.DWORD),
+        ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
     ]
 
 
@@ -69,6 +68,7 @@ _JOB_KERNEL32 = None
 def _job_kernel32():
     global _JOB_KERNEL32
     if _JOB_KERNEL32 is None:
+        from ctypes import wintypes
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
         k32.CreateJobObjectW.restype = wintypes.HANDLE

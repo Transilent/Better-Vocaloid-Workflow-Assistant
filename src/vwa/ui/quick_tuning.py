@@ -421,7 +421,10 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         return result
 
     def _flush_draft(self):
-        return self._autosave.flush()
+        ok = self._autosave.flush()
+        if ok and self._dirty and self.project:
+            return self._save_current_tuning()
+        return bool(ok)
 
     def _recovery_marker(self, project, job, source):
         key = engine.digest([str(Path(source or project.project['path']).resolve()).casefold(),
@@ -1503,6 +1506,18 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             self._resume(self._reload_session)
         else:
             self._load(self.project.project['path'], self.job, self.artifact)
+
+    @Slot()
+    def clearProject(self):
+        """Unload the current tuning project and stop any review audio preview."""
+        if self._closed or self.worker.kind:
+            return
+        if hasattr(self, 'stopReviewAudio'):
+            self.stopReviewAudio()
+        if hasattr(self, '_review_preview') and self._review_preview is not None:
+            self._review_preview.stop()
+        if self.project or self.job or self._display_source:
+            self.load_song_project('', '')
 
     def load_song_project(self, source, song):
         if source:

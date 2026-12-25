@@ -52,14 +52,20 @@ jobs:
         run: |
           set -euo pipefail
           python -B - <<'PY'
-          import json, os, tomllib
+          import json, os, re, tomllib
           from pathlib import Path
 
           pyproject_ver = tomllib.loads(Path('packaging/vwa-mcp/pyproject.toml').read_text(encoding='utf-8'))['project']['version']
           server = json.loads(Path('server.json').read_text(encoding='utf-8'))
           pkg_ver = server['packages'][0]['version']
-          if not (pyproject_ver == server['version'] == pkg_ver):
-              raise SystemExit(f'Version mismatch: pyproject={pyproject_ver}, server={server["version"]}, package={pkg_ver}')
+          server_py = Path('src/vwa/mcp/server.py').read_text(encoding='utf-8')
+          match = re.search(r"SERVER_INFO\s*=\s*\{[^}]*'version'\s*:\s*'([^']+)'", server_py)
+          mcp_info_ver = match.group(1) if match else None
+          if not (pyproject_ver == server['version'] == pkg_ver == mcp_info_ver):
+              raise SystemExit(
+                  f'Version mismatch: pyproject={pyproject_ver}, server={server["version"]}, '
+                  f'package={pkg_ver}, SERVER_INFO={mcp_info_ver}'
+              )
           ref = os.environ.get('GITHUB_REF', '')
           if ref.startswith('refs/tags/vwa-mcp-v'):
               tag_ver = ref.removeprefix('refs/tags/vwa-mcp-v')

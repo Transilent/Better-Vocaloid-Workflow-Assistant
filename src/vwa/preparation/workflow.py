@@ -106,6 +106,11 @@ def validate_options(options):
                    style_scope=('lead','all_vocals'))
     if any(result[key] not in values for key, values in choices.items()) or type(result['recognize_lyrics']) is not bool or type(result['analysis_dereverb']) is not bool:
         raise ValueError('预设中的语言、模型或设备参数无效。')
+    single_sep = options.get('single_separator')
+    if single_sep is not None:
+        if single_sep not in ('dual', 'roformer', 'roformer_onnx', 'duality'):
+            raise ValueError('单轨分离模型参数无效。')
+        result['single_separator'] = single_sep
     strength = result['style_strength']
     if isinstance(strength, bool) or not isinstance(strength, (int, float)) or not math.isfinite(strength) or not 0 <= strength <= 1:
         raise ValueError('风格强度必须是 0 到 1 之间的有限数值。')

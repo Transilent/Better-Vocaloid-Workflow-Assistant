@@ -332,8 +332,10 @@ class NoteEditEngine:
             start = patch.pop("onset", start)
             if start is None:
                 raise Boundary("INVALID_GEOMETRY", "Missing onset.")
-            dur = patch.pop("duration")
-            pitch = patch.pop("pitch")
+            dur = patch.pop("duration", None)
+            pitch = patch.pop("pitch", None)
+            if dur is None or pitch is None:
+                raise Boundary("INVALID_GEOMETRY", "Missing duration or pitch.")
             lyric = patch.pop("lyric", "la")
             if self.fmt == "svp":
                 from vwa.formats.svp_adapter import score_note

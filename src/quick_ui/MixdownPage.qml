@@ -969,6 +969,7 @@ Rectangle {
                 onActivated: index => page.bits = index === 0 ? 24 : 16
             }
             onAccepted: exportSettings.openAfterClosed(() => {
+                outputPicker.currentFolder = page.controller.suggestedStudioOutputFolder()
                 outputPicker.selectedFile = page.controller.suggestedStudioOutput()
                 outputPicker.open()
             })

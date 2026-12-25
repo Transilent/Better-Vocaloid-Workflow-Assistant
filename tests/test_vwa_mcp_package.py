@@ -23,10 +23,28 @@ class Smoke(unittest.TestCase):
             job.mkdir(parents=True)
             (job / 'request.json').write_text('{}', encoding='utf-8')
             score = job / 'test.svp'
-            note = dict(onset=0, duration=705600000, pitch=60, lyrics='la')
-            score.write_text(json.dumps(dict(version='1.0.0', time=dict(tempo=[dict(position=0, bpm=120)]),
-                                             tracks=[dict(name='Lead', mainRef={}, mainGroup=dict(
-                                                 uuid='lead', notes=[note]))])), encoding='utf-8')
+            note = dict(onset=0, duration=705600000, pitch=60, lyrics='la', phonemes='', attributes={})
+            score.write_text(json.dumps(dict(
+                version=130,
+                time=dict(meter=[dict(index=0, numerator=4, denominator=4)],
+                          tempo=[dict(position=0, bpm=120)]),
+                library=[],
+                tracks=[dict(
+                    name='Lead', dispColor='ff7db235', dispOrder=0, renderEnabled=False,
+                    mixer=dict(gainDecibel=0.0, pan=0.0, mute=False, solo=False, display=True),
+                    mainRef=dict(groupID='lead', blickOffset=0, pitchOffset=0, isInstrumental=False,
+                                 database=dict(name='', language='', phoneset='', backendType='')),
+                    mainGroup=dict(name='main', uuid='lead', parameters=dict(
+                        pitchDelta=dict(mode='cubic', points=[]),
+                        loudness=dict(mode='cubic', points=[]),
+                        tension=dict(mode='cubic', points=[]),
+                        breathiness=dict(mode='cubic', points=[]),
+                        voicing=dict(mode='cubic', points=[]),
+                        gender=dict(mode='cubic', points=[]),
+                    ), notes=[note]),
+                    groups=[],
+                )],
+            )), encoding='utf-8')
             original = score.read_bytes()
             if INSTALLED:
                 cmd = [str(Path(sys.executable).with_name('vwa-mcp.exe' if os.name == 'nt' else 'vwa-mcp'))]
@@ -91,6 +109,28 @@ class Smoke(unittest.TestCase):
             self.assertEqual(phrases_res['structuredContent']['phrases'][0]['score_lyrics'], 'la')
             self.assertFalse(arranged_res['isError'], arranged_res)
             self.assertTrue(Path(arranged_res['structuredContent']['file']).is_file())
+            # Wave 3-4 lightweight_score actions: audit_score + finalize_host_project (same-host & cross-host gate)
+            _, audited, fin_dry, fin_ok, fin_xhost = rpc(
+                init,
+                song('audit_score', source='test.svp'),
+                song('finalize_host_project', source='test.svp', voicebank_name='Asterian', dry_run=True),
+                song('finalize_host_project', source='test.svp', voicebank_name='Asterian'),
+                song('finalize_host_project', source='test.svp', target_host='ustx', voicebank_name='DiffSinger'),
+            )
+            self.assertFalse(audited['isError'], audited)
+            self.assertFalse(fin_dry['isError'], fin_dry)
+            self.assertTrue(fin_dry['structuredContent']['host_ready'], fin_dry)
+            self.assertFalse(fin_ok['isError'], fin_ok)
+            self.assertTrue(fin_ok['structuredContent']['host_ready'], fin_ok)
+            self.assertTrue(Path(fin_ok['structuredContent']['file']).is_file())
+            if info['structuredContent'].get('export_runtime_ready'):
+                self.assertFalse(fin_xhost['isError'], fin_xhost)
+                self.assertTrue(fin_xhost['structuredContent']['host_ready'], fin_xhost)
+                self.assertEqual(fin_xhost['structuredContent']['target_host'], 'ustx')
+                self.assertTrue(Path(fin_xhost['structuredContent']['file']).is_file())
+            else:
+                self.assertTrue(fin_xhost['isError'], fin_xhost)
+                self.assertEqual(fin_xhost['structuredContent']['code'], 'RUNTIME_REQUIRED', fin_xhost)
 
 
 class Package(unittest.TestCase):
@@ -107,6 +147,8 @@ class Package(unittest.TestCase):
         self.assertEqual(registry['version'], project['version'])
         self.assertEqual(registry['packages'], [dict(registryType='pypi', identifier=project['name'],
                                                     version=project['version'], transport=dict(type='stdio'))])
+        from vwa.mcp import server
+        self.assertEqual(server.SERVER_INFO['version'], project['version'])
 
     def test_detection(self):
         from vwa.state import mcp_runtime_tier as tier
@@ -158,6 +200,37 @@ class Package(unittest.TestCase):
                 archive.writestr('vwa/ui/test.dll', b'')
             with self.assertRaises(ValueError):
                 builder.validate_wheel(wheel)
+
+    def test_wheel_staged_modules_import_in_isolation(self):
+        """Every staged vwa-mcp module must import cleanly with zero missing internal dependencies."""
+        from tools import build_vwa_mcp_wheel as builder
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            stage_dir = Path(tmp)
+            builder.stage(stage_dir)
+            mods = []
+            for py_file in sorted((stage_dir / 'vwa').rglob('*.py')):
+                rel = py_file.relative_to(stage_dir).with_suffix('')
+                parts = rel.parts[:-1] if rel.name == '__init__' else rel.parts
+                mods.append('.'.join(parts))
+            script = (
+                'import importlib, json, sys\n'
+                f'sys.path.insert(0, {str(stage_dir)!r})\n'
+                f'mods = {json.dumps(mods)}\n'
+                'errors = []\n'
+                'for name in mods:\n'
+                '    try:\n'
+                '        importlib.import_module(name)\n'
+                '    except Exception as exc:\n'
+                '        errors.append(f"{name}: {type(exc).__name__}: {exc}")\n'
+                'if errors:\n'
+                '    print("\\n".join(errors), file=sys.stderr)\n'
+                '    sys.exit(1)\n'
+            )
+            env = dict(os.environ, VWA_DESKTOP_ROOT=str(stage_dir / 'absent'))
+            env.pop('PYTHONPATH', None)
+            proc = subprocess.run([sys.executable, '-I', '-B', '-c', script],
+                                  capture_output=True, text=True, env=env, cwd=stage_dir, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_oidc_publish_workflow(self):
         import yaml

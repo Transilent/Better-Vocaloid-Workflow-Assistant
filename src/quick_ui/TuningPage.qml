@@ -1732,7 +1732,7 @@ Rectangle {
 
     readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
     readonly property bool shortcutReady: page.visible && !page.textFocus
-        && !lyrics.opened && !draftDialog.opened && !(keyboard && keyboard.shortcutRecording)
+        && !lyrics.opened && !draftDialog.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
     Shortcut { sequence: "A"; enabled: page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
     Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && redoAction.enabled; onActivated: redoAction.trigger() }
@@ -1816,6 +1816,7 @@ Rectangle {
                 Button {
                     objectName: "tuningAcepRedirectConfirm"
                     primary: true
+                    enabled: !page.view.busy
                     text: page.t("一键改存到原工程目录")
                     onClicked: {
                         const target = acepRedirectDialog.targetPath

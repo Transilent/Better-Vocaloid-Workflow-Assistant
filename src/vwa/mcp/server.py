@@ -243,7 +243,7 @@ def song_ops(scope, *, action, project=None, args=None):
     job = scope.job(project)
 
     def scoped(value, key=''):
-        if key.startswith('_'):
+        if isinstance(key, str) and key.startswith('_'):
             raise ValueError('Private arguments are not accepted.')
         if key in ('ffmpeg', 'ffprobe'):
             raise ValueError('不支持指定外部程序。')

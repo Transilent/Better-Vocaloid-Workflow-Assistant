@@ -292,6 +292,100 @@ class WaveFourHostFinalizerTests(unittest.TestCase):
         self.assertEqual(roots.components_root, desk_tree.resolve())
         self.assertEqual(roots.data_root, desk_tree.resolve())
 
+    def test_cross_host_conversion_uses_outputs_list_and_source_relative_audio(self):
+        from unittest.mock import patch
+        from vwa.formats import project_convert_service
+        from vwa.state import mcp_runtime_tier
+
+        _write_wav(self.job / 'audio/inst.wav', amplitude=0.25)
+        self.svp_path.write_text(json.dumps(self.data), encoding='utf-8')
+
+        def fake_convert(_src, target_fmt, out_dir):
+            out = Path(out_dir) / f'converted.{target_fmt}'
+            out.write_text(_minimal_ustx(singer='', wav_ref='../audio/inst.wav'), encoding='utf-8')
+            return {'outputs': [{'path': str(out)}]}
+
+        with patch.object(mcp_runtime_tier, 'require', return_value=None), \
+                patch.object(project_convert_service, 'convert_project_file', side_effect=fake_convert):
+            res = self._call(
+                source='exports/voices.svp',
+                target_host='ustx',
+                voicebank_name='DiffSinger-ZH',
+                package_dir='exports/xhost_pack',
+                command_id='fin-xhost-1',
+            )
+        self.assertTrue(res['host_ready'], res)
+        self.assertEqual(res['target_host'], 'ustx')
+        self.assertEqual(res['broken_audio_refs'], [])
+        self.assertTrue((Path(res['file']).parent / 'audio/inst.wav').is_file())
+        manifest = json.loads(Path(res['manifest_path']).read_text(encoding='utf-8'))
+        self.assertEqual(manifest['packaged_files'], res['packaged_files'])
+
+    def test_high_reviews_clear_via_draft_resolution_and_live_score_remediation(self):
+        self.data['tracks'][0]['mainRef']['database']['name'] = 'Asterian'
+        self.svp_path.write_text(json.dumps(self.data), encoding='utf-8')
+        midi_dir = self.job / 'midi'
+        midi_dir.mkdir(parents=True, exist_ok=True)
+        # Item 1: ghost note at 5.0s (no ghost note exists in score -> remediated in live score)
+        # Item 2: pitch error with id 'r2' (will be resolved via tuning draft)
+        (midi_dir / 'report.json').write_text(json.dumps({
+            'review_items': [
+                {'id': 'r1', 'start': 5.0, 'severity': 'high', 'reason': 'ghost_note'},
+                {'id': 'r2', 'start': 0.5, 'note_pitch': 62, 'severity': 'high', 'reason': 'octave_or_pitch'},
+            ]
+        }), encoding='utf-8')
+        dry_before = self._call(source='exports/voices.svp', dry_run=True)
+        self.assertEqual(dry_before['unresolved_high_reviews'], 1)
+        tuning_dir = self.job / 'tuning'
+        tuning_dir.mkdir(parents=True, exist_ok=True)
+        (tuning_dir / 'draft.json').write_text(json.dumps({'review_resolved': ['r2']}), encoding='utf-8')
+        dry_after = self._call(source='exports/voices.svp', dry_run=True)
+        self.assertEqual(dry_after['unresolved_high_reviews'], 0)
+        self.assertTrue(dry_after['host_ready'], dry_after)
+
+    def test_dry_run_previews_patches_and_vsqx_backslash_multitrack_and_no_audio_overwrite(self):
+        # 1) dry_run previews voicebank_name & backing_audio without touching disk
+        real_wav = _write_wav(self.exchange / 'preview_inst.wav', amplitude=0.2)
+        self.data['tracks'][0]['mainRef']['database']['name'] = ''
+        self.svp_path.write_text(json.dumps(self.data), encoding='utf-8')
+        dry = self._call(
+            source='exports/voices.svp',
+            voicebank_name='诗岸',
+            backing_audio=str(real_wav),
+            package_dir='exports/dry_pack',
+            dry_run=True,
+        )
+        self.assertTrue(dry['host_ready'], dry)
+        self.assertFalse((self.job / 'exports/dry_pack').exists())
+
+        # 2) VSQX backslash in voicebank name does not crash re.sub & multi-voice dict binds each voice
+        dual_vsqx = _minimal_vsqx('Tianyi_CHN', 'instrumental.wav').replace(
+            '</vVoiceTable>',
+            '<vVoice><bs>4</bs><pc>1</pc><id><![CDATA[B2]]></id><name><![CDATA[CYBER_DIVA]]></name></vVoice></vVoiceTable>',
+        )
+        vsqx_path = self.job / 'exports/dual.vsqx'
+        vsqx_path.write_text(dual_vsqx, encoding='utf-8')
+        _write_wav(self.job / 'exports/dual.wavparts/instrumental.wav', amplitude=0.2)
+        res = self._call(
+            source='exports/dual.vsqx',
+            voicebank_name={'0': r'Luo\1_Tianyi', '1': 'Yanhe_V4'},
+            package_dir='exports/vsqx_multi',
+        )
+        self.assertTrue(res['host_ready'], res)
+        names = [v['voicebank'] for v in res['voicebanks']]
+        self.assertEqual(names, [r'Luo\1_Tianyi', 'Yanhe_V4'])
+
+        # 3) Existing different audio file in package_dir is not silently overwritten
+        conflict_pack = self.job / 'exports/conflict_pack'
+        _write_wav(conflict_pack / 'audio/preview_inst.wav', amplitude=0.5, duration_s=0.3)
+        with self.assertRaises(FileExistsError):
+            self._call(
+                source='exports/voices.svp',
+                voicebank_name='诗岸',
+                backing_audio=str(real_wav),
+                package_dir=str(conflict_pack),
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

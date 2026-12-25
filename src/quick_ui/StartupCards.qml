@@ -24,7 +24,7 @@ Item {
         objectName: "quickWelcomeGuide"
         theme: cards.theme
         width: Math.min(720, parent.width - 48)
-        title: cards.t("欢迎使用 VWA 4.0")
+        title: cards.t("欢迎使用 VWA")
         property bool choseScene: false
         onAboutToShow: choseScene = false
         onClosed: {
@@ -47,12 +47,17 @@ Item {
                 columnSpacing: 8
                 rowSpacing: 8
                 Repeater {
-                    model: [
-                        {label:"我要扒谱 / 翻调", detail:"分离干声并生成 SynthV / OpenUtau / VOCALOID 工程。", icon:"nav_processing", route:"processing"},
-                        {label:"我要调教虚拟歌手", detail:"打开 SVP / USTX / VPR 工程，套用风格或模仿原唱。", icon:"nav_tuning", route:"tuning"},
-                        {label:"我要修真人录音", detail:"修复干声的音准、节奏与音量，去爆音和喷麦。", icon:"nav_chorus", route:"chorus"},
-                        {label:"我要混音与出视频", detail:"平衡人声与伴奏，导出成品并制作 PV 视频。", icon:"nav_mixdown", route:"audio_mixdown"}
-                    ]
+                    model: {
+                        const rows = [
+                            {label:"我要扒谱 / 翻调", detail:"分离干声并生成 SynthV / OpenUtau / VOCALOID 工程。", icon:"nav_processing", route:"processing"},
+                            {label:"我要调教虚拟歌手", detail:"打开 SVP / USTX / VPR 工程，套用风格或模仿原唱。", icon:"nav_tuning", route:"tuning"},
+                            {label:"我要混音与出视频", detail:"平衡人声与伴奏，导出成品并制作 PV 视频。", icon:"nav_mixdown", route:"audio_mixdown"}
+                        ]
+                        if (cards.controller && cards.controller.showChorusWorkspace) {
+                            rows.splice(2, 0, {label:"我要修真人录音", detail:"修复干声的音准、节奏与音量，去爆音和喷麦。", icon:"nav_chorus", route:"chorus"})
+                        }
+                        return rows
+                    }
                     delegate: UiButton {
                         required property var modelData
                         theme: cards.theme
@@ -86,11 +91,8 @@ Item {
                 }
                 UiButton {
                     theme: cards.theme; quiet: true
-                    text: cards.t("复制交流 QQ 群号") + " · 490619616"
-                    onClicked: {
-                        cards.controller.support.copyCommunity()
-                        cards.controller.pushToast(cards.t("已复制 QQ 群号"), "success")
-                    }
+                    text: cards.t("复制交流 QQ 群号") + " · " + String(cards.controller.support.qqGroup || "")
+                    onClicked: cards.controller.support.copyCommunity()
                 }
                 Item { Layout.fillWidth: true }
                 UiButton { theme: cards.theme; primary: true; text: cards.t("开始创作"); onClicked: guide.close() }

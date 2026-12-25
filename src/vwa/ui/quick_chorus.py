@@ -756,6 +756,7 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         self._open_project(draft_path, replace_dirty=True, target_path=source_path, mark_dirty=True,
                            label='正在恢复修音草稿', notice='已恢复上次未保存的修音草稿', on_finished=on_finished)
 
+    @Slot()
     @Slot(QUrl)
     def saveProject(self, url=QUrl()):
         try:

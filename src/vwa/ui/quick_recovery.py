@@ -122,16 +122,17 @@ class QuickRecoveryBridge(QObject):
                                                'source_path': str(source), 'editor': document}})
             else:
                 draft_recovery.write_chorus_draft(project, source_path=str(source), root=self._root)
+            return True
         except (OSError, ValueError) as exc:
             _LOG.debug('Chorus autosave failed: %s', exc)
             return False
 
     def _flush_mixdown_draft(self):
         if self._closed or self._mixdown is None:
-            return
+            return True
         state = getattr(self._mixdown, '_state', None)
         if state is None or not state.has_media():
-            return
+            return True
         try:
             payload = draft_recovery.mixdown_state_to_draft(state)
             source = next(track['path'] for track in payload['tracks'] if track.get('path'))
@@ -141,18 +142,28 @@ class QuickRecoveryBridge(QObject):
             else:
                 draft_recovery.save_draft('mixdown', payload, label=Path(source).stem,
                                           source_path=str(source), root=self._root)
+            return True
         except (OSError, ValueError, StopIteration) as exc:
             _LOG.debug('Mixdown autosave failed: %s', exc)
             return False
+
+    def _navigate_without_song_apply(self, route: str) -> None:
+        bridge = self.parent()
+        if bridge is not None and hasattr(bridge, 'navigate'):
+            bridge.navigate(route, skip_song_apply=True)
 
     @Slot()
     def restoreChorusDraft(self):
         if self._chorus is None:
             return
+        if getattr(self._chorus, 'worker', None) is not None and getattr(self._chorus.worker, 'kind', ''):
+            self.toastRequested.emit(tr('当前正在处理修音任务，请等待完成后再恢复草稿。'), 'warning')
+            return
         project_file = draft_recovery.chorus_draft_project_path(self._root)
         if not project_file.is_file():
             self.discardChorusDraft()
             return
+        self._navigate_without_song_apply('chorus')
         source_path = str((self._chorus_meta or {}).get('source_path') or '')
 
         def _done(ok: bool, err_msg: str):
@@ -185,6 +196,9 @@ class QuickRecoveryBridge(QObject):
     def restoreMixdownDraft(self):
         if self._mixdown is None:
             return
+        if isinstance(getattr(self._mixdown, 'view', None), dict) and self._mixdown.view.get('busy'):
+            self.toastRequested.emit(tr('当前正在处理混音任务，请等待完成后再恢复草稿。'), 'warning')
+            return
         draft = draft_recovery.load_draft('mixdown', self._root)
         if draft is None:
             self.discardMixdownDraft()
@@ -192,6 +206,7 @@ class QuickRecoveryBridge(QObject):
         state = getattr(self._mixdown, '_state', None)
         if state is None:
             return
+        self._navigate_without_song_apply('audio_mixdown')
         restored = draft_recovery.apply_mixdown_draft(state, draft['payload'])
         draft_recovery.clear_draft('mixdown', self._root)
         self._mixdown_meta = None
@@ -212,11 +227,12 @@ class QuickRecoveryBridge(QObject):
     def flush_all(self):
         """Immediately persist any pending Chorus and Mixdown drafts to disk."""
         if self._closed:
-            return
+            return True
         self._chorus_timer.cancel()
         self._mixdown_timer.cancel()
-        self._flush_chorus_draft()
-        self._flush_mixdown_draft()
+        chorus_ok = self._flush_chorus_draft()
+        mixdown_ok = self._flush_mixdown_draft()
+        return (chorus_ok is not False) and (mixdown_ok is not False)
 
     def close(self):
         if self._closed:

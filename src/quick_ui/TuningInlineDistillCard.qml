@@ -84,7 +84,7 @@ ScrollView {
         modal: true
         standardButtons: Dialog.Cancel | Dialog.Yes
         contentItem: Hint { text: card.t("将从风格库移除") + " · " + (removeStyle.entry.name || "") }
-        onAccepted: card.boardCtrl.manageBoardStyle("delete", entry.id, entry.version)
+        onAccepted: if (!card.board.busy) card.boardCtrl.manageBoardStyle("delete", entry.id, entry.version)
     }
     TuningStyleReferences {
         id: references
@@ -118,7 +118,7 @@ ScrollView {
                         objectName: "tuningCloseInlineDistill"
                         quiet: true
                         leadingGlyph: "arrow_left"
-                        text: card.board.hasProject ? card.t("返回风格编排") : card.t("关闭")
+                        text: card.board.hasProject ? card.t("返回风格与导出") : card.t("关闭")
                         onClicked: card.closeRequested()
                     }
                     SectionTitle {

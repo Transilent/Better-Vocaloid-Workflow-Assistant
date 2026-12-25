@@ -199,9 +199,19 @@ def task_reference_groups(
             *(row.get('path') for row in track_rows if isinstance(row, dict)))
 
     tune = controller_view(tuning)
-    if not hard_only or tune.get('busy'):
-        add('调音 · ' + ('正在处理' if tune.get('busy') else '已载入'),
-            tune.get('job'), tune.get('source'), tune.get('candidate'), tune.get('savedCopy'))
+    tune_active = bool(
+        tune.get('busy')
+        or tune.get('draftDirty')
+        or tune.get('reviewPlaying')
+        or tune.get('referencePlaying')
+        or getattr(tuning, '_dirty', False)
+        or getattr(tuning, 'referencePlaying', False)
+        or getattr(getattr(tuning, '_review_preview', None), 'playing', False)
+    )
+    if not hard_only or tune_active:
+        tune_label = ('调音 · 正在处理' if tune.get('busy') else
+                      '调音 · 未保存或试听中' if tune_active else '调音 · 已载入')
+        add(tune_label, tune.get('job'), tune.get('source'), tune.get('candidate'), tune.get('savedCopy'))
 
     vid = controller_view(video)
     if not hard_only or vid.get('busy'):
@@ -247,6 +257,68 @@ def task_reference_groups(
         if active.get('paths'):
             add(str(active.get('label') or '任务操作 · 进行中'), *active.get('paths', ()))
     return groups
+
+
+def release_idle_references(panel_loader, songs, jobs):
+    """Release idle panel references to jobs being permanently deleted so Windows file handles close cleanly."""
+    targets = []
+    for item in jobs:
+        try:
+            targets.append(Path(item).resolve())
+        except OSError:
+            continue
+    if not targets:
+        return
+
+    def inside(value):
+        if not value:
+            return False
+        try:
+            cand = Path(str(value)).resolve()
+        except OSError:
+            return False
+        return any(cand == root or cand.is_relative_to(root) for root in targets)
+
+    mixdown = panel_loader('mixdown')
+    if mixdown is not None and not mixdown.view.get('playing') and not mixdown.view.get('busy'):
+        paths = [mixdown.view.get('job'), mixdown.view.get('result'),
+                 *(row.get('path') for row in (mixdown.tracks or ()) if isinstance(row, dict))]
+        if any(inside(p) for p in paths):
+            mixdown.clearTracks()
+
+    chorus = panel_loader('chorus')
+    if (chorus is not None and not chorus.dirty and not chorus.worker.kind
+            and not getattr(chorus, '_intent', False)):
+        if any(inside(p) for p in (chorus.source_paths or ())):
+            chorus.newProject(replace_dirty=False)
+
+    tuning = panel_loader('tuning')
+    if tuning is not None:
+        tune_view = tuning.view if isinstance(getattr(tuning, 'view', None), dict) else {}
+        tune_active = bool(
+            tune_view.get('busy')
+            or tune_view.get('draftDirty')
+            or getattr(tuning, '_dirty', False)
+            or getattr(tuning, 'referencePlaying', False)
+            or getattr(getattr(tuning, '_review_preview', None), 'playing', False)
+        )
+        if not tune_active and any(inside(tune_view.get(k)) for k in ('job', 'source', 'candidate', 'savedCopy')):
+            tuning.clearProject()
+
+    delivery = panel_loader('delivery')
+    if delivery is not None:
+        dlv_view = delivery.view if isinstance(getattr(delivery, 'view', None), dict) else {}
+        if not dlv_view.get('busy') and not getattr(delivery, 'pending', None):
+            dlv_paths = (
+                getattr(delivery, 'job', ''),
+                *(dlv_view.get(k) for k in ('job', 'mix_audio_path', 'video_path', 'cover_path', 'last_mp4_path', 'last_pack_dir')),
+            )
+            if any(inside(p) for p in dlv_paths):
+                delivery.clearProject()
+
+    current = songs.current.get('id', '') if songs is not None else ''
+    if inside(current):
+        songs._set_job(None, persist=False)
 
 
 def inspect_task_progress_work(expected_job: str, stop) -> dict[str, Any]:

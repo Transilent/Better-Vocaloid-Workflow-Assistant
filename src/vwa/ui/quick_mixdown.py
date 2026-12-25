@@ -336,6 +336,31 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         if changed:
             self._recompute_and_emit()
 
+    @Slot()
+    def clearTracks(self):
+        """Release preview handles and clear all loaded mixdown tracks (used when idle jobs are deleted)."""
+        if self._closed:
+            return
+        if self._audio_focus is not None:
+            self._audio_focus.cancel_request('mixdown')
+        self._preview_timer.stop()
+        self._poll_timer.stop()
+        self._freshness_timer.stop()
+        if self._preview is not None:
+            self._preview.release()
+            self._preview.dirty = True
+        with self._lock:
+            self._state = MixdownWorkspaceState()
+            self._waveforms.clear()
+            self._waveform_errors.clear()
+            self._alignment_keys.clear()
+            self._alignment = {'status': 'empty', 'durations': {}, 'errors': {}}
+            self._tracks = self._state.tracks
+            self._bands = self._state.bands
+            self._result_fingerprint = ''
+        self._sync_track_model()
+        self._recompute_and_emit()
+
     def _ensure_entered(self):
         if not self._initialized:
             return self.enter()

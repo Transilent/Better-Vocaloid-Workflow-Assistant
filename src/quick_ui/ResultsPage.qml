@@ -759,7 +759,20 @@ Item {
                 renameField.selectAll()
             }
             function save() {
-                if (page.history.rename(job, renameField.text.trim())) {
+                const nextName = renameField.text.trim()
+                if (!nextName) {
+                    inlineError = qsTr("请输入新的歌名。")
+                    return
+                }
+                if (page.busy) {
+                    inlineError = qsTr("当前有后台处理正在进行，请等待完成后再重命名。")
+                    return
+                }
+                if (page.selected !== job) {
+                    inlineError = qsTr("当前选中的工程已变更，请重新打开重命名。")
+                    return
+                }
+                if (page.history.rename(job, nextName)) {
                     inlineError = ""
                     close()
                 } else {

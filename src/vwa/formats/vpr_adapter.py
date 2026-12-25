@@ -666,11 +666,8 @@ def apply_manual_pitch(original, dest, _format, spans, *, cancel):
                         for ev, op in zip(styled['events'], ev_old_pbs)
                     ],
                 }
-            anchor_pos = min(
-                [int(ev['pos']) for ev in pbs_events] + [int(grid[0])] + [int(ev['pos']) for ev in styled['events']]
-            )
-            anchor_pos = min(0, anchor_pos) if pbs_events else min(0, int(grid[0]))
-            new_pbs_curve = {'name': PBS, 'events': [{'pos': max(0, anchor_pos), 'value': needed_pbs}]}
+            # Anchor the uniform raised PBS at tick 0 so all rescaled PIT regions share the same bend range.
+            new_pbs_curve = {'name': PBS, 'events': [{'pos': 0, 'value': needed_pbs}]}
             if dest.get('controllers') is None:
                 dest['controllers'] = []
             if dest_pbs_idx is None:
