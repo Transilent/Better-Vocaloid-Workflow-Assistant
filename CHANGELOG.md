@@ -1,44 +1,34 @@
 # Changelog
 
-## 4.2.0-beta.2 — 2026-12-26
+## 4.2.0 — 2026-12-26
 
-### 全链路联调根治、Agent 交付门禁与桌面交互彻底收口（v4.2.0-beta.1 及 v4.x 用户可在测试通道热更）
-- **白盒声学与 MCP 闭环升级（Wave 1–4，`vwa-mcp 4.3.2`，共 25 项 `song_ops`）**：
-  - 新增 **`audit_score`**（一键估调式、识别稀疏副轨/幽灵碎音/音高跳变/歌词异常与曲线密度，直接产出可执行 `ready_operations`）与 **`finalize_host_project`**（校验声库绑定含默认占位识别、音频引用便携性、静音伴奏轨、曲线密度与高危待核对项核销，支持同格式与跨格式转换便携打包）；
-  - 修复跨树 `VWA_DESKTOP_ROOT` 路径绑定、`vwa-mcp` 瘦包 10 个缺失传递依赖与 Linux/macOS `ctypes.wintypes` 跨平台导入问题，新增隔离全模块导入校验与 `SERVER_INFO` 版本一致性门禁；
-  - 支持 `inspect_tuning` `compact` 分页、秒单位音符编辑、`decimate_curve` 真正稀疏化、参考分析缓存、4× 真峰值限幅器与 `NaN` 防护；移除设置页废弃的 `mcp_live_bridge` 占位开关。
-- **用户反馈与导出/核对可靠性根治**：
-  - 修复调音页「改为建议音高」与「导出工程」静默无反应：切换为字段级显式锁、VOCALOID 弯音超限时自动抬高 PBS、ACEP 跨目录导出弹窗支持「一键改存到原工程目录」；修复 `TuningArrangement` 丢失 `Layout.fillWidth` 导致的文本重叠；
-  - 修复单轨模式下仍可选「和声精修」并导出和声轨的问题，以及单轨预设保存/套用丢失 `duality` 分轨器；恢复准备页完成后修改参数的「以当前设置重新准备」主按钮，修复切源后误重跑旧歌与批量队列在导入/注入模式下的阻塞；准备页底栏收敛为严格单行，修复 `Loader` 内层边距导致的 12px 错位并加固静态哨兵；
-  - 重整历史工程页层级（合并顶部操作栏、折叠精简参数写入摘要并移至文件列表下方）；新增 `RecoveryBanner` 丢弃确认与懒加载崩溃恢复修复，修通 Chorus `Ctrl+S` 无参保存快捷键。
-- **全仓弹窗、通知、文件锁、迁移与交付回流根治**：
-  - 将 `UiToastStack` 抬升至 `Overlay.overlay`（`z: 10000`）彻底解决模态窗遮挡 Toast 问题；所有清理/重命名/选帧弹窗补齐行内错误提示与「跳过占用项」；
-  - 修复 `_start_task_mutation` 遗留绿色「正在清理…」常驻提示条、空闲已访问页面永久锁死删除与 `QFileSystemWatcher` 目录句柄泄漏、以及 `safeSaveAndClose()` 吞掉子面板保存失败的问题；
-  - 修复 Velopack 首次升级迁移静默清空老版本 `jobs/` 历史工程登记、`updater.pending_update()` 错读 `APP_ROOT`、JIZURA 动态歌词 PV 跨线程回流被 Qt 丢弃、以及 `project_io.library()` 进程内污染 `APPDATA`/`LOCALAPPDATA` 影响 TuneLab 启动的问题。
+### 正式版亮点与核心改进（v4.0.0–v4.1.0 及 v4.2.0-beta.1 用户可在应用内一键增量热更，约 4 MB）
 
-## 4.2.0-beta.1 — 2026-12-24
-
-### 公测版亮点与核心改进（v4.0.0–v4.1.0 用户切至测试通道可在应用内一键增量热更）
-### 白盒人声中枢转型（对应 ADR-0007）
-- **共享声学底座、权威三档分句与「已有工程注入原唱」（Phase A / B1 / D1）**：
+#### 1. 白盒人声中枢转型（对应 ADR-0007）
+- **共享声学底座、权威三档分句与「已有工程注入原唱」**：
   - 将 `chorus_score_match`、`chorus_analysis` 与 `chorus_precision` 的通用声学/谱面匹配原语下沉至零耦合 `src/vwa/analysis/`（`score_matching.py`、`vocal_structure.py`、`phrase_segmenter.py`、`vocal_render_diff.py`），严守核心域零反向导入 `vwa.chorus`；
   - 准备页升级顶部双模式 Tab（**`从音频扒谱`** / **`已有工程注入原唱`**），填词框完整保留标点与换行；`已有工程注入原唱` 在 100% 保留原有音符与歌词不动的前提下，自动对齐原唱干声并注入稀疏可手修白盒参数（全 6 宿主中位密度 3–6 点/音符，内置错配/超短音频置信度门控与能力协商回执）；
   - 权威三档分句器优先消费网易云 `YRC` 逐字时间戳 / `LRC` 时间戳 → 带标点歌词 → 声学换气谷兜底，经 776 音符真实中文长曲调优将多/少字边界漂移收敛至 `0` 音符，并支持 `nü/hái/ài` 声调拼音空格排版与 `br/rest` 过滤。
-- **「校对与快速调教」三 Tab 重构、内嵌风格蒸馏与「成品质检」（Phase B2 / B2-R / B3 / C1 / D2）**：
+- **「校对与快速调教」三 Tab 重构、内嵌风格蒸馏与「成品质检」**：
   - 彻底移除旧全屏 `StyleWorkshop.qml`（-1,281 行），统一收拢为 **「核对与灌词 | 风格与导出 | 成品质检」** 三一级 Tab 与全新空状态启动引导页；清扫全仓旧别名、错页跳转与残留前朝命名；
-  - **核对与灌词**：拼音工程自动按空格排版，灌词抽屉默认提供 **「挂汉字对照」**（双行展示汉字与空格拼音而不改动工程音符拼音）；无原唱干声时自动切为柔和轻钢琴兜底试听（绝不做变调试听），核对修正全部切入无损 `ScoreEditEngine` 消除静默点击失败；
+  - **核对与灌词**：拼音工程自动按空格排版，灌词抽屉默认提供 **「挂汉字对照」**（双行展示汉字与空格拼音而不改动工程音符拼音）；无原唱干声时自动切为柔和轻钢琴兜底试听（绝不做变调试听）；核对修正统一切入无损 `ScoreEditEngine` 字段级显式锁，根治点击「改为建议音高」与「导出工程」静默无反应，VOCALOID 弯音超限自动抬高 PBS，ACEP 跨目录导出支持弹窗「一键改存到原工程目录」；
   - **风格与导出**：上方为自动纵向放大的只读白盒曲线预览台（应用卡片 0ms 即时刷新，`手绘微调` 默认收起按需开启），左侧支持多选乐句复选框 + `全选 / 反选 / 仅当前` 批量套用多风格与原地内嵌批量蒸馏风格卡（`TuningInlineDistillCard.qml`，并修复 VSQX 尾部敏感度重置锁死蒸馏读取问题）；
   - **成品质检（Tab 3）**：导入外部编辑器渲染干声对比原唱干声，自动校准全局时间偏移、匹配响度、识别 ±12 半音移调与逐句/逐字偏差，提供响度匹配 A/B 对比试听与结合目标宿主原生通道（`pitchDelta` / `pitd` / `PIT` / `pitchBend`）的拟人实操建议；经 367s 全曲调优峰值内存由 2.76 GB 压降至 548 MB（-80%）。
-- **白盒声学 MCP 升级与 `vwa-mcp 4.3.1` 上架（Stage 4B / Phase C2 / D3）**：
-  - 严守 `TOOLS == 10` 与 `src/vwa/mcp/*.py <= 500` 行红线，在 `song_ops` 上线 `inspect_phrases`、`arrange_phrase_styles`、`distill_style_card`、`inject_reference_to_score`、`diff_rendered_vocal` 五大白盒动作（共 23 项歌曲动作），配齐 `if_revision` 并发锁、`command_id` 幂等重放与全路径沙箱；
-  - 通过 GitHub Actions OIDC 免密钥发布跨平台纯 Python 瘦包 **`vwa-mcp 4.3.1`**（约 650 KiB，支持 `uvx vwa-mcp`）至 PyPI 与官方 MCP Registry（`io.github.Transilent/vwa-mcp`），同步更新 `llms.txt`、`skills/vwa-tuning/SKILL.md`、`Setup-AgentMCP.ps1` 与 MCP 文档。
-- **冷启动、切页与内存架构优化（P0 + P1）**：
-  - 混音 EQ 频响改用纯 NumPy 解析式替换主线程 `scipy.signal.sosfreqz`（精度 `<= 1e-10`），`scipy` 仅在真正起音频 DSP Worker 时加载，混音页冷切提速 **3.3 倍**（`2,103 ms → 639 ms`，QML 创建快 13.7 倍）；
-  - 对 `TuningPage`（`QObject` 降 77.3%）、`MixdownPage`（降 61.9%）、`PreparationPage`（降 45.5%）与 `Main.qml` 隐藏浮层做安全按需 `Loader` 拆分，结合首屏零 `numpy` 懒导入、OpenBLAS 线程限流与 `ShellAccelerator` 缓存，全 9 页访问后 Commit 虚拟内存直降 **81.5%**（`1.85 GB → 341 MB`）、RSS 物理内存直降 **34.9%**（`437 MB → 285 MB`）。
-- **扒谱速度与精度调优、N 轨自定义干声导入与带状 DP 歌词对照/原位翻填（特别致谢 `@茉茶旷世奇才`）**：
-  - **GAME 默认 8 步 + 模式自适应解码阈值 + 保守 RMVPE 精修**：经 GTSinger 多语种金标与真实中文干声消融验证，默认扒谱步数由 16 优化为 8（提速约 41% 且起音/尾音精度提升）；带歌词对齐保持 `0.20/0.20`、无歌词纯音符模式自适应切换为 `0.10/0.15`；新增保守释放尾音裁剪与同音高 RMS 能量谷重起音检测（带歌词进复核清单，无歌词自动切分且不盲目覆写原音符音高）；
-  - **任意 N 轨干声导入与音程自动角色标注**：准备页「使用已有分轨」支持动态添加多条人声干声 WAV（`vocal_1..N`），按与主唱的重叠音程中位数自动归类为主唱 / 上和声 / 下和声 / 八度 / 叠唱并命名，打通全宿主多轨导出与缓存；
-  - **带状 DP 跨形式逐字对照与原位翻填双模式**：调音页灌词面板升级为「原位填词（支持多出字截断/落到延音位、剩余槽保留/清空）」与「对照原词（自动汉字↔拼音带状 Needleman-Wunsch DP 比对、展示一致率与一致/错字/丢字/多字状态、一键仅修正错字与导出 CSV）」双模式，并向共享命令层 / MCP `song_ops` 开放 `compare_lyrics`。
+
+#### 2. 白盒声学 MCP 闭环与 `vwa-mcp 4.3.2`
+- 严守稳定 10 工具表面，在 `song_ops` 扩展至 **25 项歌曲动作**：上线 `inspect_phrases`、`arrange_phrase_styles`、`distill_style_card`、`inject_reference_to_score`、`diff_rendered_vocal`、`audit_score`（一键估调式、识别稀疏副轨/幽灵碎音/音高跳变/歌词异常与曲线密度并给出 `ready_operations`）与 **`finalize_host_project`**（校验声库绑定含默认占位识别、音频引用便携性、静音伴奏轨、曲线密度与高危待核对项核销，支持同格式与跨格式转换便携打包）；
+- 支持 `inspect_tuning` `compact` 分页、秒单位音符编辑、`decimate_curve` 真正稀疏化、参考分析缓存、跨树 `VWA_DESKTOP_ROOT` 自动绑定、4× 真峰值限幅器与 `NaN` 防护；移除设置页废弃的 `mcp_live_bridge` 占位开关；
+- 通过 GitHub Actions OIDC 免密钥发布跨平台纯 Python 瘦包 **`vwa-mcp 4.3.2`**（支持 `uvx vwa-mcp`）至 PyPI 与官方 MCP Registry（`io.github.Transilent/vwa-mcp`），并补齐跨平台全模块隔离导入校验。
+
+#### 3. 扒谱提速与精度调优、N 轨导入与性能大跃升（特别致谢 `@茉茶旷世奇才`）
+- **冷启动、切页与内存架构优化**：混音 EQ 频响改用纯 NumPy 解析式彻底移出主线程 `scipy`（混音冷切提速 **3.3 倍**，`2,103 ms → 639 ms`）；对 `TuningPage`/`MixdownPage`/`PreparationPage`/`Main.qml` 隐藏浮层做按需 `Loader` 拆分并落实首屏零 `numpy` 与 OpenBLAS 限流，全 9 页访问后 Commit 虚拟内存直降 **81.5%**（`1.85 GB → 341 MB`）、RSS 物理内存直降 **34.9%**；
+- **GAME 默认 8 步 + 模式自适应解码阈值 + 保守 RMVPE 精修**：经多语种金标与真实中文干声消融验证，默认扒谱步数由 16 优化为 8（提速约 41% 且起音/尾音精度提升）；无歌词模式自适应阈值 + 保守释放尾音裁剪与同音高重起音检测；
+- **任意 N 轨干声导入与带状 DP 歌词对照/原位翻填**：准备页「使用已有分轨」支持动态添加多条人声干声 WAV 并按重叠音程自动标注主唱/上下和声/八度/叠唱；调音页灌词支持「原位填词」与「带状 DP 汉字↔拼音逐字对照 / 一键修错字 / 导出 CSV」。
+
+#### 4. 全仓交互、弹窗、文件锁、迁移与交付回流根治
+- **单轨与准备/历史页体验根治**：单轨模式自动屏蔽「和声精修」且单轨预设完整保留 `duality` 分轨器；恢复准备页完成后改参的「以当前设置重新准备」主按钮，修复切源误重跑旧歌与批量队列模式阻塞；底栏收敛为严格单行并修复 `Loader` 内层边距 12px 错位；重整历史工程页层级并折叠精简参数写入摘要；
+- **弹窗、通知、文件锁与安全退出根治**：`UiToastStack` 抬升至 `Overlay.overlay`（`z: 10000`）彻底解决模态窗遮挡 Toast；清理/重命名/选帧弹窗补齐行内报错与「跳过占用项」；消除 `_start_task_mutation` 遗留绿色常驻提示条、空闲已访问页面锁死删除、`QFileSystemWatcher` 目录句柄泄漏及 `safeSaveAndClose()` 吞掉子面板落盘失败；修通 Chorus `Ctrl+S` 无参快捷键与 `RecoveryBanner` 懒加载崩溃恢复及丢弃确认；
+- **升级迁移、JIZURA 回流与 TuneLab 环境隔离**：修复 Velopack 首次升级迁移清空老版本 `jobs/` 历史工程登记、`updater.pending_update()` 错读 `APP_ROOT`、JIZURA 动态歌词 PV 跨线程回流被 Qt 丢弃、以及 `project_io.library()` 进程内污染 `APPDATA`/`LOCALAPPDATA` 影响 TuneLab 启动的问题。
 
 ## 4.1.0 — 2026-12-21
 
