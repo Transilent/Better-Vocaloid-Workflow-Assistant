@@ -90,6 +90,8 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
     budget = max_anchors or (6 * len(spans) + 1 if spans else max(6, before // 5))
     if enforce_budget and (max_points_per_note or not max_anchors):
         cap = (max_points_per_note or editable_budget(channel)) * max(1, len(spans))
+        if max_points_per_note is None and max_anchors is None:
+            cap = max(32, cap)
         budget = min(max_anchors or cap, cap)
     pins = {}
     for a in pinned_anchors:

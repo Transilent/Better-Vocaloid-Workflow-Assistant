@@ -86,12 +86,14 @@ with tempfile.TemporaryDirectory(dir=APP, prefix='prep-draft-', ignore_cleanup_e
     lead_only.set_preparation_field('recognize_lyrics', False)
     lead_only.set_draft(lead_only.draft.set_stem('lead', str(root / 'lead.wav')))
     with patch('vwa.analysis.expression_component.status', return_value={'ready': False}):
+        # pitch_only / notes_only exports do not require WORLD; full_reference does.
+        create_from_draft(lead_only.draft)
         try:
-            create_from_draft(lead_only.draft)
+            create_from_draft(lead_only.draft.edit('expression_tier', 'full_reference'))
         except ValueError as exc:
             assert 'WORLD' in str(exc)
         else:
-            raise AssertionError('Missing WORLD was accepted for a project export')
+            raise AssertionError('Missing WORLD was accepted for a full_reference project export')
     with patch('vwa.analysis.expression_component.status', return_value={'ready': True}):
         lead_job = create_from_draft(lead_only.draft)
         full = lead_only.draft.edit('expression_tier', 'full_reference').edit('dynamics_strength', .8)

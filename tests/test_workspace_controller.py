@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
     music = Path(folder) / '素材 example.wav'
     music.write_bytes(b'test source')
     assert controller.set_music(str(music))
+    assert controller.set_preparation_field('expression_tier', 'full_reference')
     draft = controller.draft
     assert controller.navigate('components') and controller.draft == draft
     assert controller.set_catalog('cpu', rows)
