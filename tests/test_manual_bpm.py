@@ -34,7 +34,8 @@ for value in (20.,137.5,400.):
     assert validate_options({'bpm':value})['bpm']==value
 assert validate_options({})['bpm'] is None
 
-with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
+(APP / 'jobs').mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=APP / 'jobs', prefix='manual-bpm-', ignore_cleanup_errors=True) as temp:
     root=Path(temp);source=root/'source.wav'
     wave=(.15*np.sin(np.arange(44100*3)*2*np.pi*440/44100)).astype('float32')
     sf.write(source,wave,44100,subtype='FLOAT')
@@ -134,6 +135,19 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='manual-bpm-') as temp:
         sf.write(job/'audio/backing.wav',np.zeros(44100,dtype='float32'),44100,subtype='FLOAT')
         with patch('application.pipeline.run_auto_lyric_job',side_effect=AssertionError('Silent input ran ASR')):
             run(job,'backing')
+        if chosen == 137.5:
+            from vwa.preparation.pipeline import midi
+            sf.write(job/'audio/backing.wav', wave * .01, 44100, subtype='FLOAT')
+            def empty_worker(argv, job, label, device):
+                assert argv[-1] == '--silent-backing'
+                run(job, 'backing', silent_backing=True)
+            with patch('application.pipeline.run_auto_lyric_job', side_effect=AssertionError('Quiet backing ran ASR')), \
+                    patch('vwa.preparation.pipeline._run_midi_worker', side_effect=empty_worker):
+                midi(job, request)
+            quiet = json.loads((job/'midi/backing/report.json').read_text(encoding='utf-8'))
+            assert quiet['backing_status'] == 'silent_skipped' and quiet['notes'] == 0
+            merged = json.loads((job/'midi/report.json').read_text(encoding='utf-8'))
+            assert merged['backing_status'] == 'silent_skipped'
         empty=mido.MidiFile(job/'midi/backing/backing.mid')
         assert next(m.tempo for t in empty.tracks for m in t if m.type=='set_tempo')==mido.bpm2tempo(tempo)
         import yaml

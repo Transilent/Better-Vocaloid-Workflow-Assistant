@@ -101,9 +101,10 @@ Rectangle {
         Qt.callLater(showDraftReview)
     }
     function openLibrary() {
+        if (controller.styleBoard) controller.styleBoard.refreshBoardLibrary()
         workspaceTab = 1
         arrangementLoader.active = true
-        if (arrangementLoader.item) arrangementLoader.item.openDistillCard()
+        if (arrangementLoader.item) arrangementLoader.item.distillOpen = true
         else arrangementLoader.pendingLibrary = true
     }
     Connections {
@@ -577,7 +578,7 @@ Rectangle {
                 id: arrangementLoader
                 property bool pendingLibrary: false
                 onLoaded: {
-                    if (pendingLibrary) item.openDistillCard()
+                    if (pendingLibrary) item.distillOpen = true
                     pendingLibrary = false
                 }
                 Layout.fillWidth: true; Layout.fillHeight: true

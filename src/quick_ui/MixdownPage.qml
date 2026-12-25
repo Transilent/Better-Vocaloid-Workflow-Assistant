@@ -258,7 +258,7 @@ Rectangle {
                         readonly property color ink: page.tone(trackId)
                         readonly property bool vocal: trackId !== "instrumental"
                         readonly property bool active: trackId === page.selectedId
-                        width: trackList.width - 8; height: 104
+                        width: trackList.width - 8; height: 112
                         UiCard {
                             id: shell
                             anchors.fill: parent
@@ -309,10 +309,11 @@ Rectangle {
                                         Keys.onEscapePressed: strip.renaming = false
                                     }
                                     Button {
-                                        Layout.preferredWidth: strip.rowData.fileName ? 88 : 98; Layout.minimumWidth: 58
+                                        Layout.preferredWidth: strip.rowData.fileName ? 88 : implicitWidth
+                                        Layout.minimumWidth: strip.rowData.fileName ? 58 : implicitWidth
                                         implicitHeight: 28; topPadding: 0; bottomPadding: 0
                                         leadingGlyph: strip.rowData.fileName ? "" : "folder"
-                                        text: strip.rowData.fileName || page.t("选音频…")
+                                        text: strip.rowData.fileName || page.t("选择音频")
                                         Accessible.name: strip.rowData.fileName || page.t("选择音频")
                                         ToolTip.visible: hovered || visualFocus
                                         ToolTip.text: strip.rowData.path || page.t("选择音频")

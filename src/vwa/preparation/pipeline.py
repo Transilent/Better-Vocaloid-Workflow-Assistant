@@ -160,7 +160,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
             raise ValueError('自动字幕使用 MIDI 匹配；网易云时间轴请在字幕卡片中编辑并导出。')
     if expression_tier is None and not projects and any(expression[key] for key in REFERENCE_FLAGS):
         raise ValueError('参考演唱参数需要启用 MIDI 与工程导出。')
-    if requires_world({'project_formats': projects}):
+    if requires_world({**tier_options, 'project_formats': projects}):
         from vwa.analysis.expression_component import REPAIR_GUIDANCE, status
         if not status()['ready']:
             raise FileNotFoundError(REPAIR_GUIDANCE)
@@ -1470,6 +1470,44 @@ def _run_midi_worker(argv, job, label, midi_device):
         _run_model(job, run_process, [*argv, '--device', 'cpu'], job, label + '_cpu', cooperative=True)
 
 
+def _stem_levels(path, cancel):
+    """Measure active RMS and sustained activity in 20 ms stereo-safe windows."""
+    import numpy as np
+    import soundfile as sf
+
+    powers = []
+    with sf.SoundFile(str(path)) as stream:
+        hop = max(1, round(stream.samplerate * .02))
+        for block in stream.blocks(blocksize=hop * 500, always_2d=True):
+            cancel()
+            if not np.isfinite(block).all():
+                raise ValueError('Non-finite stem samples')
+            samples = np.mean(block**2, axis=1)
+            powers.extend(np.add.reduceat(samples, np.arange(0, len(samples), hop)) / hop)
+    if not powers:
+        raise ValueError('Empty stem')
+    powers = np.asarray(powers)
+    active = powers[powers >= powers.max() * .001]
+    level = 10 * np.log10(max(1e-12, float(active.mean())))
+    edges = np.flatnonzero(np.diff(np.r_[False, powers > 10**(-48 / 10), False]))
+    sustained = bool(np.any(edges[1::2] - edges[::2] >= 15))
+    return level, sustained
+
+
+def _silent_backing(job):
+    backing = job / 'audio/backing.wav'
+    lead = job / 'audio/lead.wav'
+    if not backing.is_file():
+        return False
+    level, sustained = _stem_levels(backing, lambda: cancelled(job))
+    if level < -50:
+        return True
+    if sustained or not lead.is_file():
+        return False
+    lead_level, _ = _stem_levels(lead, lambda: cancelled(job))
+    return lead_level - level > 30
+
+
 def midi(job, request):
     config = resolve_tools(request["tools"])
     midi_device = str(config.get('midi_device', 'dml') or 'dml').strip().lower()
@@ -1481,15 +1519,18 @@ def midi(job, request):
     from vwa.analysis.voice_roles import classify_voice_roles, default_voice_title
     voices = list(voices_for(request))
     pending = []
+    skip_backing = False
     for voice in voices:
         cancelled(job)
-        output = job / "midi" / voice
         if completed_voice(job, request, voice):
             from vwa.state.task_contract import index_voice
             index_voice(job, voice, replace=True)
             print(f"已完成，跳过 {voice} 的提取。", flush=True)
             continue
-        pending.append(voice)
+        if voice == 'backing' and _silent_backing(job):
+            skip_backing = True
+        else:
+            pending.append(voice)
     # Under DirectML/GPU, keeping 10+ ONNX sessions resident across lead and
     # backing in one process can trigger native 0xC0000005 access violations
     # on 8 GiB laptops. Isolate GPU voices into separate workers; reuse only on CPU.
@@ -1503,6 +1544,10 @@ def midi(job, request):
         publish(job, 'midi', stage_label + ' · 准备模型')
         _run_midi_worker([config["python"], "-B", "-u", str(ROOT / 'src/vwa/formats/midi_bridge.py'), str(job), voice],
                          job, "midi_" + voice, midi_device)
+    if skip_backing:
+        # Publish through the normal worker to preserve edited files, native USTX and signatures.
+        _run_midi_worker([config['python'], '-B', '-u', str(ROOT / 'src/vwa/formats/midi_bridge.py'),
+                          str(job), '--silent-backing'], job, 'midi_backing', midi_device)
     from vwa.formats.midi_io import merge_voices, review_midi_notes
     try:
         previous_merge = json.loads((job/'midi/report.json').read_text(encoding='utf-8'))
@@ -1533,6 +1578,8 @@ def midi(job, request):
     report.update({key: separation[key] for key in ('tempo_analysis', 'dry_vocal_health') if key in separation})
     report["voices"] = {voice: json.loads((job / "midi" / voice / "report.json").read_text(encoding="utf-8"))
                          for voice in voices}
+    if report['voices'].get('backing', {}).get('backing_status') == 'silent_skipped':
+        report['backing_status'] = 'silent_skipped'
     report["voice_roles"] = voice_roles
     report["merged_sha256"] = file_hash(job / "midi/voices.mid")
     from vwa.formats.midi_io import write_review_csv

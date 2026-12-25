@@ -149,10 +149,10 @@ ScrollView {
                                 Layout.fillWidth: true
                                 color: card.diff.renderedPath ? card.theme.text : card.theme.muted
                                 font.pixelSize: 12
-                                elide: Text.ElideMiddle
+                                elide: card.diff.renderedPath ? Text.ElideMiddle : Text.ElideRight
                                 text: card.diff.renderedPath
                                     ? card.t("渲染 B：") + card.fileName(card.diff.renderedPath)
-                                    : card.t("渲染 B：选择 SynthV / ACE / OpenUtau 渲染干声")
+                                    : card.t("渲染 B：未选择")
                             }
                             Button {
                                 objectName: "renderDiffPickRendered"

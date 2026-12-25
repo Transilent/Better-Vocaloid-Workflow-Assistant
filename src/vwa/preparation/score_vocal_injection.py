@@ -75,13 +75,18 @@ def _alignment(midi, step, lane):
                 confidence=fit['confidence'], coverage=fit['coverage'])
 
 
-def _alignment_warnings(confidence, audio_seconds, score_seconds):
+def _alignment_warnings(confidence, audio_seconds, score_seconds, score_coverage=None):
     # Coverage is measured on the audio side. A short unrelated clip can
     # score perfect coverage against a small fragment of a much longer song.
     short = audio_seconds < .1 * score_seconds
     if confidence < (.8 if short else .6):
         raise ValueError(f"Low confidence matching reference vocal to score ({confidence:.3f})")
-    return ['Low alignment confidence. Review the reference and score before use.'] if confidence < .8 else []
+    warnings = []
+    if confidence < .8:
+        warnings.append('Low alignment confidence. Review the reference and score before use.')
+    if score_coverage is not None and score_coverage < .35:
+        warnings.append(f'Low score coverage ({score_coverage:.1%}). Review the matched score regions before use.')
+    return warnings
 
 
 def _warp(phrase, notes, midi, step, vocals, offset, lanes, lane):
@@ -254,9 +259,8 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
         lane, fit = max(candidates, key=lambda pair: (pair[1]['confidence'], pair[1]['coverage'],
                                                       -abs(pair[1]['transpose_semitones'])))
         duration = max(n.end for n in lane.notes) - lane.notes[0].start
-        fit['warnings'] = _alignment_warnings(fit['confidence'], len(midi) * step, duration)
         used.add(lane.id)
-        alignments.append(dict(voice=voice, track_id=lane.id, **fit))
+        covered = set()
         corrected = midi + fit['transpose_semitones'] - fit['octave_shift']
         vocals = segment_vocal_notes(corrected, step)
         phrases = segment_vocal_phrases(lane.notes, cues=reference_cues, raw_text=raw_lyrics,
@@ -285,6 +289,9 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
             valid = np.isfinite(delta) & (np.abs(delta) <= 250)
             if not valid.any():
                 continue
+            # Count score-side frames once, even when phrases or notes overlap.
+            first_frame = round((a - lane.notes[0].start) / step)
+            covered.update(first_frame + np.flatnonzero(valid))
             controls = {}
             if options.get('export_pitch', True):
                 controls['pitchDelta'] = times[valid], delta[valid]*strength, 'pitch'
@@ -300,6 +307,9 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
                 if op:
                     ops.append(op)
                     written.add(feature_name)
+        fit['score_coverage'] = min(1., len(covered) * step / duration) if duration > 0 else 0.
+        fit['warnings'] = _alignment_warnings(fit['confidence'], len(midi) * step, duration, fit['score_coverage'])
+        alignments.append(dict(voice=voice, track_id=lane.id, **fit))
     if not ops:
         from vwa.app.i18n import tr
         raise ValueError(tr('未找到可写入的曲线，请检查干声与工程是否匹配。'))

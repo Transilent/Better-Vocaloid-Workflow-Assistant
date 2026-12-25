@@ -119,14 +119,25 @@ class NavigationTests(unittest.TestCase):
             item('diagnosticsDialog').close()
             bridge.navigate('audio_mixdown', skip_song_apply=True)
             wait(lambda: ready('audio_mixdown'))
+            item('mixdownPage').setTab(3)
+            wait(lambda: item('mixdownAlignmentRuler') and item('mixdownAlignmentRuler').isVisible())
+            QTest.qWait(50)
+            self.assertGreater(item('mixdownAlignmentRuler').height(), 0)
+            self.assertLessEqual(item('mixdownAlignmentRuler').height(), 40)
+            self.assertGreaterEqual(item('laneViewport').height(), 120)
             self.assertNotIn('scipy', sys.modules)
             bridge.navigate('tuning', skip_song_apply=True)
             wait(lambda: ready('tuning'))
             for name in ('tuningTimelineCanvas', 'tuningInlineDistillCard', 'tuningRenderDiffCard',
                          'tuningLyricBatchDialog'):
                 self.assertIsNone(item(name))
-            item('launcherStyleLibrary').clicked.emit()
-            wait(lambda: item('tuningInlineDistillCard') and item('tuningInlineDistillCard').isVisible())
+            board = bridge.tuning.styleBoard
+            snapshot = {'entries': [{'type': 'style_recipe', 'id': 'audit', 'version': '1.0.0', 'name': 'Audit'}]}
+            with patch.object(bridge.tuning._library, 'snapshot', return_value=snapshot) as refresh:
+                item('launcherStyleLibrary').clicked.emit()
+                wait(lambda: item('tuningInlineDistillCard') and item('tuningInlineDistillCard').isVisible())
+                wait(lambda: board.boardLibrary == snapshot['entries'])
+                refresh.assert_called()
             item('tuningCloseInlineDistill').clicked.emit()
             from test_wave4_3_piano_roll_ux import _sample_svp_dict
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

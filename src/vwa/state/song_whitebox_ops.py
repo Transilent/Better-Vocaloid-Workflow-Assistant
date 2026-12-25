@@ -561,6 +561,16 @@ def distill_style_card(
     }
 
 
+def _validate_reference_alignment(tracks):
+    for track in tracks:
+        if track['confidence'] < .8:
+            raise ValueError(f"Low confidence matching reference vocal to score ({track['confidence']:.3f})")
+    for track in tracks:
+        coverage = track.get('score_coverage', 0.)
+        if not .10 <= coverage <= 1:
+            raise ValueError(f"Low score coverage matching reference vocal to score ({coverage:.1%})")
+
+
 def inject_reference_to_score(
     job,
     *,
@@ -631,9 +641,7 @@ def inject_reference_to_score(
         )
 
         # Unattended publication cannot rely on a human reviewing alignment warnings.
-        for track in report['tracks']:
-            if track['confidence'] < .8:
-                raise ValueError(f"Low confidence matching reference vocal to score ({track['confidence']:.3f})")
+        _validate_reference_alignment(report['tracks'])
 
         def apply(current):
             if not publish_without_overwrite(staged_receipt, receipt_path):

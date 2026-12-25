@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 from vwa.analysis.vocal_analyzer import energy_frames, verify_acoustic_pitch
 
-ALGORITHM_VERSION = 14
+ALGORITHM_VERSION = 15
 PAUSE_LIMIT = .15
 CONSONANT_LIMIT = .35
 _state = {}
@@ -15,6 +15,47 @@ _UNVOICED_PHONES = {
     'zh': frozenset('p t k s sh ch c q f h x'.split()),
     'yue': frozenset('p t k s f h c z'.split()),
 }
+
+
+def _pitch_step(result, start, end, key, lane):
+    """Fit two constant voiced regions, allowing the transition to be off-center."""
+    import numpy as np
+    from vwa.analysis.vocal_structure import local_score_scale, scale_aware_target
+
+    step = result.time_step_seconds
+    a, b = max(0, math.ceil(start / step)), math.ceil(end / step)
+    values = np.asarray(result.midi_pitch[a:b], dtype=float)
+    voiced = np.isfinite(values)
+    if result.voiced_mask is not None:
+        voiced &= result.voiced_mask[a:b]
+    frames = np.flatnonzero(voiced) + a
+    values = values[voiced]
+    minimum = math.ceil(.09 / step)
+    cuts = np.arange(minimum, len(values) - minimum + 1)
+    cuts = cuts[(frames[cuts] * step >= start + .08) & (frames[cuts] * step <= end - .08)]
+    if not len(cuts):
+        return None
+    # Total sum of squares is fixed. Maximize the explained sum of squares.
+    sums = np.cumsum(values)
+    left_sum = sums[cuts - 1]
+    explained = left_sum**2 / cuts + (sums[-1] - left_sum)**2 / (len(values) - cuts)
+    cut = cuts[np.argmax(explained)]
+    left, right = values[:cut], values[cut:]
+    low, high = float(np.median(left)), float(np.median(right))
+    if (abs(high - low) < 2 or abs(right[0] - left[-1]) < .5
+            or np.median(abs(left - low)) >= .45
+            or np.median(abs(right - high)) >= .45):
+        return None
+    split = float(frames[cut] * step)
+    if (abs(high - key) <= .65 and low < key - 1
+            and (end - start < .42 or np.all(np.diff(left) >= 0))):
+        return None
+    scale = local_score_scale(lane, start, end, window=16.) if len(lane) >= 10 else None
+    first = scale_aware_target(low, split - start, scale)
+    second = max(0, min(127, scale_aware_target(high, end - split, scale)))
+    if second == key or abs(second - first) < 2:
+        return None
+    return split, second
 
 
 def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
@@ -111,7 +152,13 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
         start, end, key = note['start'], note['end'], note['pitch']
         duration = end - start
         summary = summaries[i]
-        if i not in protected and summary and summary['count'] and summary['mad'] < 1.0:
+        # A genuine step takes precedence over correcting the whole note to its longer half.
+        transition = _pitch_step(pitch_result, start, end, key, lane) if pitch_result is not None and duration >= .18 else None
+        if transition:
+            split, second = transition
+            add(i, 'under_segmented', '音符内存在持续变音',
+                {'type': 'split_note', 'split_time': split, 'second_pitch': second, 'label': '在变音处拆分'})
+        elif i not in protected and summary and summary['count'] and summary['mad'] < 1.0:
             delta = abs(summary['median'] - key)
             if delta >= 1.2:
                 scale = local_score_scale(lane, start, end, window=16.) if len(lane) >= 10 else None
@@ -137,32 +184,14 @@ def build_transcription_review_items(notes, *, voice='lead', pitch_result=None,
                     and min(duration, nxt['end'] - nxt['start']) < .14 and not unvoiced
                     and boundary and boundary['fraction'] >= .8 and boundary.get('spread', 99) < 1.5):
                 add(i, 'over_segmented', '连续有声段可能被拆分', {'type': 'merge_next', 'partner_index': i + 1, 'partner_start': nxt['start'], 'partner_end': nxt['end'], 'label': '合并为单音符'})
-        if duration >= .2 and pitch_result is not None:
-            middle = (start + end) / 2
-            left, right = _pitch_summary(pitch_result, start, middle), _pitch_summary(pitch_result, middle, end)
-            if (left and right and left.get('count', 0) * pitch_result.time_step_seconds >= .08
-                    and right.get('count', 0) * pitch_result.time_step_seconds >= .08
-                    and left.get('mad', 99) < .5 and right.get('mad', 99) < .5
-                    and abs(left['median'] - right['median']) >= 2):
-                add(i, 'under_segmented', '音符内存在持续变音', {'type': 'split_note', 'split_time': middle, 'second_pitch': int(round(right['median'])), 'label': '在变音处拆分'})
         if duration >= .45 and review_energy is not None and (i not in findings or findings[i]['category'] != 'under_segmented'):
             dip_splits = detect_rearticulation_splits(
                 SimpleNamespace(onset=start, offset=end, pitch=key),
                 review_energy, pitch_result,
             )
             if dip_splits:
-                split_t = dip_splits[0]
-                following = _pitch_summary(pitch_result, split_t, end) if pitch_result is not None else None
-                sec_pitch = int(round(following['median'])) if (following and following.get('count')) else key
                 add(i, 'under_segmented', '同音高长音内存在明显能量谷，可能合并了相邻重起音',
-                    {'type': 'split_note', 'split_time': round(split_t, 4), 'second_pitch': sec_pitch, 'label': '在能量谷处拆分'})
-        for hint in (pitch_spike_hints or []):
-            if hint.get('reason') != 'sustained_large_offset_review' or hint.get('note_index') != i:
-                continue
-            split = float(hint.get('seconds', start))
-            following = _pitch_summary(pitch_result, split, end)
-            if start < split < end and following and following.get('count'):
-                add(i, 'under_segmented', '音符内存在持续变音', {'type': 'split_note', 'split_time': split, 'second_pitch': int(round(following['median'])), 'label': '在变音处拆分'})
+                    {'type': 'review_only', 'seconds': round(dip_splits[0], 4), 'label': '定位核对'})
         if reference_lyrics and any('\u3040' <= c <= '\u9fff' for c in reference_lyrics) and note['lyric'].strip().lower() in ('', 'a'):
             add(i, 'lyric_suspect', '歌词可能为占位内容', {'type': 'edit_lyric', 'label': '修改歌词'})
         for window in (quality_report or {}).get('alignment_retries', []):

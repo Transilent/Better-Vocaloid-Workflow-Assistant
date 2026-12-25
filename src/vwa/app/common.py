@@ -551,7 +551,7 @@ def inference_model_path(backend, value):
 MIDI_SIGNATURE_SCHEMA_VERSION = 10  # Bump when inference_inputs cache-key schema or worker/adapter contracts change.
 MIDI_WORKER_VERSION = 1  # Bump when midi_bridge / v2m_runtime / music_timing worker behavior changes.
 MIDI_PITCH_ADAPTER_VERSION = 5  # Keep aligned with pitch_accuracy.ALGORITHM_VERSION / vocal_analyzer.FORMAT_VERSION.
-MIDI_TRANSCRIPTION_ADAPTER_VERSION = 13  # Keep aligned with transcription_quality.ALGORITHM_VERSION.
+MIDI_TRANSCRIPTION_ADAPTER_VERSION = 15  # Keep aligned with transcription_quality.ALGORITHM_VERSION.
 MIDI_PARTITION_ADAPTER_VERSION = 3  # Keep aligned with vocal_partition.ALGORITHM_VERSION.
 
 

@@ -91,3 +91,20 @@ Before editing code for any bug report:
 - **Root Cause**: `score_vocal_injection.py` invoked `set_anchors` without clearing existing cubic lane points in the visible placement range first, and `requested_expression()` only checked `reference_*` keys.
 - **Same-Family Sweep**: Prepended `clear_region(..., clear_mode='reveal_underlay')` per `(placement_id, channel)` before SVP `set_anchors` and added `_normalize_expression_options()` mapping short feature keys (`pitch`, `loudness`, `dynamics`, `tension`, `breathiness`, `voicing`, `mouthOpening`, `falsetto`) to canonical keys while preserving canonical key precedence.
 - **Automated Guard / Invariant**: `tests/test_e2e_audit_p0_root_causes.py` (`test_inject_reference_on_precurved_svp_and_short_option_keys`).
+
+### PM-013 — Mixdown lanes collapsed and the style library opened stale
+- Flexible ruler sizing crowded the lane viewport. Lazy loading also bypassed the library refresh. Constrain the ruler, reserve lane space and refresh before opening either loader path.
+- Guards in `test_perf_p0p1_startup_and_nav.py` check geometry and library contents. `test_i18n.py` covers the shorter track and render labels.
+
+### PM-014 — Tempo aliases and false pitch splits
+- A single autocorrelation lag favored a 4/3 alias. Check longer multiples and use regular onset intervals to resolve half tempo. Midpoint and hint-based splits mistook scoops for note changes. Require stable voiced regions, a real transition and distinct scale-aware targets. Keep energy-only reattacks reviewable.
+- Guards in `test_wave1_audit_improvements.py` and `test_p0_bpm_and_review_diagnostics.py` cover competing lags, click trains, short steps and scoops.
+
+### PM-015 — Preparation over-requested WORLD and transcribed backing bleed
+- Project export alone triggered WORLD validation. Resolve expression options at job creation and component review. Check backing activity before scheduling transcription and publish empty tracks through the existing worker. Filter copyright and AI training notices before lyric alignment.
+- Reference text still requires chunk assignment. Bundled `inference/pipeline/lyric_alignment.py` calls `batch_transcribe_asr` before `process_asr_to_phonemes` and TiFA. The preparation API has no verified per-chunk text input or coverage retry contract.
+- Guards in `test_wave1_audit_improvements.py` and `test_manual_bpm.py` exercise tier selection, quiet stems, empty MIDI and native project timing.
+
+### PM-016 — High confidence on a tiny score fragment
+- Audio-side confidence could hide missing score regions. Count distinct score frames supported by aligned pitch across each track. Warn below 35% and block unattended publication below 10%.
+- Guards in `test_wave1_audit_improvements.py` and `test_phase_d3_mcp_e2e_contracts.py` cover thresholds and rejection before publication.

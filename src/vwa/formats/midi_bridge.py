@@ -187,7 +187,14 @@ def resolve_game_thresholds(recognize_lyrics, *, seg_setting=None, est_setting=N
     return seg, est, ('aligned' if recognize_lyrics else 'pitch_only')
 
 
-def run(job, voice="vocals", asr_session=None, *, device_override=None):
+def _write_empty_midi(path, tempo):
+    import mido
+    empty = new_midi()
+    empty.tracks.append(mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(tempo))]))
+    write_midi(empty, path)
+
+
+def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_backing=False):
     global _DIRECTML_USED
     from vwa.analysis.voice_roles import is_valid_voice_id
     if not is_valid_voice_id(voice):
@@ -206,7 +213,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     root = Path(resolve_tools(request["tools"])["vocal2midi"]).resolve()
     from vwa.app.runtime_devices import prepare_environment
     prepare_environment(request['tools'])
-    needs_qwen = bool(recognize_lyrics and PROFILES[language].asr_feature == QWEN_FEATURE)
+    needs_qwen = bool(not silent_backing and recognize_lyrics and PROFILES[language].asr_feature == QWEN_FEATURE)
     if needs_qwen:
         configure(root)
     else:
@@ -231,7 +238,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
                     print(f'使用分析专用去混响人声（{analysis_audio_rel}）提取音高与音符；交付人声轨保持原样。', flush=True)
     except (OSError, ValueError, TypeError):
         pass
-    if (root/'backend-version.json').is_file():
+    if not silent_backing and (root/'backend-version.json').is_file():
         from vwa.app.v2m_runtime import validate_backend_contract
         validate_backend_contract()
         from vwa.analysis.pitch_accuracy import install as install_pitch_guards
@@ -248,7 +255,6 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
                                          str(root / "inference/qwen3asr_dml/bin"), os.environ.get("PATH", "")])
     from application.config import PipelineConfig
     from application.pipeline import run_auto_lyric_job
-    import mido
 
     # QSettings fallbacks were disabled. This reader keeps that boundary while
     # avoiding a Qt binding import in the native worker; it accepts the scalar
@@ -326,7 +332,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
     import inspect
     cfg=PipelineConfig(**{key:value for key,value in config_values.items() if key in inspect.signature(PipelineConfig).parameters})
     cancelled(job)
-    print(f"开始提取 {voice}：GAME 推理 {nsteps} 步。", flush=True)
+    if not silent_backing:
+        print(f"开始提取 {voice}：GAME 推理 {nsteps} 步。", flush=True)
     print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'音符 / 歌词提取','done':0,'total':1}), flush=True)
     import logging
     warnings=[]
@@ -338,9 +345,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
                 if count: warnings.append(int(count[1]))
     listener=AlignmentMessages()
     def _write_empty_voice(reason_text):
-        empty = new_midi()
-        empty.tracks.append(mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(tempo))]))
-        write_midi(empty, pending / (voice + '.mid'))
+        _write_empty_midi(pending / (voice + '.mid'), tempo)
         for suffix in ("csv", "txt"):
             (pending / (voice + '.' + suffix)).write_text("", encoding="utf-8")
         if 'ustx' in formats:
@@ -351,7 +356,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
             (pending / (voice + '.' + suffix)).unlink(missing_ok=True)
         print(reason_text, flush=True)
 
-    silent = silent_audio(cfg.audio_path)
+    silent = silent_backing or silent_audio(cfg.audio_path)
     empty_voice_reason = 'below_silence_threshold' if silent else None
     if silent:
         _write_empty_voice('未检测到该声部的有效人声，已保留空轨道。')
@@ -397,7 +402,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         reference_cues=reference.cues if reference else None, language=language, bpm=request.get('bpm') or 120.,
         harmony_reference_notes=review_midi_notes(lead_midi) if voice == 'backing' and lead_midi.is_file() else None,
         confirmed_phrases=load_confirmed_phrases(job),
-        audio_path=cfg.audio_path)
+        audio_path=None if silent else cfg.audio_path)
     report['phrases'] = review['phrases']
     report['review_items'] = review['items']
     report['review_summary'] = review['summary']
@@ -458,6 +463,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None):
         "quantization": "disabled",
         "note": "BPM 用于换算节拍位置；保留音符的实际时间和开头静音，不拉伸音频。",
     })
+    if silent_backing:
+        report['backing_status'] = 'silent_skipped'
     atomic_json(out / "report.json", report)
     if voice == 'vocals':
         write_review_csv(out / '需要核对的音符.csv', report['review_items'])
@@ -564,7 +571,9 @@ if __name__ == "__main__":
     import logging
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     _job_arg, _voices_arg, _multi, _device_override = _parse_cli_args(sys.argv[1:])
-    if _multi:
+    if _voices_arg == ['--silent-backing']:
+        run(_job_arg, 'backing', device_override=_device_override, silent_backing=True)
+    elif _multi:
         run_many(_job_arg, _voices_arg, device_override=_device_override)
     else:
         run(_job_arg, _voices_arg[0], device_override=_device_override)

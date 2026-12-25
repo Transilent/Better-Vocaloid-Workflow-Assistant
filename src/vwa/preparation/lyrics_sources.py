@@ -85,6 +85,8 @@ class LyricReference:
 
 
 def is_credit(text):
+    if re.search(r'版权声明|未经授权|著作权人|人工智能|AI.*训练', text, re.I):
+        return True
     return bool(re.match(r'^\s*(?:作词|作詞|作曲|编曲|編曲|词曲|词|曲|混音|母带|录音|制作人|制作|监制|发行|出品|演唱|歌手|翻译|lyrics?|composer|arranger|vocal)\s*[:：]',text,re.I))
 
 

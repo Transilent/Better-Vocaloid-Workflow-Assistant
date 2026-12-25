@@ -543,7 +543,8 @@ def selected_component_issues(draft):
             issues.append('Mel-Band RoFormer 三轨尚未就绪。请在模型与组件中安装，或改用内置分离。')
         if not roformer_onnx_component.status()['ready']:
             issues.append('双段精修和声还需要 BS-RoFormer ONNX 组件，请在模型与组件中安装。')
-    needs_world = draft.injection_timbre if draft.injecting else workflow.requires_world(data)
+    needs_world = draft.injection_timbre if draft.injecting else workflow.requires_world(
+        {**data, **workflow.expression_options(data)})
     if needs_world:
         from vwa.analysis.expression_component import REPAIR_GUIDANCE, status
         if not status()['ready']:

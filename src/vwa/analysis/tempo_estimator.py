@@ -53,8 +53,16 @@ def estimate_tempo(audio_path, cancel=lambda: None, *, min_bpm=60., max_bpm=190.
         return fallback
     lags = np.arange(low, high + 1)
     bpms = 60 * fps / lags
-    prior = np.exp(-.5 * (np.log(bpms / 120.) / .7) ** 2)
-    scores = corr[lags] * (.4 + .6 * prior)
+    # Allow for accumulated frame rounding at longer multiples.
+    def harmonic(multiple):
+        centers = np.rint(lags * multiple).astype(int)
+        radius = int(multiple / 2)
+        return np.maximum.reduce([np.take(corr, centers + delta, mode='clip')
+                                  for delta in range(-radius, radius + 1)])
+
+    prior = np.exp(-.5 * np.log(bpms / 120.) ** 2)
+    scores = (corr[lags] + .55 * harmonic(2) + .35 * harmonic(4)
+              + .12 * harmonic(.5)) * (.8 + .2 * prior)
     index = int(np.argmax(scores))
     lag = int(lags[index])
     confidence = float(np.clip(corr[lag], 0., 1.))
@@ -77,6 +85,11 @@ def estimate_tempo(audio_path, cancel=lambda: None, *, min_bpm=60., max_bpm=190.
                     positions[i] += np.clip(.5 * (a - c) / curvature, -.5, .5)
         initial_period = 60 * fps / raw
         intervals = np.diff(positions)
+        # A regular click train can score higher at double lag due to frame rounding.
+        half = intervals[np.abs(intervals - initial_period / 2) < .05 * initial_period]
+        if len(half) >= .9 * len(intervals) and min_bpm <= raw * 2 <= max_bpm:
+            initial_period /= 2
+            raw *= 2
         near = intervals[(intervals > .8 * initial_period) & (intervals < 1.2 * initial_period)]
         if len(near) >= max(4, len(intervals) // 2):
             initial_period = float(np.median(near))

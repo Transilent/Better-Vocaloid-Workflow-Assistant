@@ -48,7 +48,12 @@ def expression_options(options):
 
 
 def requires_world(options):
-    return options.get('target') != 'separation' and bool(options.get('project_formats'))
+    if options.get('target') == 'separation' or not options.get('project_formats'):
+        return False
+    tier = options.get('expression_tier')
+    if tier is None:
+        tier = expression_options(options)['expression_tier']
+    return tier == 'full_reference' or bool(options.get('reference_mouth_opening'))
 
 
 DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi', 'yue_lyric_mode': 'hanzi',

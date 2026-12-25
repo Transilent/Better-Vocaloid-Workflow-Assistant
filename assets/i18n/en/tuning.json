@@ -554,7 +554,7 @@
   "渐出（毫秒）": "Fade out (ms)",
   "渲染 B": "Render B",
   "渲染 B：": "Render B: ",
-  "渲染 B：选择 SynthV / ACE / OpenUtau 渲染干声": "Render B: Select rendered vocal (SynthV / ACE / OpenUtau)",
+  "渲染 B：未选择": "Render B: None selected",
   "滚轮平移，Ctrl 缩放，Alt 上下滚动。点击定位试听。": "Wheel pans, Ctrl zooms, Alt scrolls vertically. Click to audition.",
   "漂移（音分）": "Drift (cents)",
   "漏音与词": "Missing notes and lyrics",

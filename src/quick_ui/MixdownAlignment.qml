@@ -162,7 +162,10 @@ ColumnLayout {
             spacing: 1
             RowLayout {
                 Layout.fillWidth: true
+                Layout.fillHeight: false
+                Layout.minimumHeight: root.rulerHeight
                 Layout.preferredHeight: root.rulerHeight
+                Layout.maximumHeight: root.rulerHeight
                 spacing: 1
                 Item { Layout.preferredWidth: root.labelWidth }
                 Item {
@@ -194,6 +197,8 @@ ColumnLayout {
 
             Flickable {
                 id: laneViewport
+                objectName: "laneViewport"
+                Layout.minimumHeight: Math.round(108 * root.theme.scale)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentWidth: width
