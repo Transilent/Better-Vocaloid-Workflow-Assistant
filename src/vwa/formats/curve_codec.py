@@ -6,7 +6,7 @@ from typing import Any, Literal, Mapping, Protocol, Sequence
 
 import numpy as np
 from vwa.tuning.curve_evaluator import evaluate_anchors, evaluate_pitch_segment
-from vwa.tuning.curve_fit import fit_editable_curve
+from vwa.tuning.curve_fit import decimate_pairs, fit_editable_curve
 from vwa.tuning.edit_plan import number
 from vwa.tuning.edit_policy import HardBoundaryError as Boundary
 
@@ -207,6 +207,9 @@ def receipt(channel, mode, before, after, errors=(), **extra):
 
 
 def targets(op, payload, samples, a, b, xs, evaluate, default):
+    if op == "decimate_curve":
+        grid = sorted({x for x in xs if a <= x < b})
+        return decimate_pairs(list(zip(grid, evaluate(grid))), a, b, "step", payload["fit_options"])[0]
     if op == "clear_region":
         if payload.get("clear_mode", "reveal_underlay") == "reveal_underlay":
             return []
@@ -225,6 +228,11 @@ def sparse_patch(op, payload, samples, a, b, pairs, mode, default, limits, *, in
         raise Boundary("RESOURCE_LIMIT")
     if any(x >= u for (x, _), (u, _) in zip(pairs, pairs[1:])):
         raise Boundary("UNREPRESENTABLE_CURVE")
+    if op == "decimate_curve":
+        result, _ = decimate_pairs(pairs, a, b, mode, payload["fit_options"])
+        anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(result)]
+        errors = evaluate_anchors(anchors, [x for x, _ in pairs], mode=mode) - [y for _, y in pairs]
+        return result, errors
     anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(pairs)]
 
     def evaluate(grid):

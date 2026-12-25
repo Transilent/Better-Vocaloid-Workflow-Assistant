@@ -312,7 +312,7 @@ class QuickTuningStudioMixin:
         job = self.job
 
         def work(stop, send):
-            from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch, infer_pitch
+            from vwa.analysis.vocal_analyzer import cached_rmvpe_pitch, reference_analysis, reference_pitch
 
             cancel = lambda: _stop_check(stop)
             result = cached_rmvpe_pitch(path, cancel) if binding else None
@@ -330,7 +330,8 @@ class QuickTuningStudioMixin:
             if result is None:
                 if binding and prepared.get('tier') == 'full_reference':
                     return None, []
-                result = infer_pitch(path, cancel, send)
+                with reference_analysis(job):
+                    result = reference_pitch(path, cancel, send)
             return result.time_step_seconds, [(i * result.time_step_seconds, float(pitch)) if valid and math.isfinite(pitch) else None
                     for i, (pitch, valid) in enumerate(zip(result.midi_pitch, result.voiced_mask))]
 

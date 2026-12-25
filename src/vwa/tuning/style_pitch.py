@@ -82,6 +82,13 @@ def _pulse(t,a,b,peak):
     return v*v*(3.-2.*v)
 
 
+def has_native_pitch(track):
+    system = track.get('mainRef', {}).get('systemPitchDelta')
+    if isinstance(system, dict):
+        system = system.get('points', system)
+    return bool(track['mainGroup'].get('pitchControls') or system)
+
+
 def apply_pitch(data,preset,*,strength,track_indices,detail=None,time_range=None,cancel=lambda:None,
                 external=None,structure=None,edges=None):
     """Mutate only the independent output's selected pitchDelta, return audit data.
@@ -125,9 +132,7 @@ def apply_pitch(data,preset,*,strength,track_indices,detail=None,time_range=None
         physical_index = {ni: position for position, ni in enumerate(physical)}
         row={'track_index':index,'status':'skipped','gestures':[],'skipped_notes':[]}
         report['tracks'].append(row)
-        system_pitch=track.get('mainRef',{}).get('systemPitchDelta')
-        if isinstance(system_pitch,dict):system_pitch=system_pitch.get('points',system_pitch)
-        if group.get('pitchControls') or system_pitch:
+        if has_native_pitch(track):
             row['reason']='native_pitch_controls_preserved';continue
         try:xs,ys=_curve(original,float_positions=True)
         except ValueError as error:row['reason']=str(error);continue

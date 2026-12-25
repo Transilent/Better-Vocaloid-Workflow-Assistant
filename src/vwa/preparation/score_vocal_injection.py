@@ -17,6 +17,7 @@ from vwa.formats.host_capabilities import inspect_project_capabilities, negotiat
 from vwa.formats.project_io import native_adapter, read_source
 from vwa.formats.svp_adapter import visible_local_range
 from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY
+from vwa.tuning.curve_fit import editable_budget, editable_tolerance, fit_editable_curve
 from vwa.tuning.edit_plan import EditOperation, EditPlan
 from vwa.tuning.expression_proposal import build_track_expression_proposal
 from vwa.tuning.score_edit_engine import ScoreEditEngine
@@ -168,11 +169,19 @@ def _compile(fmt, clock, ppq, placement, note, times, channel, values, density):
     if not points:
         return None
     if density == 'editable':
-        # Editable pitch uses a 15-cent budget. ACE anchors are in semitones.
-        tolerance = .015
-        if channel == 'pitchDelta':
-            tolerance = .15 if fmt == 'acep' else 15
-        points = simplify(points, tolerance)
+        tolerance = editable_tolerance(channel, fmt)
+        budget = editable_budget(channel)
+        # ACE stores linear gain. Measure the energy error in dB before encoding.
+        samples = ([(x, 20*np.log10(max(y, 1e-12))) for x, y in points]
+                   if fmt == 'acep' and channel == 'energy' else points)
+        sparse = simplify(samples, tolerance)
+        if len(sparse) > budget:
+            fit = fit_editable_curve(*zip(*samples), channel=channel, mode='linear',
+                                     tolerance=tolerance, max_anchors=budget, enforce_budget=True)
+            keep = {k.time for k in fit.anchors}
+        else:
+            keep = {x for x, _ in sparse}
+        points = [(x, y) for x, y in points if x in keep]
     payload = dict(placement_id=placement.placement_id, channel=channel, anchors=points)
     if fmt == 'acep' and channel == 'pitchDelta':
         payload['value_basis'] = 'absolute_pitch'

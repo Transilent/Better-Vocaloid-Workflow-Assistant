@@ -26,7 +26,7 @@ from vwa.state.project_state import (
     resolve_paths,
 )
 from vwa.state.song_commands import commit_song_mutation, prepare_mutation
-from vwa.state.song_ops_service import _assets, _destination, _request, _source
+from vwa.state.song_ops_service import _assets, _destination, _request, _source, _track_curves
 from vwa.tuning import style_catalog
 from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning.style_patch import recipe_has_pitch
@@ -277,6 +277,39 @@ def _overlay_non_overlapping(base_rows: list[dict[str, Any]],
     return result
 
 
+def _curve_summary(before, after, index, note_count):
+    from statistics import fmean, median
+
+    def collect(snapshot):
+        lanes = {}
+        layout = snapshot.score.geometry[1]
+        if snapshot.format == 'svp':
+            for part in layout.tracks[index].placements:
+                for name, curve in part.group.get('parameters', {}).items():
+                    points = curve.get('points', []) if isinstance(curve, dict) else []
+                    if points:
+                        lanes.setdefault(name, []).extend((layout.clock.to_seconds(part.offset+x), y)
+                                                          for x, y in zip(points[::2], points[1::2]))
+        else:
+            for name, points in _track_curves(snapshot.score, index):
+                lanes.setdefault(name, []).extend((layout.clock.to_seconds(x), y) for x, y in points)
+        return lanes
+
+    old, new = collect(before), collect(after)
+    result = {}
+    for name in sorted(old.keys() | new.keys()):
+        points = sorted(new.get(name, []))
+        values = [y for _, y in points]
+        gaps = [(b[0]-a[0])*1000 for a, b in zip(points, points[1:])]
+        if points or old.get(name):
+            result[name] = dict(points_before=len(old.get(name, [])), points_after=len(points),
+                                pts_per_note=round(len(points)/note_count, 3),
+                                median_dt_ms=round(median(gaps), 3) if gaps else None,
+                                min=min(values, default=None), max=max(values, default=None),
+                                mean=fmean(values) if values else None)
+    return result
+
+
 def arrange_phrase_styles(
     job,
     *,
@@ -397,10 +430,11 @@ def arrange_phrase_styles(
         'style_regions': normalized_regions,
     }
     channels = dict.fromkeys(('loudness', 'tension', 'breathiness', 'voicing'), 1.0)
+    analysis = {}
     try:
         tuning_workflow.export_current_project(
             snap.path, snap.sha256, options, staged,
-            channels, job=Path(job),
+            channels, job=Path(job), analysis_report=analysis,
         )
         caps = inspect_project_capabilities(snap.data, snap.format, track_index=track_idx)
         result = {
@@ -409,6 +443,14 @@ def arrange_phrase_styles(
             'track_index': track_idx,
             'expression_density': expression_density,
             'applied_regions': len(normalized_regions),
+            'curve_summary': _curve_summary(snap, project_io.read_source(staged), track_idx, len(notes)),
+            'applied_phrase_summary': [
+                dict(phrase_index=p['number'], start=p['start'], end=p['end'], source=r['source'],
+                     preset=r['preset'], status=details.get('status', 'unknown'))
+                for r, details in zip(normalized_regions, analysis.get('style', {}).get('regions') or
+                                      [{} for _ in normalized_regions])
+                for p in phrases if r['start'] <= (p['start']+p['end'])/2 < r['end']
+            ],
             'capability_negotiation': negotiate_expression(channels, caps),
             'host_capabilities': asdict(caps),
         }
@@ -710,6 +752,14 @@ def diff_rendered_vocal(
         except ValueError:
             pass
 
+    custom = isinstance(save_report, str)
+    if custom:
+        relative = Path(save_report)
+        if not save_report.strip() or relative.anchor or '..' in relative.parts:
+            raise ValueError('Expected a relative report path inside the song directory.')
+        out, staged = _destination(job, 'tuning', 'render_diff', '.json', _asset(Path(job).resolve() / relative))
+    elif type(save_report) is not bool:
+        raise ValueError('Expected a boolean or a relative report path.')
     report = analyze_vocal_render_diff(
         ref_path,
         ren_path,
@@ -721,7 +771,15 @@ def diff_rendered_vocal(
         transpose_semitones=transpose_semitones,
     )
     report_path = ''
-    if save_report:
+    if custom:
+        try:
+            atomic_json(staged, report)
+            if not publish_without_overwrite(staged, out):
+                raise FileExistsError(out)
+            report_path = str(out)
+        finally:
+            staged.unlink(missing_ok=True)
+    elif save_report:
         out = Path(job) / 'tuning' / 'render_diff_report.json'
         out.parent.mkdir(parents=True, exist_ok=True)
         atomic_json(out, report)

@@ -7,7 +7,11 @@ if __package__ in (None, ''):
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
+from threading import Lock
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -323,7 +327,71 @@ def _k_weighting(rate):
     return k_weighting_sos(rate)
 
 
+_REFERENCE = ContextVar('reference_analysis', default=None)
+_RECENT = OrderedDict()
+_RECENT_LOCK = Lock()
+
+
+@contextmanager
+def reference_analysis(job=None):
+    """Scope job writes to the current studio worker. Standalone sessions use memory."""
+    token = _REFERENCE.set(Path(job) / 'tuning/.ref_analysis_cache' if job else False)
+    try:
+        yield
+    finally:
+        _REFERENCE.reset(token)
+
+
+def reference_directory():
+    return _REFERENCE.get()
+
+
+def reference_item(digest, kind, options, value=None):
+    with _RECENT_LOCK:
+        if value is not None:
+            entries = _RECENT.setdefault(digest, OrderedDict())
+            entries[kind, options] = deepcopy(value)
+            entries.move_to_end((kind, options))
+            if len(entries) > 8:
+                entries.popitem(last=False)
+            if len(_RECENT) > 2:
+                _RECENT.popitem(last=False)
+        if digest in _RECENT:
+            _RECENT.move_to_end(digest)
+            return deepcopy(_RECENT[digest].get((kind, options)))
+
+
 def perceptual_loudness_frames(path, cancel=lambda: None):
+    directory = reference_directory()
+    if directory is None:
+        return _loudness_frames(path, cancel)
+    import numpy as np
+
+    cancel()
+    identity = _identity(path, cancel)
+    key = (identity[2], 'loudness', (FORMAT_VERSION, FRAME, PERCEPTUAL_WINDOW, FEATURE_RATE))
+    hit = reference_item(*key)
+    if hit is not None:
+        return hit
+    target = directory / (identity[2] + '.loudness.npz') if directory else None
+    data = _read(target, identity)
+    try:
+        t, db = data['times'], data['db']
+        meta = json.loads(str(data['metadata']))
+        if (str(data['settings']) == repr(key[2]) and t.ndim == 1 and t.shape == db.shape
+                and np.isfinite(t).all() and np.isfinite(db).all() and isinstance(meta, dict)):
+            return reference_item(*key, (t, db, meta))
+    except (KeyError, TypeError, ValueError):
+        data = {}
+    t, db, meta = _loudness_frames(path, cancel)
+    _unchanged(identity, cancel)
+    if target:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _publish(target, identity, dict(times=t, db=db, settings=repr(key[2]), metadata=json.dumps(meta)))
+    return reference_item(*key, (t, db, meta))
+
+
+def _loudness_frames(path, cancel):
     """Return 10 ms, K-weighted, short-window relative dynamics from a reference."""
     import numpy as np
     import soundfile as sf
@@ -586,9 +654,36 @@ def _pitch_item(target, identity, key):
     return result
 
 
+def reference_pitch(path, cancel, progress=None):
+    """Share full tracks between preview, phrase learning and WORLD."""
+    cancel()
+    identity = _identity(path, cancel)
+    directory = reference_directory()
+    model = resolve_component_path('dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx')
+    version = _model_key(model) if model.is_file() else f'rmvpe-{FORMAT_VERSION}'
+    key = (identity[2], 'pitch', version)
+    pitch = reference_item(*key)
+    if pitch is not None:
+        return pitch
+    target = _target(identity, directory) if directory else None
+    pitch = _pitch_item(target, identity, version)
+    if pitch is None:
+        pitch = _pitch_item(_target(identity, None), identity, version)
+        if pitch is None and progress is not None:
+            pitch = infer_pitch(path, cancel, progress)
+        if pitch is not None and target:
+            _save_pitch(target, identity, version, pitch, cancel)
+    cancel()
+    return reference_item(*key, pitch)
+
+
 def cached_rmvpe_pitch(path, cancel=lambda: None, *, cache=None):
     """Read the full-recording RMVPE track without starting a model or writing cache."""
     cancel()
+    if cache is None and reference_directory() is not None:
+        pitch = reference_pitch(path, cancel)
+        if pitch is not None:
+            return pitch
     directory = Path(cache) if cache is not None else cache_directory(path)
     if directory is None or not directory.is_dir():
         return None

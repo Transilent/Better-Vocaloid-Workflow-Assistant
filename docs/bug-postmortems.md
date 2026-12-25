@@ -108,3 +108,19 @@ Before editing code for any bug report:
 ### PM-016 — High confidence on a tiny score fragment
 - Audio-side confidence could hide missing score regions. Count distinct score frames supported by aligned pitch across each track. Warn below 35% and block unattended publication below 10%.
 - Guards in `test_wave1_audit_improvements.py` and `test_phase_d3_mcp_e2e_contracts.py` cover thresholds and rejection before publication.
+
+### PM-017 — `editable` curves emitted dense 5 ms walls and doubled pre-existing points
+- **Root Cause**: `finalize_expression()` skipped `pitchDelta`, `curve_fit.py` computed `anchor_budget` without enforcing it, `score_vocal_injection.py` applied a uniform `0.015` tolerance across dB/MIDI-CC channels, and `arrange_phrase_styles` stacked on top of existing curves.
+- **Fix & Guard**: Unified unit-aware editable tolerances & hard budget enforcement across `curve_fit.py`, `tuning_expression_helpers.py`, `score_vocal_injection.py`, and `arrange_phrase_styles` (replacing styled spans + returning `curve_summary`), plus added `decimate_curve` across all curve codecs. Guarded by `tests/test_wave2_audit_improvements.py`.
+
+### PM-018 — Repeated 2–3 minute reference analysis stalls across Preview → Distill → Export
+- **Root Cause**: `setStudioReference`, `learn_phrases`, and `exportStudioProject` re-ran full-song RMVPE/loudness/WORLD analysis independently without sharing a cache or slicing selected phrase spans.
+- **Fix & Guard**: Added `reference_analysis()` ContextVar + in-process LRU + job disk cache (`tuning/.ref_analysis_cache/`) across `vocal_analyzer.py` / `vocal_timbre.py` and span-cropped `phrase_recording()` in `style_authoring.py` (avoiding circular imports with `tuning_sources.py`). Guarded by `tests/test_wave2_audit_improvements.py` and `test_circular_import_ratchet`.
+
+### PM-019 — Render QA adjacent-phrase syllable leaks, raw channel prefix, and overwriting reports
+- **Root Cause**: Fallback phrase note filtering used `start - 0.02 <= n.start < end + 0.02` (leaking neighboring boundary notes), advice prepended raw `pitchDelta · `, and `diff_rendered_vocal` always overwrote `tuning/render_diff_report.json`.
+- **Fix & Guard**: Switched fallback note ownership to midpoint containment, routed pitch prefixes through `_channel_label()` (preserving host tokens like `PIT`), tuned alert thresholds, and accepted scoped relative paths in `save_report`. Guarded by `tests/test_wave2_audit_improvements.py`.
+
+### PM-020 — Hot `+5 dBFS` float32 mixdowns exceeded `-1.0 dBTP` inter-sample peak & MCP state omitted tracks
+- **Root Cause**: Sample-peak `-1.0 dBFS` limiting allowed inter-sample peaks up to `-0.2 dBTP`, and MCP `export_mixdown` only persisted `last_export_path` without track metadata.
+- **Fix & Guard**: Added 4× polyphase oversampled `_guard_true_peak()` in `mixdown_export.py` and `mixdown_export_state()` sync in `mixdown_request.py`/`server.py` (keeping `src/vwa/mcp/*.py <= 500` lines). Guarded by `tests/test_wave2_audit_improvements.py`.

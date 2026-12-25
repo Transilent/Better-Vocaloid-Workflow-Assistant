@@ -1380,7 +1380,7 @@ def paint_studio_expression(data, format, gestures, *, receipts=None):
 
 
 def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None, receipts=None,
-                           cancel=lambda: None, progress=lambda _text: None):
+                           cancel=lambda: None, progress=lambda _text: None, analysis_report=None):
     """Write current edits directly to a verified native project copy."""
     source, destination = Path(source).resolve(), Path(destination).absolute()
     snapshot = read_source(source)
@@ -1394,10 +1394,14 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
     handoff = prepared_reference_handoff(job, source)
     baseline = reference_snapshot(snapshot, options or {}, handoff)
     score_base = [baseline.data]
-    output, _ = apply_snapshot(baseline, options, cancel=cancel, progress=progress,
-                               cache=handoff.get('cache'), handoff=handoff,
-                               identity_snapshot=snapshot,
-                               observe_score=lambda data: score_base.__setitem__(0, data)) if options else (baseline.data, {})
+    from vwa.analysis.vocal_analyzer import reference_analysis
+    with reference_analysis(job):
+        output, report = apply_snapshot(
+            baseline, options, cancel=cancel, progress=progress, cache=handoff.get('cache'), handoff=handoff,
+            identity_snapshot=snapshot,
+            observe_score=lambda data: score_base.__setitem__(0, data)) if options else (baseline.data, {})
+    if analysis_report is not None:
+        analysis_report.update(report)
     output = blend_studio_expression(score_base[0], output, format, studio_blend_amounts(options, amounts))
     output = paint_studio_expression(output, format, expression_gestures, receipts=receipts)
     return export_processed_project(snapshot, output, destination, cancel=cancel)

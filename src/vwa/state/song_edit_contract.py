@@ -42,6 +42,8 @@ def _operations(action, items):
             raise ValueError("Ambiguous operation payload.")
         if op == "update" and "patch" not in payload and "fields" in payload:
             payload = dict(payload, patch=payload["fields"])
+        if op == "decimate_curve" and {"anchors", "points", "samples"} & payload.keys():
+            raise ValueError("decimate_curve operates on existing anchors.")
         yield EditOperation(op, payload)
 
 

@@ -129,7 +129,7 @@ def _review_reference_offsets(data,indices,options):
         raise ValueError(f'第 {first["track_index"] + 1} 轨的所选项目已经调过。请选择保留原表现，或改选其他参考项目。')
 
 
-def finalize_project(output,indices,mode,cancel,*,before=None):
+def finalize_project(output,indices,mode,cancel,*,before=None,regions=()):
     from vwa.tuning.tuning_expression_helpers import finalize_expression
     view={'time':output['time'],'tracks':[output['tracks'][i] for i in indices]}
     if before is not None:
@@ -139,7 +139,20 @@ def finalize_project(output,indices,mode,cancel,*,before=None):
             changed = {name: curve for name, curve in group.get('parameters', {}).items()
                        if curve != original.get(name)}
             view['tracks'][index] = {**track, 'mainGroup': {**group, 'parameters': changed}}
-    report=finalize_expression(view,mode=mode,cancel=cancel)
+    scoped = {}
+    if mode == 'editable':
+        for index, track in enumerate(view['tracks']):
+            spans = []
+            for row in regions:
+                if row.get('track_index', indices[index]) != indices[index]:
+                    continue
+                if spans and row['start'] <= spans[-1][1] + 1e-6:
+                    spans[-1] = (spans[-1][0], max(spans[-1][1], row['end']))
+                else:
+                    spans.append((row['start'], row['end']))
+            scoped[index] = spans
+    report=finalize_expression(view,mode=mode,cancel=cancel,regions_by_track=scoped,
+                               generated_channels=EXPRESSION if before is None and mode == 'editable' else None)
     for row in report['tracks']:row['track_index']=indices[row['track_index']]
     return report
 
@@ -233,8 +246,9 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
     finalized=bool(finalize and density_indices)
     external_style = any(row.get('style_recipe') for row in regions) if regions else options.get('style_recipe')
     density=finalize_project(output,density_indices,options['expression_density'],cancel,
+                             regions=regions if mode == 'preserve' else (),
                              before=data if (mode=='preserve' and external_style or
-                                             options['expression_density']=='editable' and mode=='reference') else None) if finalized else {
+                                             options['expression_density']=='editable') else None) if finalized else {
         'status':'deferred','mode':options['expression_density'],'added_points':0,'unsupported_nonlinear_controls':0}
     if targets.placements:
         density['preserved_native_group_tracks']=[i for i in indices if i not in density_indices]

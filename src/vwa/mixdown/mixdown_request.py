@@ -723,6 +723,23 @@ _MCP_KEY_HINTS = {
 }
 
 
+def mixdown_export_state(request):
+    """Keep the desktop track fields and the replayable song request in sync."""
+    def track(identity, row):
+        return dict(id=identity, path=row['path'], name=row.get('name') or row.get('label') or Path(row['path']).stem,
+                    gain=row.get('gain_db', 0.), offset=row.get('offset_seconds', 0.),
+                    muted=row.get('mute', False), solo=row.get('solo', False), pan=row.get('pan', 0.),
+                    bypass=row.get('bypass', False), send=row.get('reverb_send', 1.))
+
+    tracks = [track(str(i), row) for i, row in enumerate(request['vocals'])]
+    if request.get('instrumental_path'):
+        backing = {k.removeprefix('instrumental_'): v for k, v in request.items() if k.startswith('instrumental_')}
+        tracks.append(track('instrumental', dict(backing, gain_db=backing['db'])))
+    params = {k: v for k, v in request.items() if k != 'output_path'}
+    params.setdefault('instrumental_path', None)
+    return dict(last_export_path=request['output_path'], tracks=tracks, request=params)
+
+
 def normalize_mcp_mixdown_request(request: Mapping[str, Any]) -> dict[str, Any]:
     """Reject unknown mixdown keys loudly and apply safe defaults for MCP callers."""
     if not isinstance(request, Mapping):

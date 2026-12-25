@@ -607,16 +607,29 @@ class QuickStyleBoard(QObject):
             options = None
         self._board_name = str(name or '')
         self.boardChanged.emit()
+        job = self.tuning.job
 
         def work(stop, send):
+            from vwa.tuning.style_authoring import phrase_recording
+            with phrase_recording(path, track, audio_path, spans, job, lambda: stop_check(stop)) as window:
+                return extract(stop, send, *window)
+
+        def extract(stop, send, recording, offset, crop_start):
             total = len(spans)
             extracted = []
             for idx, span in enumerate(spans, 1):
                 if total > 1:
                     send(f"{tr('正在批量蒸馏唱腔…')} ({idx}/{total})")
                 try:
-                    extracted.append(
-                        self._extract_single_source(Path(path), audio_path, sha, track, span, options, stop, send))
+                    source = self._extract_single_source(Path(path), recording, sha, track, span, options,
+                                                         stop, send, audio_zero=offset)
+                    if source.get('recording') and offset is not None:
+                        info = source['recording']
+                        info.update(audio=str(audio_path), audioZero=offset-crop_start)
+                        for key in ('span', 'autoSpan'):
+                            info[key] = [t + crop_start for t in info[key]]
+                        source['manual_alignment'] = False
+                    extracted.append(source)
                 except ValueError:
                     if options is not None:
                         extracted.append(

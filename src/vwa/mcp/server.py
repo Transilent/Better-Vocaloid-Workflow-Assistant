@@ -210,7 +210,7 @@ def chorus_ops(scope, *, source, action, args=None, project=None):
 
 def export_mixdown(scope, *, request, project=None, keep_audition=False):
     from vwa.mixdown.mixdown_export import render_wav
-    from vwa.mixdown.mixdown_request import export_guard_warnings, normalize_mcp_mixdown_request
+    from vwa.mixdown.mixdown_request import export_guard_warnings, mixdown_export_state, normalize_mcp_mixdown_request
 
     job = scope.job(project) if project else None
     request = normalize_mcp_mixdown_request(request)
@@ -222,7 +222,7 @@ def export_mixdown(scope, *, request, project=None, keep_audition=False):
         raise ValueError('混音正在独奏或对比原声。请恢复完整混音，或确认按当前试听导出。')
     report = render_wav(request)
     if job:
-        update_project(job, {'mixdown': {'last_export_path': request['output_path']}})
+        update_project(job, {'mixdown': mixdown_export_state(request)}, replace=(('mixdown', 'request'),))
     return report
 
 

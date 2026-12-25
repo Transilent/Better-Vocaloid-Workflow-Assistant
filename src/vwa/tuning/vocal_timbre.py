@@ -426,7 +426,9 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
     """Keep one verified feature file per voice; strength/toggles do not affect it."""
     if channel_mode not in CHANNEL_MODES:
         raise ValueError('参考音频声道模式无效。')
-    if cache is None:
+    from vwa.analysis.vocal_analyzer import reference_directory, reference_item
+    directory = reference_directory()
+    if cache is None and directory is None:
         if cached_only:
             return None
         pitch_option = {'rmvpe_pitch': pitch_override} if pitch_override is not None else {}
@@ -456,11 +458,24 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
     if channel_mode != 'standard':
         identity['channel_mode'] = channel_mode
     signature = hashlib.sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
-    cache = Path(cache)
-    candidates = [cache]
-    if cache.name in ('lead.timbre.npz', 'backing.timbre.npz', 'vocals.timbre.npz'):
+    key = (source_hash, 'timbre', signature)
+    cache = Path(cache) if cache else None
+    candidates = [cache] if cache else []
+    if cache and cache.name in ('lead.timbre.npz', 'backing.timbre.npz', 'vocals.timbre.npz'):
         # Preparation's tuning pipeline keys its features by track index.
         candidates.extend(sorted(cache.parent.glob('track-*.timbre.npz')))
+    if directory:
+        cache = directory / (signature + '.timbre.npz')
+        candidates.insert(0, cache)
+    if directory is not None:
+        hit = reference_item(*key)
+        if hit is not None:
+            frames, metadata = hit
+            if _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth):
+                if cache:
+                    _write_feature_cache(cache, signature, frames, metadata, cancel)
+                reference_item(*key, hit)
+            return frames, {**metadata, 'cache_hit': True}
     for candidate in candidates:
         cancel()
         try:
@@ -477,7 +492,9 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
             if _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, mouth):
                 if source_hash != file_hash(path):
                     raise ValueError('分析期间参考音频发生变化，请重试。')
-                _write_feature_cache(candidate, signature, frames, metadata, cancel)
+                _write_feature_cache(cache if directory else candidate, signature, frames, metadata, cancel)
+            if directory is not None:
+                reference_item(*key, (frames, metadata))
             return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': True,
                             'cache_bytes': Path(native_path(candidate)).stat().st_size}
     if cached_only:
@@ -492,8 +509,11 @@ def cached_features(path, notes, cache=None, cancel=lambda: None, *, channel_mod
         # Pitch appeared during extraction. A later call can publish its own key.
         return frames, {**metadata, 'channel_mode': channel_mode, 'cache_hit': False, 'cache_bytes': 0}
     metadata = {**metadata, 'channel_mode': channel_mode}
-    _write_feature_cache(cache, signature, frames, metadata, cancel)
-    return frames, {**metadata, 'cache_hit': False, 'cache_bytes': Path(native_path(cache)).stat().st_size}
+    if cache:
+        _write_feature_cache(cache, signature, frames, metadata, cancel)
+    if directory is not None:
+        reference_item(*key, (frames, metadata))
+    return frames, {**metadata, 'cache_hit': False, 'cache_bytes': Path(native_path(cache)).stat().st_size if cache else 0}
 
 
 def _smooth_runs(values, valid, fast_edges, hop, *, steady_sigma=None, fast_sigma=.012):

@@ -8,11 +8,12 @@ from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY, evaluate_anchors
 from vwa.formats.acep_adapter import require_safe_container
 from vwa.formats.ustx_curve_codec import LOCAL
 from .curve_edit_engine import CurveEditEngine
+from .curve_fit import decimate_pairs, editable_tolerance
 from .edit_plan import EditPreview, EditReceipt, number
 from .edit_policy import HardBoundaryError as Boundary
 from .note_edit_engine import NoteEditEngine
 
-CURVES = {"set_anchors", "draw_gesture", "nudge_region", "shape_phrase", "clear_region", "refit_sparse"}
+CURVES = {"set_anchors", "draw_gesture", "nudge_region", "shape_phrase", "clear_region", "refit_sparse", "decimate_curve"}
 
 
 def _curve(work, op, p):
@@ -38,6 +39,8 @@ def _curve(work, op, p):
     ):
         raise Boundary("INVALID_GEOMETRY")
     if work.fmt == "ustx" and (channel in LOCAL or p.get("layer") == "note"):
+        if op == "decimate_curve":
+            raise Boundary("UNREPRESENTABLE_CURVE")
         if not note_id or channel not in (*LOCAL, "pitchDelta", "pitd"):
             raise Boundary("AMBIGUOUS_TARGET")
         note = work.notes[note_id][1]
@@ -55,6 +58,8 @@ def _curve(work, op, p):
         work.check(pid, note, ["pitch" if channel in ("pitchDelta", "pitd", "PIT", "P", "pitchBend") else channel])
         a, b = work.span(note)
         work.changed.add(note_id)
+    elif op == "decimate_curve":
+        a, b = work.visible_bounds(pid)
     elif samples:
         a, b = min(x for x, y in samples), max(x for x, y in samples) + 1
     else:
@@ -64,12 +69,23 @@ def _curve(work, op, p):
     if "end" in p:
         b = work.tick(p["end"])
     work.bounds(pid, a, b)
+    spans = []
     for n in group.get("notes", ()):
         left, right = work.span(n)
         if a < right and b > left:
+            spans.append((left, right))
             work.check(pid, n, ["pitch" if channel in ("pitchDelta", "pitd", "PIT", "P", "pitchBend") else channel])
     if any(not a <= x < b for x, _ in samples) or any(x >= y for (x, _), (y, _) in zip(samples, samples[1:])):
         raise Boundary("INVALID_GEOMETRY")
+    if op == "decimate_curve":
+        if samples or channel == "systemPitchDelta":
+            raise Boundary("UNREPRESENTABLE_CURVE")
+        tolerance = number(p.get("tolerance", editable_tolerance(channel, work.fmt)), 0)
+        limit = p.get("max_points_per_note")
+        if limit is not None and (type(limit) is not int or limit < 2):
+            raise Boundary("INVALID_GEOMETRY")
+        p = dict(p, fit_options=dict(channel=channel, tolerance=tolerance, note_spans=spans,
+                                     max_points_per_note=limit, enforce_budget="tolerance" not in p or limit is not None))
     if codec.host != "svp":
         return codec.patch(group, channel, op, p, samples, a, b, binding=binding, work=work)
     lane = group.setdefault("parameters", {}).setdefault(channel, dict(mode=p.get("mode", "linear"), points=[]))
@@ -82,6 +98,11 @@ def _curve(work, op, p):
         raise Boundary("UNREPRESENTABLE_CURVE")
     for value in raw:
         number(value)
+    if op == "decimate_curve":
+        pairs = list(zip(raw[::2], raw[1::2]))
+        kept, metrics = decimate_pairs(pairs, a, b, lane.get("mode", "linear"), p["fit_options"])
+        lane["points"] = [v for pair in kept for v in pair]
+        return dict(metrics, status="applied", channel=channel, points_before=len(pairs), points_after=len(kept))
     if op == "clear_region" and p.get("clear_mode", "reveal_underlay") == "reveal_underlay":
         kept = [(x, y) for x, y in zip(raw[::2], raw[1::2]) if not a <= x < b]
         lane["points"] = [v for pair in kept for v in pair]

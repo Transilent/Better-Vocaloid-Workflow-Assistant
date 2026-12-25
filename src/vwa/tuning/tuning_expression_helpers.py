@@ -114,8 +114,22 @@ def _serialized_position(value):
     return int(nearest) if math.isclose(value,nearest,rel_tol=1e-12,abs_tol=1e-9) else value
 
 
-def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None, generated_channels=None):
-    """Fit editable curves or densify serialized linear SVP expression without touching score or pitch.
+def _pitch_landmarks(x, y):
+    """Keep small intentional scoops even when the whole gesture is below 15 cents."""
+    import numpy as np
+
+    moving = np.abs(y) > 1e-6
+    turns = np.diff(np.sign(np.diff(y))) != 0
+    keep = np.zeros(len(x), dtype=bool)
+    keep[1:-1] = turns & (np.abs(y[1:-1]) >= 1.)
+    keep[:-1] |= ~moving[:-1] & moving[1:]
+    keep[1:] |= moving[:-1] & ~moving[1:]
+    return x[keep].tolist()
+
+
+def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None, generated_channels=None,
+                        regions_by_track=None, pitch_knots=None):
+    """Fit editable automation or densify serialized linear SVP expression.
 
     Keep every input knot, including neutral and manually edited knots. Sample
     changing spans and existing controls during sustained notes on an audio-time
@@ -126,10 +140,12 @@ def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None,
     """
     import numpy as np
     from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
-    from vwa.tuning.curve_fit import fit_editable_curve
+    from vwa.tuning.curve_fit import fit_editable_curve, editable_budget
     from vwa.formats.svp_curve_codec import encode_automation_patch
     editable = []
     limits = control_limits()
+    if mode == 'editable':
+        limits['pitchDelta'] = (-1200., 1200., 0.)
     if type(step) not in (int,float) or not math.isfinite(step) or not .001<=step<=.02:
         raise ValueError('参数曲线的采样间隔无效。')
     density_settings({'expression_density':mode})
@@ -181,6 +197,35 @@ def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None,
             changing=np.diff(y)!=0
             state.update(minimum=float(y.min()),maximum=float(y.max()),
                          max_changing_gap_ms_before=float(np.diff(seconds)[changing].max(initial=0)*1000))
+            if mode == 'editable':
+                native = [(n['onset'], n['onset']+n['duration']) for n in notes]
+                regions = (regions_by_track or {}).get(index)
+                if regions:
+                    # Keep the lane linear so untouched spans retain their exact interpolation.
+                    replacement, fits = [], []
+                    cursor = 0
+                    for start, end in regions:
+                        cancel()
+                        left = int(x.searchsorted(clock.to_position(start)-offset))
+                        right = int(x.searchsorted(clock.to_position(end)-offset, side='right'))
+                        replacement.extend(parsed[cursor:left])
+                        cursor = right
+                        if right-left < 3:
+                            replacement.extend(parsed[left:right])
+                            continue
+                        selected = [span for span in native if span[0] < x[right-1] and span[1] > x[left]]
+                        guards = _pitch_landmarks(x[left:right], y[left:right]) if name == 'pitchDelta' else ()
+                        fit = fit_editable_curve(x[left:right], y[left:right], channel=name, mode='linear',
+                                                 protected_times=guards,
+                                                 note_spans=selected, enforce_budget=True)
+                        fits.append(fit)
+                        replacement.extend((k.time, k.value) for k in fit.anchors)
+                    replacement.extend(parsed[cursor:])
+                    updates.append((curve, [v for pair in replacement for v in pair]))
+                    state.update(status='editable', points_after=len(replacement), mode_after='linear',
+                                 original_knots_preserved=False, budget_capped=any(f.receipt['budget_capped'] for f in fits),
+                                 max_error=max((f.max_error for f in fits), default=0.))
+                    continue
             # Densify flat sustained controls too, without padding long rests.
             edges=np.diff(np.r_[False,changing,False].astype(int))
             runs=list(zip(np.where(edges==1)[0],np.where(edges==-1)[0]))
@@ -235,8 +280,12 @@ def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None,
                 for j in gaps:
                     a, b = dense_x[j], dense_x[j+1]
                     protected.update((a, a+1, b-1, b))
+                if name == 'pitchDelta':
+                    protected.update(_pitch_landmarks(x, y))
+                    protected.update((pitch_knots or {}).get(index, ()))
+                sparse_input = count <= editable_budget(name)*max(1, len(spans))
                 fit = fit_editable_curve(dense_x, dense_y, channel=name, note_spans=spans,
-                                         protected_times=protected)
+                                         protected_times=protected, enforce_budget=not sparse_input)
                 editable.append((curve, name, fit))
                 state.update(fit.receipt, status='editable', original_knots_preserved=False,
                              original_coordinate_types_preserved=False, range_unchanged=False,
@@ -285,12 +334,13 @@ def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None,
     status=('preserved_original' if mode=='original' else 'partial_unsupported' if unsupported else
             'densified' if added else 'no_sampling_span' if no_span else 'already_dense' if present else 'no_curves')
     if mode == 'editable':
-        status = 'editable' if editable else 'preserved_editable' if present else 'no_curves'
+        status = 'editable' if editable or updates else 'preserved_editable' if present else 'no_curves'
     return {'schema':2,'mode':mode,'status':status,'added_points':added,
             'unsupported_nonlinear_controls':unsupported_nonlinear,
             'unsupported_fractional_time_controls':unsupported_fractional,
             'step_seconds':step,'interpolation':'native' if mode == 'editable' else 'original_piecewise_linear',
-            'scope':'main_group_expression','pitch_and_notes_untouched':True,
+            'scope':'main_group_expression','pitch_and_notes_untouched':not any(
+                r['controls'].get('pitchDelta', {}).get('status') == 'editable' for r in rows),
             'constant_rests_expanded':False,'sustained_note_spans_sampled':mode=='dense','tracks':rows}
 
 

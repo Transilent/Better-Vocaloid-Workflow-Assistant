@@ -460,6 +460,37 @@ def _install_new_file(staged: Path, destination: Path) -> None:
         pass
 
 
+def _guard_true_peak(path, measured, cancel):
+    """Measure across block edges and trim the entire stereo master by one gain."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    from vwa.mixdown.mixdown_nodes import PEAK_CEILING
+
+    peak = 10 ** (measured / 20) if measured is not None else 0.
+    # Overlap exceeds the 10 input frames on either side of SciPy's default FIR.
+    with sf.SoundFile(str(path), mode='r+') as stream:
+        for start in range(0, len(stream), 65536):
+            check_cancel(cancel)
+            first = max(0, start-16)
+            stream.seek(first)
+            block = stream.read(start-first+65536+16, always_2d=True)
+            left = (start-first)*4
+            oversampled = resample_poly(block, 4, 1, axis=0)[left:left+65536*4]
+            peak = max(peak, float(np.max(np.abs(oversampled))))
+        if peak <= PEAK_CEILING:
+            return 1.
+        # Leave room for PCM16 quantization after the linked gain change.
+        gain = (PEAK_CEILING - .0002) / peak
+        for start in range(0, len(stream), 65536):
+            check_cancel(cancel)
+            stream.seek(start)
+            block = stream.read(65536, always_2d=True)
+            stream.seek(start)
+            stream.write(block * gain)
+        return gain
+
+
 def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
     """Stream the device graph to a new PCM WAV and meter the published samples."""
     import math
@@ -522,6 +553,16 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
             loudness['true_peak_time_ms'] = peak_time
         except (MixdownError, OSError, ValueError) as error:
             _LOG.debug('FFmpeg loudness unavailable, using streaming measurement: %s', error)
+        gain = _guard_true_peak(staged, loudness.get('true_peak_dbtp'), cancel)
+        if gain < 1.:
+            peak *= gain
+            for key in ('integrated_lufs', 'true_peak_dbtp'):
+                if loudness.get(key) is not None:
+                    loudness[key] += 20 * math.log10(gain)
+            try:
+                loudness.update(measure_file(staged, ffmpeg, work / 'master.log', rate, frames, cancel))
+            except (MixdownError, OSError, ValueError) as error:
+                _LOG.debug('Using gain-adjusted streaming measurement: %s', error)
         check_cancel(cancel)
         if any(_source_fingerprint(source) != stamp for source, stamp in source_stamps.items()):
             raise ValueError('混音期间源音频发生变化，请重新导出。')

@@ -364,6 +364,7 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
     import numpy as np
     from vwa.tuning.vocal_expression import TempoMap
     from vwa.tuning.tuning_expression_helpers import density_settings, finalize_expression, _serialized_position
+    from vwa.tuning.style_pitch import has_native_pitch
     if pitch_enabled is None:
         pitch_enabled = pitch_default(preset)
     preset,strength,_=settings({'performance_style':preset,'style_strength':strength,'style_pitch':pitch_enabled})
@@ -470,7 +471,7 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
         positions.extend(p for a,b in edit_segments for p in (clock.to_position(a)-offset-1,clock.to_position(b)-offset+1))
         channels = dict(authored if authored is not None else definition['controls'])
         if (arrangement and pitch_enabled and (parameters.get('pitchDelta') or {}).get('points')
-                and not track['mainGroup'].get('pitchControls') and not track.get('mainRef', {}).get('systemPitchDelta')):
+                and not has_native_pitch(track)):
             channels['pitchDelta'] = ()
         for name,values in channels.items():
             cancel();original=parameters.get(name)
@@ -565,12 +566,16 @@ def apply_style(project, preset, *, strength=.6, track_indices=None, density_mod
                                                   structure=structured_pitch)
         changed.update(pitch_changed)
     view={'time':out['time'],'tracks':[]}
+    pitch_knots = {}
     for index in selected:
         names={name for i,name in changed if i==index}
+        if finalize and 'pitchDelta' in names:
+            old = project['tracks'][index]['mainGroup'].get('parameters', {}).get('pitchDelta') or {}
+            pitch_knots[len(view['tracks'])] = old.get('points', [])[::2]
         if names:view['tracks'].append({'mainRef':out['tracks'][index].get('mainRef',{}),
             'mainGroup':{'notes':out['tracks'][index]['mainGroup']['notes'],
                          'parameters':{n:out['tracks'][index]['mainGroup']['parameters'][n] for n in names}}})
-    density=(finalize_expression(view,mode=density_mode,cancel=cancel) if changed else None) if finalize else {'status':'deferred','mode':density_mode,'added_points':0}
+    density=(finalize_expression(view,mode=density_mode,cancel=cancel,pitch_knots=pitch_knots) if changed else None) if finalize else {'status':'deferred','mode':density_mode,'added_points':0}
     assert _protected(project,changed)==_protected(out,changed),'Style changed protected project content'
     applied=sum(s['status']=='applied' for r in rows for s in r['controls'].values())
     skipped=sum(s['status']=='skipped' for r in rows for s in r['controls'].values())

@@ -65,6 +65,11 @@ class VocaloidCurveCodec(BoundCurveCodec):
         if not name or cents and name != PIT:
             raise Boundary("UNREPRESENTABLE_CURVE")
         xs, held, install = _stream(group, name)
+        if op == "decimate_curve":
+            selected = [x for x in xs if a <= x < b]
+            if len(selected) < 3:
+                return receipt(channel, "step", len(xs), len(xs))
+            a, b = selected[0], selected[-1] + 1
         default = CONTROLLERS[name][0]
         if cents:
             times, sensitivity, set_pbs = _stream(group, PBS)

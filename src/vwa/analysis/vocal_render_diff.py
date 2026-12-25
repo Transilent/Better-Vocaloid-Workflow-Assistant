@@ -352,6 +352,11 @@ def _normalize_phrases(phrases: Sequence | None, notes: Sequence[dict] | None,
                        ref_rms_db: np.ndarray, step: float) -> list[dict]:
     notes_list = sorted((dict(n) for n in (notes or ())), key=lambda n: float(n.get('start', 0.0)))
     notes_by_id = {str(n.get('id', '')): n for n in notes_list if n.get('id')}
+
+    def midpoint(note):
+        onset = float(note.get('start', 0.))
+        return (onset + max(onset, float(note.get('end') or onset))) / 2
+
     out = []
     if phrases:
         for i, p in enumerate(phrases):
@@ -370,7 +375,7 @@ def _normalize_phrases(phrases: Sequence | None, notes: Sequence[dict] | None,
                 note_ids = tuple(str(k) for k in getattr(p, 'note_ids', ()))
                 score_lyrics = ''
             p_notes = [notes_by_id[k] for k in note_ids if k in notes_by_id] if note_ids else [
-                n for n in notes_list if start - 0.02 <= float(n.get('start', 0.0)) < end + 0.02
+                n for n in notes_list if start <= midpoint(n) < end
             ]
             if not score_lyrics and p_notes:
                 score_lyrics = format_note_lyrics(n.get('lyric', '') for n in p_notes)
@@ -432,6 +437,9 @@ _HOST_DISPLAY = {
     'tlpx': 'TuneLab',
 }
 _CHANNEL_DISPLAY = {
+    'PIT': '音高 (PIT)',
+    'pitchBend': '弯音 (PitchBend)',
+    'pitd': '音高偏移 (PITD)',
     'pitchDelta': '音高偏移 (Pitch)',
     'loudness': '响度 (Loudness)',
     'dynamics': '力度 (Dynamics)',
@@ -739,11 +747,11 @@ def analyze_vocal_render_diff(
             else:
                 advice = f'这句整体略偏低（{pitch_bias:+.0f}¢，容易显得发虚/掉气）。建议在 {host} 里把音高线托高{semi_hint}，{words_hint}尤其稳住句尾别往下坠。'
             _, pitch_channel = _channel_support(host_capabilities, 'pitch')
-            advice = f'{pitch_channel} · {advice}'
+            advice = f'{_channel_label(pitch_channel or "pitchDelta")} · {advice}'
             _add_issue('pitch', sev, f'音准{direction} {pitch_bias:+.0f}¢（均差 {pitch_mae:.0f}¢）',
                        pitch_bias, 'cents', 'pitch', advice)
         if abs(vibrato_diff) >= 14.0:
-            sev = 'medium' if abs(vibrato_diff) >= 25.0 else 'low'
+            sev = 'medium' if abs(vibrato_diff) >= 22.0 else 'low'
             label = '颤音偏重' if vibrato_diff > 0 else '颤音偏弱'
             advice = (
                 f'长音颤音晃得比原唱重（{vibrato_diff:+.0f}¢），建议在 {host} 里把长音后半段的颤音幅度收小一点，让收腔更稳。'
@@ -751,6 +759,7 @@ def analyze_vocal_render_diff(
                 f'长音尾段听起来偏直、少了原唱的波动感（弱 {abs(vibrato_diff):.0f}¢），建议在 {host} 里给长音中后段加一点柔和颤音。'
             )
             _add_issue('vibrato', sev, f'{label} ({vibrato_diff:+.0f}¢)', vibrato_diff, 'cents', 'pitch', advice)
+            issues[-1]['classification'] = 'stylistic' if sev == 'low' else 'defect'
         if abs(timing_ms) >= 35.0:
             sev = 'high' if abs(timing_ms) >= 75.0 else 'medium'
             label = '整体拖拍' if timing_ms > 0 else '整体抢拍'
@@ -761,8 +770,8 @@ def analyze_vocal_render_diff(
                 f'这句抢拍了约 {abs(timing_ms):.0f} ms（听起来有点赶）。建议在 {host} 里把本句音符整体往后松 {grid_hint}，留出换气和起音的呼吸感。'
             )
             _add_issue('timing', sev, f'{label} {timing_ms:+.0f} ms', timing_ms, 'ms', 'phoneme_timing', advice)
-        if abs(loud_diff) >= 2.8:
-            sev = 'high' if abs(loud_diff) >= 5.0 else 'medium'
+        if abs(loud_diff) >= 3.5:
+            sev = 'high' if abs(loud_diff) >= 5.5 else 'medium'
             label = '响度偏冲' if loud_diff > 0 else '响度塌陷'
             _, l_ch = _channel_support(host_capabilities, 'loudness')
             ch_txt = _channel_label(l_ch or 'loudness')

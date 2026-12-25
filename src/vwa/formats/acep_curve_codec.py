@@ -49,6 +49,8 @@ class AcepCurveCodec(BoundCurveCodec):
         if row["type"] not in ("data", "anchor") or (pitch and not candidates and not basis and not kind):
             raise Boundary("UNREPRESENTABLE_CURVE", "Choose absolute_pitch or relative_pitch.")
         if row["type"] == "data":
+            if op == "decimate_curve":
+                raise Boundary("UNREPRESENTABLE_CURVE", "Sampled data has no editable anchors.")
             result = self.patch_data(row, channel, op, p, samples, a, b)
         else:
             raw = row.get("points") or []

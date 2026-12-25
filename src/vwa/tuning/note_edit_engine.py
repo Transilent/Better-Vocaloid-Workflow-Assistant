@@ -146,13 +146,17 @@ class NoteEditEngine:
             self.created[name] = key
         return key
 
-    def bounds(self, pid, a, b):
+    def visible_bounds(self, pid):
         p = self.score.placements[pid]
         lo, hi = visible_local_range(p) if self.fmt == "svp" else (0, 2**52 - 1)
         if self.fmt != "svp":
             lo = max(0, music_time_to_ticks(p.visible_start - p.time_offset, self.ppq))
         if self.fmt != "svp" and p.visible_end is not None:
             hi = music_time_to_ticks(p.visible_end - p.time_offset, self.ppq)
+        return lo, hi
+
+    def bounds(self, pid, a, b):
+        lo, hi = self.visible_bounds(pid)
         if not lo <= a < b <= hi or b - a < self.caps.min_native_tick:
             raise Boundary("INVALID_GEOMETRY", "Outside the visible placement.", pid)
 

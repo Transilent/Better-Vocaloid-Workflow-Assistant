@@ -24,7 +24,9 @@ def edit(data, fmt, op="set_anchors", **payload):
 class Stage4(unittest.TestCase):
     def test_contract(self):
         self.assertEqual(DEFAULT_REGISTRY.list(), ("acep", "svp", "ustx", "vpr", "vprx", "vsqx"))
-        self.assertEqual((len(NOTES), len(CURVES)), (12, 6))
+        self.assertEqual(len(NOTES), 12)
+        self.assertEqual(CURVES, {"set_anchors", "draw_gesture", "nudge_region", "shape_phrase",
+                                  "clear_region", "refit_sparse", "decimate_curve"})
         with self.assertRaises(ValueError):
             normalize("edit_notes", operations=[{"op": "set_anchors"}])
         data = dict(tracks=[dict(mainGroup=dict(notes=[]))])

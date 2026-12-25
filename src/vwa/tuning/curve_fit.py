@@ -25,6 +25,34 @@ FIT_TOLERANCES = {
 }
 
 
+EDITABLE_TOLERANCES = {
+    **dict.fromkeys(('pitch', 'pitchDelta', 'pitd', 'toneShift'), 15.),
+    **dict.fromkeys(('loudness', 'energy'), .45),
+    **dict.fromkeys(('dynamics', 'DYN', 'D'), 2.5),
+    **dict.fromkeys(('tension', 'breathiness', 'voicing', 'mouthOpening', 'gender', 'release'), .04),
+}
+
+
+def editable_tolerance(channel, fmt='svp'):
+    if fmt == 'acep' and channel in ('pitchDelta', 'pitch'):
+        return .15
+    if fmt == 'ustx':
+        from vwa.formats.ustx_adapter import CHANNELS, REFERENCE_CURVES
+        for key, (name, scale, _, _) in (CHANNELS | REFERENCE_CURVES).items():
+            if channel in (key, name):
+                return EDITABLE_TOLERANCES.get(name, .04) * scale
+    if fmt in ('vsqx', 'vpr', 'vprx'):
+        if channel in ('loudness', 'dynamics', 'DYN', 'D', 'breathiness'):
+            return 2.5
+    return EDITABLE_TOLERANCES.get(channel, .04)
+
+
+def editable_budget(channel):
+    if channel in ('pitch', 'pitchDelta', 'pitd', 'pitchBend', 'PIT', 'P', 'toneShift'):
+        return 8
+    return 6 if channel in ('loudness', 'energy', 'dynamics', 'DYN', 'D', 'dyn', 'ene') else 4
+
+
 @dataclass(frozen=True)
 class FitResult:
     anchors: tuple[SplineAnchor, ...]
@@ -42,9 +70,13 @@ class FitResult:
 
 def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spans=(),
                        protected_times=(), pinned_anchors=(), quantizer=None, max_anchors=None,
-                       tolerance=None):
+                       tolerance=None, enforce_budget=False, max_points_per_note=None):
     mode = mode or ('cosine' if channel in ('breathiness', 'release') else 'cubic')
-    limits = tolerance or FIT_TOLERANCES[channel]
+    enforce_budget = enforce_budget or max_points_per_note is not None
+    limits = tolerance if tolerance is not None else (
+        editable_tolerance(channel) if enforce_budget else FIT_TOLERANCES[channel])
+    if isinstance(limits, (int, float)):
+        limits = Tolerance(limits, limits / 2)
     peak, rms = Tolerance(**limits) if isinstance(limits, dict) else limits
     x, y = np.asarray(times), np.asarray(values, float)
     if (not x.size or x.ndim != 1 or x.shape != y.shape or not np.all(np.diff(x) > 0)
@@ -52,15 +84,33 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
         raise ValueError('Expected finite samples at increasing times')
     before = len(x)
     spans = tuple(note_spans)
+    for limit in (max_anchors, max_points_per_note):
+        if limit is not None and (type(limit) is not int or limit < 2):
+            raise ValueError('Expected an anchor budget of at least two')
+    budget = max_anchors or (6 * len(spans) + 1 if spans else max(6, before // 5))
+    if enforce_budget and (max_points_per_note or not max_anchors):
+        cap = (max_points_per_note or editable_budget(channel)) * max(1, len(spans))
+        budget = min(max_anchors or cap, cap)
     pins = {}
     for a in pinned_anchors:
         if not isinstance(a, SplineAnchor):
             a = SplineAnchor(f'pin:{a[0]}', *a)
         pins[a.time] = replace(a, pinned=True)
-    guards = set(protected_times) | pins.keys() | {t for span in spans for t in span}
+    guards = set(protected_times) | pins.keys()
+    if not enforce_budget:
+        guards.update(t for span in spans for t in span)
     if any(t < x[0] or t > x[-1] for t in pins):
         raise ValueError('Pinned anchor outside sampled domain')
     guards = {t for t in guards if x[0] <= t <= x[-1]}
+    capped = False
+    if enforce_budget:
+        required = set(pins) | {x[0], x[-1]}
+        if len(required) > budget:
+            raise ValueError('Pinned anchors and endpoints exceed the anchor budget')
+        if len(required | guards) > budget:
+            optional = sorted(guards - required)
+            guards = required | {optional[i] for i in np.linspace(0, len(optional)-1, budget-len(required), dtype=int)}
+            capped = True
     if guards:
         grid = np.union1d(x, list(guards))
         y = np.interp(grid, x, y)
@@ -72,10 +122,11 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
         if t in pins:
             y[i] = pins[t].value
     # Protect jumps, turns and the steepest part of salient S-shaped transitions.
-    d = np.diff(y)
+    # With a hard cap let the worst-residual heap rank turns, including jumps.
+    d = np.diff(y) if not enforce_budget else np.empty(0)
     for i in np.flatnonzero(abs(d) > max(peak * 2, 6 * np.median(abs(d)) if d.size else 0)):
         fixed.update((int(i), int(i + 1)))
-    slope = d / np.diff(x)
+    slope = d / np.diff(x) if d.size else d
     bend = np.diff(slope)
     radius = min(8, max(1, len(x) // 8))
     turns = (slope[1:] * slope[:-1] <= 0) & (slope[1:] != slope[:-1])
@@ -123,12 +174,14 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
     energy = errors[-1] ** 2
     for j in range(2, len(knots)+2, 4):
         refresh(j)
-    budget = max_anchors or (6 * len(spans) + 1 if spans else max(6, before // 5))
     while heap:
         negative, a, version, i = heapq.heappop(heap)
         if live.get(a) != version:
             continue
         if -negative <= peak and energy <= len(x)*rms**2:
+            break
+        if enforce_budget and len(knots) >= budget:
+            capped = True
             break
         insort(knots, i)
         refresh(bisect_left(knots, i))
@@ -148,7 +201,9 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
     anchors = tuple(map(anchor, knots))
     residual = evaluate_anchors(anchors, x, mode=mode) - y
     maximum, actual = float(np.max(abs(residual))), float(np.sqrt(np.mean(residual**2)))
-    if not (maximum <= peak and actual <= rms):
+    if enforce_budget and len(knots) >= budget and (maximum > peak or actual > rms):
+        capped = True
+    if not capped and not (maximum <= peak and actual <= rms):
         raise ValueError('Quantized native curve exceeds error budget')
     times = [a.time for a in anchors]
     counts = [bisect_right(times, b) - bisect_left(times, a) for a, b in spans]
@@ -157,6 +212,22 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
                    points_before=before, points_after=len(knots), reduction_ratio=1-len(knots)/before,
                    median_handles_per_note=float(np.median(counts)) if counts else 0.,
                    vibrato_budget_expanded=expanded, verification_level='estimated')
-    receipt = dict(metrics, mode_after=mode, anchor_budget=budget,
-                   reason='rapid_modulation_or_protected_anchors' if expanded else '')
+    receipt = dict(metrics, mode_after=mode, anchor_budget=budget, budget_capped=capped,
+                   reason='anchor_budget' if capped else 'rapid_modulation_or_protected_anchors' if expanded else '')
     return FitResult(anchors, mode, receipt=receipt, **metrics)
+
+
+def decimate_pairs(pairs, start, end, mode, options):
+    """Keep the original edge segments, including Hermite tangent neighbours."""
+    lo, hi = bisect_left(pairs, (start,)), bisect_left(pairs, (end,))
+    if mode in ('pchip', 'cubic'):
+        lo += int(lo > 0)
+        hi -= int(hi < len(pairs))
+    if hi - lo < 3:
+        return pairs, {}
+    if not options.get('enforce_budget'):
+        options = dict(options, enforce_budget=True, max_anchors=hi-lo)
+    fit = fit_editable_curve(*zip(*pairs[lo:hi]), mode=mode, **options)
+    kept = {k.time for k in fit.anchors}
+    result = pairs[:lo] + [point for point in pairs[lo:hi] if point[0] in kept] + pairs[hi:]
+    return result, fit.receipt

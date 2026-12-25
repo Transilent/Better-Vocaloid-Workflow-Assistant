@@ -1203,6 +1203,8 @@ def _dry_pitch(path, window, cancel, progress):
     if cached is not None:
         return _cached_pitch_slice(cached, window)
     try:
+        if vocal_analyzer.reference_directory() is not None:
+            return _cached_pitch_slice(vocal_analyzer.reference_pitch(path, cancel, progress), window)
         result = vocal_analyzer.infer_pitch(path, cancel, progress, window=window)
         step = float(result.time_step_seconds)
         midi = np.asarray(result.midi_pitch, dtype=float)
@@ -1215,6 +1217,47 @@ def _dry_pitch(path, window, cancel, progress):
         step, midi, voiced = _yin_fallback_pitch(path, window)
     cancel()
     return step, vocal_analyzer.supported_pitch(vocal_analyzer.PitchResult(step, midi, voiced & (midi > 0.))).midi_pitch
+
+
+def phrase_recording(path, track, audio, spans, job, cancel):
+    """Locate the score once, then share a single recording window across phrases."""
+    from contextlib import contextmanager
+    from vwa.app.vwa_io import resilient_tempdir
+    import soundfile as sf
+
+    @contextmanager
+    def _ctx():
+        with vocal_analyzer.reference_analysis(job):
+            if not audio or not spans or Path(audio).suffix.lower() != '.wav':
+                yield audio, None, 0.
+                return
+            _, _, layout, _, index = _score(path, track)
+            notes, _ = _eligible_notes(_ordered_rows(_notes(layout, index)))
+            if not notes:
+                yield audio, None, 0.
+                return
+            frames = _reference_loudness(audio, cancel)
+            offset = _align_audio(audio, notes, cancel, loudness_frames=frames)
+            if abs(offset) < .01:
+                offset = 0.
+            duration = frames[2]['duration_seconds']
+            start, end = min(a for a, _ in spans) - offset, max(b for _, b in spans) - offset
+            if (start < -.5 or end > duration + .5 or end - start >= duration * .6 or duration < 10
+                    or vocal_analyzer.cached_rmvpe_pitch(audio, cancel) is not None):
+                yield audio, offset, 0.
+                return
+            with resilient_tempdir(prefix='vwa-phrases-') as folder:
+                cropped = folder / 'window.wav'
+                with sf.SoundFile(str(audio)) as stream:
+                    rate = stream.samplerate
+                    first = max(0, round((start - .5) * rate))
+                    last = min(stream.frames, round((end + .5) * rate))
+                    stream.seek(first)
+                    sf.write(str(cropped), stream.read(last - first, dtype='float32'), rate, subtype='FLOAT')
+                cancel()
+                yield cropped, offset + first / rate, first / rate
+
+    return _ctx()
 
 
 def analyze_dry_vocal(audio_path, *, span=None, cancel=lambda: None, progress=lambda _s: None):
