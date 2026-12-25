@@ -106,10 +106,10 @@ def run_preparation(scope, *, source=None, project=None, language='zh', lyrics='
         try:
             bv = common.extract_bv(source)
         except ValueError:
-            job = create_job(local_music=str(scope.asset(source)), lyrics=lyrics, language=language,
+            job = create_job(local_music=str(scope.asset(source)), lyrics=lyrics, language=language, parent=scope.jobs_dir,
                              remember=False, workflow_graph=graph_for('separation') if separation_only else None, **options)
         else:
-            job = create_job(bv, lyrics=lyrics, language=language, remember=False,
+            job = create_job(bv, lyrics=lyrics, language=language, parent=scope.jobs_dir, remember=False,
                              workflow_graph=graph_for('separation') if separation_only else None, **options)
     run(job, until='separation' if separation_only else None)
     status = read_preparation_status(job)
@@ -210,10 +210,10 @@ def chorus_ops(scope, *, source, action, args=None, project=None):
 
 def export_mixdown(scope, *, request, project=None, keep_audition=False):
     from vwa.mixdown.mixdown_export import render_wav
-    from vwa.mixdown.mixdown_request import export_guard_warnings
+    from vwa.mixdown.mixdown_request import export_guard_warnings, normalize_mcp_mixdown_request
 
     job = scope.job(project) if project else None
-    request = dict(request)
+    request = normalize_mcp_mixdown_request(request)
     if request.get('instrumental_path'):
         request['instrumental_path'] = str(scope.asset(request['instrumental_path'], job))
     request['output_path'] = str(scope.new_file(request['output_path'], job))
@@ -257,11 +257,12 @@ SONG_ACTIONS = [*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'describe_capabilities', 'insp
                 'checkpoint', 'list_checkpoints', 'restore_checkpoint', 'undo_last']
 
 
-def song_ops(scope, *, project, action, args=None):
+def song_ops(scope, *, action, project=None, args=None):
     from vwa.state import song_ops_service as songs, song_whitebox_ops as whitebox
     if action == 'describe_capabilities':
         return {**scope.capabilities(), 'actions': SONG_ACTIONS, 'actors': ['agent', 'human'], 'version': '2.1'}
-
+    if not project:
+        raise ValueError('该操作需要指定 project。')
     job = scope.job(project)
 
     def scoped(value, key=''):
@@ -332,7 +333,7 @@ TOOLS = (
     (run_preparation, '准备本地素材或 B 站视频，也可继续已有工程。',
      {**PROJECT, 'source': STRING, 'language': STRING, 'lyrics': TEXT, 'separation_only': BOOL,
       'voice_mode': {'enum': ['dual', 'single']},
-      'partition_policy': {'enum': ['raw', 'light_repair', 'strong_repair', 'preserve_unison']},
+      'partition_policy': {'enum': ['raw', 'repair', 'limited', 'keep_unison', 'light_repair', 'strong_repair', 'preserve_unison']},
       'expression_tier': {'enum': ['notes_only', 'pitch_only', 'full_reference']},
       'project_formats': {'type': 'array', 'items': STRING},
       'svp_version': {'enum': ['sv1_compat', 'sv2_native']}}, []),
@@ -365,7 +366,7 @@ TOOLS = (
          'arrange_phrase_styles uses assignments [{phrase_indices, source, card}] (zero-based). '
          'distill_style_card requires name. inject_reference_to_score uses audio_path or voice_sources. '
          'diff_rendered_vocal requires rendered_audio. Pass if_revision and command_id for song mutations.')}},
-     ['project', 'action']),
+     ['action']),
 )
 
 

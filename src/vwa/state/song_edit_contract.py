@@ -36,7 +36,7 @@ def _operations(action, items):
             yield from _operations(op, nested.get("operations", nested.get("ops")))
             continue
         if op not in allowed:
-            raise ValueError(f"Unsupported {action} operation: {op}")
+            raise ValueError(f"Unsupported {action} operation: {op}. Supported operations: {', '.join(sorted(allowed))}")
         payload = row.pop("payload", row)
         if not isinstance(payload, dict) or payload is not row and row:
             raise ValueError("Ambiguous operation payload.")

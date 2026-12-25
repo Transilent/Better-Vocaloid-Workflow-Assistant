@@ -55,3 +55,39 @@ Before editing code for any bug report:
 - **Root Cause**: Multiple hardcoded format lists across `conversion_registry.py`, `project_io.py`, `project_state.py`, `task_contract.py`, and `PreparationPage.qml` drifted out of sync.
 - **Same-Family Sweep**: Consolidated all 16 project formats onto `conversion_registry.FORMAT_SPECS` as SSOT and isolated intermediate MIDI drafts.
 - **Automated Guard / Invariant**: `test_project_format_ssot_consistency` in `tests/test_architecture_guards.py`.
+
+### PM-007 — Render QA `vocal_render_diff` ±5s alignment cap, bogus `1.0` manual correlation & missing input guardrails
+- **Symptom**: Real-material E2E audit on no-intro cover audio (`-10.26s` offset) and full-mix float32 clipping (`+4.98 dBFS`) clamped auto-alignment at `-5.0s` (producing ~250¢ bogus errors), returned `offset_correlation: 1.0` even for wrong-sign manual offsets, and emitted zero warnings for clipped/full-mix inputs.
+- **Root Cause**: `estimate_global_offset()` hardcoded `max_lag_s=5.0`; manual `global_offset_s` bypassed correlation computation and returned `1.0`; `analyze_vocal_render_diff()` lacked input-health checks.
+- **Same-Family Sweep**: Widened default `max_lag_s=30.0`, added `_correlation_at_offset()` to compute true normalized correlation on manual offsets, and added `warnings` + `input_health` (`rendered_peak_dbfs`, `rendered_clipped_samples`, `low_alignment_confidence`, `suspected_full_mix`).
+- **Automated Guard / Invariant**: `tests/test_e2e_audit_p0_root_causes.py` (`test_render_diff_handles_large_offset_manual_corr_and_input_health`).
+
+### PM-008 — VSQX/VPR cumulative `split_note` crashes with `PHONEME_REBIND_REQUIRED` on hold `'-'`
+- **Symptom**: Performing a second note edit after splitting a VOCALOID note threw `PHONEME_REBIND_REQUIRED`.
+- **Root Cause**: `NoteEditEngine.run('add')` passed `lyric='-'` to `score_phoneme(lang, '-')` (which returns `''`) instead of assigning `'-'` directly as `tuning_score_edits._new_note()` does.
+- **Same-Family Sweep**: Handled `lyric == '-'` directly as phoneme `'-'` and added anchor-note language fallback in `NoteEditEngine.run('add')`.
+- **Automated Guard / Invariant**: `tests/test_e2e_audit_p0_root_causes.py` (`test_vsqx_add_hold_dash_note_succeeds`).
+
+### PM-009 — Split-layout / Velopack `export_runtime()` missed `COMPONENTS_ROOT`
+- **Symptom**: In split/Velopack layouts (`VWA_COMPONENTS_DIR`), `validate_dependencies()` passed while `exports` crashed after GPU transcription because `export_runtime()` only checked `root` and `root.parent`.
+- **Root Cause**: `conversion_registry.export_runtime()` did not consult `resolve_layout_roots(root).components_root` like `runtime_deps.export_runtime_dir()`.
+- **Same-Family Sweep**: Added `resolve_layout_roots(root).components_root / 'dependencies/export'` lookup to `conversion_registry.export_runtime()`.
+- **Automated Guard / Invariant**: `tests/test_e2e_audit_p0_root_causes.py` (`test_export_runtime_discovers_components_root`).
+
+### PM-010 — `Setup-AgentMCP.ps1` lacked UTF-8 BOM, picked Python-less source checkouts, and failed on new `-ExchangeRoot`
+- **Symptom**: Running `Setup-AgentMCP.ps1` on Windows PowerShell 5.1 threw parse errors on Chinese strings without UTF-8 BOM, auto-detected source checkouts lacking embedded Python, and failed if `-ExchangeRoot` / `-JobsDir` did not yet exist.
+- **Root Cause**: File saved as UTF-8 without BOM; `Find-VwaRoot` checked only `server.py`; `Get-Item` failed on non-existent directories.
+- **Same-Family Sweep**: Saved `tools/Setup-AgentMCP.ps1` with UTF-8 BOM, required usable Python inside `Find-VwaRoot` (plus Velopack `current/` check), and auto-created missing `-ExchangeRoot`/`-JobsDir`.
+- **Automated Guard / Invariant**: `tests/test_e2e_audit_p0_root_causes.py` (`test_setup_agent_mcp_ps1_has_utf8_bom_and_syntax_valid`).
+
+### PM-011 — MCP contract mismatches (`--jobs-dir` leak, `partition_policy` Catch-22, silent `export_mixdown` unknown-key drop, missing op discovery)
+- **Symptom**: Black-box MCP agents hit four blocking contract mismatches: `run_preparation` ignored `--jobs-dir`; `partition_policy` enum conflicted with `normalize_partition_policy()`; `export_mixdown` silently dropped `"instrumental"` while requiring 6 undocumented DSP keys; `song_ops` required a dummy `project` for `describe_capabilities` and omitted valid op names on invalid `edit_notes`/`edit_curves` ops.
+- **Root Cause**: Schema definitions in `server.py` drifted from backend helpers (`pipeline.create_job`, `separation_artifacts`, `mixdown_request`, `song_edit_contract`, `mcp_runtime_tier`).
+- **Same-Family Sweep**: Forwarded `parent=scope.jobs_dir` in `run_preparation`; added canonical+alias `partition_policy` normalization; added `normalize_mcp_mixdown_request()` rejecting unknown keys with hints and filling safe DSP defaults; made `project` optional for `describe_capabilities`; exposed `edit_note_ops` & `edit_curve_ops` in `capabilities()` and error messages.
+- **Automated Guard / Invariant**: `tests/test_e2e_audit_p0_root_causes.py` (MCP contract tests) + `tests/test_mcp_server.py`.
+
+### PM-012 — `inject_reference_to_score` crashed on pre-curved SVP & ignored short `expression_options` keys
+- **Symptom**: Injecting reference vocal curves into an SVP that already had curves crashed with `UNREPRESENTABLE_CURVE: outside_interpolation_changed`, and short keys like `{"tension": true, "breathiness": true, "voicing": true}` wrote 0 timbre points.
+- **Root Cause**: `score_vocal_injection.py` invoked `set_anchors` without clearing existing cubic lane points in the visible placement range first, and `requested_expression()` only checked `reference_*` keys.
+- **Same-Family Sweep**: Prepended `clear_region(..., clear_mode='reveal_underlay')` per `(placement_id, channel)` before SVP `set_anchors` and added `_normalize_expression_options()` mapping short feature keys (`pitch`, `loudness`, `dynamics`, `tension`, `breathiness`, `voicing`, `mouthOpening`, `falsetto`) to canonical keys while preserving canonical key precedence.
+- **Automated Guard / Invariant**: `tests/test_e2e_audit_p0_root_causes.py` (`test_inject_reference_on_precurved_svp_and_short_option_keys`).

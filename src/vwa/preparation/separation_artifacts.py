@@ -32,6 +32,11 @@ from vwa.preparation.artifact_cache import (
 
 SEPARATION_SIGNATURE_SCHEMA = 2
 PARTITION_POLICIES = ('repair', 'limited', 'raw', 'keep_unison')
+PARTITION_POLICY_ALIASES = {
+    'light_repair': 'repair',
+    'strong_repair': 'limited',
+    'preserve_unison': 'keep_unison',
+}
 DEFAULT_PARTITION_POLICY = 'repair'
 
 
@@ -42,8 +47,11 @@ def normalize_partition_policy(value: Any) -> str:
     if not isinstance(value, str):
         raise ValueError('声部串音处理策略须为字符串。')
     key = value.strip().lower()
+    key = PARTITION_POLICY_ALIASES.get(key, key)
     if key not in PARTITION_POLICIES:
-        raise ValueError(f'不支持的声部串音处理策略：{value}（可选：repair / limited / raw / keep_unison）。')
+        raise ValueError(
+            f'不支持的声部串音处理策略：{value}（可选：repair / limited / raw / keep_unison；兼容别名：light_repair / strong_repair / preserve_unison）。'
+        )
     return key
 
 

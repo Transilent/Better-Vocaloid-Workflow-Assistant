@@ -202,10 +202,15 @@ CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
 }
 
 def export_runtime(root):
+    from vwa import resolve_layout_roots
+
     root = Path(root)
     explicit = os.environ.get('VWA_EXPORT_RUNTIME', '').strip()
     candidates = [Path(explicit)] if explicit else []
     candidates.extend((root / 'dependencies/export', root.parent / 'dependencies/export'))
+    comp = resolve_layout_roots(root).components_root
+    if comp != root:
+        candidates.append(comp / 'dependencies/export')
     return next((p for p in candidates if (p / 'libresvip/__init__.py').is_file()), None)
 
 

@@ -222,7 +222,7 @@ def _onset_envelope(act: np.ndarray) -> np.ndarray:
 
 
 def estimate_global_offset(ref_rms_db: np.ndarray, ren_rms_db: np.ndarray, *,
-                           step: float = FRAME_STEP, max_lag_s: float = 5.0) -> tuple[float, float]:
+                           step: float = FRAME_STEP, max_lag_s: float = 30.0) -> tuple[float, float]:
     """Estimate global time offset (seconds) so ``t_ren = t_ref + offset_s``."""
     a = _envelope_activity(ref_rms_db)
     b = _envelope_activity(ren_rms_db)
@@ -248,6 +248,26 @@ def estimate_global_offset(ref_rms_db: np.ndarray, ren_rms_db: np.ndarray, *,
         if abs(denom) > 1e-9:
             best_lag += max(-0.5, min(0.5, 0.5 * (y0 - y2) / denom))
     return round(best_lag * step, 4), round(max(-1.0, min(1.0, best_corr)), 4)
+
+
+def _correlation_at_offset(ref_rms_db: np.ndarray, ren_rms_db: np.ndarray,
+                           offset_s: float, *, step: float = FRAME_STEP) -> float:
+    """Compute normalized envelope correlation at a caller-supplied global offset."""
+    a = _envelope_activity(ref_rms_db)
+    b = _envelope_activity(ren_rms_db)
+    if a.size < 8 or b.size < 8 or float(np.std(a)) < 1e-4 or float(np.std(b)) < 1e-4:
+        return 0.0
+    a0 = a - float(np.mean(a))
+    b0 = b - float(np.mean(b))
+    lag = int(round(float(offset_s) / step))
+    r0 = max(0, -lag)
+    t0 = max(0, lag)
+    n = min(len(a0) - r0, len(b0) - t0)
+    if n < 8:
+        return 0.0
+    norm = math.sqrt(float(np.dot(a0, a0) * np.dot(b0, b0))) + 1e-9
+    corr = float(np.dot(a0[r0:r0 + n], b0[t0:t0 + n])) / norm
+    return round(max(-1.0, min(1.0, corr)), 4)
 
 
 def estimate_loudness_match_db(ref_rms_db: np.ndarray, ren_rms_db: np.ndarray) -> float:
@@ -485,8 +505,36 @@ def analyze_vocal_render_diff(
     if global_offset_s is None:
         offset_s, offset_corr = estimate_global_offset(ref_db, ren_db_matched, step=FRAME_STEP)
     else:
-        offset_s, offset_corr = float(global_offset_s), 1.0
+        offset_s = float(global_offset_s)
+        offset_corr = _correlation_at_offset(ref_db, ren_db_matched, offset_s, step=FRAME_STEP)
     offset_frames = int(round(offset_s / FRAME_STEP))
+
+    ren_peak = float(np.max(np.abs(ren_wav))) if ren_wav.size else 0.0
+    ren_peak_dbfs = round(20.0 * math.log10(max(ren_peak, 1e-7)), 2)
+    ren_clipped = int(np.count_nonzero(np.abs(ren_wav) >= 0.999)) if ren_wav.size else 0
+    ren_p10 = float(np.percentile(ren_db, 10)) if ren_db.size else -140.0
+    ren_p90 = float(np.percentile(ren_db, 90)) if ren_db.size else -140.0
+    ren_active_ratio = float(np.mean(ren_db >= max(-45.0, ren_p90 - 20.0))) if ren_db.size else 0.0
+    suspected_full_mix = bool(
+        ren_db.size >= 500
+        and ren_p10 > -32.0
+        and (ren_p90 - ren_p10) < 16.0
+        and ren_active_ratio > 0.85
+    )
+    low_align_conf = bool(offset_corr < 0.45 and ref_db.size >= 50)
+    warnings_list: list[str] = []
+    if low_align_conf:
+        warnings_list.append(
+            f'全局时间对齐置信度偏低（corr={offset_corr:.2f}），对比结果可能不可靠；请确认原唱与渲染干声属于同一段落，或检查 global_offset_s 符号。'
+        )
+    if ren_peak_dbfs > 0.0 or ren_clipped > 0:
+        warnings_list.append(
+            f'渲染音频存在削波或超 0 dBFS（峰值 {ren_peak_dbfs:+.2f} dBFS，超限采样 {ren_clipped} 个），可能影响响度与音高分析。'
+        )
+    if suspected_full_mix:
+        warnings_list.append(
+            '检测到渲染音频休止段能量持续偏高，疑似混入伴奏/完整混音而非纯人声干声，音高与气声对比结果可能失真。'
+        )
 
     if cancel:
         cancel()
@@ -780,6 +828,13 @@ def analyze_vocal_render_diff(
         'loudness_match_gain_db': gain_db,
         'detected_transpose_semitones': detected_transpose,
         'overall_similarity_score': similarity,
+        'warnings': warnings_list,
+        'input_health': {
+            'rendered_peak_dbfs': ren_peak_dbfs,
+            'rendered_clipped_samples': ren_clipped,
+            'low_alignment_confidence': low_align_conf,
+            'suspected_full_mix': suspected_full_mix,
+        },
         'summary': {
             'total_phrases': len(phrase_reports),
             'flagged_phrases': sum(1 for p in phrase_reports if p['issues']),

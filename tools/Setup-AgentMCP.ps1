@@ -25,7 +25,7 @@ function Write-Utf8NoBom {
 }
 
 function Find-VwaRoot {
-    param([string]$Preferred)
+    param([string]$Preferred, [switch]$RequirePython)
     $candidates = @()
     if ($Preferred) { $candidates += $Preferred }
     $candidates += (Split-Path -Parent $PSScriptRoot)
@@ -35,14 +35,23 @@ function Find-VwaRoot {
         $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\VWA')
     }
     $candidates += @('C:\VWA', 'D:\VWA', 'E:\VWA')
+    $expanded = @()
     foreach ($candidate in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
+        $expanded += $candidate
+        $expanded += (Join-Path $candidate 'current')
+    }
+    $fallback = $null
+    foreach ($candidate in ($expanded | Select-Object -Unique)) {
         if (!(Test-Path -LiteralPath $candidate -PathType Container)) { continue }
         $serverPath = Join-Path $candidate 'src\vwa\mcp\server.py'
-        if (Test-Path -LiteralPath $serverPath -PathType Leaf) {
-            return (Resolve-Path -LiteralPath $candidate).Path
+        if (!(Test-Path -LiteralPath $serverPath -PathType Leaf)) { continue }
+        $resolved = (Resolve-Path -LiteralPath $candidate).Path
+        if (!$fallback) { $fallback = $resolved }
+        if (!$RequirePython -or (Find-VwaPython -Root $resolved)) {
+            return $resolved
         }
     }
-    return $null
+    return $fallback
 }
 
 function Find-VwaPython {
@@ -65,7 +74,8 @@ function Quote-Arg {
 }
 
 if ($AutoDetect) {
-    $detected = Find-VwaRoot -Preferred $ApplicationRoot
+    $requirePy = [string]::IsNullOrWhiteSpace($WorkerPython) -and [string]::IsNullOrWhiteSpace($BootstrapPython) -and [string]::IsNullOrWhiteSpace($RuntimeDirectory)
+    $detected = Find-VwaRoot -Preferred $ApplicationRoot -RequirePython:$requirePy
     if ($detected) { $ApplicationRoot = $detected }
 }
 
@@ -86,14 +96,20 @@ $python = (Resolve-Path -LiteralPath $python).Path
 
 $arguments = @('-B', $server)
 if ($ExchangeRoot) {
+    if (Test-Path -LiteralPath $ExchangeRoot -PathType Leaf) { throw "请选择用于交换文件的目录。" }
+    if (!(Test-Path -LiteralPath $ExchangeRoot -PathType Container)) {
+        New-Item -ItemType Directory -Force -Path $ExchangeRoot | Out-Null
+    }
     $directory = Get-Item -LiteralPath $ExchangeRoot
-    if (!$directory.PSIsContainer) { throw "请选择用于交换文件的目录。" }
     $arguments += @('--exchange-root', $directory.FullName)
 }
 
 if ($JobsDir) {
+    if (Test-Path -LiteralPath $JobsDir -PathType Leaf) { throw "JobsDir must be a directory." }
+    if (!(Test-Path -LiteralPath $JobsDir -PathType Container)) {
+        New-Item -ItemType Directory -Force -Path $JobsDir | Out-Null
+    }
     $jobs = Get-Item -LiteralPath $JobsDir
-    if (!$jobs.PSIsContainer) { throw "JobsDir must be a directory." }
     $arguments += @('--jobs-dir', $jobs.FullName)
 }
 

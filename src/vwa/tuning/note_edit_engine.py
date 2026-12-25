@@ -317,7 +317,14 @@ class NoteEditEngine:
                 from vwa.formats.vpr_adapter import score_note, score_language, score_phoneme
 
                 lang = score_language(self.groups[pid], {})
-                phones = patch.get("pronunciation") or score_phoneme(lang, lyric)
+                if lang is None and self.groups[pid].get("notes"):
+                    lang = score_language(self.groups[pid], self.groups[pid]["notes"][0])
+                if patch.get("pronunciation"):
+                    phones = patch["pronunciation"]
+                elif lyric == "-":
+                    phones = "-"
+                else:
+                    phones = score_phoneme(lang, lyric)
                 if not phones:
                     raise Boundary("PHONEME_REBIND_REQUIRED")
                 n = score_note(start, dur, pitch, lyric, lang, phones)

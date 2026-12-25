@@ -15,6 +15,7 @@ from vwa.formats.conversion_registry import FORMAT_SPECS
 from vwa.formats.edit_ir import music_time_to_ticks
 from vwa.formats.host_capabilities import inspect_project_capabilities, negotiate_expression, requested_expression
 from vwa.formats.project_io import native_adapter, read_source
+from vwa.formats.svp_adapter import visible_local_range
 from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY
 from vwa.tuning.edit_plan import EditOperation, EditPlan
 from vwa.tuning.expression_proposal import build_track_expression_proposal
@@ -173,6 +174,33 @@ def _compile(fmt, clock, ppq, placement, note, times, channel, values, density):
     return EditOperation('set_anchors', payload)
 
 
+_EXPRESSION_OPTION_ALIASES = {
+    'pitch': 'export_pitch',
+    'loudness': 'reference_dynamics',
+    'dynamics': 'reference_dynamics',
+    'tension': 'reference_tension',
+    'breathiness': 'reference_breathiness',
+    'voicing': 'reference_voicing',
+    'mouthOpening': 'reference_mouth_opening',
+    'mouth_opening': 'reference_mouth_opening',
+    'falsetto': 'reference_falsetto',
+    'phoneme_timing': 'reference_phoneme_timing',
+    'auto_breath': 'reference_auto_breath',
+}
+
+
+def _normalize_expression_options(raw):
+    opts = {'reference_dynamics': True}
+    if not raw:
+        return opts
+    for key, value in raw.items():
+        mapped = _EXPRESSION_OPTION_ALIASES.get(key)
+        if mapped and mapped not in raw:
+            opts[mapped] = value
+    opts.update(raw)
+    return opts
+
+
 def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=None, *, voice_sources=None,
                                     target_format=None, strength=.6, expression_options=None,
                                     expression_density='editable', reference_cues=None, raw_lyrics='',
@@ -210,7 +238,7 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
         sources.setdefault('lead', audio_path)
     if not sources or not lanes:
         raise ValueError('A singing track and a reference vocal are required')
-    options = {'reference_dynamics': True, **(expression_options or {})}
+    options = _normalize_expression_options(expression_options)
     ops, reports, alignments, used, written = [], [], [], set(), set()
     caps = inspect_project_capabilities(snapshot.data, fmt, sv2_native=snapshot.score.geometry[1].sv2 if fmt == 'svp' else None)
     wanted = requested_expression(options)
@@ -277,7 +305,9 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
         raise ValueError(tr('未找到可写入的曲线，请检查干声与工程是否匹配。'))
     if fmt == 'svp':
         # Fit each cubic lane once. Separate note patches would change the
-        # neighbouring tangents of the previously fitted note.
+        # neighbouring tangents of the previously fitted note. Clear existing
+        # lane points in the visible placement range first so re-injecting into
+        # a score that already has curves never violates outside-boundary tangents.
         curves = {}
         for op in ops:
             key = op.payload['placement_id'], op.payload['channel']
@@ -288,8 +318,18 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
                 points[max(points)+1] = neutral
                 points[anchors[0][0]-1] = neutral
             points.update(anchors)
-        ops = [EditOperation('set_anchors', dict(placement_id=pid, channel=name, anchors=sorted(points.items())))
-               for (pid, name), points in curves.items()]
+        compiled = []
+        for (pid, name), points in curves.items():
+            lo, hi = visible_local_range(score.placements[pid])
+            compiled.append(EditOperation(
+                'clear_region',
+                dict(placement_id=pid, channel=name, start=lo, end=hi, clear_mode='reveal_underlay'),
+            ))
+            compiled.append(EditOperation(
+                'set_anchors',
+                dict(placement_id=pid, channel=name, anchors=sorted(points.items())),
+            ))
+        ops = compiled
     result = ScoreEditEngine.apply(snapshot.data, fmt, EditPlan(tuple(ops), timebase='native_ticks'))
     if not result.ok:
         raise ValueError(str(result.preview.conflicts[0]))

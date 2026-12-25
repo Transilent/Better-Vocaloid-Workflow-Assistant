@@ -34,6 +34,7 @@ __all__ = [
     "REVERB_PROFILES",
     "build_mixdown_request",
     "build_processing_state",
+    "normalize_mcp_mixdown_request",
     "processing_request_fields",
 ]
 
@@ -696,3 +697,61 @@ def export_guard_warnings(request):
     return {"has_solo_tracks": bool((request.get("instrumental_path") and request.get("instrumental_solo")) or any(
                 row.get("solo") for row in request.get("vocals", ()))),
             "global_bypass_active": bool(request.get("bypass_processing", False))}
+
+
+_MCP_REQUEST_KEYS = frozenset({
+    "output_path", "vocals", "vocal_path", "vocal_db", "offset_seconds",
+    "instrumental_path", "instrumental_db", "instrumental_offset_seconds",
+    "instrumental_mute", "instrumental_solo", "instrumental_pan",
+    "instrumental_reverb_send", "instrumental_deess_strength", "instrumental_bypass",
+    "instrumental_track_fx", "instrumental_eq_bands", "instrumental_compression_strength",
+    "eq_bands", "eq_low_cut_hz", "eq_presence_db", "compression_strength",
+    "reverb_mix", "reverb_enabled", "reverb_profile", "reverb_predelay_ms",
+    "width", "preview_start_seconds", "preview_duration_seconds",
+    "bypass_processing", "bit_depth",
+})
+_MCP_VOCAL_KEYS = frozenset({
+    "path", "gain_db", "offset_seconds", "mute", "solo", "pan",
+    "reverb_send", "bypass", "eq_bands", "track_fx", "compression_strength",
+    "deess_strength", "name", "label", "role",
+})
+_MCP_KEY_HINTS = {
+    "instrumental": "instrumental_path",
+    "backing": "instrumental_path",
+    "backing_path": "instrumental_path",
+    "output": "output_path",
+}
+
+
+def normalize_mcp_mixdown_request(request: Mapping[str, Any]) -> dict[str, Any]:
+    """Reject unknown mixdown keys loudly and apply safe defaults for MCP callers."""
+    if not isinstance(request, Mapping):
+        raise ValueError("mixdown request 必须是对象。")
+    unknown = sorted(set(request.keys()) - _MCP_REQUEST_KEYS)
+    if unknown:
+        hints = [f"{k}（请改用 {_MCP_KEY_HINTS[k]}）" if k in _MCP_KEY_HINTS else k for k in unknown]
+        raise ValueError(f"混音参数包含未识别字段：{', '.join(hints)}。")
+    out = dict(request)
+    if "vocals" in out:
+        vocals = out["vocals"]
+        if not isinstance(vocals, list) or not vocals:
+            raise ValueError("vocals 必须为非空数组。")
+        normalized_vocals = []
+        for idx, row in enumerate(vocals):
+            if not isinstance(row, Mapping):
+                raise ValueError(f"vocals[{idx}] 必须是对象。")
+            bad_vocal = sorted(set(row.keys()) - _MCP_VOCAL_KEYS)
+            if bad_vocal:
+                raise ValueError(f"vocals[{idx}] 包含未识别字段：{', '.join(bad_vocal)}。")
+            normalized_vocals.append({
+                "gain_db": 0.0,
+                "offset_seconds": 0.0,
+                **row,
+            })
+        out["vocals"] = normalized_vocals
+    out.setdefault("instrumental_db", 0.0)
+    out.setdefault("eq_low_cut_hz", 80.0)
+    out.setdefault("eq_presence_db", 0.0)
+    out.setdefault("compression_strength", 0.0)
+    out.setdefault("reverb_mix", 0.0)
+    return out

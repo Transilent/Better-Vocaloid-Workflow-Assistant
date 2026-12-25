@@ -73,9 +73,14 @@ def require(tier, name, action=None):
 
 
 def capabilities(tier, tools, actions):
+    from vwa.tuning.note_edit_engine import NOTE_OPERATIONS
+    from vwa.tuning.score_edit_engine import CURVES
+
     blocked = [name for name in tools if required_component(tier, name)]
     return dict(runtime_tier=tier, desktop_detected=desktop_root() is not None,
                 available_tools=[name for name in tools if name not in blocked],
                 desktop_required_tools=blocked,
                 available_song_actions=[a for a in actions if not required_component(tier, 'song_ops', a)],
-                desktop_required_song_actions=sorted(DESKTOP_ACTIONS) if tier == LIGHT else [])
+                desktop_required_song_actions=sorted(DESKTOP_ACTIONS) if tier == LIGHT else [],
+                edit_note_ops=sorted(NOTE_OPERATIONS),
+                edit_curve_ops=sorted(CURVES))
