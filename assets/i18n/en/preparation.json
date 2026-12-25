@@ -227,6 +227,7 @@
   "当前所选格式（MIDI / MusicXML）仅包含音符与歌词，不含连续音高与参数。": "Selected formats (MIDI / MusicXML) only store notes and lyrics without continuous pitch or parameters.",
   "当前方案缺少 {0}。": "This setup requires {0}.",
   "当前显存偏少，20 秒版可能明显变慢或无法完成。建议切回 10 秒。": "Video memory is limited. The 20-second model may run much slower or fail. Try the 10-second model.",
+  "当前有任务正在运行或方案已变化，请重新检测后再应用。": "A task is running or the plan changed; please re-detect before applying.",
   "当前未选择复用素材。": "No media selected for reuse.",
   "当前选项需要可选组件": "Optional Component Required",
   "待核对 {0} 处": "{0} to review",

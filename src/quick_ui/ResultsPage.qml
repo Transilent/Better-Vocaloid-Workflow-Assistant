@@ -27,7 +27,7 @@ Item {
         ? controller.activeOperations.find(item => item.job === selected
             || (item.kind === "preparation" && preparation.job === selected)) || ({})
         : ({})
-    readonly property bool busy: controller && (controller.handoffBusy || controller.taskMutationBusy)
+    readonly property bool busy: controller && (controller.handoffBusy || controller.taskMutationBusy || controller.workBusy)
     readonly property bool isRunning: !!active.id || detail.state === "running"
     readonly property bool isFailed: ["failed", "interrupted"].indexOf(detail.state) >= 0
     readonly property bool isResumableStopped: ["paused", "cancelled", "partial"].indexOf(detail.state) >= 0
@@ -147,14 +147,14 @@ Item {
                     Layout.minimumWidth: 115
                     placeholderText: qsTr("搜歌名或 BV 号…")
                     text: page.controller ? page.controller.taskQuery : ""
-                    onTextEdited: page.controller.setTaskQuery(text)
+                    onTextEdited: { page.checked = []; page.controller.setTaskQuery(text) }
                 }
                 UiSegmentedControl {
                     objectName: "taskStateFilter"
                     theme: page.theme
                     labels: [qsTr("全部"), qsTr("运行中"), qsTr("已完成"), qsTr("报错")]
                     currentIndex: page.controller ? Math.max(0, page.statusKeys.indexOf(page.controller.taskStateFilter)) : 0
-                    onActivated: index => page.controller.setTaskStateFilter(page.statusKeys[index])
+                    onActivated: index => { page.checked = []; page.controller.setTaskStateFilter(page.statusKeys[index]) }
                 }
                 UiComboBox {
                     objectName: "taskSort"
@@ -681,6 +681,7 @@ Item {
                                 leadingGlyph: "trash"
                                 destructive: true
                                 enabled: !page.busy && !!page.detail.canDelete && page.measured.bytes !== undefined
+                                helpText: page.detail.taskBlockReason || qsTr("永久删除此工程目录")
                                 onClicked: page.confirmCleanup([page.selected], false)
                             }
                         }
@@ -745,26 +746,45 @@ Item {
             id: rename
             objectName: "resultsRenameDialog"
             property string job: ""
+            property string inlineError: ""
             theme: page.theme
             width: 390
             title: qsTr("重命名工程")
             function openFor(targetJob, initialTitle) {
                 job = targetJob
+                inlineError = ""
                 renameField.text = initialTitle
                 open()
                 renameField.forceActiveFocus()
                 renameField.selectAll()
             }
             function save() {
-                if (page.history.rename(job, renameField.text.trim()))
+                if (page.history.rename(job, renameField.text.trim())) {
+                    inlineError = ""
                     close()
+                } else {
+                    inlineError = qsTr("当前有后台处理正在进行，请等待完成后再重命名。")
+                }
             }
-            contentItem: UiTextField {
-                id: renameField
-                theme: page.theme
-                maximumLength: 120
-                placeholderText: qsTr("歌名")
-                onAccepted: rename.save()
+            contentItem: ColumnLayout {
+                spacing: 8
+                UiTextField {
+                    id: renameField
+                    Layout.fillWidth: true
+                    theme: page.theme
+                    maximumLength: 120
+                    placeholderText: qsTr("歌名")
+                    onAccepted: rename.save()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !!rename.inlineError
+                    text: rename.inlineError
+                    color: page.theme.error
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                }
             }
             footer: RowLayout {
                 Item { Layout.fillWidth: true }
@@ -772,7 +792,7 @@ Item {
                 Action {
                     text: qsTr("保存歌名")
                     primary: true
-                    enabled: !!renameField.text.trim() && page.selected === rename.job
+                    enabled: !page.busy && !!renameField.text.trim() && page.selected === rename.job
                     onClicked: rename.save()
                 }
                 Item { width: 12 }
@@ -859,17 +879,22 @@ Item {
             theme: page.theme
             width: Math.min(620, page.width - 30)
             property var paths: []
+            property var clearablePaths: []
             property var total: ({})
             property bool cacheOnly: true
+            property string inlineError: ""
             title: cacheOnly ? qsTr("清除中间缓存") : qsTr("确认删除工程目录")
             function openCleanup(pathList, onlyCache, totals) {
                 paths = pathList.slice()
                 cacheOnly = onlyCache
                 total = totals
                 acknowledge.checked = false
+                const check = page.history ? page.history.preflightClear(paths, cacheOnly) : ({ok: true, error: "", clearable: paths})
+                inlineError = check.ok ? "" : (check.error || "")
+                clearablePaths = check.clearable || []
                 open()
             }
-            onClosed: acknowledge.checked = false
+            onClosed: { acknowledge.checked = false; inlineError = "" }
             contentItem: ColumnLayout {
                 spacing: 10
                 TextNote {
@@ -898,25 +923,70 @@ Item {
                         wrapMode: Text.WrapAnywhere
                     }
                 }
+                Rectangle {
+                    objectName: "resultsCleanupInlineError"
+                    Layout.fillWidth: true
+                    visible: !!cleanup.inlineError
+                    implicitHeight: cleanupErrLabel.implicitHeight + 14
+                    radius: page.theme.radiusMd
+                    color: page.theme.warningFill
+                    Label {
+                        id: cleanupErrLabel
+                        anchors.fill: parent
+                        anchors.margins: 7
+                        text: cleanup.inlineError
+                        color: page.theme.warningInk
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                }
                 UiCheckBox {
                     id: acknowledge
                     theme: page.theme
                     text: qsTr("我确认永久删除上述目录")
-                    visible: !cleanup.cacheOnly
+                    visible: !cleanup.cacheOnly && (!cleanup.inlineError || cleanup.clearablePaths.length > 0)
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     Item { Layout.fillWidth: true }
                     Action { text: qsTr("取消"); onClicked: cleanup.close() }
                     Action {
+                        objectName: "resultsCleanupSkipBlocked"
+                        visible: !!cleanup.inlineError && cleanup.clearablePaths.length > 0
+                        destructive: !cleanup.cacheOnly
+                        primary: cleanup.cacheOnly
+                        enabled: !page.busy && (cleanup.cacheOnly || acknowledge.checked)
+                        text: cleanup.cacheOnly
+                            ? qsTr("仅清理其余 %1 项").arg(cleanup.clearablePaths.length)
+                            : qsTr("跳过占用项，删除其余 %1 项").arg(cleanup.clearablePaths.length)
+                        onClicked: {
+                            const targets = cleanup.clearablePaths.slice()
+                            if (page.history.clear(targets, cleanup.cacheOnly)) {
+                                page.checked = page.checked.filter(id => targets.indexOf(id) < 0)
+                                cleanup.close()
+                            } else {
+                                const recheck = page.history.preflightClear(targets, cleanup.cacheOnly)
+                                cleanup.inlineError = recheck.error || qsTr("无法开始清理，请稍后重试。")
+                            }
+                        }
+                    }
+                    Action {
+                        objectName: "resultsCleanupConfirm"
+                        visible: !cleanup.inlineError || cleanup.clearablePaths.length === 0
                         text: cleanup.cacheOnly ? qsTr("清除缓存") : qsTr("永久删除")
                         primary: cleanup.cacheOnly
                         destructive: !cleanup.cacheOnly
-                        enabled: !page.busy && (cleanup.cacheOnly || acknowledge.checked)
+                        enabled: !page.busy && !cleanup.inlineError && (cleanup.cacheOnly || acknowledge.checked)
                         onClicked: {
-                            if (page.history.clear(cleanup.paths, cleanup.cacheOnly)) {
-                                page.checked = []
+                            const targets = cleanup.paths.slice()
+                            if (page.history.clear(targets, cleanup.cacheOnly)) {
+                                page.checked = page.checked.filter(id => targets.indexOf(id) < 0)
                                 cleanup.close()
+                            } else {
+                                const recheck = page.history.preflightClear(targets, cleanup.cacheOnly)
+                                cleanup.inlineError = recheck.error || qsTr("无法开始清理，请稍后重试。")
+                                cleanup.clearablePaths = recheck.clearable || []
                             }
                         }
                     }

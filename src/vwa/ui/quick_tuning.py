@@ -653,7 +653,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self.message = tr(str(error)[:1400])
         self.changed.emit()
 
-    def _command(self, kind, label, work, finish):
+    def _command(self, kind, label, work, finish, *, on_error=None):
         if self.worker.kind:
             return False
         self.state, self.message = kind, tr(label)
@@ -667,6 +667,8 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
 
         def complete(value, error):
             if error is not None:
+                if on_error is not None:
+                    on_error(error)
                 if not (isinstance(error, InterruptedError) and self._pending_load is not None):
                     self._error(error)
             else:

@@ -460,6 +460,7 @@ class QuickBridgePreparationMixin:
     @Slot(str, result=bool)
     def savePreparationPreset(self, name):
         if self.workBusy:
+            self.pushToast('当前有任务正在运行，请等待完成后再保存方案。', 'warning')
             return False
         try:
             preparation.append_preset(self._preparation_preset_library, self.state.draft, name)
@@ -500,8 +501,7 @@ class QuickBridgePreparationMixin:
         except Exception as exc:
             self._error(exc)
             return False
-        self._notice = '自定义准备预设已移除；本机历史文件仍保留。'
-        self.activityChanged.emit()
+        self.pushToast('自定义准备预设已移除；本机历史文件仍保留。', 'success')
         return True
 
     @Slot(str, QUrl)

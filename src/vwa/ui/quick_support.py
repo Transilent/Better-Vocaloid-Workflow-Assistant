@@ -1572,7 +1572,9 @@ class QuickSupport(QObject):
     @Slot()
     def openFeedback(self): QDesktopServices.openUrl(QUrl(FEEDBACK_URL))
     @Slot()
-    def copyCommunity(self): QGuiApplication.clipboard().setText(QQ_GROUP)
+    def copyCommunity(self):
+        QGuiApplication.clipboard().setText(QQ_GROUP)
+        self.owner.pushToast(tr('已复制官方交流 QQ 群号。'), 'success')
     @Slot()
     def showDiagnostics(self):
         self._diagnostics.update(open=True, message=''); self.refreshDiagnostics()

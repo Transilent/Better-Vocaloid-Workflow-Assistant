@@ -592,7 +592,9 @@ class QuickTuningStudioMixin:
                     after_export(Path(exported))
                 self.changed.emit()
 
-        self.worker.start('tuning-exporting', work, finish)
+        if not self.worker.start('tuning-exporting', work, finish):
+            self._studio_notice = tr('当前有其他调音操作正在进行，请稍后再导出。')
+            self.changed.emit()
 
     def _bump_gpu_curves(self):
         self._gpu_curve_revision += 1

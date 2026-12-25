@@ -840,7 +840,10 @@ class QuickHistory(QObject):
     @Slot(str, str, result=bool)
     def rename(self, job, name):
         bridge = self.bridge
-        if not job or job != bridge.selectedTaskId or not name.strip() or bridge.workBusy:
+        if not job or job != bridge.selectedTaskId or not name.strip():
+            return False
+        if bridge.workBusy or bridge.taskMutationBusy:
+            bridge.pushToast('当前有后台处理正在进行，请稍后再重命名。', 'warning')
             return False
 
         def finish(_value, error):
@@ -848,12 +851,12 @@ class QuickHistory(QObject):
                 bridge.songs.refreshFiles()
                 bridge.songs.refreshRecent()
                 self.refresh()
+                bridge.pushToast('已保存歌名。', 'success')
             else:
                 bridge.pushToast('无法更改歌名，请确认工程未在处理且目录可写。', 'warning')
 
-        bridge._start_task_mutation('task-edit', job, tr('正在保存歌名…'),
-                                    lambda _stop, _send: task_store.rename(job, name), finish)
-        return True
+        return bool(bridge._start_task_mutation('task-edit', job, tr('正在保存歌名…'),
+                                                lambda _stop, _send: task_store.rename(job, name), finish))
 
     @Slot(result=str)
     def log(self):
@@ -867,16 +870,52 @@ class QuickHistory(QObject):
         except (OSError, ValueError):
             return tr('这首歌没有可读取的处理日志。')
 
+    @Slot('QVariantList', bool, result='QVariantMap')
+    def preflightClear(self, jobs, clean_only):
+        bridge = self.bridge
+        jobs = tuple(dict.fromkeys(str(j) for j in (jobs or ()) if j))
+        if not jobs:
+            return {'ok': False, 'error': tr('未选择需要清理的工程。'), 'blocked': [], 'clearable': []}
+        if bridge.workBusy or bridge.taskMutationBusy:
+            return {'ok': False, 'error': tr('当前有其他处理正在进行，请等待完成后再清理。'), 'blocked': [], 'clearable': []}
+        rows_by_id = {row['jobId']: row for row in bridge.state.task_rows}
+        blocked = []
+        clearable = []
+        for job in jobs:
+            row = rows_by_id.get(job)
+            if row is None:
+                blocked.append({'jobId': job, 'title': Path(job).name, 'reasons': [tr('工程已不在列表中')]})
+                continue
+            reasons = []
+            if not clean_only:
+                for item in bridge._task_blockers(job, canonical=True):
+                    label = str(item.get('label') or tr('正在使用中'))
+                    if label not in reasons:
+                        reasons.append(label)
+            if reasons:
+                blocked.append({'jobId': job, 'title': row.get('title') or Path(job).name, 'reasons': reasons})
+            else:
+                clearable.append(job)
+        if blocked:
+            summary = '；'.join(f"{b['title']}（{'、'.join(b['reasons'])}）" for b in blocked[:3])
+            return {
+                'ok': False,
+                'error': tr('以下工程正在处理或有未保存修改，暂不能删除：') + summary,
+                'blocked': blocked,
+                'clearable': clearable,
+            }
+        return {'ok': True, 'error': '', 'blocked': [], 'clearable': clearable}
+
     @Slot('QVariantList', bool, result=bool)
     def clear(self, jobs, clean_only):
         bridge = self.bridge
-        jobs = tuple(dict.fromkeys(jobs))
-        if not jobs or bridge.workBusy or bridge.chorusHasUnsavedChanges:
+        check = self.preflightClear(jobs, clean_only)
+        if not check['ok']:
+            bridge.pushToast(check['error'], 'warning')
             return False
-        allowed = {row['jobId'] for row in bridge.state.task_rows}
-        if any(job not in allowed or (not clean_only and bridge._task_blockers(job, canonical=True)) for job in jobs):
-            bridge.pushToast('有工程仍在使用这些文件，请停止相关操作后再清理。', 'warning')
-            return False
+        jobs = tuple(check['clearable'])
+        if not clean_only:
+            bridge._release_idle_references(jobs)
 
         def finish(_value, error):
             current = bridge.songs.current.get('id', '')
@@ -889,9 +928,8 @@ class QuickHistory(QObject):
             self.refresh()
             bridge.songs.refreshRecent()
 
-        bridge._start_task_mutation('task-edit', jobs[0], tr('正在清理选中的工程…'),
-                                    lambda stop, _send: clear_projects(jobs, clean_only, stop), finish)
-        return True
+        return bool(bridge._start_task_mutation('task-edit', jobs[0], tr('正在清理选中的工程…'),
+                                                lambda stop, _send: clear_projects(jobs, clean_only, stop), finish))
 
     def close(self, timeout=2.5):
         self._closed = True

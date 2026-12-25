@@ -785,14 +785,14 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             self.report_problem('workspace', error, route=self.state.route)
         self.activityChanged.emit()
 
-    def _task_reference_groups(self):
+    def _task_reference_groups(self, *, hard_only=True):
         mixdown, tuning, delivery, chorus = (
             self.loaded_panel(name) for name in ('mixdown', 'tuning', 'delivery', 'chorus'))
         tracks = mixdown.tracks if mixdown is not None else []
         preparation = self.state.preparation_task if self.preparationBusy else {}
         operations = []
         operations.extend(lock for lock in (self._work_task_lock, self._handoff_task_lock) if lock)
-        if self._detail_job_id:
+        if not hard_only and self._detail_job_id:
             operations.append({'label': '任务文件 · 正在核验', 'paths': (self._detail_job_id,)})
         if self._task_mutation_job:
             operations.append({'label': '任务记录操作 · 进行中', 'paths': (self._task_mutation_job,)})
@@ -802,18 +802,76 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             operations.append({'label': '调音 · 正在核验所选任务', 'paths': (tuning_job,)})
         if delivery is not None:
             view = delivery.view
-            operations.append({'label': '交付 · 正在处理' if view['busy'] else '交付 · 已打开的文件',
-                               'paths': tuple(view.get(key) for key in (
-                                   'mix_audio_path', 'video_path', 'cover_path', 'last_mp4_path', 'last_pack_dir'))})
+            if not hard_only or view.get('busy'):
+                operations.append({'label': '交付 · 正在处理' if view['busy'] else '交付 · 已打开的文件',
+                                   'paths': tuple(view.get(key) for key in (
+                                       'mix_audio_path', 'video_path', 'cover_path', 'last_mp4_path', 'last_pack_dir'))})
+        chorus_paths = ()
+        if chorus is not None:
+            chorus_active = bool(getattr(chorus, 'dirty', False) or getattr(chorus.worker, 'kind', '')
+                                 or getattr(chorus, 'playing', False))
+            if not hard_only or chorus_active:
+                chorus_paths = chorus.source_paths
         return _task_reference_groups(
             mixdown=mixdown, mixdown_tracks=tracks, tuning=tuning, preparation=preparation,
-            operations=operations, chorus_paths=chorus.source_paths if chorus is not None else (),
+            operations=operations, chorus_paths=chorus_paths, hard_only=hard_only,
         )
+
+    def _release_idle_references(self, jobs):
+        """Release idle panel references to jobs being permanently deleted so Windows file handles close cleanly."""
+        targets = []
+        for item in jobs:
+            try:
+                targets.append(Path(item).resolve())
+            except OSError:
+                continue
+        if not targets:
+            return
+
+        def inside(value):
+            if not value:
+                return False
+            try:
+                cand = Path(str(value)).resolve()
+            except OSError:
+                return False
+            return any(cand == root or cand.is_relative_to(root) for root in targets)
+
+        mixdown = self.loaded_panel('mixdown')
+        if mixdown is not None and not mixdown.view.get('playing') and not mixdown.view.get('busy'):
+            paths = [mixdown.view.get('job'), mixdown.view.get('result'),
+                     *(row.get('path') for row in (mixdown.tracks or ()) if isinstance(row, dict))]
+            if any(inside(p) for p in paths):
+                mixdown.leave()
+                if hasattr(mixdown, 'clearTracks'):
+                    mixdown.clearTracks()
+
+        chorus = self.loaded_panel('chorus')
+        if chorus is not None and not chorus.dirty and not chorus.worker.kind:
+            if any(inside(p) for p in (chorus.source_paths or ())):
+                chorus.newProject(replace_dirty=False)
+
+        tuning = self.loaded_panel('tuning')
+        if tuning is not None and not tuning.view.get('busy'):
+            if any(inside(tuning.view.get(k)) for k in ('job', 'source', 'candidate', 'savedCopy')):
+                if hasattr(tuning, '_review_preview') and tuning._review_preview is not None:
+                    tuning._review_preview.stop()
+                if hasattr(tuning, 'clearProject'):
+                    tuning.clearProject()
+
+        delivery = self.loaded_panel('delivery')
+        if delivery is not None and not delivery.view.get('busy'):
+            if inside(getattr(delivery, 'job', '')):
+                delivery.job = ''
+
+        current = self.songs.current.get('id', '')
+        if inside(current):
+            self.songs._set_job(None, persist=False)
 
     def _task_blockers(self, job, *, canonical=False):
         try:
             return quick_results.task_reference_blockers(
-                job, self._task_reference_groups(), canonical=canonical)
+                job, self._task_reference_groups(hard_only=True), canonical=canonical)
         except Exception as exc:
             return quick_results.task_projection_failure(job, exc)
 
@@ -916,11 +974,16 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
         def complete(value, error):
             self._task_mutation_job = ''
+            if self._notice == message:
+                self._notice = ''
+                self.activityChanged.emit()
             self._invalidate_task_safety()
             finish(value, error)
 
         if not self._task_work.start(kind, work, complete):
             self._task_mutation_job = ''
+            if self._notice == message:
+                self._notice = ''
             self._invalidate_task_safety()
             self._error(ValueError('任务记录操作未能启动，请稍后重试。'))
             return False
@@ -1535,10 +1598,13 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                            'ready' if ok else 'warning')
         return ok
 
-    @Slot()
+    @Slot(result=bool)
     def safeSaveAndClose(self):
         """Save all active workspace drafts/projects, cleanly stop running work, and exit."""
-        self._save_all_and_flush(notify=False)
+        if not self._save_all_and_flush(notify=False):
+            self._exit_when_idle = False
+            self.pushToast('保存失败，未关闭窗口，请检查文件权限或磁盘空间。', 'error')
+            return False
         self._exit_when_idle = True
         # Cooperatively pause preparation if running so work is resumable on next launch
         if self.preparationBusy:
@@ -1559,6 +1625,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                 lane.cancel()
         if not self.hasActiveOperations and not self.mixPreviewLoading:
             self.closeReady.emit()
+        return True
 
     @Slot()
     def cancelPendingExit(self):

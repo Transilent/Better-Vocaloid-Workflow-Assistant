@@ -2717,10 +2717,13 @@ ApplicationWindow {
                 id: issueRow
                 requested: !!window.issue.id || (!!window.shellNotice && !window.operationCount)
                 controlPrefix: "issue"
+                readonly property bool isErrorNotice: !!window.issue.id
+                    || String(window.shellNotice || "").indexOf("未完成") >= 0
+                    || String(window.shellNotice || "").indexOf("失败") >= 0
                 title: window.issue.title || window.shellNotice
                 detail: window.issue.hint || ""
-                tone: window.issue.id ? "error" : "ready"
-                diagnosticLabel: window.t("本机诊断")
+                tone: isErrorNotice ? "error" : "ready"
+                diagnosticLabel: isErrorNotice ? window.t("本机诊断") : ""
                 primaryLabel: window.issue.route && !window.sameSection(window.issue.route, window.controller.route)
                     ? window.t("查看工作区") : ""
                 secondaryLabel: window.t("关闭")
@@ -3090,8 +3093,8 @@ ApplicationWindow {
                     text: window.controller.text("保存并退出")
                     onClicked: {
                         safeExitDialog.close()
-                        window.discardChorusOnExit = true
-                        window.controller.safeSaveAndClose()
+                        if (window.controller.safeSaveAndClose())
+                            window.discardChorusOnExit = true
                     }
                 }
             }
@@ -3144,8 +3147,8 @@ ApplicationWindow {
                     text: window.controller.text("保存并退出")
                     onClicked: {
                         chorusExitDialog.close()
-                        window.discardChorusOnExit = true
-                        window.controller.safeSaveAndClose()
+                        if (window.controller.safeSaveAndClose())
+                            window.discardChorusOnExit = true
                     }
                 }
             }
@@ -3210,8 +3213,8 @@ ApplicationWindow {
                     text: window.controller.text("安全保存并退出")
                     onClicked: {
                         exitDialog.close()
-                        window.discardChorusOnExit = true
-                        window.controller.safeSaveAndClose()
+                        if (window.controller.safeSaveAndClose())
+                            window.discardChorusOnExit = true
                     }
                 }
                 UiButton {

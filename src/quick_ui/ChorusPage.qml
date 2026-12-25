@@ -1396,6 +1396,12 @@ Rectangle {
         theme: page.theme; modal: true
         title: page.t("调整选区增益")
         standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            const btn = standardButton(Dialog.Ok)
+            if (btn) btn.enabled = gainNumber.acceptableInput
+            gainNumber.forceActiveFocus()
+            gainNumber.selectAll()
+        }
         contentItem: UiTextField {
             id: gainNumber
             theme: page.theme
@@ -1403,6 +1409,10 @@ Rectangle {
             text: Number(page.view.gain || 0).toFixed(1)
             validator: DoubleValidator { bottom: -30; top: 18 }
             placeholderText: page.t("增益（dB）")
+            onTextChanged: {
+                const btn = gainEdit.standardButton(Dialog.Ok)
+                if (btn) btn.enabled = acceptableInput
+            }
         }
         onAccepted: if (gainNumber.acceptableInput) page.controller.editSelection("gain", Number(gainNumber.text))
     }

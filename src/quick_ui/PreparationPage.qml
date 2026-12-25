@@ -45,6 +45,7 @@ Rectangle {
     property bool showHarmony: false
     property bool showStems: false
     property bool showMoreFormats: false
+    property bool _pendingRedo: false
     property int _lastExtraSelectedCount: 0
     property string stemKey: "lead"
     readonly property var coreProjectFormats: [
@@ -168,6 +169,7 @@ Rectangle {
         } else if (missingWorld && fullReference) set("expression_tier", "pitch_only")
     }
     function begin() {
+        _pendingRedo = false
         if (projectMode && !(draft.project_formats || []).length) {
             controller.pushToast(t("请选择至少一种虚拟歌手工程格式。"), "warning")
             return
@@ -191,9 +193,11 @@ Rectangle {
         if (!componentPlan.ready && typeof controller.refreshPreparationPlan === "function")
             controller.refreshPreparationPlan()
         if (missingItems.length) {
+            _pendingRedo = true
             if (canUseCoreOptions && canOfferQuickInstall) missingComponentDialog.open()
             else reviewComponents()
         } else {
+            _pendingRedo = false
             controller.redoPreparation()
         }
     }
@@ -2070,7 +2074,12 @@ Rectangle {
                                             text: recCard.modelData.alreadyMatched ? page.t("当前已采用") : page.t("应用此方案")
                                             enabled: !!recCard.modelData.canApply && !recCard.modelData.alreadyMatched
                                                 && !page.locked && !recommendationDialog.plan.busy
-                                            onClicked: if (page.sources.applyRecommendationCard(recCard.modelData.key)) recommendationDialog.close()
+                                            onClicked: {
+                                                if (page.sources.applyRecommendationCard(recCard.modelData.key))
+                                                    recommendationDialog.close()
+                                                else
+                                                    page.controller.pushToast(page.t("当前有任务正在运行或方案已变化，请重新检测后再应用。"), "warning")
+                                            }
                                         }
                                     }
                                     Label {
@@ -2189,7 +2198,7 @@ Rectangle {
             placeholderText: page.t("准备方案名称")
             onTextChanged: {
                 const button = savePreset.standardButton(Dialog.Ok)
-                if (button) button.enabled = !!text.trim()
+                if (button) button.enabled = !page.locked && !!text.trim()
             }
         }
         onAccepted: page.controller.savePreparationPreset(presetName.text.trim())
@@ -2239,9 +2248,12 @@ Rectangle {
                     primary: true
                     text: page.t("用内置选项立即开始")
                     onClicked: {
+                        const isRedo = page._pendingRedo
+                        page._pendingRedo = false
                         page.useCoreOptions()
                         missingComponentDialog.close()
-                        if (page.queue.length) page.controller.ux.startPrepQueue()
+                        if (isRedo) page.controller.redoPreparation()
+                        else if (page.queue.length) page.controller.ux.startPrepQueue()
                         else page.controller.startPreparation()
                     }
                 }

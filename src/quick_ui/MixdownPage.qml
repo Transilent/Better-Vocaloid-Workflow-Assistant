@@ -998,7 +998,19 @@ Rectangle {
             parent: Overlay.overlay; anchors.centerIn: parent
             title: page.t("保存混音预设")
             modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
-            contentItem: UiTextField { id: presetName; theme: page.theme; placeholderText: page.t("预设名称") }
+            onOpened: {
+                presetName.clear()
+                const btn = standardButton(Dialog.Ok)
+                if (btn) btn.enabled = false
+                presetName.forceActiveFocus()
+            }
+            contentItem: UiTextField {
+                id: presetName; theme: page.theme; placeholderText: page.t("预设名称")
+                onTextChanged: {
+                    const btn = presetSave.standardButton(Dialog.Ok)
+                    if (btn) btn.enabled = !!text.trim()
+                }
+            }
             onAccepted: if (presetName.text.trim()) page.controller.savePreset(presetName.text.trim(), true)
         }
     }

@@ -467,7 +467,13 @@ Rectangle {
                     action: RowLayout {
                         spacing: 6
                         Action { glyph: "refresh"; quiet: true; text: page.t("重新统计"); helpText: page.t("重新统计"); enabled: !page.storage.busy; onClicked: page.controller.refreshStorage() }
-                        Action { leadingGlyph: "eraser"; text: page.t("一键清理临时缓存"); enabled: !page.storage.busy && page.disposable.length > 0; onClicked: cleanDialog.open() }
+                        Action {
+                            leadingGlyph: "eraser"
+                            text: page.t("一键清理临时缓存")
+                            enabled: !page.storage.busy && !page.workspace.workBusy && page.disposable.length > 0
+                            helpText: page.workspace.workBusy ? page.t("当前有任务正在运行，请等待完成后再清理缓存。") : ""
+                            onClicked: cleanDialog.open()
+                        }
                     }
                 }
                 Setting {

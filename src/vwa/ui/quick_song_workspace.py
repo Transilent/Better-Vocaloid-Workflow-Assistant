@@ -358,8 +358,14 @@ class QuickSongWorkspace(QObject):
 
     def _can_switch(self):
         bridge = self.bridge
-        if bridge.preparationBusy or bridge.workBusy or bridge.chorusHasUnsavedChanges:
-            bridge.pushToast('请先保存修音，或等当前处理结束后再切换歌曲。', 'warning')
+        if bridge.chorusHasUnsavedChanges:
+            bridge.pushToast('请先保存修音中的未保存修改，再切换歌曲。', 'warning')
+            return False
+        if bridge.preparationBusy:
+            bridge.pushToast('正在准备歌曲，请等当前准备结束或暂停后再切换歌曲。', 'warning')
+            return False
+        if bridge.workBusy:
+            bridge.pushToast('请等当前后台任务结束后再切换歌曲。', 'warning')
             return False
         chorus = bridge.loaded_panel('chorus')
         if chorus is not None and chorus.worker.kind:
@@ -371,7 +377,7 @@ class QuickSongWorkspace(QObject):
             ('_delivery_work', {'delivery-export', 'delivery-pack', 'delivery-cover', 'delivery-original-cover'}),
         )
         if any(getattr(getattr(bridge, name, None), 'kind', '') in kinds for name, kinds in writes):
-            bridge.pushToast('请先保存修音，或等当前处理结束后再切换歌曲。', 'warning')
+            bridge.pushToast('请等当前导出或后台处理结束后再切换歌曲。', 'warning')
             return False
         return True
 

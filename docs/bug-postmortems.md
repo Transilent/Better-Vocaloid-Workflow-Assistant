@@ -162,3 +162,19 @@ resume receipts and library selection.
 ### PM-028 — `PreparationPage` project formats section poked 12px left after lazy `Loader` refactor
 - **Root Cause**: Wrapping `preparationProjectFormats` in `Loader` left `Layout.leftMargin: 12` on the `sourceComponent` root `ColumnLayout`, which Qt Quick Layouts ignores because `Layout.*` attached properties only apply to the direct child (`Loader`).
 - **Fix & Guard**: Moved `Layout.*Margin` onto the outer `Loader` and added permanent static guard `test_no_qml_loader_inner_layout_margins()` in `tests/test_architecture_guards.py` scanning all `src/quick_ui/**/*.qml`.
+
+### PM-029 — Modal dialogs buried `UiToastStack` behind the scrim and failed silently on confirm
+- **Root Cause**: `UiToastStack` sat in `ApplicationWindow.contentItem` (`z: 95`) underneath `Overlay.overlay`, so toasts fired while modal dialogs were open appeared dimmed and unclickable behind the modal backdrop. Meanwhile `ResultsPage` cleanup/rename dialogs lacked inline error banners and `page.busy` omitted `workBusy`, causing confirm buttons to silently `return False` while keeping modals frozen open.
+- **Fix & Guard**: Parented `UiToastStack` to `Overlay.overlay` (`z: 10000`, extended alert duration to 4.6s), synced `workBusy` in `ResultsPage.page.busy`, added `preflightClear()` and inline error banners + skip-blocked action to cleanup/rename/import/framePicker dialogs, and guarded `Dialog.Ok` inputs in Chorus/Mixdown/Settings. Guarded by `tests/test_ux_contradictions_p0_p2.py`.
+
+### PM-030 — `_start_task_mutation` never cleared `self._notice`, leaving a permanent green-dot `"正在…"` island bar
+- **Root Cause**: `QuickBridge._start_task_mutation` set `self._notice = message` (a `"正在…"` string) and never cleared it on completion/cancel, while `Main.qml`'s `issueRow` popped up whenever `!operationCount && !!shellNotice` with a green dot and `"本机诊断"` button. Similar stuck `"正在…"` states existed in `quick_render_diff.py`, `quick_tuning_phrases.py`, and `quick_tuning_studio.py`.
+- **Fix & Guard**: Cleared `self._notice` inside `_start_task_mutation.complete()` and start failure, restricted `issueRow` diagnostics button & red/green tone strictly to error notices, converted routine success notices to toasts, and cleared panel-local `"正在…"` strings on cancel/error/busy. Guarded by `tests/test_ux_contradictions_p0_p2.py`.
+
+### PM-031 — Idle visited panels permanently blocked project deletion with no unload path
+- **Root Cause**: `_task_reference_groups()` treated passively loaded idle Mixdown/Tuning/Delivery/Chorus panels as hard delete blockers even when nothing was playing, running, or unsaved, and none of those panels exposed an unload action.
+- **Fix & Guard**: Added `hard_only=True` separation in `task_reference_groups()` (blocking only active/playing/dirty operations) plus `_release_idle_references(jobs)` before permanent deletion to cleanly release idle panel references and file handles, while pruning `ResultsPage` bulk `checked` selection across filter changes. Guarded by `tests/test_ux_contradictions_p0_p2.py`.
+
+### PM-032 — `"保存并退出"` discarded unsaved edits on save failure and crash-draft discard lacked confirmation
+- **Root Cause**: Exit dialogs set `discardChorusOnExit = true` before `safeSaveAndClose()`, and `safeSaveAndClose()` ignored `_save_all_and_flush()`'s failure return value and emitted `closeReady` anyway; `RecoveryBanner` also permanently deleted unsaved crash drafts on one click.
+- **Fix & Guard**: Made `safeSaveAndClose()` return `bool` and abort window close with an error toast when saving fails, gated `discardChorusOnExit` on its `true` return, and added a confirmation dialog in `RecoveryBanner.qml`. Guarded by `tests/test_ux_contradictions_p0_p2.py`.

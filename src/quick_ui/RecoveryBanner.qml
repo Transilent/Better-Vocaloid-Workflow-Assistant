@@ -101,11 +101,46 @@ Rectangle {
             quiet: true
             implicitHeight: Math.round(28 * banner.theme.scale)
             text: banner.controller.text("丢弃")
-            onClicked: {
-                if (banner.chorusTarget)
-                    banner.recovery.discardChorusDraft()
-                else if (banner.mixdownTarget)
-                    banner.recovery.discardMixdownDraft()
+            onClicked: discardConfirm.open()
+        }
+    }
+
+    UiDialog {
+        id: discardConfirm
+        objectName: "recoveryDiscardDialog"
+        theme: banner.theme
+        title: banner.controller.text("确认丢弃未保存草稿")
+        width: Math.min(420, (Overlay.overlay ? Overlay.overlay.width : 800) - 48)
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: banner.theme.text
+                font.pixelSize: banner.theme.fontBody
+                text: banner.controller.text("丢弃后将永久删除上次退出前的未保存草稿（{0}），无法撤销。").replace("{0}", banner.workspaceTag)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                UiButton {
+                    theme: banner.theme
+                    text: banner.controller.text("取消")
+                    onClicked: discardConfirm.close()
+                }
+                UiButton {
+                    objectName: "recoveryDiscardConfirmButton"
+                    theme: banner.theme
+                    destructive: true
+                    text: banner.controller.text("确认丢弃")
+                    onClicked: {
+                        discardConfirm.close()
+                        if (banner.chorusTarget)
+                            banner.recovery.discardChorusDraft()
+                        else if (banner.mixdownTarget)
+                            banner.recovery.discardMixdownDraft()
+                    }
+                }
             }
         }
     }

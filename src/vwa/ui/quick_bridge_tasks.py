@@ -102,8 +102,7 @@ class QuickBridgeTasksMixin:
     def setSelectedDefault(self):
         if not self.componentBusy and self.state.use_component(navigate=False):
             self._update_draft(lambda: True, persist=True)
-            self._notice = f'已选用 {self.state.selected.get("title", "")}'
-            self.activityChanged.emit()
+            self.pushToast(f'已选用 {self.state.selected.get("title", "")}', 'success')
 
     @Slot(str)
     def openComponentDirectory(self, component_id):
@@ -118,8 +117,14 @@ class QuickBridgeTasksMixin:
     @Slot(str)
     def uninstallComponent(self, component_id):
         from vwa.app import component_operations as components
-        if self.componentBusy or self.preparationBusy or self.loading or not any(row['id'] == component_id and row.get('can_remove')
-                                                   for row in self.state.rows):
+        delivery_busy = bool(getattr(self._delivery_work, 'kind', '')) if hasattr(self, '_delivery_work') else False
+        audition_busy = bool(getattr(self, '_audition_work', None) and getattr(self._audition_work, 'kind', ''))
+        if (self.componentBusy or self.preparationBusy or self.loading
+                or (component_id == 'jizura_pv' and delivery_busy)
+                or (component_id in ('roformer', 'roformer_onnx', 'duality_kara2') and audition_busy)):
+            self.pushToast('当前有任务正在使用该组件，请等待完成后再卸载。', 'warning')
+            return
+        if not any(row['id'] == component_id and row.get('can_remove') for row in self.state.rows):
             return
         runtime, precision = self.state.runtime, self.state.onnx_precision
         def work(stop, _send):
@@ -231,7 +236,9 @@ class QuickBridgeTasksMixin:
         runtime = 'auto' if first_catalog and not self._runtime_user_selected else self.state.runtime
         precision = 'auto' if first_catalog and not self._precision_user_selected else self.state.onnx_precision
         disk_usage = self.state.route == 'components'
-        self._notice = ''
+        if self._notice:
+            self._notice = ''
+            self.activityChanged.emit()
 
         def finish(rows, error):
             if isinstance(error, InterruptedError):
@@ -348,7 +355,9 @@ class QuickBridgeTasksMixin:
             from dataclasses import replace
             request = replace(request, source=source)
             self.state.active = request
-        self._notice = ''
+        if self._notice:
+            self._notice = ''
+            self.activityChanged.emit()
 
         latest_phase = 'verify' if action == 'verify' else 'download'
         known_sources = {'auto', *(value for _, value in self.state.source_options)}

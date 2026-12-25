@@ -926,6 +926,14 @@ Item {
                 onPressedChanged: if (!pressed && framePicker.visible && !page.busy)
                     page.controller.frame(value, false)
             }
+            Label {
+                Layout.fillWidth: true
+                visible: !!page.draft.message && !page.busy
+                text: page.draft.message || ""
+                color: page.theme.error
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }

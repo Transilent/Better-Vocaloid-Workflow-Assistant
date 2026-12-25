@@ -180,6 +180,7 @@ def task_reference_groups(
     operations=None,
     chorus_paths=(),
     url_to_local_fn: Callable[[Any], str | None] | None = None,
+    hard_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Build task-reference groups without coupling task safety to any one page."""
     groups = []
@@ -191,39 +192,47 @@ def task_reference_groups(
 
     mix = controller_view(mixdown)
     track_rows = mixdown_tracks if isinstance(mixdown_tracks, (list, tuple)) else ()
-    mix_label = ('简易混音 · 正在播放' if mix.get('playing') else
-                 '简易混音 · 后台处理中' if mix.get('busy') else '简易混音 · 已载入')
-    add(mix_label, mix.get('job'), mix.get('output'), mix.get('result'),
-        *(row.get('path') for row in track_rows if isinstance(row, dict)))
+    if not hard_only or mix.get('playing') or mix.get('busy'):
+        mix_label = ('简易混音 · 正在播放' if mix.get('playing') else
+                     '简易混音 · 后台处理中' if mix.get('busy') else '简易混音 · 已载入')
+        add(mix_label, mix.get('job'), mix.get('output'), mix.get('result'),
+            *(row.get('path') for row in track_rows if isinstance(row, dict)))
 
     tune = controller_view(tuning)
-    add('调音 · ' + ('正在处理' if tune.get('busy') else '已载入'),
-        tune.get('job'), tune.get('source'), tune.get('candidate'), tune.get('savedCopy'))
+    if not hard_only or tune.get('busy'):
+        add('调音 · ' + ('正在处理' if tune.get('busy') else '已载入'),
+            tune.get('job'), tune.get('source'), tune.get('candidate'), tune.get('savedCopy'))
 
     vid = controller_view(video)
-    add('视频 · ' + ('正在处理' if vid.get('busy') else '已载入'),
-        vid.get('job'), vid.get('sourceVideo'), vid.get('mixdown'), vid.get('output'),
-        vid.get('preview'), vid.get('result'))
+    if not hard_only or vid.get('busy'):
+        add('视频 · ' + ('正在处理' if vid.get('busy') else '已载入'),
+            vid.get('job'), vid.get('sourceVideo'), vid.get('mixdown'), vid.get('output'),
+            vid.get('preview'), vid.get('result'))
 
     publish = controller_view(publication)
-    add('发布 · ' + ('正在处理' if publish.get('busy') else '已载入'),
-        publish.get('job'), publish.get('video'), publish.get('bundle'), publish.get('coverFile'))
+    if not hard_only or publish.get('busy'):
+        add('发布 · ' + ('正在处理' if publish.get('busy') else '已载入'),
+            publish.get('job'), publish.get('video'), publish.get('bundle'), publish.get('coverFile'))
 
     calibrate = controller_view(calibration)
-    add('声库校准 · ' + ('正在处理' if calibrate.get('busy') else '已载入'),
-        calibrate.get('job'), calibrate.get('project'), calibrate.get('reference'),
-        calibrate.get('folder'), calibrate.get('renders'), calibrate.get('session'),
-        calibrate.get('result'), calibrate.get('report'))
+    if not hard_only or calibrate.get('busy'):
+        add('声库校准 · ' + ('正在处理' if calibrate.get('busy') else '已载入'),
+            calibrate.get('job'), calibrate.get('project'), calibrate.get('reference'),
+            calibrate.get('folder'), calibrate.get('renders'), calibrate.get('session'),
+            calibrate.get('result'), calibrate.get('report'))
 
-    subtitle_view = controller_view(subtitles)
-    add('字幕工具 · 已载入来源', subtitle_view.get('taskJobId'), subtitle_view.get('sourcePath'),
-        subtitle_view.get('exportedPath'))
-    drafts = subtitle_drafts if isinstance(subtitle_drafts, dict) else {}
-    for kind in sorted(drafts):
-        row = drafts.get(kind) if isinstance(drafts.get(kind), dict) else {}
-        add('字幕工具 · ' + str(kind).upper() + ' 草稿', row.get('_task_job_id'),
-            row.get('_source_path'), row.get('_exported_path'))
-    add('修音工作台 · 已载入', *chorus_paths)
+    if not hard_only:
+        subtitle_view = controller_view(subtitles)
+        add('字幕工具 · 已载入来源', subtitle_view.get('taskJobId'), subtitle_view.get('sourcePath'),
+            subtitle_view.get('exportedPath'))
+        drafts = subtitle_drafts if isinstance(subtitle_drafts, dict) else {}
+        for kind in sorted(drafts):
+            row = drafts.get(kind) if isinstance(drafts.get(kind), dict) else {}
+            add('字幕工具 · ' + str(kind).upper() + ' 草稿', row.get('_task_job_id'),
+                row.get('_source_path'), row.get('_exported_path'))
+        add('修音工作台 · 已载入', *chorus_paths)
+    elif chorus_paths:
+        add('修音工作台 · 未保存或处理中', *chorus_paths)
 
     prep = preparation if isinstance(preparation, dict) else {}
     if prep.get('job'):

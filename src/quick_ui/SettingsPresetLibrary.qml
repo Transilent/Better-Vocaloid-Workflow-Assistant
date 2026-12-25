@@ -172,6 +172,14 @@ UiDialog {
                 text: importPrompt.preview.comparison || ""
                 color: library.theme.muted; wrapMode: Text.Wrap
             }
+            Label {
+                Layout.fillWidth: true
+                visible: !!library.view.error
+                text: library.view.error || ""
+                color: library.theme.error
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
             UiButton {
                 theme: library.theme; primary: true
                 enabled: !library.view.busy && importPrompt.preview.importable !== false

@@ -158,7 +158,9 @@ class QuickRenderDiff(QObject):
 
         def finish(result, error):
             if error is not None:
-                if not isinstance(error, InterruptedError):
+                if isinstance(error, InterruptedError):
+                    self._notice = ''
+                else:
                     self._notice = tr('成品质检未能完成：') + str(error)[:120]
             else:
                 self._report = result or {}
@@ -167,7 +169,11 @@ class QuickRenderDiff(QObject):
                 self._notice = f"{tr('成品质检完成')} · {tr('相似度')} {score:.0f}/100 · {flagged} {tr('句存在偏差')}"
             self.changed.emit()
 
-        return self.worker.start('render-diff', work, finish)
+        started = self.worker.start('render-diff', work, finish)
+        if not started:
+            self._notice = tr('当前有其他调音操作正在进行，请稍后再试。')
+            self.changed.emit()
+        return started
 
     @Slot(int, str)
     def auditionAB(self, phrase_number, which):

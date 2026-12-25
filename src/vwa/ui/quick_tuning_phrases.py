@@ -657,7 +657,14 @@ class PhraseDirectory(QObject):
                 self._lookup_notice = tr('该版本暂无可用原文歌词，请切换下方其他版本。')
             self.changed.emit()
 
-        self.tuning._command('lyrics', '正在查找歌曲版本…', work, done)
+        def on_fail(error):
+            self._lookup_notice = ('' if isinstance(error, InterruptedError)
+                                   else tr('未能搜索歌词，请检查网络或直接粘贴歌词。'))
+            self.changed.emit()
+
+        if not self.tuning._command('lyrics', '正在查找歌曲版本…', work, done, on_error=on_fail):
+            self._lookup_notice = tr('当前有其他调音操作正在进行，请稍后再搜词。')
+            self.changed.emit()
 
     def target_pitch(self, start, end, fallback=None):
         owner = self.tuning

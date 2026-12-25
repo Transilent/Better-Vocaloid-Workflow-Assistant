@@ -11,14 +11,16 @@ Item {
     property Item blurSource: null
     readonly property int maxVisible: 3
     readonly property int defaultDurationMs: 2800
+    readonly property int alertDurationMs: 4600
 
-    anchors.top: parent.top
-    anchors.right: parent.right
+    parent: Overlay.overlay ? Overlay.overlay : null
+    anchors.top: parent ? parent.top : undefined
+    anchors.right: parent ? parent.right : undefined
     anchors.topMargin: Math.round(52 * theme.scale)
     anchors.rightMargin: Math.round(16 * theme.scale)
     width: Math.min(parent ? parent.width - Math.round(32 * theme.scale) : 340, Math.round(340 * theme.scale))
     height: column.implicitHeight
-    z: 95
+    z: 10000
 
     ListModel {
         id: toastModel
@@ -34,13 +36,14 @@ Item {
         const tone = String(kind || "info")
         while (toastModel.count >= maxVisible)
             toastModel.remove(0)
+        const isAlert = tone === "warning" || tone === "error" || !!actionLabel
         toastModel.append({
             toastId: nextId++,
             message: text,
             kind: tone,
             actionLabel: actionLabel || "",
             actionId: actionId || "",
-            expiresAt: Date.now() + defaultDurationMs
+            expiresAt: Date.now() + (isAlert ? alertDurationMs : defaultDurationMs)
         })
         sweepTimer.restart()
     }
