@@ -110,7 +110,8 @@ def validate_options(options):
     if single_sep is not None:
         if single_sep not in ('dual', 'roformer', 'roformer_onnx', 'duality'):
             raise ValueError('单轨分离模型参数无效。')
-        result['single_separator'] = single_sep
+        if single_sep != 'dual':
+            result['single_separator'] = single_sep
     strength = result['style_strength']
     if isinstance(strength, bool) or not isinstance(strength, (int, float)) or not math.isfinite(strength) or not 0 <= strength <= 1:
         raise ValueError('风格强度必须是 0 到 1 之间的有限数值。')
@@ -148,7 +149,7 @@ def execution_options(preferences, *, midi_enabled=True):
     # These belong to the independent tuning transaction. Preparation's public
     # create_job API keeps its existing signature; export_preferences stores
     # the user's technique choices separately for later tuning.
-    for key in ('style_technique','technique_strength','technique_pitch'):result.pop(key,None)
+    for key in ('style_technique','technique_strength','technique_pitch','single_separator'):result.pop(key,None)
     return result
 
 

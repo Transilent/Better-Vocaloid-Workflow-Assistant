@@ -551,7 +551,10 @@ def pending_update(root=None):
     root = Path(ROOT if root is None else root).resolve()
     from vwa.app import velopack_bridge
     from vwa import resolve_layout_roots
-    installed_ver = str(installation_version_data(root).get('version') or current_version() or '')
+    try:
+        installed_ver = str(installation_version_data(root).get('version') or '')
+    except (OSError, ValueError):
+        installed_ver = str(current_version() or '') if explicit_root is None else ''
     data_dir = resolve_layout_roots(root).data_root if explicit_root is None else root
     vpk_pending = velopack_bridge.pending_velopack_update(
         data_dir, installed_version=installed_ver,

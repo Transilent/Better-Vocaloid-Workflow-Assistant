@@ -134,6 +134,12 @@ def _run_ffmpeg_progress(
             proc.wait()
         stderr_thread.join(timeout=2)
         raise
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
     if proc.returncode != 0:
         detail = '\n'.join(stderr_lines).strip()
         raise RuntimeError(f'FFmpeg PV 渲染失败：{detail[-600:] if detail else proc.returncode}')

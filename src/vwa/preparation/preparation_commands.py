@@ -82,7 +82,7 @@ def make_preset_document(draft, name):
     label = _preset_label(name)
     values = effective_preparation_options(draft.preferences())
     options = {key: deepcopy(values[key]) for key in PREPARATION_KEYS}
-    if values.get('voice_mode') == 'single' and values.get('single_separator') in ('dual', 'roformer', 'roformer_onnx', 'duality'):
+    if values.get('voice_mode') == 'single' and values.get('single_separator') in ('roformer', 'roformer_onnx', 'duality'):
         options['single_separator'] = values['single_separator']
     if values.get('expression_tier') == 'full_reference' and not all(values.get(k) for k in workflow.REFERENCE_FLAGS):
         for key in workflow.REFERENCE_FLAGS:
@@ -371,7 +371,7 @@ class PreparationDraft:
     def preferences(self):
         values = self.view
         values['voice_mode'] = self.separator_model if self.voice_mode == 'dual' else self.voice_mode
-        if self.voice_mode == 'single' and self.separator_model in ('dual', 'roformer', 'roformer_onnx', 'duality'):
+        if self.voice_mode == 'single' and self.separator_model in ('roformer', 'roformer_onnx', 'duality'):
             values['single_separator'] = self.separator_model
         else:
             values.pop('single_separator', None)
