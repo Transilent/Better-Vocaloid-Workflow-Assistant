@@ -568,6 +568,7 @@ class QuickBridgePreparationMixin:
     def resetPreparationResult(self):
         if not self.preparationBusy and self.state.preparation_task.get('state') == 'done':
             self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
+                                               completed_draft_revision=-1,
                                                styleProfile={}, diagnostics={})
             self.preparationTaskChanged.emit()
 
@@ -708,6 +709,17 @@ class QuickBridgePreparationMixin:
     def startPreparation(self):
         self._start_preparation()
 
+    @Slot()
+    def redoPreparation(self):
+        if self.workBusy or self._closed:
+            return
+        job = self.state.preparation_task.get('job', '')
+        draft = self.state.draft
+        if job and not draft.injecting and draft.voice_mode != 'import' and Path(job).is_dir():
+            self._start_preparation(reprocess=job)
+        else:
+            self._start_preparation()
+
     @Slot(bool)
     def retryPreparation(self, use_cpu):
         job = self.state.preparation_task['job']
@@ -729,10 +741,12 @@ class QuickBridgePreparationMixin:
         if not out_dir or (not Path(out_dir).exists() and not Path(out_dir).parent.exists()):
             draft = draft.edit('output_directory', str(output_directory()))
         draft = preparation.configured_hardware(draft, load_config(False))
+        started_revision = draft.revision
         key = uuid4().hex
         task = self.state.preparation_task
         task.update(id=key, state='running', job=existing or '', message='正在准备任务…',
                     completed=0, total=0, current='', elapsed=0, can_retry=False,
+                    completed_draft_revision=-1,
                     stages=[], stage_progress={}, injection_receipt={}, styleProfile={}, diagnostics={}, log_tail='', recovery_title='', recovery_action='',
                     recovery_message='')
         self.state.handoff = {}
@@ -778,6 +792,8 @@ class QuickBridgePreparationMixin:
                 state = 'paused' if isinstance(error, PausedError) else ('cancelled' if isinstance(error, InterruptedError) else 'failed')
                 value = {'state': state, 'message': str(error)[:1600]}
             task.update(value)
+            if task.get('state') == 'done':
+                task['completed_draft_revision'] = started_revision
             if task.get('state') == 'done' and task.get('injection_receipt', {}).get('available'):
                 self.songs.record_stage_output('preparation', {
                     'mode': 'inject', 'injection_receipt_path': 'injection_receipt.json',

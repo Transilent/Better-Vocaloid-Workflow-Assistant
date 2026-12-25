@@ -94,8 +94,16 @@ def negotiation_summary(report=None, *, capability_negotiation=None, expression_
 
     for value in (tuning_receipt, capability_negotiation, expression_proposal, report):
         visit(value)
+    parts = []
+    if buckets['direct']:
+        parts.append(tr('直接写入 {0} 项').format(len(buckets['direct'])))
+    if buckets['approximated']:
+        parts.append(tr('近似映射 {0} 项').format(len(buckets['approximated'])))
+    if buckets['unsupported']:
+        parts.append(tr('暂不支持 {0} 项').format(len(buckets['unsupported'])))
+    curve_summary = next((c for c in curves if '→' not in c or c.split('→')[0].strip().split()[-1] != c.split('→')[1].strip().split()[0]), curves[0] if curves else '')
     return dict(available=bool(curves or proposals or any(buckets.values())), curves=curves,
-                proposals=proposals, **buckets)
+                proposals=proposals, summary=' · '.join(parts), curve_summary=curve_summary, **buckets)
 
 
 def load_receipt(job, receipt=None):

@@ -776,6 +776,9 @@ class QuickBridgeTasksMixin:
             self.state.preparation_task.update(id='', recovery_action='', recovery_title='', recovery_message='', log_tail='')
             self.state.preparation_task.update(view)
             self.state.preparation_task['can_retry'] = view['state'] in ('failed', 'cancelled', 'interrupted', 'partial')
+            self.state.preparation_task['completed_draft_revision'] = (
+                self.state.draft.revision if view.get('state') == 'done' else -1
+            )
             self.preparationTaskChanged.emit()
             self.navigate('processing')
 

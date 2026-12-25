@@ -142,3 +142,23 @@ resume receipts and library selection.
 ### PM-023 — Agent-exported host projects lacked voicebank bindings and portable audio refs
 - **Root Cause**: Exported SVP/USTX projects had empty voicebank/singer bindings, VSQX/VPR carried auto-filled default placeholders (`Tianyi_CHN`, `Luo_Tianyi_Wan`), and ACEP/SVP/USTX could carry absolute or silent instrumental paths, leaving no honest final readiness gate before handoff.
 - **Fix & Guard**: Added `src/vwa/state/host_finalizer.py` and `song_ops(action="finalize_host_project")` (registered in `WHITEBOX_ACTIONS`, `tools/build_vwa_mcp_wheel.py`, and all 4 MCP docs) to validate voicebank bindings, audio portability/silence, curve density, and unresolved high reviews, support voicebank binding + relative `package_dir` bundling, and honestly emit `host_ready: false` with exact blockers whenever any prerequisite is unmet. Guarded by `tests/test_wave4_host_finalizer.py`, `tests/test_m7_song_commands_and_mcp2.py`, and `tests/test_phase_d3_mcp_e2e_contracts.py`.
+
+### PM-024 — Merged single-vocal mode allowed `duality_karaoke` harmony refinement and crashed at `pipeline.py:83`
+- **Root Cause**: `PreparationPage.qml` kept the 3rd tier (`和声精修` / `duality_karaoke`) selectable under `voice_mode='single'`, `PreparationDraft.edit()` did not normalize `duality_karaoke -> duality` when switching to `single`, and `preparation_recommendation.py` recommended `duality_karaoke` even under `single`, causing `_job_arguments()` to pass `single_separator='duality_karaoke'` into `pipeline.py:83` (`ValueError`).
+- **Fix & Guard**: Normalized `single + duality_karaoke -> duality` in `PreparationDraft.edit()`, `_job_arguments()`, and `preparation_recommendation.py`, preserved `single_separator` in `with_options()`, and switched `PreparationPage.qml` single-vocal separation tiers to 2 clear options (`内置轻量` / `高质分离（推荐）`). Guarded by `tests/test_user_feedback_prep_results_ux.py`.
+
+### PM-025 — `ResultsPage` top-of-panel `NegotiationReceiptCard` cluttered history view with raw debug sampling counts
+- **Root Cause**: `NegotiationReceiptCard.qml` sat above metadata, actions, and files in `ResultsPage.qml` with a centered header button, always-visible curve control-point counts (`174212 → 174212`), and raw `建议采样点 24080` proposal dumps, pushing core files off-screen while stacking action buttons vertically.
+- **Fix & Guard**: Consolidated `ResultsPage.qml` header metadata + unified single action bar so files appear immediately above the fold; moved `NegotiationReceiptCard` below file groups inside `detailScroll`, left-aligned its single-row summary header (`参数写入摘要`), hid raw `proposals` by default (`showProposals: false`), and added deduplicated `summary`/`curve_summary` in `negotiation_summary.py`. Guarded by `tests/test_user_feedback_prep_results_ux.py` and `tests/test_stage3b_desktop_ux.py`.
+
+### PM-026 — Editing parameters on `PreparationPage` after completion hid the re-run CTA
+- **Root Cause**: `startPreparation` used `visible: !page.busy && !page.done`, and `setPreparationField()` / `setPreparationExportFormat()` did not track draft modification after completion, stranding users on the `done` bar with no way to re-prepare using updated settings without removing and re-adding the song.
+- **Fix & Guard**: Recorded `completed_draft_revision` in `quick_bridge_preparation.py`, exposed `redoPreparation()` (reusing downloaded source/cache via `reprocess`), surfaced a primary `以当前设置重新准备` CTA whenever `draftChangedAfterDone` is true, and added a permanent redo entry in the `更多` menu. Guarded by `tests/test_user_feedback_prep_results_ux.py`.
+
+### PM-027 — `PreparationPage` bottom completion bar wrapped into two rows
+- **Root Cause**: `preparationDoneActions` used a wrapping `Flow` inside a clamped `RowLayout`, so 5 verbose buttons wrapped onto two lines at 1280–1440px widths.
+- **Fix & Guard**: Replaced `Flow` with a strictly single-row `RowLayout` and concise button labels (with full tooltips), guaranteeing single-row alignment across desktop widths. Guarded by `tests/test_user_feedback_prep_results_ux.py`.
+
+### PM-028 — `PreparationPage` project formats section poked 12px left after lazy `Loader` refactor
+- **Root Cause**: Wrapping `preparationProjectFormats` in `Loader` left `Layout.leftMargin: 12` on the `sourceComponent` root `ColumnLayout`, which Qt Quick Layouts ignores because `Layout.*` attached properties only apply to the direct child (`Loader`).
+- **Fix & Guard**: Moved `Layout.*Margin` onto the outer `Loader` and added permanent static guard `test_no_qml_loader_inner_layout_margins()` in `tests/test_architecture_guards.py` scanning all `src/quick_ui/**/*.qml`.

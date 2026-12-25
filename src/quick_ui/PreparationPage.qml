@@ -31,6 +31,9 @@ Rectangle {
     readonly property bool projectMode: !injecting && draft.target !== "separation"
     readonly property bool busy: controller.preparationBusy
     readonly property bool done: !busy && task.state === "done" && !!task.job
+    readonly property bool draftChangedAfterDone: done
+        && Number(task.completed_draft_revision ?? -1) >= 0
+        && Number(task.completed_draft_revision) !== Number(draft.revision || 0)
     readonly property bool locked: controller.workBusy
     readonly property bool canRetryCpu: !locked && task.can_retry
         && ["failed", "interrupted", "partial"].includes(task.state)
@@ -179,6 +182,20 @@ Rectangle {
             controller.ux.startPrepQueue()
         else
             controller.startPreparation()
+    }
+    function redo() {
+        if (projectMode && !(draft.project_formats || []).length) {
+            controller.pushToast(t("请选择至少一种虚拟歌手工程格式。"), "warning")
+            return
+        }
+        if (!componentPlan.ready && typeof controller.refreshPreparationPlan === "function")
+            controller.refreshPreparationPlan()
+        if (missingItems.length) {
+            if (canUseCoreOptions && canOfferQuickInstall) missingComponentDialog.open()
+            else reviewComponents()
+        } else {
+            controller.redoPreparation()
+        }
     }
 
     component Group: UiGroupedSection { theme: page.theme; Layout.fillWidth: true }
@@ -725,11 +742,12 @@ Rectangle {
                     }
                     Loader {
                         Layout.fillWidth: true
+                        Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: 8
                         active: page.projectMode
                         visible: active
                         sourceComponent: ColumnLayout {
                             objectName: "preparationProjectFormats"; visible: page.projectMode
-                            Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: 8; spacing: 8
+                            spacing: 8
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -1047,15 +1065,19 @@ Rectangle {
                         }
                     }
                     Setting {
+                        id: separatorSetting
                         objectName: "preparationSeparatorRow"
                         visible: !page.importing
-                        readonly property var tiers: ["dual", "duality", "duality_karaoke"]
+                        readonly property bool singleVoice: page.draft.voice_mode === "single"
+                        readonly property var tiers: singleVoice ? ["dual", "duality"] : ["dual", "duality", "duality_karaoke"]
                         readonly property bool legacyMode: page.draft.separator_model === "roformer"
                             || page.draft.separator_model === "roformer_onnx"
                         title: page.t("分离质量")
                         detail: {
                             if (legacyMode)
                                 return page.t("当前使用旧版兼容引擎，建议切换为“高质三轨”获得更干净的效果。")
+                            if (singleVoice && page.draft.separator_model === "duality")
+                                return page.t("高质量合并输出完整人声与伴奏，不拆和声，全显卡与 CPU 通用。")
                             if (page.draft.separator_model === "duality")
                                 return page.t("一次干净分出主唱、和声与伴奏，大幅减少串音，全显卡与 CPU 通用。")
                             if (page.draft.separator_model === "duality_karaoke")
@@ -1070,14 +1092,21 @@ Rectangle {
                                 theme: page.theme
                                 implicitWidth: 385
                                 enabled: !page.locked
-                                labels: [page.t("内置轻量"), page.t("高质三轨（推荐）"), page.t("和声精修")]
-                                tooltips: [
-                                    page.t("内置 Karaoke 2：免下载，速度最快。"),
-                                    page.t("Mel-Band RoFormer 三轨（约 230 MB）：全显卡/CPU 通用，干净省时。"),
-                                    page.t("三轨 + BS-RoFormer 二次清洗：专治极重和声叠唱。")
-                                ]
-                                currentIndex: Math.max(0, ["dual", "duality", "duality_karaoke"].indexOf(page.draft.separator_model))
-                                onActivated: index => page.set("separator_model", ["dual", "duality", "duality_karaoke"][index])
+                                labels: separatorSetting.singleVoice
+                                    ? [page.t("内置轻量"), page.t("高质分离（推荐）")]
+                                    : [page.t("内置轻量"), page.t("高质三轨（推荐）"), page.t("和声精修")]
+                                tooltips: separatorSetting.singleVoice
+                                    ? [
+                                        page.t("内置 Karaoke 2：免下载，速度最快。"),
+                                        page.t("Mel-Band RoFormer 合并人声（约 230 MB）：干净省时，不拆和声。")
+                                    ]
+                                    : [
+                                        page.t("内置 Karaoke 2：免下载，速度最快。"),
+                                        page.t("Mel-Band RoFormer 三轨（约 230 MB）：全显卡/CPU 通用，干净省时。"),
+                                        page.t("三轨 + BS-RoFormer 二次清洗：专治极重和声叠唱。")
+                                    ]
+                                currentIndex: Math.max(0, separatorSetting.tiers.indexOf(page.draft.separator_model))
+                                onActivated: index => page.set("separator_model", separatorSetting.tiers[index])
                             }
                             RowLayout {
                                 visible: page.engine.installable
@@ -1486,18 +1515,20 @@ Rectangle {
             RowLayout {
                 id: preparationActions
                 anchors.centerIn: parent
-                width: Math.min(page.done ? 980 : 820, parent.width - 32)
+                width: Math.min(page.done ? 1080 : 840, parent.width - 32)
                 spacing: 7
                 Caption {
                     id: preparationStatusCaption
                     Layout.fillWidth: !page.done
                     Layout.alignment: Qt.AlignVCenter
                     wrapMode: page.done ? Text.NoWrap : Text.Wrap
-                    color: page.done ? page.theme.success
+                    color: page.draftChangedAfterDone ? page.theme.warning
+                        : page.done ? page.theme.success
                         : page.task.state === "failed" ? page.theme.error
                         : page.task.state === "paused" ? page.theme.warning
                         : page.theme.text
-                    text: page.done ? page.t("已完成")
+                    text: page.draftChangedAfterDone ? page.t("参数已修改")
+                        : page.done ? page.t("已完成")
                         : page.task.state === "paused" ? page.t("已安全暂停，已完成的中间步骤已保留，可随时继续。")
                         : page.task.state === "failed" ? (page.task.recovery_message
                             || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
@@ -1512,15 +1543,25 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 8
                 }
-                Flow {
+                RowLayout {
                     id: preparationDoneActions
+                    objectName: "preparationDoneActions"
                     visible: page.done
                     Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
-                    Layout.maximumWidth: Math.max(240, preparationActions.width - preparationStatusCaption.implicitWidth - 16)
-                    spacing: 7
+                    spacing: 6
+                    Action {
+                        objectName: "redoPreparationWithCurrentSettings"
+                        visible: page.draftChangedAfterDone
+                        primary: true
+                        enabled: !page.locked && page.hasInput && (!page.injecting || page.injectionReady)
+                        leadingGlyph: "refresh"
+                        text: page.injecting ? page.t("以当前设置重新注入") : page.t("以当前设置重新准备")
+                        helpText: page.t("按刚才调整的新参数重新生成工程，自动复用已完成的下载与缓存步骤。")
+                        onClicked: page.redo()
+                    }
                     UiBadge {
                         objectName: "preparationReviewCountBadge"
-                        visible: page.projectMode && page.preparedReviewHighCount > 0 && !page.preparedHasReviewTarget
+                        visible: !page.draftChangedAfterDone && page.projectMode && page.preparedReviewHighCount > 0 && !page.preparedHasReviewTarget
                         theme: page.theme
                         implicitHeight: 34
                         radius: page.theme.radiusMd
@@ -1530,7 +1571,7 @@ Rectangle {
                     }
                     Action {
                         objectName: "preparationReviewNotesButton"
-                        visible: page.projectMode && page.preparedHasReviewTarget
+                        visible: !page.draftChangedAfterDone && page.projectMode && page.preparedHasReviewTarget
                             && (page.preparedReviewHighCount > 0 || page.preparedReviewSecondaryCount > 0)
                         enabled: !page.locked
                         warning: page.preparedReviewHighCount > 0
@@ -1538,8 +1579,8 @@ Rectangle {
                         leadingGlyph: "issues"
                         trailingGlyph: "arrow_right"
                         text: page.preparedReviewHighCount > 0
-                            ? page.t("待核对 {0} 处 · 去检查").replace("{0}", page.preparedReviewHighCount)
-                            : page.t("次要提示 {0} 处 · 去查看").replace("{0}", page.preparedReviewSecondaryCount)
+                            ? page.t("待核对 {0} 处").replace("{0}", page.preparedReviewHighCount)
+                            : page.t("次要提示 {0} 处").replace("{0}", page.preparedReviewSecondaryCount)
                         helpText: page.preparedReviewHighCount > 0
                             ? page.t("检测到 {0} 处建议核对的音符，点击可前往“校对与快速调教”检查（非必须，也可直接打开目录获取工程）。").replace("{0}", page.preparedReviewHighCount)
                             : page.t("检测到 {0} 处次要提示，点击可前往“校对与快速调教”查看（非必须，也可直接打开目录获取工程）。").replace("{0}", page.preparedReviewSecondaryCount)
@@ -1547,22 +1588,26 @@ Rectangle {
                     }
                     Action {
                         objectName: "preparationSaveStyle"
-                        visible: page.projectMode && page.preparedStyle.available === true
+                        visible: !page.draftChangedAfterDone && page.projectMode && page.preparedStyle.available === true
                             && page.preparedStyle.jobId === page.task.job
                         enabled: !page.locked
                         leadingGlyph: "sparkles"
-                        text: page.t("收藏原唱风格…")
+                        text: page.t("收藏风格")
+                        helpText: page.t("收藏原唱风格…")
                         onClicked: preparedStyleDialogLoader.ensure().showProfile(page.preparedStyle)
                     }
                     Action {
-                        visible: page.projectMode || page.injected
+                        visible: !page.draftChangedAfterDone && (page.projectMode || page.injected)
                         primary: !(page.preparedHasReviewTarget && page.preparedReviewHighCount > 0)
                         leadingGlyph: "nav_tuning"; trailingGlyph: "arrow_right"
-                        text: page.t("前往校对与快速调教"); enabled: !page.locked
+                        text: (page.preparedHasReviewTarget && page.preparedReviewHighCount > 0)
+                            ? page.t("前往调教") : page.t("前往校对与快速调教")
+                        helpText: page.t("前往校对与快速调教")
+                        enabled: !page.locked
                         onClicked: page.controller.openPreparedIn("tuning")
                     }
                     Action {
-                        visible: !page.projectMode && !page.injected
+                        visible: !page.draftChangedAfterDone && !page.projectMode && !page.injected
                         primary: true
                         leadingGlyph: "nav_chorus"; trailingGlyph: "arrow_right"
                         text: page.t("去真人人声修音"); enabled: !page.locked
@@ -1572,7 +1617,7 @@ Rectangle {
                         objectName: "preparationOpenFolder"
                         quiet: true
                         leadingGlyph: "folder"
-                        text: page.injected ? page.t("打开输出目录") : page.t("直接打开目录")
+                        text: page.draftChangedAfterDone ? page.t("上次目录") : page.t("打开目录")
                         helpText: page.t("工程已生成，无需等待核对即可直接打开输出目录使用。")
                         onClicked: page.controller.openPreparationFolder()
                     }
@@ -1581,12 +1626,27 @@ Rectangle {
                         quiet: true
                         trailingGlyph: "chevron_down"
                         enabled: !page.locked
-                        text: page.injected ? page.t("发送到外部编辑器") : page.t("更多操作")
+                        text: page.injected ? page.t("外部编辑器") : page.t("更多")
+                        helpText: page.injected ? page.t("发送到外部编辑器") : page.t("更多操作")
                         onClicked: doneActionsMenu.open()
                         UiMenu {
                             id: doneActionsMenu
                             theme: page.theme
                             y: -implicitHeight - 4
+                            UiMenuItem {
+                                objectName: "preparationRedoMenuItem"
+                                visible: !page.draftChangedAfterDone
+                                height: visible ? implicitHeight : 0
+                                text: page.injecting ? page.t("以当前设置重新注入") : page.t("以当前设置重新准备")
+                                onTriggered: page.redo()
+                            }
+                            UiMenuItem {
+                                visible: page.draftChangedAfterDone && (page.projectMode || page.injected)
+                                height: visible ? implicitHeight : 0
+                                text: page.t("前往校对与快速调教")
+                                onTriggered: page.controller.openPreparedIn("tuning")
+                            }
+                            UiMenuSeparator { visible: page.projectMode || page.injected; height: visible ? implicitHeight : 0 }
                             UiMenuItem {
                                 objectName: "preparationSendAce"
                                 visible: page.projectMode || page.injected

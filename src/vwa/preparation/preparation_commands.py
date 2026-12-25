@@ -255,6 +255,7 @@ class PreparationDraft:
 
     def with_options(self, options, graph):
         mode = options['voice_mode']
+        single_sep = options.get('single_separator')
         values = {**self.fields, **deepcopy(options)}
         values['target'] = workflow.validate_graph(graph)
         values['bpm'] = str(options['bpm']) if options['bpm'] is not None else ''
@@ -262,9 +263,11 @@ class PreparationDraft:
             if not options[key + '_export_enabled']:
                 values[key + '_formats'] = []
         values['reference_mode'] = self.fields.get('reference_mode', 'local')
+        sep = (mode if mode in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke')
+               else (single_sep if mode == 'single' and single_sep in ('roformer', 'roformer_onnx', 'duality') else 'dual'))
         return replace(self, fields=values,
                        voice_mode='dual' if mode in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke') else mode,
-                       separator_model=mode if mode in ('roformer', 'roformer_onnx', 'duality', 'duality_karaoke') else 'dual',
+                       separator_model=sep,
                        roformer_device=options['roformer_device'], revision=self.revision + 1,
                        recommended_devices=frozenset())
 
@@ -292,8 +295,17 @@ class PreparationDraft:
                 raise ValueError('CPU 线程数应为自动或 1–64。')
         else:
             raise ValueError('未知的准备选项。')
-        if name in ('voice_mode', 'separator_model', 'roformer_device'):
-            return self if getattr(self, name) == value else replace(self, **{name: value}, revision=self.revision + 1)
+        if name == 'voice_mode':
+            next_sep = 'duality' if value == 'single' and self.separator_model == 'duality_karaoke' else self.separator_model
+            if self.voice_mode == value and self.separator_model == next_sep:
+                return self
+            return replace(self, voice_mode=value, separator_model=next_sep, revision=self.revision + 1)
+        if name == 'separator_model':
+            if value == 'duality_karaoke' and self.voice_mode == 'single':
+                value = 'duality'
+            return self if self.separator_model == value else replace(self, separator_model=value, revision=self.revision + 1)
+        if name == 'roformer_device':
+            return self if self.roformer_device == value else replace(self, roformer_device=value, revision=self.revision + 1)
         if self.fields[name] == value:
             return self
         fields = {**self.fields, name: value}
@@ -659,10 +671,11 @@ def _job_arguments(draft):
     if injection:
         execution.update(injection=injection, audio_formats=['wav'], audio_export_enabled=True,
                          expression_tier='pitch_only', reference_mode='local', analysis_dereverb=False)
+    single_sep = 'duality' if draft.separator_model == 'duality_karaoke' else draft.separator_model
     return dict(
         lyrics='' if injection else data['lyrics'], backing_lyrics='' if injection else data['backing_lyrics'],
-        **({'single_separator': draft.separator_model}
-           if draft.voice_mode == 'single' and draft.separator_model != 'dual' else {}),
+        **({'single_separator': single_sep}
+           if draft.voice_mode == 'single' and single_sep != 'dual' else {}),
         imported_stems=data['imported_stems'] if not injection or draft.voice_mode == 'import' else {},
         parent=data['output_directory'] or None,
         workflow_graph=graph, export_preferences=workflow.export_preferences(options),

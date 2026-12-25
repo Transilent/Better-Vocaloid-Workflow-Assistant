@@ -414,7 +414,7 @@ def probe_recommendation_cards(draft, language, preference, check, *, cache=None
                 chosen = modern_sep or installed_bs
                 if chosen is not None:
                     bs_comp, bs_dev, _bs_prec = chosen
-                    if bs_comp == 'duality' and onnx_ready:
+                    if bs_comp == 'duality' and onnx_ready and draft.voice_mode != 'single':
                         bs_comp = 'duality_karaoke'
                     separator = bs_comp
                     if not legacy:

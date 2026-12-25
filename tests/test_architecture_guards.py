@@ -579,6 +579,21 @@ def test_i18n_json_lf_and_postmortem_registry():
     assert re.search(r'^### PM-\d{3}\b', text, re.MULTILINE), 'docs/bug-postmortems.md must contain PM-NNN entries'
 
 
+def test_no_qml_loader_inner_layout_margins():
+    """Ensure QML Loader sourceComponent roots never declare ineffective Layout.*Margin properties (PM-028)."""
+    pattern = re.compile(r'sourceComponent:\s*\w+\s*\{[^{}]{0,400}Layout\.(?:left|right|top|bottom)?Margin')
+    offenders = []
+    for path in sorted((SRC / 'quick_ui').rglob('*.qml')):
+        text = path.read_text(encoding='utf-8')
+        for match in pattern.finditer(text):
+            line = text[:match.start()].count('\n') + 1
+            offenders.append(f'{path.relative_to(ROOT).as_posix()}:{line}')
+    assert not offenders, (
+        'Layout.*Margin inside Loader sourceComponent root is ignored by Qt Quick Layouts; '
+        f'place Layout.*Margin on the outer Loader instead: {offenders}'
+    )
+
+
 def main():
     test_core_domains_do_not_import_chorus()
     test_no_qt_in_domain_modules()
@@ -602,6 +617,7 @@ def main():
     test_qml_no_stripped_layout_double_indent()
     test_export_processed_project_uses_replace_file()
     test_i18n_json_lf_and_postmortem_registry()
+    test_no_qml_loader_inner_layout_margins()
     print('PASS test_architecture_guards')
 
 

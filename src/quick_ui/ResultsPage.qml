@@ -419,37 +419,22 @@ Item {
                                 onClicked: page.openRename()
                             }
                         }
-                        Flow {
+                        RowLayout {
                             Layout.fillWidth: true
-                            spacing: 6
-                            visible: page.current.id === page.selected && suggestions.count > 0
-                            Heading { text: qsTr("下一步建议") }
-                            Repeater {
-                                id: suggestions
-                                model: page.controller.songs.nextSteps || []
-                                delegate: Action {
-                                    required property var modelData
-                                    text: modelData.title
-                                    helpText: modelData.reason
-                                    onClicked: page.controller.songs.runNextStep(modelData.action_id)
-                                }
+                            spacing: 10
+                            TextNote {
+                                font.features: ({"tnum": 1})
+                                text: [page.selectedRow.updatedText, page.measured.sizeText,
+                                    qsTr("%1 项文件").arg(page.history ? page.history.fileCount : 0)].filter(Boolean).join(" · ")
                             }
-                        }
-                        NegotiationReceiptCard {
-                            Layout.fillWidth: true
-                            theme: page.theme
-                            receipt: page.detail.negotiationReceipt || ({})
-                        }
-                        TextNote {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            font.features: ({"tnum": 1})
-                            text: [page.selectedRow.updatedText, page.measured.sizeText,
-                                qsTr("%1 项文件").arg(page.history ? page.history.fileCount : 0)].filter(Boolean).join(" · ")
-                        }
-                        TextNote {
-                            Layout.fillWidth: true; elide: Text.ElideMiddle
-                            text: page.selected
+                            TextNote {
+                                Layout.fillWidth: true
+                                elide: Text.ElideMiddle
+                                text: page.selected
+                                HoverHandler { id: detailPathHover }
+                                ToolTip.visible: detailPathHover.hovered && truncated
+                                ToolTip.text: text
+                            }
                         }
                         Flow {
                             Layout.fillWidth: true
@@ -476,23 +461,41 @@ Item {
                                     : qsTr("次要提示 %1 项").arg(page.diagnostics.reviewSecondaryCount || 0)
                             }
                         }
-                        Action {
-                            objectName: "resultsReviewNotesButton"
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 8
                             visible: page.diagnostics.hasReviewTarget === true
-                            enabled: !page.busy && !page.isRunning
-                            warning: (page.diagnostics.reviewHighCount || 0) > 0
-                            leadingGlyph: "issues"
-                            text: (page.diagnostics.reviewHighCount || 0) > 0
-                                ? qsTr("前往校对与快速调教（%1）").arg(page.diagnostics.reviewHighCount || 0)
-                                : qsTr("查看次要核对提示（%1）").arg(page.diagnostics.reviewSecondaryCount || 0)
-                            onClicked: page.controller.reviewTaskNotes(page.selected)
-                        }
-                        Action {
-                            objectName: "resultsPreparedStyle"
-                            visible: page.preparedStyle.available === true
-                            text: qsTr("收藏原唱风格…")
-                            enabled: !page.busy && !page.isRunning
-                            onClicked: page.openPreparedStyle()
+                                || page.preparedStyle.available === true
+                                || (page.current.id === page.selected && suggestions.count > 0)
+                            Action {
+                                objectName: "resultsReviewNotesButton"
+                                visible: page.diagnostics.hasReviewTarget === true
+                                enabled: !page.busy && !page.isRunning
+                                warning: (page.diagnostics.reviewHighCount || 0) > 0
+                                leadingGlyph: "issues"
+                                text: (page.diagnostics.reviewHighCount || 0) > 0
+                                    ? qsTr("前往校对与快速调教（%1）").arg(page.diagnostics.reviewHighCount || 0)
+                                    : qsTr("查看次要核对提示（%1）").arg(page.diagnostics.reviewSecondaryCount || 0)
+                                onClicked: page.controller.reviewTaskNotes(page.selected)
+                            }
+                            Repeater {
+                                id: suggestions
+                                model: page.current.id === page.selected ? (page.controller.songs.nextSteps || []) : []
+                                delegate: Action {
+                                    required property var modelData
+                                    text: modelData.title
+                                    helpText: modelData.reason
+                                    onClicked: page.controller.songs.runNextStep(modelData.action_id)
+                                }
+                            }
+                            Action {
+                                objectName: "resultsPreparedStyle"
+                                visible: page.preparedStyle.available === true
+                                leadingGlyph: "sparkles"
+                                text: qsTr("收藏原唱风格…")
+                                enabled: !page.busy && !page.isRunning
+                                onClicked: page.openPreparedStyle()
+                            }
                         }
                         UiCard {
                             Layout.fillWidth: true
@@ -645,6 +648,12 @@ Item {
                                     glyph: "folder"
                                     title: qsTr("这首歌还没有文件")
                                     detail: qsTr("处理后的文件会自动出现在这里，也可关联本机已有文件。")
+                                }
+                                NegotiationReceiptCard {
+                                    objectName: "resultsNegotiationReceipt"
+                                    Layout.fillWidth: true
+                                    theme: page.theme
+                                    receipt: page.detail.negotiationReceipt || ({})
                                 }
                             }
                         }
