@@ -288,9 +288,10 @@ class SongTests(unittest.TestCase):
 
     def test_sandbox(self):
         actions = self.call('describe_capabilities')['actions']
-        self.assertEqual(len(actions), 23)
+        self.assertEqual(len(actions), 24)
         for name in ('compare_lyrics', 'inspect_phrases', 'arrange_phrase_styles',
-                     'distill_style_card', 'inject_reference_to_score', 'diff_rendered_vocal'):
+                     'distill_style_card', 'inject_reference_to_score', 'diff_rendered_vocal',
+                     'audit_score'):
             self.assertIn(name, actions)
         for args in (dict(request=dict(vocals=[dict(path='../escape')])),
                      dict(track_updates={'lead': dict(path='../escape')}),
