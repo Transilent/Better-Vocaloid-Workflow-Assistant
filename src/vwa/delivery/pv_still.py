@@ -89,13 +89,24 @@ def _run_ffmpeg_progress(
     phase: str,
     label: str,
 ) -> None:
+    import threading
     creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding='utf-8', errors='replace', creationflags=creationflags,
     )
     stderr_lines: list[str] = []
-    assert proc.stdout is not None
+    assert proc.stdout is not None and proc.stderr is not None
+
+    def _drain_stderr():
+        try:
+            for chunk in proc.stderr:
+                stderr_lines.append(chunk)
+        except OSError:
+            pass
+
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    stderr_thread.start()
     try:
         for line in proc.stdout:
             if cancel and cancel():
@@ -115,13 +126,13 @@ def _run_ffmpeg_progress(
                         })
                 except ValueError:
                     pass
-        _, err = proc.communicate(timeout=30)
-        if err:
-            stderr_lines.append(err)
+        proc.wait(timeout=30)
+        stderr_thread.join(timeout=5)
     except Exception:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        stderr_thread.join(timeout=2)
         raise
     if proc.returncode != 0:
         detail = '\n'.join(stderr_lines).strip()

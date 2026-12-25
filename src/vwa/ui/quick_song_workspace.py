@@ -374,7 +374,7 @@ class QuickSongWorkspace(QObject):
         writes = (
             ('_tuning_work', {'tuning-running', 'tuning-exporting', 'tuning-registering'}),
             ('_mixdown_work', {'mixdown-export', 'mixdown-register'}),
-            ('_delivery_work', {'delivery-export', 'delivery-pack', 'delivery-cover', 'delivery-original-cover'}),
+            ('_delivery_work', {'delivery-export', 'delivery-pack', 'delivery-cover', 'delivery-original-cover', 'delivery-still-pv'}),
         )
         if any(getattr(getattr(bridge, name, None), 'kind', '') in kinds for name, kinds in writes):
             bridge.pushToast(tr('请等当前导出或后台处理结束后再切换歌曲。'), 'warning')

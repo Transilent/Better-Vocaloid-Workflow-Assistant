@@ -326,12 +326,14 @@ class WaveFourHostFinalizerTests(unittest.TestCase):
         self.svp_path.write_text(json.dumps(self.data), encoding='utf-8')
         midi_dir = self.job / 'midi'
         midi_dir.mkdir(parents=True, exist_ok=True)
-        # Item 1: ghost note at 5.0s (no ghost note exists in score -> remediated in live score)
+        # Item 1: real report.json schema uses category='ghost_note' + Chinese reason
         # Item 2: pitch error with id 'r2' (will be resolved via tuning draft)
         (midi_dir / 'report.json').write_text(json.dumps({
             'review_items': [
-                {'id': 'r1', 'start': 5.0, 'severity': 'high', 'reason': 'ghost_note'},
-                {'id': 'r2', 'start': 0.5, 'note_pitch': 62, 'severity': 'high', 'reason': 'octave_or_pitch'},
+                {'id': 'r1', 'start': 5.0, 'voice': 'lead', 'severity': 'high',
+                 'category': 'ghost_note', 'reason': '短音符缺少有声支持'},
+                {'id': 'r2', 'start': 0.5, 'voice': 'lead', 'note_pitch': 62, 'severity': 'high',
+                 'category': 'octave_or_pitch', 'reason': '稳定音高与音符不一致'},
             ]
         }), encoding='utf-8')
         dry_before = self._call(source='exports/voices.svp', dry_run=True)

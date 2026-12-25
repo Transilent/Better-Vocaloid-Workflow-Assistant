@@ -308,7 +308,7 @@ def release_idle_references(panel_loader, songs, jobs):
     delivery = panel_loader('delivery')
     if delivery is not None:
         dlv_view = delivery.view if isinstance(getattr(delivery, 'view', None), dict) else {}
-        if not dlv_view.get('busy') and not getattr(delivery, 'pending', None):
+        if not dlv_view.get('busy') and not getattr(delivery, 'pending', None) and not getattr(delivery, '_async_flush', None):
             dlv_paths = (
                 getattr(delivery, 'job', ''),
                 *(dlv_view.get(k) for k in ('job', 'mix_audio_path', 'video_path', 'cover_path', 'last_mp4_path', 'last_pack_dir')),

@@ -1541,6 +1541,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             self._notes, self._regions, self._matches = [], [], []
             self._history.clear()
             self._install_review({}, {})
+            self._watch_editor()
             self.state = 'idle'
             self.changed.emit()
 

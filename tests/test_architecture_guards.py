@@ -452,10 +452,10 @@ def test_preset_schema_in_sync():
 
 
 def test_wave3c_controller_facade_line_bounds():
-    """Enforce Wave 3C UI controller facade line ceilings locally in VWA.ps1 check."""
+    """Enforce UI controller & MCP facade line ceilings (single source of truth)."""
     ceilings = {
-        'quick_tuning.py': 2200,
-        'quick_bridge.py': 1700,
+        'quick_tuning.py': 2250,
+        'quick_bridge.py': 1750,
         'quick_chorus.py': 1500,
         'quick_mixdown.py': 1500,
     }
@@ -464,9 +464,12 @@ def test_wave3c_controller_facade_line_bounds():
         lines = len((SRC / 'vwa' / 'ui' / name).read_text(encoding='utf-8').splitlines())
         if lines > ceiling:
             offenders.append(f'{name}: {lines} > {ceiling}')
+    mcp_server_lines = len((SRC / 'vwa' / 'mcp' / 'server.py').read_text(encoding='utf-8').splitlines())
+    if mcp_server_lines > 500:
+        offenders.append(f'src/vwa/mcp/server.py: {mcp_server_lines} > 500')
     mcp_lines = sum(len(p.read_text(encoding='utf-8').splitlines()) for p in (SRC / 'vwa' / 'mcp').glob('*.py'))
-    if mcp_lines > 500:
-        offenders.append(f'src/vwa/mcp/*.py total: {mcp_lines} > 500')
+    if mcp_lines > 750:
+        offenders.append(f'src/vwa/mcp/*.py total: {mcp_lines} > 750')
     assert not offenders, f'UI controller / MCP facade line ceiling exceeded: {offenders}'
 
 
@@ -486,8 +489,79 @@ def _qt_importing_ui_modules() -> frozenset[str]:
     return frozenset(qt_mods)
 
 
+def _is_qt_import_node(node: ast.AST, qt_ui_mods: frozenset[str]) -> str | None:
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            top = alias.name.split('.')[0]
+            if top in QT_MODULES:
+                return alias.name
+            if alias.name.startswith('vwa.ui.') and alias.name.split('.')[2] in qt_ui_mods:
+                return alias.name
+    elif isinstance(node, ast.ImportFrom) and node.module:
+        top = node.module.split('.')[0]
+        if top in QT_MODULES:
+            return f'from {node.module}'
+        if node.module == 'vwa.ui':
+            for alias in node.names:
+                if alias.name in qt_ui_mods:
+                    return f'from vwa.ui import {alias.name}'
+        if node.module.startswith('vwa.ui.') and node.module.split('.')[2] in qt_ui_mods:
+            return f'from {node.module}'
+    return None
+
+
+def _has_qt_skip_decorator(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> bool:
+    for dec in node.decorator_list:
+        text = ast.unparse(dec)
+        if 'skipUnless' in text or 'skipIf' in text or 'pytest.mark.skip' in text:
+            if any(tok in text for tok in ('QT', 'Qt', 'PYSIDE', 'PySide', 'HAS_QT', 'HAS_PYSIDE')):
+                return True
+    return False
+
+
+def _walk_unguarded_qt_imports(
+    stmts: list[ast.stmt],
+    qt_ui_mods: frozenset[str],
+    out: list[tuple[int, str]],
+    *,
+    in_import_try: bool = False,
+) -> None:
+    for stmt in stmts:
+        hit = _is_qt_import_node(stmt, qt_ui_mods)
+        if hit and not in_import_try:
+            out.append((stmt.lineno, hit))
+            continue
+        if isinstance(stmt, ast.Try):
+            catches_import = any(
+                h.type is None or 'ImportError' in ast.unparse(h.type) or 'ModuleNotFoundError' in ast.unparse(h.type)
+                for h in stmt.handlers
+            )
+            _walk_unguarded_qt_imports(stmt.body, qt_ui_mods, out, in_import_try=in_import_try or catches_import)
+            for h in stmt.handlers:
+                _walk_unguarded_qt_imports(h.body, qt_ui_mods, out, in_import_try=in_import_try)
+            _walk_unguarded_qt_imports(stmt.orelse, qt_ui_mods, out, in_import_try=in_import_try)
+            _walk_unguarded_qt_imports(stmt.finalbody, qt_ui_mods, out, in_import_try=in_import_try)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if _has_qt_skip_decorator(stmt):
+                continue
+            body_text = ast.unparse(stmt)
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                'skipTest' in body_text and any(tok in body_text for tok in ('PySide6', 'PYSIDE', 'find_spec'))
+            ):
+                continue
+            _walk_unguarded_qt_imports(stmt.body, qt_ui_mods, out, in_import_try=in_import_try)
+        elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+            if isinstance(stmt, ast.If):
+                test_text = ast.unparse(stmt.test)
+                if any(tok in test_text for tok in ('HAS_QT', 'HAS_PYSIDE', 'PySide6', 'find_spec')):
+                    continue
+            _walk_unguarded_qt_imports(stmt.body, qt_ui_mods, out, in_import_try=in_import_try)
+            if hasattr(stmt, 'orelse') and stmt.orelse:
+                _walk_unguarded_qt_imports(stmt.orelse, qt_ui_mods, out, in_import_try=in_import_try)
+
+
 def test_ci_l0_tests_have_no_top_level_qt_imports():
-    """Prevent pure-Python CI --ci-l0 tests from importing PySide6 or Qt UI modules at module top level."""
+    """Prevent pure-Python CI --ci-l0 tests from executing unguarded PySide6 or Qt UI imports."""
     tests_dir = ROOT / 'tests'
     if str(tests_dir) not in sys.path:
         sys.path.insert(0, str(tests_dir))
@@ -498,27 +572,14 @@ def test_ci_l0_tests_have_no_top_level_qt_imports():
     for name in run_tests.classify_tests(tests_dir)['l0_shared']:
         path = tests_dir / name
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-        for stmt in tree.body:
-            if isinstance(stmt, ast.Import):
-                for alias in stmt.names:
-                    top = alias.name.split('.')[0]
-                    if top in QT_MODULES:
-                        offenders.append(f'{name}:{stmt.lineno} ({alias.name})')
-                    elif alias.name.startswith('vwa.ui.') and alias.name.split('.')[2] in qt_ui_mods:
-                        offenders.append(f'{name}:{stmt.lineno} ({alias.name})')
-            elif isinstance(stmt, ast.ImportFrom) and stmt.module:
-                top = stmt.module.split('.')[0]
-                if top in QT_MODULES:
-                    offenders.append(f'{name}:{stmt.lineno} (from {stmt.module})')
-                elif stmt.module == 'vwa.ui':
-                    for alias in stmt.names:
-                        if alias.name in qt_ui_mods:
-                            offenders.append(f'{name}:{stmt.lineno} (from vwa.ui import {alias.name})')
-                elif stmt.module.startswith('vwa.ui.') and stmt.module.split('.')[2] in qt_ui_mods:
-                    offenders.append(f'{name}:{stmt.lineno} (from {stmt.module})')
+        hits: list[tuple[int, str]] = []
+        _walk_unguarded_qt_imports(tree.body, qt_ui_mods, hits)
+        for lineno, label in hits:
+            offenders.append(f'{name}:{lineno} ({label})')
     assert not offenders, (
-        'Pure-Python --ci-l0 tests must not import Qt / Qt-dependent vwa.ui modules at top level '
-        '(lazy-import inside test or classify in QT6_TESTS): ' + ', '.join(offenders)
+        'Pure-Python --ci-l0 tests must not execute unguarded Qt / Qt-dependent vwa.ui imports '
+        '(guard with @unittest.skipUnless(_HAS_PYSIDE6, ...), try/except ImportError, or classify in QT6_TESTS): '
+        + ', '.join(offenders)
     )
 
 

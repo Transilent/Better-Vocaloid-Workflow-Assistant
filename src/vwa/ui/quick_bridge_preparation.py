@@ -425,8 +425,8 @@ class QuickBridgePreparationMixin:
         source_reset = session_field or name in ('input_mode', 'source')
         if source_reset and not self.preparationBusy and self.state.preparation_task.get('state') != 'idle':
             self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
+                                               completed_draft_revision=-1,
                                                injection_receipt={}, styleProfile={}, diagnostics={})
-            self.state.completed_draft_revision = -1
             self.preparationTaskChanged.emit()
         self._update_draft(lambda: self.state.set_preparation_field(name, value), persist=not session_field)
 
@@ -441,8 +441,8 @@ class QuickBridgePreparationMixin:
         if (value != self.state.draft.music_path and not self.preparationBusy
                 and self.state.preparation_task.get('state') != 'idle'):
             self.state.preparation_task.update(state='idle', job='', id='', can_retry=False, message='',
+                                               completed_draft_revision=-1,
                                                injection_receipt={}, styleProfile={}, diagnostics={})
-            self.state.completed_draft_revision = -1
             self.preparationTaskChanged.emit()
         self._update_draft(lambda: self.state.set_music(value))
 

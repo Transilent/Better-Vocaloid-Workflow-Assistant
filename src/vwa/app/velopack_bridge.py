@@ -359,7 +359,26 @@ def download_update(
     return marker
 
 
-def pending_velopack_update(root: Path | str | None = None) -> dict[str, Any] | None:
+def _semver_key(value: str) -> tuple[int, int, int, int, tuple[tuple[int, int | str], ...]] | None:
+    text = str(value or "").strip().removeprefix("v")
+    main, _, pre = text.partition("-")
+    parts = main.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    base = (int(parts[0]), int(parts[1]), int(parts[2]))
+    if not pre:
+        return (*base, 1, ())
+    tokens: list[tuple[int, int | str]] = []
+    for seg in pre.split("."):
+        tokens.append((0, int(seg)) if seg.isdigit() else (1, seg.casefold()))
+    return (*base, 0, tuple(tokens))
+
+
+def pending_velopack_update(
+    root: Path | str | None = None,
+    *,
+    installed_version: str | None = None,
+) -> dict[str, Any] | None:
     resolved_data = effective_data_root(APP_ROOT) if root is None else Path(root).resolve()
     marker = resolved_data / VELOPACK_PENDING_REL
     if not marker.is_file():
@@ -370,6 +389,12 @@ def pending_velopack_update(root: Path | str | None = None) -> dict[str, Any] | 
         return None
     if not isinstance(data, dict) or data.get("kind") != "velopack" or not data.get("version"):
         return None
+    if installed_version:
+        cand_key = _semver_key(str(data["version"]))
+        inst_key = _semver_key(str(installed_version))
+        if cand_key is not None and inst_key is not None and cand_key <= inst_key:
+            clear_pending_velopack_update(resolved_data)
+            return None
     return {**data, "plan": str(marker)}
 
 

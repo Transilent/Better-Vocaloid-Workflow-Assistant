@@ -14,7 +14,8 @@ def _duration(video, ffmpeg, ffprobe):
     if ffprobe:
         probe = subprocess.run([ffprobe, '-v', 'error', '-show_entries', 'format=duration',
                                 '-of', 'default=nw=1:nk=1', str(video)],
-                               capture_output=True, text=True, timeout=30)
+                               capture_output=True, text=True, timeout=30,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         try:
             duration = float(probe.stdout)
         except ValueError:
@@ -54,7 +55,8 @@ def build_contact_sheet(video_path, output_path, *, cols=3, rows=2, tile_width=4
 
     def run(*args):
         result = subprocess.run([str(ffmpeg), '-nostdin', '-v', 'error', '-n', *args],
-                                capture_output=True, timeout=120)
+                                capture_output=True, timeout=120,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode:
             raise RuntimeError(result.stderr.decode('utf-8', 'replace')[-600:])
 

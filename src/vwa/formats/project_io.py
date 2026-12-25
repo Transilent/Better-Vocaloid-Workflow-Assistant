@@ -76,12 +76,25 @@ def library():
         raise FileNotFoundError('找不到工程转换运行库，请在组件管理中检查安装。')
     settings = DATA_ROOT / 'cache/export-app'
     settings.mkdir(parents=True, exist_ok=True)
-    os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
     if str(runtime) not in sys.path:
         sys.path.insert(0, str(runtime))
-    from libresvip.model.base import Project, SingingTrack, InstrumentalTrack
-    from libresvip.plugins.mid.midi_converter import MidiConverter
-    return {name: (MidiConverter if name == 'mid' else converter_class(name)) for name in PROJECT_FORMATS}, Project, SingingTrack, InstrumentalTrack
+    prev_appdata = os.environ.get('APPDATA')
+    prev_local = os.environ.get('LOCALAPPDATA')
+    os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
+    try:
+        from libresvip.model.base import Project, SingingTrack, InstrumentalTrack
+        from libresvip.plugins.mid.midi_converter import MidiConverter
+        converters = {name: (MidiConverter if name == 'mid' else converter_class(name)) for name in PROJECT_FORMATS}
+    finally:
+        if prev_appdata is None:
+            os.environ.pop('APPDATA', None)
+        else:
+            os.environ['APPDATA'] = prev_appdata
+        if prev_local is None:
+            os.environ.pop('LOCALAPPDATA', None)
+        else:
+            os.environ['LOCALAPPDATA'] = prev_local
+    return converters, Project, SingingTrack, InstrumentalTrack
 
 
 def voices_for(request):

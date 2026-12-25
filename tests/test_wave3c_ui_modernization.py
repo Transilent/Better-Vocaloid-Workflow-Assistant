@@ -73,16 +73,8 @@ class Wave3CUiBaseTests(unittest.TestCase):
         self.assertNotIn('components', restorable)
 
     def test_vertical_controller_decomposition_bounds(self):
-        facades = {
-            'quick_tuning.py': 2200,
-            'quick_bridge.py': 1700,
-            'quick_chorus.py': 1500,
-            'quick_mixdown.py': 1500,
-        }
-        for name, ceiling in facades.items():
-            lines = len((SRC / 'vwa' / 'ui' / name).read_text(encoding='utf-8').splitlines())
-            self.assertLessEqual(lines, ceiling, f'{name} has {lines} lines > {ceiling}')
-
+        # Exact facade line ceilings are enforced once in test_architecture_guards.py;
+        # keep this test focused on verifying the decomposed vertical slice files exist.
         slices = (
             'quick_tuning_studio.py',
             'quick_tuning_review.py',

@@ -116,10 +116,13 @@ def migrate_legacy_data(legacy_root: Path | str,
             if not copy_jobs and str(legacy_jobs) not in roots:
                 roots.append(str(legacy_jobs))
             cfg.setdefault('network_storage', {})['registered_job_roots'] = roots
+            cfg['registered_job_roots'] = roots
             if not cfg.get('network_storage', {}).get('default_jobs_dir'):
-                cfg['network_storage']['default_jobs_dir'] = str(
+                target_dir = str(
                     Path(jobs_target) if jobs_target else (legacy_jobs if not copy_jobs else DEFAULT_JOBS_ROOT)
                 )
+                cfg['network_storage']['default_jobs_dir'] = target_dir
+                cfg['output_directory'] = target_dir
         save_config_changes(cfg, dst)
         migrated['config'] = True
 

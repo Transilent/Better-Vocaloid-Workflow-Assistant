@@ -16,17 +16,38 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 PAGE_CONTROLLERS: dict[str, str] = {
+    'Main.qml': 'bridge',
+    'ComponentsPage.qml': 'bridge',
+    'core/ArtifactDrawer.qml': 'bridge',
+    'DiagnosticsDialog.qml': 'support',
+    'GlobalDropOverlay.qml': 'bridge',
     'PreparationPage.qml': 'bridge',
+    'PreparationSourcesDialog.qml': 'sources',
+    'RecoveryBanner.qml': 'bridge',
+    'ResultsPage.qml': 'bridge',
+    'RoformerOnnxBar.qml': 'bridge',
+    'RoformerRuntimeBar.qml': 'bridge',
+    'StartupCards.qml': 'bridge',
+    'UiToastStack.qml': 'bridge',
     'TuningPage.qml': 'tuning',
+    'TuningTimeline.qml': 'tuning',
+    'TuningParameterLane.qml': 'tuning',
+    'TuningLyricBatchDialog.qml': 'tuning',
     'TuningStyleReferences.qml': 'styleBoard',
     'TuningInlineDistillCard.qml': 'tuning',
     'TuningArrangement.qml': 'tuning',
     'ChorusPage.qml': 'chorus',
+    'ChorusPairLane.qml': 'chorus',
+    'ChorusPitchLane.qml': 'chorus',
+    'ChorusTimeline.qml': 'chorus',
     'MixdownPage.qml': 'mixdown',
+    'MixdownAlignment.qml': 'mixdown',
+    'MixdownEq.qml': 'mixdown',
     'DeliveryPage.qml': 'delivery',
     'ProjectConvertPage.qml': 'converter',
-    'ResultsPage.qml': 'bridge',
+    'ProjectConvertReceiptCard.qml': 'converter',
     'SettingsPage.qml': 'support',
+    'SettingsPresetLibrary.qml': 'support',
 }
 
 CONTROLLER_FILES: dict[str, str] = {
@@ -41,6 +62,7 @@ CONTROLLER_FILES: dict[str, str] = {
     'mixdown': 'src/vwa/ui/quick_mixdown.py',
     'converter': 'src/vwa/ui/quick_convert.py',
     'support': 'src/vwa/ui/quick_support.py',
+    'sources': 'src/vwa/ui/quick_preparation_sources.py',
 }
 
 _GLYPH_PROP_RE = re.compile(r'\b(?:glyph|leadingGlyph|trailingGlyph|fileIcon)\s*:\s*"([A-Za-z0-9_]+)"')

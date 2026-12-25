@@ -1,12 +1,16 @@
-"""Pure-Python regressions for P0-P2 modal/toast/notice/lock/exit UX contradictions (PM-029..PM-032)."""
+"""Pure-Python & guarded-Qt regressions for P0-P2 UX contradictions and Batch 1B fixes (PM-029..PM-040)."""
 from __future__ import annotations
 
+import importlib.util
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT), str(ROOT / 'tests')]
+_HAS_PYSIDE6 = importlib.util.find_spec('PySide6') is not None
 
 
 class UxContradictionGuardsTests(unittest.TestCase):
@@ -82,8 +86,8 @@ class UxContradictionGuardsTests(unittest.TestCase):
         self.assertEqual(len(hard_play), 1)
         self.assertIn('未保存或试听中', hard_play[0]['label'])
 
+    @unittest.skipUnless(_HAS_PYSIDE6, 'PySide6 unavailable in --ci-l0')
     def test_runtime_release_idle_references_and_safe_save_failure_propagation(self):
-        import tempfile
         from vwa.ui.quick_bridge import QuickBridge
         from vwa.ui.quick_delivery import QuickDelivery
         from vwa.ui.quick_mixdown import QuickMixdown
@@ -166,6 +170,7 @@ class UxContradictionGuardsTests(unittest.TestCase):
             self.assertTrue(QuickBridge._save_all_and_flush(ok_bridge2, notify=True))
             self.assertEqual(toasts[-1][1], 'success')
 
+    @unittest.skipUnless(_HAS_PYSIDE6, 'PySide6 unavailable in --ci-l0')
     def test_runtime_chorus_save_project_supports_zero_arg_slot_and_recovery_skip_song_apply(self):
         from PySide6.QtCore import QMetaObject
         from vwa.ui.quick_chorus import QuickChorus
@@ -216,6 +221,65 @@ class UxContradictionGuardsTests(unittest.TestCase):
         with self.assertRaises(HardBoundaryError) as ctx:
             NoteEditEngine.run(fake_engine, 'add', {'placement_id': 'p0', 'note': {'onset': 0}})
         self.assertEqual(ctx.exception.code, 'INVALID_GEOMETRY')
+
+    def test_runtime_data_migration_preserves_legacy_jobs_root_and_pending_velopack_prunes_stale(self):
+        from vwa.app.data_migration import migrate_legacy_data
+        from vwa.app.velopack_bridge import VELOPACK_PENDING_REL, pending_velopack_update
+        from vwa.app.vwa_config import load_validated_config
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            legacy = root / 'legacy'
+            dst = root / 'data'
+            (legacy / 'jobs' / 'song1').mkdir(parents=True)
+            (legacy / 'config.json').write_text(json.dumps({'schema_version': 4}), encoding='utf-8')
+            migrate_legacy_data(legacy, dst, copy_jobs=False)
+            migrated_cfg, _ = load_validated_config(dst, persist_migration=False)
+            roots = migrated_cfg['network_storage']['registered_job_roots']
+            self.assertIn(str((legacy / 'jobs').resolve()), [str(Path(r).resolve()) for r in roots])
+            self.assertEqual(
+                Path(migrated_cfg['network_storage']['default_jobs_dir']).resolve(),
+                (legacy / 'jobs').resolve(),
+            )
+
+            # Stale pending Velopack marker matching installed version must be auto-cleared
+            marker = dst / VELOPACK_PENDING_REL
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(json.dumps({'kind': 'velopack', 'version': '4.2.0-beta.2'}), encoding='utf-8')
+            self.assertIsNone(pending_velopack_update(dst, installed_version='4.2.0-beta.2'))
+            self.assertFalse(marker.exists())
+
+    @unittest.skipUnless(_HAS_PYSIDE6, 'PySide6 unavailable in --ci-l0')
+    def test_runtime_recovery_triggers_lazy_panel_and_jizura_uses_qobject_receiver(self):
+        from vwa.ui.quick_recovery import QuickRecoveryBridge
+
+        # When _mixdown starts as None (lazy-loaded in QuickBridge), restoreMixdownDraft accesses bridge.mixdown
+        attached = []
+        busy_mix = type('M', (), {'view': {'busy': True}, '_state': object()})()
+        toasts = []
+
+        class FakeBridge:
+            @property
+            def mixdown(self):
+                attached.append('mixdown')
+                rec._mixdown = busy_mix
+                return busy_mix
+
+        rec = type('R', (), {
+            '_mixdown': None,
+            '_root': Path('.'),
+            'parent': staticmethod(lambda: FakeBridge()),
+            '_navigate_without_song_apply': lambda self, r: None,
+            'toastRequested': type('Sig', (), {'emit': staticmethod(lambda m, k: toasts.append((m, k)))})(),
+        })()
+        QuickRecoveryBridge.restoreMixdownDraft(rec)
+        self.assertEqual(attached, ['mixdown'])
+        self.assertEqual(toasts[-1][1], 'warning')
+
+        # JIZURA callbacks must pass self as QTimer receiver for cross-thread delivery
+        dlv_src = (ROOT / 'src/vwa/ui/quick_delivery.py').read_text(encoding='utf-8')
+        self.assertIn('QTimer.singleShot(0, self, _apply)', dlv_src)
+        self.assertNotIn('QTimer.singleShot(0, _apply)', dlv_src)
 
 
 if __name__ == '__main__':

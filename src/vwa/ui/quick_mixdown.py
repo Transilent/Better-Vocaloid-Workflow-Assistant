@@ -346,6 +346,8 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._preview_timer.stop()
         self._poll_timer.stop()
         self._freshness_timer.stop()
+        for lane in (self._alignment_lane, self._match_lane, self._reverb_lane):
+            lane.cancel()
         if self._preview is not None:
             self._preview.release()
             self._preview.dirty = True
@@ -354,12 +356,16 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             self._waveforms.clear()
             self._waveform_errors.clear()
             self._alignment_keys.clear()
+            self._alignment_inflight = {}
             self._alignment = {'status': 'empty', 'durations': {}, 'errors': {}}
-            self._tracks = self._state.tracks
-            self._bands = self._state.bands
+            self._export_receipt = None
+            self._export_task_artifacts = []
+            self._registered_mix_id = ''
+            self._listen_reduction = ''
             self._result_fingerprint = ''
-        self._sync_track_model()
+        self._clear_hotspots()
         self._recompute_and_emit()
+        self.alignmentChanged.emit()
 
     def _ensure_entered(self):
         if not self._initialized:

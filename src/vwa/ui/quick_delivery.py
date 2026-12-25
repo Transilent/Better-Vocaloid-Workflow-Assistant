@@ -221,6 +221,10 @@ class QuickDelivery(QObject):
         if self.worker.kind:
             return
         self._save.stop()
+        self._probe_worker.cancel()
+        if self._jizura_server is not None:
+            self._jizura_server.close()
+            self._jizura_server = None
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
         self.audio_options = []
@@ -721,20 +725,33 @@ class QuickDelivery(QObject):
                     '未能生成一图流 PV，请检查曲绘图片、音频文件与磁盘空间。')
 
     def _on_jizura_mp4_saved(self, saved_path: Path):
+        expected_job = self.job
+
         def _apply():
-            resolved = str(saved_path.resolve())
+            resolved_path = saved_path.resolve()
+            if expected_job and self.job and self.job != expected_job:
+                try:
+                    if not resolved_path.is_relative_to(Path(self.job).resolve()):
+                        return
+                except OSError:
+                    return
+            resolved = str(resolved_path)
             self._change(last_mp4_path=resolved, export_provenance=_pv_provenance(resolved, 'jizura'))
             self.flush()
             self.bridge.songs.refreshFiles()
             self.message = tr('动态歌词 PV 已导入成品：{0}', saved_path.name)
-            self.bridge.pushToast(f'动态歌词 PV 已就绪：{saved_path.name}', 'success')
-        QTimer.singleShot(0, _apply)
+            self.bridge.pushToast(tr('动态歌词 PV 已就绪：{0}', saved_path.name), 'success')
+        QTimer.singleShot(0, self, _apply)
 
     def _on_jizura_project_saved(self, saved_path: Path):
+        expected_job = self.job
+
         def _apply():
+            if expected_job and self.job and self.job != expected_job:
+                return
             self.message = tr('动态文字 PV 工程已保存：{0}', saved_path.name)
             self.changed.emit()
-        QTimer.singleShot(0, _apply)
+        QTimer.singleShot(0, self, _apply)
 
     def invalidate_jizura_status(self):
         self._jizura_ready_cache = None

@@ -177,11 +177,9 @@ assert chorus_viewmodel.resolve_timing_ref_mode("", has_score=True) == "midi"
 styles = tuning_viewmodel.build_style_catalog_rows(style_catalog, lambda s: s)
 assert len(styles) == len(style_catalog.VISIBLE_STYLES) and all("id" in r and "color" in r for r in styles)
 
-# Verify split SettingsPage.qml and TuningPage.qml stay compact
-sp_lines = len((APP / "src/quick_ui/SettingsPage.qml").read_text(encoding="utf-8").splitlines())
-tp_lines = len((APP / "src/quick_ui/TuningPage.qml").read_text(encoding="utf-8").splitlines())
-assert sp_lines <= 650, f"SettingsPage.qml regressed: {sp_lines}"
-assert tp_lines <= 1900, f"TuningPage.qml regressed: {tp_lines}"
+# QML size bounds are centralized in test_architecture_guards.py; keep quick smoke verification here.
+assert (APP / "src/quick_ui/SettingsPage.qml").is_file()
+assert (APP / "src/quick_ui/TuningPage.qml").is_file()
 
 # --- 5. M4: Unified WorkerRunner, SBOM/SHA256SUMS, Inno Setup/winget & pytest conftest ---
 import threading

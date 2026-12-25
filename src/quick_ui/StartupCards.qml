@@ -53,7 +53,8 @@ Item {
                             {label:"我要调教虚拟歌手", detail:"打开 SVP / USTX / VPR 工程，套用风格或模仿原唱。", icon:"nav_tuning", route:"tuning"},
                             {label:"我要混音与出视频", detail:"平衡人声与伴奏，导出成品并制作 PV 视频。", icon:"nav_mixdown", route:"audio_mixdown"}
                         ]
-                        if (cards.controller && cards.controller.showChorusWorkspace) {
+                        const showChorus = !cards.controller || !cards.controller.support || !cards.controller.support.settings || cards.controller.support.settings.show_chorus_workspace !== false
+                        if (showChorus) {
                             rows.splice(2, 0, {label:"我要修真人录音", detail:"修复干声的音准、节奏与音量，去爆音和喷麦。", icon:"nav_chorus", route:"chorus"})
                         }
                         return rows

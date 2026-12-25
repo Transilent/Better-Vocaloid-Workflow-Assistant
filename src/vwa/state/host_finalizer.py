@@ -623,39 +623,57 @@ def _collect_resolved_review_ids(job: Path, doc: dict | None = None) -> set[str]
     return resolved
 
 
-def _review_item_remediated_in_score(item: dict[str, Any], score_notes: list[tuple[float, float, int]]) -> bool:
+def _track_voice_role(track: Any, index: int) -> str:
+    name = str(getattr(track, 'name', '') or '').casefold()
+    if any(tok in name for tok in ('backing', 'harmony', '和声', 'コーラス')):
+        return 'backing'
+    if any(tok in name for tok in ('lead', '主唱', 'メイン')):
+        return 'lead'
+    if any(tok in name for tok in ('vocals', '人声')):
+        return 'vocals'
+    return 'lead' if index == 0 else 'backing'
+
+
+def _review_item_remediated_in_score(
+    item: dict[str, Any],
+    score_notes: list[tuple[str, float, float, int]],
+) -> bool:
     """Return True when a static transcription review item has visibly been fixed in the live score."""
     start = item.get('start')
     if not isinstance(start, (int, float)) or not score_notes:
         return False
-    reason = str(item.get('reason') or item.get('kind') or '').strip().lower()
-    nearby = [n for n in score_notes if abs(n[0] - float(start)) <= 0.12]
-    if reason in ('ghost_note', 'short_ornament'):
-        return not any(dur < 0.12 for _, dur, _ in nearby)
+    kind = str(item.get('category') or item.get('kind') or item.get('reason') or '').strip().lower()
+    voice = str(item.get('voice') or '').strip().casefold()
+    scoped = [n for n in score_notes if n[0] == voice] if voice else []
+    pool = scoped if scoped else score_notes
+    nearby = [n for n in pool if abs(n[1] - float(start)) <= 0.12]
+    if kind in ('ghost_note', 'short_ornament'):
+        return not any(dur < 0.12 for _, _, dur, _ in nearby)
     orig_pitch = item.get('note_pitch')
     if orig_pitch is None:
         orig_pitch = item.get('pitch')
-    if isinstance(orig_pitch, (int, float)) and reason in ('octave_or_pitch', 'score_anomaly', 'mild_pitch_offset', 'pitch'):
-        return not any(abs(p - int(round(orig_pitch))) == 0 for _, _, p in nearby)
+    if isinstance(orig_pitch, (int, float)) and kind in ('octave_or_pitch', 'score_anomaly', 'mild_pitch_offset', 'pitch'):
+        return not any(abs(p - int(round(orig_pitch))) == 0 for _, _, _, p in nearby)
     return False
 
 
 def _load_high_reviews(job: Path, *, score=None, doc: dict | None = None) -> list[dict[str, Any]]:
     import json
     resolved_ids = _collect_resolved_review_ids(Path(job), doc)
-    score_notes: list[tuple[float, float, int]] = []
+    score_notes: list[tuple[str, float, float, int]] = []
     if score is not None:
         clock = getattr(score, 'clock', None)
-        for track in getattr(score, 'tracks', ()):
+        for idx, track in enumerate(getattr(score, 'tracks', ())):
+            role = _track_voice_role(track, idx)
             for n in getattr(track, 'notes', ()):
                 if hasattr(n, 'start_sec') and hasattr(n, 'end_sec') and n.pitch is not None:
                     start_s = float(n.start_sec)
                     end_s = float(n.end_sec)
-                    score_notes.append((start_s, max(0.0, end_s - start_s), int(round(n.pitch))))
+                    score_notes.append((role, start_s, max(0.0, end_s - start_s), int(round(n.pitch))))
                 elif clock is not None and hasattr(n, 'start') and hasattr(n, 'end') and n.pitch is not None:
                     start_s = float(clock.to_seconds(n.start))
                     end_s = float(clock.to_seconds(n.end))
-                    score_notes.append((start_s, max(0.0, end_s - start_s), int(round(n.pitch))))
+                    score_notes.append((role, start_s, max(0.0, end_s - start_s), int(round(n.pitch))))
     found: list[dict[str, Any]] = []
     seen: set[tuple] = set()
     for rel in ('exports/report.json', 'midi/report.json'):

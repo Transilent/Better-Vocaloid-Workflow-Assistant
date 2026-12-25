@@ -155,6 +155,10 @@ class QuickRecoveryBridge(QObject):
     @Slot()
     def restoreChorusDraft(self):
         if self._chorus is None:
+            bridge = self.parent()
+            if bridge is not None:
+                _ = getattr(bridge, 'chorus', None)
+        if self._chorus is None:
             return
         if getattr(self._chorus, 'worker', None) is not None and getattr(self._chorus.worker, 'kind', ''):
             self.toastRequested.emit(tr('当前正在处理修音任务，请等待完成后再恢复草稿。'), 'warning')
@@ -194,6 +198,10 @@ class QuickRecoveryBridge(QObject):
 
     @Slot()
     def restoreMixdownDraft(self):
+        if self._mixdown is None:
+            bridge = self.parent()
+            if bridge is not None:
+                _ = getattr(bridge, 'mixdown', None)
         if self._mixdown is None:
             return
         if isinstance(getattr(self._mixdown, 'view', None), dict) and self._mixdown.view.get('busy'):

@@ -387,7 +387,8 @@ class QuickUxHub(QObject):
             return {'category': 'singing_style', 'paths': paths, 'primaryName': Path(paths[0]).name,
                     'targets': [{'id': 'style_import', 'label': tr('导入唱腔风格')}]}
         info = recent_items.classify_dropped_files(paths)
-        if not getattr(self._bridge, 'showChorusWorkspace', True):
+        show_chorus = bool((getattr(getattr(self._bridge, 'support', None), 'settings', None) or {}).get('show_chorus_workspace', True))
+        if not show_chorus:
             filtered = [row for row in info.get('targets', ()) if not str(row.get('id', '')).startswith('chorus')]
             info['targets'] = filtered
             if info.get('defaultTarget') and not any(row['id'] == info['defaultTarget'] for row in filtered):

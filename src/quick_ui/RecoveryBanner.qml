@@ -9,7 +9,8 @@ Rectangle {
     required property QtObject controller
     readonly property QtObject recovery: controller ? controller.recovery : null
     readonly property bool mixdownPriority: controller && controller.route === "audio_mixdown" && !!recovery && recovery.hasMixdownDraft
-    readonly property bool chorusTarget: !mixdownPriority && !!recovery && recovery.hasChorusDraft
+    readonly property bool showChorus: !controller || !controller.support || !controller.support.settings || controller.support.settings.show_chorus_workspace !== false
+    readonly property bool chorusTarget: !mixdownPriority && showChorus && !!recovery && recovery.hasChorusDraft
     readonly property bool mixdownTarget: !chorusTarget && !!recovery && recovery.hasMixdownDraft
     readonly property bool active: chorusTarget || mixdownTarget
     readonly property string workspaceTag: chorusTarget ? controller.text("真人人声修音") : controller.text("混音")

@@ -28,8 +28,23 @@ _SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 _COMMIT40 = re.compile(r"/resolve/[0-9a-f]{40}/")
 
 
+def _semver_to_pep440(ver: str) -> str:
+    m = _SEMVER.fullmatch(ver)
+    if not m:
+        return ver
+    base = f"{m.group(1)}.{m.group(2)}.{m.group(3)}"
+    pre = m.group(4)
+    if not pre:
+        return base
+    pre_m = re.fullmatch(r"(alpha|beta|rc)[.-]?(\d+)", pre, flags=re.IGNORECASE)
+    if pre_m:
+        tag = {"alpha": "a", "beta": "b", "rc": "rc"}[pre_m.group(1).lower()]
+        return f"{base}{tag}{pre_m.group(2)}"
+    return base
+
+
 def sync_version_metadata(version: str, *, channel: str | None = None, root: Path = ROOT) -> dict:
-    """Atomically synchronize version across version.json, migration-rules.json, MigrationRules.cs, and VwaLauncher.csproj."""
+    """Atomically synchronize version across packaging files and root pyproject.toml."""
     ver = version.strip().removeprefix("v")
     m = _SEMVER.fullmatch(ver)
     if not m:
@@ -112,6 +127,21 @@ def sync_version_metadata(version: str, *, channel: str | None = None, root: Pat
             csproj_path.write_text(new_proj, encoding="utf-8")
             updated.append("packaging/velopack-launcher/VwaLauncher.csproj")
 
+    # 6. Root pyproject.toml (PEP 440)
+    pyproj_path = root / "pyproject.toml"
+    if pyproj_path.is_file():
+        pep_ver = _semver_to_pep440(ver)
+        pyproj_text = pyproj_path.read_text(encoding="utf-8")
+        new_pyproj = re.sub(
+            r'(?m)^version\s*=\s*"[^"]+"',
+            f'version = "{pep_ver}"',
+            pyproj_text,
+            count=1,
+        )
+        if new_pyproj != pyproj_text:
+            pyproj_path.write_text(new_pyproj, encoding="utf-8", newline="\n")
+            updated.append("pyproject.toml")
+
     return {"version": ver, "channel": eff_channel, "assembly_version": asm_ver, "updated": updated}
 
 
@@ -152,6 +182,13 @@ def check_version_sync(root: Path = ROOT) -> dict:
         props_text = props_path.read_text(encoding="utf-8")
         if f">{ver}</VwaVersion>" not in props_text:
             errors.append(f"packaging/Directory.Build.props <VwaVersion> != {ver!r}")
+
+    pyproj_path = root / "pyproject.toml"
+    if pyproj_path.is_file():
+        pep_ver = _semver_to_pep440(ver)
+        pyproj_text = pyproj_path.read_text(encoding="utf-8")
+        if f'version = "{pep_ver}"' not in pyproj_text:
+            errors.append(f"pyproject.toml version != {pep_ver!r} (for {ver!r})")
 
     return {"ok": not errors, "version": ver, "channel": ch, "errors": errors}
 
@@ -269,10 +306,11 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
             ok = False
             gates["package_manifests"] = {"ok": False, "error": str(exc)}
 
-    # 3. i18n zero-missing gate
+    # 3. i18n zero-missing + zero-unused gate (aligned with test_i18n.py)
     i18n_script = root / "tools" / "extract_i18n.py"
     proc = subprocess.run(
-        [sys.executable, "-B", str(i18n_script), "--check", "--max-missing-en", "0", "--max-missing-ja", "0"],
+        [sys.executable, "-B", str(i18n_script), "--check", "--audit-unused",
+         "--max-missing-en", "0", "--max-missing-ja", "0"],
         cwd=str(root),
         capture_output=True,
         text=True,
@@ -280,11 +318,16 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
         errors="replace",
         timeout=30,
     )
+    i18n_out = (proc.stdout or proc.stderr).strip()
+    unused_match = re.search(r"unused:\s*unique=(\d+)", i18n_out)
+    unused_count = int(unused_match.group(1)) if unused_match else 0
+    i18n_ok = proc.returncode == 0 and unused_count == 0
     gates["i18n_complete"] = {
-        "ok": proc.returncode == 0,
-        "summary": (proc.stdout or proc.stderr).strip(),
+        "ok": i18n_ok,
+        "unused_unique": unused_count,
+        "summary": i18n_out,
     }
-    if proc.returncode != 0:
+    if not i18n_ok:
         ok = False
 
     # 4. src/ bytecode hygiene
@@ -323,7 +366,7 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
     # 6. Optional real .NET 8 Velopack launcher build check
     if check_launcher_build:
         try:
-            with tempfile.TemporaryDirectory(prefix="vwa-gate-launcher-") as tmp:
+            with tempfile.TemporaryDirectory(prefix="vwa-gate-launcher-", ignore_cleanup_errors=True) as tmp:
                 ver = vs["version"] or "4.0.0-beta.4"
                 exe = build_velopack.publish_launcher(Path(tmp), version=ver)
                 info = subprocess.run(

@@ -547,9 +547,21 @@ def _reject_pending(root, plan, receipt, installed, reason, message, *, supersed
 
 
 def pending_update(root=None):
+    explicit_root = root
     root = Path(ROOT if root is None else root).resolve()
     from vwa.app import velopack_bridge
-    vpk_pending = velopack_bridge.pending_velopack_update(root)
+    from vwa import resolve_layout_roots
+    installed_ver = str(installation_version_data(root).get('version') or current_version() or '')
+    data_dir = resolve_layout_roots(root).data_root if explicit_root is None else root
+    vpk_pending = velopack_bridge.pending_velopack_update(
+        data_dir, installed_version=installed_ver,
+    )
+    if vpk_pending is None and explicit_root is not None:
+        layout_data = resolve_layout_roots(root).data_root
+        if layout_data != data_dir:
+            vpk_pending = velopack_bridge.pending_velopack_update(
+                layout_data, installed_version=installed_ver,
+            )
     if vpk_pending is not None:
         return vpk_pending
     try:

@@ -195,21 +195,24 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertFalse(hasattr(chorus_pitch_dsp, "_rubberband"))
         self.assertIn(chorus_pitch_dsp.resolve_pitch_engine("r3"), ("signalsmith", "vwa"))
 
-        # 2. Isolated copy sync_version_metadata updates all 4 files atomically
-        with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-") as tmp:
+        # 2. Isolated copy sync_version_metadata updates all 6 files atomically
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-", ignore_cleanup_errors=True) as tmp:
             fake = Path(tmp).resolve()
             (fake / "packaging" / "velopack-launcher").mkdir(parents=True)
             for rel in (
                 "packaging/version.json",
                 "packaging/migration-rules.json",
                 "packaging/MigrationRules.cs",
+                "packaging/Directory.Build.props",
                 "packaging/velopack-launcher/VwaLauncher.csproj",
+                "pyproject.toml",
             ):
                 shutil.copy2(ROOT / rel, fake / rel)
             res = release_gate.sync_version_metadata("4.0.0-beta.9", root=fake)
             self.assertEqual(res["version"], "4.0.0-beta.9")
             self.assertEqual(res["channel"], "beta")
-            self.assertEqual(len(res["updated"]), 4)
+            self.assertEqual(len(res["updated"]), 6)
+            self.assertIn('version = "4.0.0b9"', (fake / "pyproject.toml").read_text(encoding="utf-8"))
             vs = release_gate.check_version_sync(fake)
             self.assertTrue(vs["ok"], vs)
 
@@ -272,6 +275,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
                 self.assertTrue(ok_local["has_full"] and ok_local["has_delta"])
             finally:
                 srv.shutdown()
+                srv.server_close()
 
     def test_release_docs_parity_catches_stale_version_and_retired_tokens(self):
         with tempfile.TemporaryDirectory(prefix="vwa-docs-gate-", ignore_cleanup_errors=True) as tmp:

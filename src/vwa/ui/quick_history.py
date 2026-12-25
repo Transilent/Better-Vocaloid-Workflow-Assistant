@@ -880,26 +880,26 @@ class QuickHistory(QObject):
             return {'ok': False, 'error': tr('当前有其他处理正在进行，请等待完成后再清理。'), 'blocked': [], 'clearable': []}
         rows_by_id = {row['jobId']: row for row in bridge.state.task_rows}
         cross_refs = {}
-        if not clean_only:
-            try:
-                known = set(job_directories())
-                ref_rows = _references(known)
-                target_paths = []
-                for j in jobs:
-                    try:
-                        target_paths.append((j, Path(j).resolve()))
-                    except OSError:
-                        continue
-                for path, owner, _ in ref_rows:
+        if not clean_only and self._size_cache:
+            target_paths = []
+            for j in jobs:
+                try:
+                    target_paths.append((j, Path(j).resolve()))
+                except OSError:
+                    continue
+            for owner_key, entry in self._size_cache.items():
+                try:
+                    owner_path = Path(owner_key).resolve()
+                except OSError:
+                    continue
+                for path in (entry.get('references') or ()):
                     for raw_job, target_path in target_paths:
-                        if owner == target_path:
+                        if owner_path == target_path:
                             continue
                         if (path == target_path
                                 or path.is_relative_to(target_path)
                                 or target_path.is_relative_to(path)):
                             cross_refs.setdefault(raw_job, tr('其他歌曲仍在使用这首歌的文件'))
-            except (OSError, ValueError):
-                pass
         blocked = []
         clearable = []
         for job in jobs:

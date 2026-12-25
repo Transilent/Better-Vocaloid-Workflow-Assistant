@@ -132,6 +132,22 @@ class Smoke(unittest.TestCase):
                 self.assertTrue(fin_xhost['isError'], fin_xhost)
                 self.assertEqual(fin_xhost['structuredContent']['code'], 'RUNTIME_REQUIRED', fin_xhost)
 
+    def test_installed_wheel_modules_import_cleanly(self):
+        """Run on both Windows and Ubuntu CI (--installed) to catch missing transitive imports & OS traps."""
+        if not INSTALLED:
+            return
+        import importlib
+        import vwa as installed_vwa
+        pkg_root = Path(installed_vwa.__file__).resolve().parent
+        mods = []
+        for py_file in sorted(pkg_root.rglob('*.py')):
+            rel = py_file.relative_to(pkg_root.parent).with_suffix('')
+            parts = rel.parts[:-1] if rel.name == '__init__' else rel.parts
+            mods.append('.'.join(parts))
+        self.assertGreater(len(mods), 80)
+        for name in mods:
+            importlib.import_module(name)
+
 
 class Package(unittest.TestCase):
     def test_metadata(self):

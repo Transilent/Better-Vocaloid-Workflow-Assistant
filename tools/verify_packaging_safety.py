@@ -195,7 +195,7 @@ def require_names(expected, available, scope):
 
 def detached_import_smoke(sources, root):
     # Only copy selected Python sources. No writable links or runtime mounts.
-    with tempfile.TemporaryDirectory(prefix='vwa-portable-import-') as folder:
+    with tempfile.TemporaryDirectory(prefix='vwa-portable-import-', ignore_cleanup_errors=True) as folder:
         stage = Path(folder)
         for target, source in sources.items():
             if target.startswith('src/') and target.endswith('.py'):
