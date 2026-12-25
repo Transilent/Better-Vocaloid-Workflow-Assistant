@@ -103,7 +103,7 @@ Visit the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-W
 
 ## For AI Agents & MCP Integration
 
-VWA ships both a cross-platform pure-Python package **`vwa-mcp`** on [PyPI](https://pypi.org/project/vwa-mcp/) and the Official MCP Registry (`io.github.Transilent/vwa-mcp`, latest `4.3.1` — run directly via `uvx vwa-mcp` for phrase inspection, Hanzi attachment, multi-style sparse compilation, and 16+ format conversion) and a full Windows desktop runtime (`src/vwa/mcp/server.py`, 10 stable tools, 23 `song_ops` actions covering reference injection, batch style distillation, render-diff QA, separation/transcription, `chorus_ops`, mixdown export, checkpoints, and undo).
+VWA ships both a cross-platform pure-Python package **`vwa-mcp`** on [PyPI](https://pypi.org/project/vwa-mcp/) and the Official MCP Registry (`io.github.Transilent/vwa-mcp`, latest `4.3.2` — run directly via `uvx vwa-mcp` for phrase inspection, Hanzi attachment, multi-style sparse compilation, score auditing, host readiness packaging, and 16+ format conversion) and a full Windows desktop runtime (`src/vwa/mcp/server.py`, 10 stable tools, 25 `song_ops` actions covering reference injection, batch style distillation, render-diff QA, host finalization, separation/transcription, `chorus_ops`, mixdown export, checkpoints, and undo).
 
 - **Machine-readable index**: [llms.txt](llms.txt)
 - **Installable Agent Skill**: [skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)

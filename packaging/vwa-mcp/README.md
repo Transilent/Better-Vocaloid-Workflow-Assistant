@@ -70,11 +70,11 @@ exchange root. Use a fresh song-local `output` with the source extension.
 | `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
 | `finalize_host_project` | Optional `source`, `target_host`, `voicebank_name`, `backing_audio`, `package_dir`, `output`, `strip_silent_audio`, `strip_empty_vocal_tracks`, `max_pts_per_note`, `dry_run`, plus `actor`, `if_revision`, `command_id`, `note` |
 
-The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
+`arrange_phrase_styles`, `inject_reference_to_score` and `finalize_host_project` accept `actor`, `if_revision`, `command_id` and `note` for mutations.
 Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
 For dual display, supply matching Hanzi for a score with pinyin notes. Unmatched text can fall back to score lyrics.
 Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `source` (alias `mode`) to
 `style`, `reference` or `blend`. A `card` can be a built-in ID, a saved `card_id` or a scoped file.
 Optional controls are `strength`, `pitch`, `pitch_amount`, `dynamics`, `adherence` and `transition_ms`.
 Density accepts `editable` (default), `dense` or `original`. Check the host mapping in `capability_negotiation`.
-The last three actions require the desktop server. Injection rejects confidence below 0.8 before publication.
+`inject_reference_to_score`, `distill_style_card` and `diff_rendered_vocal` require the desktop server (`finalize_host_project` runs in `lightweight_score` for same-host validation/packaging; cross-host conversion requires `LibreSVIP`). Injection rejects confidence below 0.8 before publication.

@@ -45,6 +45,8 @@
 | inject_reference_to_score | 对已有干净工程无损注入原唱白盒参数（100% 保留原音符与歌词不动，三级自动对齐），导出新工程副本与 `<output-stem>.injection_receipt.json`（需 `desktop_full`）。 |
 | diff_rendered_vocal | 成品质检（原唱 vs 外部编辑器渲染干声）：自动完成全局偏移校准与响度匹配，逐句/逐音符诊断音准、颤音、抢拖拍、响度与气声偏差，返回带目标宿主通道名与具体音节的拟人可实操修复建议并保存 `render_diff_report.json`（需 `desktop_full`）。 |
 | finalize_host_project | 宿主工程就绪门禁与便携打包：校验声库绑定（识别未绑定与 `Tianyi_CHN` 等默认占位）、音频引用便携性与静音伴奏轨、曲线密度与高危待核对项；支持绑定 `voicebank_name`、替换 `backing_audio` 并打包至相对目录 `package_dir`，诚实返回 `host_ready` 与阻断清单（跨平台轻量版支持同格式校验打包）。 |
+| audit_score | 一键乐谱体检：估算曲目调式、检测稀疏副轨、幽灵碎音/音高跳变/歌词异常与曲线密度，返回可直接交由 `preview_edits`/`edit_notes` 确认的 `ready_operations`（跨平台轻量版可用）。 |
+| compare_lyrics | 带状 DP 汉字↔拼音逐字对照：传入 `reference_text`，返回一致率与逐字对齐状态（一致/错字/丢字/多字，跨平台轻量版可用）。 |
 | inspect_tuning | 可用 anchor_offset 和 anchor_limit 控制锚点分页。默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves，返回 `note_id`、`placement_id`、`editable_fields`、分页稀疏锚点与 `source_sha256`。 |
 | edit_notes / edit_curves / batch / preview_edits | 通过无损 `ScoreEditEngine` 预览或提交稀疏音符/曲线编辑（覆盖 `svp`/`acep`/`ustx`/`vpr`/`vprx`/`vsqx` 原生稀疏 Codec；写操作建议传 `if_revision` 与 `command_id`）。 |
 | apply_tuning | mode 选 reference、style 或 preserve。参考音频 source_audio 默认主唱或人声，双轨另需和声。风格需 style_path。可传 output、strength（0–1）及下列开关。 |
@@ -88,14 +90,14 @@ exchange root. Use a fresh song-local `output` with the source extension.
 | `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
 | `finalize_host_project` | Optional `source`, `target_host`, `voicebank_name`, `backing_audio`, `package_dir`, `output`, `strip_silent_audio`, `strip_empty_vocal_tracks`, `max_pts_per_note`, `dry_run`, plus `actor`, `if_revision`, `command_id`, `note` |
 
-The first three accept `actor`, `if_revision`, `command_id` and `note` for mutations.
+`arrange_phrase_styles`, `inject_reference_to_score` and `finalize_host_project` accept `actor`, `if_revision`, `command_id` and `note` for mutations.
 Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
 For dual display, supply matching Hanzi for a score with pinyin notes. Unmatched text can fall back to score lyrics.
 Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `source` (alias `mode`) to
 `style`, `reference` or `blend`. A `card` can be a built-in ID, a saved `card_id` or a scoped file.
 Optional controls are `strength`, `pitch`, `pitch_amount`, `dynamics`, `adherence` and `transition_ms`.
 Density accepts `editable` (default), `dense` or `original`. Check the host mapping in `capability_negotiation`.
-The last three actions require the desktop server. Injection rejects confidence below 0.8 before publication.
+`inject_reference_to_score`, `distill_style_card` and `diff_rendered_vocal` require the desktop server (`finalize_host_project` runs in `lightweight_score` for same-host validation/packaging; cross-host conversion requires `LibreSVIP`). Injection rejects confidence below 0.8 before publication.
 
 参考调音可选 dynamics、tension、breathiness、voicing、falsetto、mouth_opening、phoneme_timing、auto_breath。SVP 支持 loudness_compensation 和 calibration_applied。以返回的 capability_negotiation 为准，检查实际写入和降级项。
 

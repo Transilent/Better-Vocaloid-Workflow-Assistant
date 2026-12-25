@@ -39,13 +39,16 @@ This guide follows the actual pages, buttons, and options in VWA's desktop UI �
 
 ---
 
-## 3. Vocal Synth Tuning & Batch Lyrics
+## 3. Review & Quick Tune (3-Tab Workbench)
 
-- Open task outputs or local projects (`SVP` SV1/SV2, `USTX`, `VPR`, `VPRX`, `VSQX`, `ACEP`, `UFData`, etc.) for non-destructive 3-layer editing (notes, style/reference regions, drawn pitch curves).
-- **Piano Roll Toolbar**:
-  - **Undo / Redo**, **Copy as `commonnote`**, **Paste `commonnote`** (appends clipboard notes to the active track with single-step Undo/Redo; pasting into SynthV/OpenUtau requires native support or a companion script), zoom, pointer, style-region brush, pitch pen/eraser, grid snap, and parameter lanes.
-  - **Batch Lyric Fill** (up to 4,096 notes): fills whole track when unselected, forward from a single selected note, or selection-only for multi-select; includes **Toneless Chinese Pinyin** mode (`ü→v` and polyphone handling) for VOCALOID editors.
-- **Style & Mimicry Panel**: choose **Mimic Reference Vocal** or **Apply Singing Style**, blend optional accent styles, adjust strength/dynamics/tension/breathiness, and export as a new file.
+- Open task outputs or local projects (`SVP` SV1/SV2, `USTX`, `VPR`, `VPRX`, `VSQX`, `ACEP`, `UFData`) in the unified 3-tab workbench (**Review & Lyrics | Style & Export | Render QA**), or use Preparation's dual-mode tab (**Inject Reference Vocal into Existing Score**) to inject sparse white-box parameters while keeping 100% of existing notes and lyrics untouched.
+- **Tab 1 — Review & Lyrics**:
+  - Authoritative phrase directory (YRC/LRC → punctuation → breath valleys) with automatic spaced Pinyin formatting and **Attach Hanzi Reference** (dual Hanzi/Pinyin display without altering note Pinyin), plus batch lyric fill and banded-DP comparison/CSV export.
+  - Lossless `ScoreEditEngine` review fixes, **Undo / Redo**, **`commonnote` copy/paste**, and soft-piano fallback audition when no reference vocal is attached.
+- **Tab 2 — Style & Export**:
+  - Live read-only sparse curve preview (`Pitch / Dynamics / Tension / Breathiness`, optional hand-draw), multi-phrase checkbox selection for batch multi-style arrangement, inline **White-Box Style Distillation Card**, and host capability negotiation preview.
+- **Tab 3 — Render QA**:
+  - Import rendered vocal WAV from your external editor to compare against the reference vocal with automatic global offset calibration, loudness-matched A/B auditioning, and host-channel-specific phrase/note suggestions.
 
 ---
 

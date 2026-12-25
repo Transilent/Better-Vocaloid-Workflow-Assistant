@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 
 [assembly: AssemblyVersion("4.2.0.0")]
 [assembly: AssemblyFileVersion("4.2.0.0")]
-[assembly: AssemblyInformationalVersion("4.2.0-beta.1")]
+[assembly: AssemblyInformationalVersion("4.2.0-beta.2")]
 
 namespace VwaMigration
 {

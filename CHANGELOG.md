@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.2.0-beta.2 — 2026-12-26
+
+### 全链路联调根治、Agent 交付门禁与桌面交互彻底收口（v4.2.0-beta.1 及 v4.x 用户可在测试通道热更）
+- **白盒声学与 MCP 闭环升级（Wave 1–4，`vwa-mcp 4.3.2`，共 25 项 `song_ops`）**：
+  - 新增 **`audit_score`**（一键估调式、识别稀疏副轨/幽灵碎音/音高跳变/歌词异常与曲线密度，直接产出可执行 `ready_operations`）与 **`finalize_host_project`**（校验声库绑定含默认占位识别、音频引用便携性、静音伴奏轨、曲线密度与高危待核对项核销，支持同格式与跨格式转换便携打包）；
+  - 修复跨树 `VWA_DESKTOP_ROOT` 路径绑定、`vwa-mcp` 瘦包 10 个缺失传递依赖与 Linux/macOS `ctypes.wintypes` 跨平台导入问题，新增隔离全模块导入校验与 `SERVER_INFO` 版本一致性门禁；
+  - 支持 `inspect_tuning` `compact` 分页、秒单位音符编辑、`decimate_curve` 真正稀疏化、参考分析缓存、4× 真峰值限幅器与 `NaN` 防护；移除设置页废弃的 `mcp_live_bridge` 占位开关。
+- **用户反馈与导出/核对可靠性根治**：
+  - 修复调音页「改为建议音高」与「导出工程」静默无反应：切换为字段级显式锁、VOCALOID 弯音超限时自动抬高 PBS、ACEP 跨目录导出弹窗支持「一键改存到原工程目录」；修复 `TuningArrangement` 丢失 `Layout.fillWidth` 导致的文本重叠；
+  - 修复单轨模式下仍可选「和声精修」并导出和声轨的问题，以及单轨预设保存/套用丢失 `duality` 分轨器；恢复准备页完成后修改参数的「以当前设置重新准备」主按钮，修复切源后误重跑旧歌与批量队列在导入/注入模式下的阻塞；准备页底栏收敛为严格单行，修复 `Loader` 内层边距导致的 12px 错位并加固静态哨兵；
+  - 重整历史工程页层级（合并顶部操作栏、折叠精简参数写入摘要并移至文件列表下方）；新增 `RecoveryBanner` 丢弃确认与懒加载崩溃恢复修复，修通 Chorus `Ctrl+S` 无参保存快捷键。
+- **全仓弹窗、通知、文件锁、迁移与交付回流根治**：
+  - 将 `UiToastStack` 抬升至 `Overlay.overlay`（`z: 10000`）彻底解决模态窗遮挡 Toast 问题；所有清理/重命名/选帧弹窗补齐行内错误提示与「跳过占用项」；
+  - 修复 `_start_task_mutation` 遗留绿色「正在清理…」常驻提示条、空闲已访问页面永久锁死删除与 `QFileSystemWatcher` 目录句柄泄漏、以及 `safeSaveAndClose()` 吞掉子面板保存失败的问题；
+  - 修复 Velopack 首次升级迁移静默清空老版本 `jobs/` 历史工程登记、`updater.pending_update()` 错读 `APP_ROOT`、JIZURA 动态歌词 PV 跨线程回流被 Qt 丢弃、以及 `project_io.library()` 进程内污染 `APPDATA`/`LOCALAPPDATA` 影响 TuneLab 启动的问题。
+
 ## 4.2.0-beta.1 — 2026-12-24
 
 ### 公测版亮点与核心改进（v4.0.0–v4.1.0 用户切至测试通道可在应用内一键增量热更）

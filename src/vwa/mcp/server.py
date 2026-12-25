@@ -17,7 +17,7 @@ from vwa.state.project_state import read_project, resolve_paths, update_project
 
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
-SERVER_INFO = {'name': 'VWA', 'version': '4.3.1'}
+SERVER_INFO = {'name': 'VWA', 'version': '4.3.2'}
 MAX_REQUEST_BYTES = 1024 * 1024
 
 

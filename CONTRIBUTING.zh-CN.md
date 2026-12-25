@@ -8,7 +8,7 @@
 
 ## 最值得参与的贡献方向（v4.2 实机收口 & v4.3 研究赛道）
 
-VWA 4.2 已完成白盒人声中枢转型（[ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)）：包括共享 Chorus 纯声学/谱面匹配底座下沉、权威三档分句与拼音/汉字双层对照、准备页「已有工程注入原唱」、重构后的「校对与快速调教」三 Tab（核对与灌词 / 风格与导出 / 成品质检，旧全屏 `StyleWorkshop.qml` 已彻底退场）、**`vwa-mcp 4.3.1`**（PyPI & 官方 MCP Registry）以及 P0+P1 冷启动/切页/内存优化。如果你打算为 VWA 写代码或贡献真实素材，以下赛道收益最高（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
+VWA 4.2 已完成白盒人声中枢转型（[ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)）：包括共享 Chorus 纯声学/谱面匹配底座下沉、权威三档分句与拼音/汉字双层对照、准备页「已有工程注入原唱」、重构后的「校对与快速调教」三 Tab（核对与灌词 / 风格与导出 / 成品质检，旧全屏 `StyleWorkshop.qml` 已彻底退场）、**`vwa-mcp 4.3.2`**（25 项 `song_ops`，新增 `audit_score` 与 `finalize_host_project`）以及 P0+P1 冷启动/切页/内存优化。如果你打算为 VWA 写代码或贡献真实素材，以下赛道收益最高（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
 
 1. **真实外部宿主回开与成品质检校准（高优先级）**
    - 在真实 Synthesizer V / VOCALOID / OpenUtau / TuneLab / ACE Studio 中打开 VWA 导出的稀疏工程并反馈手修观感（尤其是整曲 USTX 力度轨稀疏度、SV2 曲线与 VSQX/VPR 边界）；

@@ -104,7 +104,7 @@ VWA（Vocaloid Workflow Assistant）是一个以「单首歌曲」为中心组�
 
 ## 面向 AI Agent 与本地 MCP 接入
 
-VWA 提供 **跨平台纯 Python 轻量包 `vwa-mcp`**（已上架 [PyPI](https://pypi.org/project/vwa-mcp/) 与官方 MCP Registry `io.github.Transilent/vwa-mcp`，最新 `4.3.1`，支持 `uvx vwa-mcp` 零配置体验乐句检视、挂汉字对照、多风格稀疏编译与 16+ 格式互转）以及 Windows 桌面完整档位（`src/vwa/mcp/server.py`，稳定 10 工具、23 项 `song_ops` 动作，覆盖原唱注入、风格卡蒸馏、成品质检、人声分离扒谱、人声修音 `chorus_ops`、多轨混音导出与检查点撤销）。Claude Code、Codex、Cursor、Antigravity 等支持 MCP 的 AI 助手可直接接入。
+VWA 提供 **跨平台纯 Python 轻量包 `vwa-mcp`**（已上架 [PyPI](https://pypi.org/project/vwa-mcp/) 与官方 MCP Registry `io.github.Transilent/vwa-mcp`，最新 `4.3.2`，支持 `uvx vwa-mcp` 零配置体验乐句检视、挂汉字对照、多风格稀疏编译、乐谱体检、宿主就绪打包与 16+ 格式互转）以及 Windows 桌面完整档位（`src/vwa/mcp/server.py`，稳定 10 工具、25 项 `song_ops` 动作，覆盖原唱注入、风格卡蒸馏、成品质检、宿主就绪打包、人声分离扒谱、人声修音 `chorus_ops`、多轨混音导出与检查点撤销）。Claude Code、Codex、Cursor、Antigravity 等支持 MCP 的 AI 助手可直接接入。
 
 - **面向大模型的结构化索引**：[llms.txt](llms.txt)
 - **可安装的 Agent Skill 指南**：[skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)
