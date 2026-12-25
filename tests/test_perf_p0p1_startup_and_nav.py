@@ -137,6 +137,21 @@ class NavigationTests(unittest.TestCase):
                 for tab in (1, 2, 0):
                     item('tuningTabs').activated.emit(tab)
                     self.assertEqual(item('tuningPage').property('workspaceTab'), tab)
+                    if tab == 1:
+                        wait(lambda: item('applyPhraseStyle') and item('applyPhraseStyle').isVisible()
+                             and item('tuningHostCapabilityCard') and item('tuningHostCapabilityCard').isVisible()
+                             and item('tuningHostCapabilityCard').width() > 0)
+                        QTest.qWait(30)
+                        from PySide6.QtCore import QPointF
+                        src = item('phraseSource')
+                        btn = item('applyPhraseStyle')
+                        host = item('tuningHostCapabilityCard')
+                        self.assertGreater(src.width(), 200)
+                        self.assertGreater(host.width(), 200)
+                        self.assertGreater(btn.mapToScene(QPointF(0, 0)).y(),
+                                           src.mapToScene(QPointF(0, 0)).y() + src.height() + 40)
+                        self.assertGreater(host.mapToScene(QPointF(0, 0)).x(),
+                                           src.mapToScene(QPointF(0, 0)).x() + src.width() - 20)
                     if tab == 2:
                         self.assertTrue(item('tuningRenderDiffCard').isVisible())
                 QTest.keyClick(window, Qt.Key_L, Qt.ControlModifier)

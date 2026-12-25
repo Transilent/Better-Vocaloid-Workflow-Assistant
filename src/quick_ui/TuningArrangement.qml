@@ -148,7 +148,8 @@ Item {
                     anchors.margins: 8
                     spacing: 6
                     RowLayout {
-                                spacing: 8
+                        Layout.fillWidth: true
+                        spacing: 8
                         UiSegmentedControl {
                             theme: panel.theme
                             objectName: "tuningCurveChannel"
@@ -166,7 +167,8 @@ Item {
                             state: panel.curveStatus.busy ? "running" : (panel.curveStatus.hasStylePitch ? "ready" : "idle")
                         }
                         Hint {
-                                        elide: Text.ElideRight
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
                             maximumLineCount: 1
                             text: panel.curveStatus.busy
                                 ? panel.t("正在刷新当前乐句曲线预览…")
@@ -190,7 +192,8 @@ Item {
                     TuningParameterLane {
                         id: previewPitchLane
                         visible: panel.laneChannel === 0
-                                Layout.fillHeight: true
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
                         theme: panel.theme
                         controller: panel.controller
                         roll: panel.roll
@@ -202,7 +205,8 @@ Item {
                         id: previewExprLane
                         objectName: "tuningExpressionLane"
                         visible: panel.laneChannel !== 0
-                                Layout.fillHeight: true
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
                         radius: 6
                         color: panel.theme.base
                         border.color: panel.theme.line
@@ -297,7 +301,8 @@ Item {
                     // 左卡：白盒表达配置 (~60%)
                     UiCard {
                         theme: panel.theme
-                                Layout.preferredWidth: 3
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 3
                         Layout.alignment: Qt.AlignTop
                         Layout.margins: 12
                         Layout.rightMargin: 0
@@ -308,7 +313,8 @@ Item {
                             anchors.margins: 12
                             spacing: 10
                             RowLayout {
-                                                SectionTitle { text: panel.selectionHeading; Layout.fillWidth: true }
+                                Layout.fillWidth: true
+                                SectionTitle { text: panel.selectionHeading; Layout.fillWidth: true }
                                 Button {
                                     quiet: true
                                     leadingGlyph: "palette"
@@ -319,7 +325,8 @@ Item {
                             UiSegmentedControl {
                                 objectName: "phraseSource"
                                 theme: panel.theme
-                                                labels: panel.sources
+                                Layout.fillWidth: true
+                                labels: panel.sources
                                 currentIndex: panel.mode
                                 onActivated: i => panel.mode = i
                             }
@@ -327,7 +334,8 @@ Item {
                             // 参考原唱绑定条（紧贴原唱 / 原唱+染色时显示）
                             Rectangle {
                                 visible: panel.mode !== 1
-                                                implicitHeight: refRow.implicitHeight + 12
+                                Layout.fillWidth: true
+                                implicitHeight: refRow.implicitHeight + 12
                                 radius: 6
                                 color: panel.theme.bgRaised
                                 border.color: panel.theme.line
@@ -337,7 +345,8 @@ Item {
                                     anchors.margins: 8
                                     spacing: 8
                                     Label {
-                                                                color: panel.controller.studioReference ? panel.theme.text : panel.theme.muted
+                                        Layout.fillWidth: true
+                                        color: panel.controller.studioReference ? panel.theme.text : panel.theme.muted
                                         font.pixelSize: 12
                                         elide: Text.ElideMiddle
                                         text: panel.controller.studioReference
@@ -354,9 +363,11 @@ Item {
                             // 可视化风格卡片网格（套用风格卡片 / 原唱+风格染色时显示；限高滚动保证下方滑块与应用按钮常驻首屏）
                             ColumnLayout {
                                 visible: panel.mode !== 0
-                                                spacing: 6
+                                Layout.fillWidth: true
+                                spacing: 6
                                 RowLayout {
-                                                        spacing: 6
+                                    Layout.fillWidth: true
+                                    spacing: 6
                                     SectionTitle { text: panel.t("选择白盒风格卡片"); Layout.fillWidth: true }
                                     Hint {
                                         visible: panel.styleCards.length > 4
@@ -374,7 +385,8 @@ Item {
                                 }
                                 ScrollView {
                                     id: cardScroll
-                                                        Layout.preferredHeight: Math.min(cardFlow.implicitHeight + 4, 216)
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.min(cardFlow.implicitHeight + 4, 216)
                                     clip: true
                                     contentWidth: availableWidth
                                     ScrollBar.vertical: UiScrollBar { theme: panel.theme }
@@ -400,13 +412,15 @@ Item {
                                                     anchors.margins: 8
                                                     spacing: 3
                                                     RowLayout {
-                                                                                                spacing: 6
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
                                                         Rectangle {
                                                             width: 8; height: 8; radius: 4
                                                             color: cardTile.modelData.color || panel.theme.accent
                                                         }
                                                         Label {
-                                                                                                        text: cardTile.modelData.label
+                                                            Layout.fillWidth: true
+                                                            text: cardTile.modelData.label
                                                             color: panel.theme.text
                                                             font.weight: Font.DemiBold
                                                             font.pixelSize: 12
@@ -414,7 +428,8 @@ Item {
                                                         }
                                                     }
                                                     Label {
-                                                                                                text: cardTile.modelData.summary
+                                                        Layout.fillWidth: true
+                                                        text: cardTile.modelData.summary
                                                         color: panel.theme.muted
                                                         font.pixelSize: 11
                                                         wrapMode: Text.Wrap
@@ -467,9 +482,11 @@ Item {
                             // 具体白盒参数勾选（紧贴原唱 / 原唱+染色时显示，与准备页口径一致）
                             ColumnLayout {
                                 visible: panel.mode !== 1 && panel.channelStates.length > 0
-                                                spacing: 6
+                                Layout.fillWidth: true
+                                spacing: 6
                                 RowLayout {
-                                                        SectionTitle { text: panel.t("写入哪些白盒参数"); Layout.fillWidth: true }
+                                    Layout.fillWidth: true
+                                    SectionTitle { text: panel.t("写入哪些白盒参数"); Layout.fillWidth: true }
                                     UiSegmentedControl {
                                         theme: panel.theme
                                         labels: [panel.t("稀疏可手修"), panel.t("紧贴精细")]
@@ -478,7 +495,8 @@ Item {
                                     }
                                 }
                                 Flow {
-                                                        spacing: 8
+                                    Layout.fillWidth: true
+                                    spacing: 8
                                     Repeater {
                                         model: panel.channelStates
                                         delegate: UiCheckBox {
@@ -495,7 +513,8 @@ Item {
 
                             // 紧凑动态滑块（绝不显示当前模式无意义的滑块）
                             GridLayout {
-                                                columns: leftCardCol.width > 420 ? 2 : 1
+                                Layout.fillWidth: true
+                                columns: leftCardCol.width > 420 ? 2 : 1
                                 columnSpacing: 14
                                 rowSpacing: 6
                                 Amount { id: adherence; key: "adherence"; visible: panel.mode !== 1; fieldLabel: panel.t("原唱贴合度") }
@@ -513,7 +532,8 @@ Item {
 
                             // 提交与快捷操作（不重复放导出/外部打开）
                             Flow {
-                                                spacing: 6
+                                Layout.fillWidth: true
+                                spacing: 6
                                 Button {
                                     objectName: "applyPhraseStyle"
                                     primary: true
@@ -548,7 +568,8 @@ Item {
 
                     // 右卡：轨道底色、多风格总览与常驻宿主能力清单 (~40%)
                     ColumnLayout {
-                                Layout.preferredWidth: 2
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 2
                         Layout.alignment: Qt.AlignTop
                         Layout.margins: 12
                         Layout.leftMargin: 0
@@ -556,7 +577,8 @@ Item {
 
                         UiCard {
                             theme: panel.theme
-                                        implicitHeight: overviewCol.implicitHeight + 24
+                            Layout.fillWidth: true
+                            implicitHeight: overviewCol.implicitHeight + 24
                             ColumnLayout {
                                 id: overviewCol
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -567,13 +589,15 @@ Item {
                                 BasePicker { backing: true; visible: panel.phrases.hasBackingTrack }
                                 UiDivider { theme: panel.theme; Layout.fillWidth: true }
                                 Hint {
-                                                        text: panel.customSummary.length > 0
+                                    Layout.fillWidth: true
+                                    text: panel.customSummary.length > 0
                                         ? panel.t("当前轨道已定制 {0} 段局部风格，其余乐句继承默认底色。").replace("{0}", panel.customSummary.length)
                                         : panel.t("当前轨道全部乐句均继承默认底色。在左栏多选副歌等乐句即可单独套用风格。")
                                 }
                                 Flow {
                                     visible: panel.customSummary.length > 0
-                                                        spacing: 6
+                                    Layout.fillWidth: true
+                                    spacing: 6
                                     Repeater {
                                         model: panel.customSummary
                                         delegate: UiButton {
@@ -596,7 +620,8 @@ Item {
                         UiCard {
                             objectName: "tuningHostCapabilityCard"
                             theme: panel.theme
-                                        visible: !!panel.hostCaps.available
+                            Layout.fillWidth: true
+                            visible: !!panel.hostCaps.available
                             implicitHeight: capCol.implicitHeight + 24
                             ColumnLayout {
                                 id: capCol
@@ -604,40 +629,49 @@ Item {
                                 anchors.margins: 12
                                 spacing: 6
                                 RowLayout {
-                                                        SectionTitle { text: panel.t("当前格式支持能力"); Layout.fillWidth: true }
+                                    Layout.fillWidth: true
+                                    SectionTitle { text: panel.t("当前格式支持能力"); Layout.fillWidth: true }
                                     UiBadge { theme: panel.theme; text: String(panel.hostCaps.formatLabel || "") }
                                 }
                                 RowLayout {
                                     visible: (panel.hostCaps.direct || []).length > 0
-                                                        spacing: 6
+                                    Layout.fillWidth: true
+                                    spacing: 6
                                     UiStatusDot { theme: panel.theme; state: "ready"; Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
                                     Hint {
-                                                                color: panel.theme.text
+                                        Layout.fillWidth: true
+                                        color: panel.theme.text
                                         text: panel.t("直接写入：") + (panel.hostCaps.direct || []).join(" · ")
                                     }
                                 }
                                 RowLayout {
                                     visible: (panel.hostCaps.approximated || []).length > 0
-                                                        spacing: 6
+                                    Layout.fillWidth: true
+                                    spacing: 6
                                     UiStatusDot { theme: panel.theme; state: "warning"; Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
                                     Hint {
-                                                                text: panel.t("近似映射：") + (panel.hostCaps.approximated || []).join(" · ")
+                                        Layout.fillWidth: true
+                                        text: panel.t("近似映射：") + (panel.hostCaps.approximated || []).join(" · ")
                                     }
                                 }
                                 RowLayout {
                                     visible: (panel.hostCaps.unsupported || []).length > 0
-                                                        spacing: 6
+                                    Layout.fillWidth: true
+                                    spacing: 6
                                     UiStatusDot { theme: panel.theme; state: "error"; Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
                                     Hint {
-                                                                text: panel.t("当前软件不支持：") + (panel.hostCaps.unsupported || []).join(" · ")
+                                        Layout.fillWidth: true
+                                        text: panel.t("当前软件不支持：") + (panel.hostCaps.unsupported || []).join(" · ")
                                     }
                                 }
                                 NegotiationReceiptCard {
                                     theme: panel.theme
-                                                        receipt: panel.controller.view.negotiationReceipt || ({})
+                                    Layout.fillWidth: true
+                                    receipt: panel.controller.view.negotiationReceipt || ({})
                                 }
                                 Hint {
-                                                        text: panel.t("调整满意后，点击右上角「导出工程」保存新副本，或直接「外部编辑器打开」。")
+                                    Layout.fillWidth: true
+                                    text: panel.t("调整满意后，点击右上角「导出工程」保存新副本，或直接「外部编辑器打开」。")
                                 }
                             }
                         }
