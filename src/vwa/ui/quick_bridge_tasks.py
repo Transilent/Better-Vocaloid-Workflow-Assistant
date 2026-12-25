@@ -5,6 +5,7 @@ import sys
 import logging
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
 from PySide6.QtGui import QDesktopServices, QGuiApplication
+from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import clock_text, describe, error_text, failure_fields, journal_for, operation_event, phase
 from vwa.preparation import preparation_commands as preparation
 from vwa.ui import quick_results
