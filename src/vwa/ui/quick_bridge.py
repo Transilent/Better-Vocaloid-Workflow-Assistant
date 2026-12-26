@@ -7,7 +7,6 @@ from threading import Event, Thread
 from time import monotonic
 
 from PySide6.QtCore import QObject, Property, QSignalBlocker, QUrl, Signal, Slot, QTimer
-from PySide6.QtGui import QDesktopServices
 
 from vwa.app.common import (
     ROOT,
@@ -478,10 +477,6 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def showUserManual(self):
         self.userManualRequested.emit()
 
-    @Slot(result=str)
-    def userManualMarkdown(self):
-        return self._read_manual_markdown(full=False)
-
     def _read_manual_markdown(self, *, full=False):
         import re as _re
         order = ('docs/UserGuide.zh-CN.md', 'docs/QuickStart.zh-CN.md') if full else ('docs/QuickStart.zh-CN.md', 'docs/UserGuide.zh-CN.md')
@@ -514,14 +509,6 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             html,
         )
         return html
-
-    @Slot()
-    def openFullUserGuide(self):
-        candidate = ROOT / 'docs' / 'UserGuide.zh-CN.md'
-        if candidate.is_file():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(str(candidate.resolve()))))
-        else:
-            QDesktopServices.openUrl(QUrl('https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/UserGuide.zh-CN.md'))
 
     @Slot(bool)
     def finishQuickGuide(self, chosen):
@@ -1434,14 +1421,6 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def preparedStyleAction(self):
         return self._prepared_style_action
 
-
-    @Property(str, notify=taskArtifactChanged)
-    def selectedTaskArtifactId(self):
-        return self.state.selected_task_artifact_id
-
-    @Property('QVariantMap', notify=taskArtifactChanged)
-    def selectedTaskArtifact(self):
-        return dict(self.state.selected_task_artifact)
 
     @Property('QVariantMap', notify=taskPrimaryActionChanged)
     def taskPrimaryAction(self):

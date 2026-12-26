@@ -34,6 +34,7 @@ CI_L0_HYBRID_TESTS: frozenset[str] = frozenset({
     'test_perf_p0p1_startup_and_nav.py',
     'test_qml_zero_warning_gate.py',
     'test_ui_navigation_and_controls.py',
+    'test_ui_tuning_phrases_preparation_sources.py',
     'test_ux_contradictions_p0_p2.py',
 })
 

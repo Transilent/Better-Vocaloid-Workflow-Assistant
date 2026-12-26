@@ -757,7 +757,14 @@ def main():
             gc.enable()
 
 
+def test_no_era_named_test_files():
+    era = re.compile(r'^test_(?:wave|phase|stage|tier|m\d|p0_)', re.I)
+    offenders = sorted(p.name for p in TESTS_DIR.glob('test_*.py') if era.match(p.name))
+    assert not offenders, f'Name tests by domain and behavior instead of milestone: {offenders}'
+
+
 def _run_guards():
+    test_no_era_named_test_files()
     test_core_domains_do_not_import_chorus()
     test_no_qt_in_domain_modules()
     test_no_silent_except_exception()

@@ -38,7 +38,6 @@ from vwa.tuning.tuning_timeline import (
     SourceChanged,
     draft_projection as _draft_projection,
     load_project as _load_project,
-    stop_check as _stop_check,
 )
 from vwa.tuning import tuning_workflow as workflow
 from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes
@@ -876,24 +875,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         return self._saved_copy
 
 
-    @Property('QVariantMap', notify=notesChanged)
-    def trackOverview(self):
-        if not self.project:
-            return {}
-        span = max(.01, self._span)
-        first, last = self._left, self._left + span
-        overview = {}
-        for key in self.project.tracks:
-            rows = self.project.visible((key,), first, last)
-            if len(rows) > 400:
-                rows = [rows[round(i * (len(rows) - 1) / 399)] for i in range(400)]
-            low = min((row['pitch'] for row in rows), default=0)
-            spread = max(1, max((row['pitch'] for row in rows), default=0) - low)
-            overview[key] = [[(max(first, row['start']) - first) / span,
-                              (min(last, row['end']) - max(first, row['start'])) / span,
-                              (row['pitch'] - low) / spread] for row in rows]
-        return overview
-
     @Property('QVariantMap', notify=changed)
     def studioAmounts(self):
         return {**self._studio_amounts, 'strength': self._options['style_strength']}
@@ -984,10 +965,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     def studioPitch(self):
         return self._studio_plot
 
-    @Property('QVariantMap', notify=studioCurvesChanged)
-    def studioExpression(self):
-        return self._studio_expression
-
 
     @Property('QVariantList', notify=tracksChanged)
     def tracks(self):
@@ -1008,18 +985,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     def bindings(self):
         from vwa.tuning import tuning_viewmodel as _vm
         return _vm.build_binding_rows(self.project, self._options, self._indices(segments=True))
-
-    @Property('QVariantList', notify=changed)
-    def tuningTasks(self):
-        return list(self._tuning_tasks)
-
-    @Property('QVariantList', notify=changed)
-    def tuningTaskProjects(self):
-        return list(self._tuning_task_projects)
-
-    @Property(str, notify=changed)
-    def tuningTaskMessage(self):
-        return self._task_picker_message
 
 
     @Property('QVariantList', notify=regionsChanged)
@@ -1207,10 +1172,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._score_tool = 'note'
         self._selected_region, self._selected_notes = '', ()
 
-    @Slot(QUrl)
-    def reviewDraftRecovery(self, _url):
-        self.reloadLatestDraft()
-
     @Slot(bool)
     def resolveDraftRecovery(self, use_local):
         review = self._draft_review
@@ -1233,10 +1194,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             self.editingIssuesChanged.emit()
             self._refresh_review_from_draft()
         self.changed.emit()
-
-    @Slot()
-    def dismissDraftReview(self):
-        self.resolveDraftRecovery(False)
 
     @Slot()
     def reloadLatestDraft(self):
@@ -1445,45 +1402,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                                  reload_session=value[3], handoff=handoff, style_profile=profile, review_data=review)
 
         self._command('loading-session', '正在核验调音会话、来源、回执和编辑意图…', work, finish)
-
-    @Slot(QUrl)
-    def resumeSession(self, url):
-        if self.worker.kind or not (url.isLocalFile() or url.isEmpty()):
-            return
-        if url.isEmpty():
-            return
-        path = Path(url.toLocalFile()).resolve()
-        self._resume(path / 'session.json' if path.is_dir() else path)
-
-    @Slot(QUrl)
-    def setSessionLocation(self, url):
-        if self.worker.kind or not url.isLocalFile():
-            return
-        if self.job:
-            self._error(ValueError('关联准备任务的调音会话固定在任务目录中。'))
-            return
-        if self.candidate:
-            self._error(ValueError('当前结果仍保留在原会话中；请明确恢复该会话后再处理。'))
-            return
-        value, session = url.toLocalFile(), self.session
-
-        def work(stop, _send):
-            _stop_check(stop)
-            path = validate_job_root(value)
-            if not path.is_dir():
-                raise ValueError('调音会话保存位置必须是已有目录。')
-            if session and Path(native_path(session)).is_file():
-                raise ValueError('当前调音会话已创建；请继续该会话，或从其他会话中明确恢复。')
-            return path
-
-        def finish(path):
-            self._session_parent = path
-            if self.project:
-                key = engine.digest([self.project.project['path'], self.project.sha256, ''])[:24]
-                self.session = path / key / 'session.json'
-            self.state, self.message = 'ready', tr('已设置独立调音会话位置；首次生成时会在该目录下创建唯一子目录。')
-
-        self._command('session-location', '正在检查调音会话保存位置…', work, finish)
 
     @Slot()
     def reloadProject(self):
@@ -1810,53 +1728,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                                   else dict.fromkeys(_REFERENCE_FLAGS, False))})
             self._refresh_studio_reference()
 
-    @Slot(str, QUrl)
-    def bindReference(self, track, url):
-        if (self.project and track in self.project.editable and (url.isLocalFile() or url.isEmpty())
-                and self._options['expression_mode'] == 'reference'):
-            index = self.project.tracks[track]['index']
-            voice = 'vocals' if len(self.project.editable) == 1 else 'lead' if track == self.project.editable[0] else 'backing'
-            old = next((row for row in self._options['reference_sources'] if row['track_index'] == index), None)
-            if old:
-                voice = old['voice']
-            rows = [row for row in self._options['reference_sources'] if row['track_index'] != index]
-            if not url.isEmpty():
-                rows.append({'track_index': index, 'path': url.toLocalFile(), 'voice': voice})
-            else:
-                self._unbound_prepared_references.add(index)
-            self._set_options({'reference_sources': rows}, detach=False)
-            self._refresh_studio_reference()
-
-    @Slot(str, str)
-    def setReferenceVoice(self, track, voice):
-        if (self.project and track in self.project.editable and voice in ('lead', 'backing', 'vocals')
-                and self._options['expression_mode'] == 'reference'):
-            index = self.project.tracks[track]['index']
-            rows = [{**row, 'voice': voice} if row['track_index'] == index else row
-                    for row in self._options['reference_sources']]
-            self._set_options({'reference_sources': rows}, detach=False)
-
-    @Slot(str, QUrl, int)
-    def bindRetained(self, track, url, source_index):
-        if (self.project and track in self.project.editable and (url.isLocalFile() or url.isEmpty())
-                and source_index >= 0 and self._options['expression_mode'] == 'retained'):
-            if not url.isEmpty() and Path(url.toLocalFile()).suffix.casefold() != '.' + self.project.project['format']:
-                self._error(ValueError('沿用原参数需要选择与当前工程同格式的文件。'))
-                return
-            index = self.project.tracks[track]['index']
-            rows = [row for row in self._options['retained_sources'] if row['track_index'] != index]
-            if not url.isEmpty():
-                rows.append({'track_index': index, 'project': url.toLocalFile(), 'source_track_index': source_index})
-            self._set_options({'retained_sources': rows}, detach=False)
-
-    @Slot(bool)
-    def confirmCandidate(self, value):
-        if not self._editing_blocked and self._confirmed != value:
-            self._confirmed = value
-            self._rebind_preset()
-            self._dirty_draft()
-
-
     @Property('QVariantMap', notify=lyricBatchChanged)
     def lyricBatch(self):
         review = self._lyric_batch
@@ -1960,10 +1831,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             return float('nan')
         pos = self._transport_start + max(0.0, monotonic() - self._transport_wall)
         return min(self._transport_end, pos)
-
-    @Property(bool, notify=changed)
-    def referenceTransportAvailable(self):
-        return self._reference_transport_audio() is not None
 
 
     @Property(int, notify=editingIssuesChanged)
