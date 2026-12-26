@@ -2,7 +2,7 @@
 # Template for submitting VWA releases to microsoft/winget-pkgs.
 # Update PackageVersion, InstallerUrl, and InstallerSha256 from SHA256SUMS.txt on each release.
 PackageIdentifier: Transilent.VWA
-PackageVersion: 4.2.0
+PackageVersion: 4.2.1
 PackageLocale: zh-CN
 Publisher: Transilent
 PublisherUrl: https://github.com/Transilent
@@ -23,7 +23,7 @@ Installers:
   - Architecture: x64
     InstallerType: exe
     Scope: user
-    InstallerUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.2.0/VWA-Setup-4.2.0-x64.exe
+    InstallerUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.2.1/VWA-Setup-4.2.1-x64.exe
     InstallerSha256: 794B55C5C636E1983E687EE9A11506DC3F7C23D44B4D1C82BAE0BDC683DABAC8
 ManifestType: singleton
 ManifestVersion: 1.6.0

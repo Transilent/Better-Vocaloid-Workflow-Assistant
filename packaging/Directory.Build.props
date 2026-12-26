@@ -1,8 +1,8 @@
 <Project>
   <PropertyGroup>
     <!-- Single MSBuild version source of truth shared by VwaLauncher and VWA-Setup (synced via tools/release_gate.py). -->
-    <VwaVersion Condition="'$(VwaVersion)' == ''">4.2.0</VwaVersion>
-    <VwaAssemblyVersion Condition="'$(VwaAssemblyVersion)' == ''">4.2.0.0</VwaAssemblyVersion>
+    <VwaVersion Condition="'$(VwaVersion)' == ''">4.2.1</VwaVersion>
+    <VwaAssemblyVersion Condition="'$(VwaAssemblyVersion)' == ''">4.2.1.0</VwaAssemblyVersion>
     <Version>$(VwaVersion)</Version>
     <AssemblyVersion>$(VwaAssemblyVersion)</AssemblyVersion>
     <FileVersion>$(VwaAssemblyVersion)</FileVersion>
