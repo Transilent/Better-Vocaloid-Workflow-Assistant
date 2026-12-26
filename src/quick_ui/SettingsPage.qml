@@ -29,6 +29,8 @@ Rectangle {
     function refreshVisibleTab() {
         if (!controller) return
         controller.setMonitorActive(visible && tab === "about")
+        if (visible && tab === "about" && controller.feedback)
+            controller.feedback.markTicketsSeen()
         if (visible && detailStorage && !storage.scanned && !storage.busy)
             controller.refreshStorage()
     }
@@ -577,15 +579,21 @@ Rectangle {
                 title: page.t("问题排查与在线反馈")
                 Setting {
                     title: page.t("在线反馈与建议")
-                    detail: page.t("免 GitHub 账号，自动带出版本号与算力后端，支持私密上传脱敏诊断包（.zip）。")
+                    detail: page.t("在应用内直接填写并一键附带脱敏诊断包，提交后可在本页随时查看处理进度与修复版本。")
                     action: RowLayout {
                         spacing: 6
                         Action {
                             objectName: "settingsOpenFeedback"
                             primary: true
                             leadingGlyph: "feedback"
+                            text: page.t("应用内提交反馈")
+                            onClicked: page.controller.openFeedbackDialog("bug", "", "app_settings")
+                        }
+                        Action {
+                            objectName: "settingsOpenWebFeedback"
+                            quiet: true
                             trailingGlyph: "external"
-                            text: page.t("在线提交反馈")
+                            text: page.t("网页版")
                             onClicked: page.controller.openFeedback("bug", "", "app_settings")
                         }
                     }
@@ -596,6 +604,21 @@ Rectangle {
                         spacing: 6
                         Action { objectName: "showLocalDiagnostics"; leadingGlyph: "activity"; text: page.t("打开本机诊断与导出"); onClicked: page.controller.showDiagnostics() }
                         Action { glyph: "copy"; quiet: true; text: page.t("复制环境摘要"); helpText: page.t("复制环境摘要"); onClicked: page.controller.copyDiagnosticsWhenReady() }
+                    }
+                }
+            }
+            Group {
+                title: page.t("我的反馈进度")
+                Item {
+                    Layout.fillWidth: true
+                    Layout.margins: 12
+                    implicitHeight: ticketsPanel.implicitHeight
+                    FeedbackTicketsPanel {
+                        id: ticketsPanel
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        theme: page.theme
+                        feedback: page.controller.feedback
                     }
                 }
             }

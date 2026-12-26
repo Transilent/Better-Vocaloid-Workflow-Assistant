@@ -225,6 +225,8 @@ class QuickSupport(QObject):
         self._restart_timer.timeout.connect(self._tick_auto_restart)
         self._diagnostics = {'open': False, 'text': '', 'busy': False, 'message': '', 'bundlePath': ''}
         self._last_opened_url = ''
+        from vwa.ui.quick_feedback import QuickFeedbackBridge
+        self._feedback = QuickFeedbackBridge(self)
         self._issue_snapshot = None
         self._issue_bytes = b''
         self._issue_message = ''
@@ -270,6 +272,8 @@ class QuickSupport(QObject):
 
     @Property(str, constant=True)
     def qqGroup(self): return QQ_GROUP
+    @Property(QObject, constant=True)
+    def feedback(self): return self._feedback
     @Property(str, constant=True)
     def currentVersion(self): return self.version
     @Property(str, constant=True)
@@ -1242,6 +1246,8 @@ class QuickSupport(QObject):
         if self._auto_check:
             delay_ms = 200 if environment_value('VWA_TESTING') == '1' else 8000
             QTimer.singleShot(delay_ms, self._startup_check)
+        if environment_value('VWA_TESTING') != '1':
+            QTimer.singleShot(9500, self._feedback.startupRefreshOpenTickets)
 
     def _startup_check(self):
         if not self._auto_check or not self.state.values['check_for_updates']:
@@ -1629,6 +1635,18 @@ class QuickSupport(QObject):
                 phase=str(issue.get('phase') or ''),
             )
         return infer_feedback_area(route=route)
+
+    @Slot()
+    @Slot(str)
+    @Slot(str, str)
+    @Slot(str, str, str)
+    def openFeedbackDialog(self, category='bug', title='', source='app_settings'):
+        self._feedback.openDialog(category, title, source)
+
+    @Slot()
+    @Slot(str)
+    def openFailureFeedbackDialog(self, source='app_diagnostics'):
+        self._feedback.openFailureDialog(source)
 
     @Slot()
     def openWebsite(self):

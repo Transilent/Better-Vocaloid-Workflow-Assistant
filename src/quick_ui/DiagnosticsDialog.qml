@@ -192,10 +192,12 @@ Dialog {
                 theme: dialog.theme
                 primary: diagActionRow.bundleReady
                 leadingGlyph: "feedback"
-                trailingGlyph: "external"
-                text: dialog.tr("去在线反馈页提交")
-                helpText: dialog.tr("打开在线反馈页（自动预填版本号、算力后端与报错阶段），可直接上传导出的 .zip 诊断包。")
-                onClicked: dialog.controller.openFailureFeedback("app_diagnostics")
+                text: dialog.tr("应用内一键反馈")
+                helpText: dialog.tr("在应用内直接提交反馈与脱敏诊断包（免跳转浏览器，支持提交后追踪进度与回复）。")
+                onClicked: {
+                    dialog.close()
+                    dialog.controller.openFailureFeedbackDialog("app_diagnostics")
+                }
             }
             UiButton {
                 objectName: "copyLocalAgentPrompt"

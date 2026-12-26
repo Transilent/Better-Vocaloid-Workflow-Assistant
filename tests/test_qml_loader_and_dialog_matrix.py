@@ -63,9 +63,13 @@ class LoaderMatrix(unittest.TestCase):
                     loaded('shellLoader_' + ('video_mixdown' if route == 'publishing' else route))
                     if route == 'processing':
                         separate('shellSongButton', 'shellFeedbackButton', 'shellSidebarFooter')
+                        find('shellFeedbackButton').clicked.emit()
+                        wait(lambda: find('feedbackDialog') and find('feedbackDialog').property('opened'), 'feedbackDialog')
                         with patch.object(controller.support, '_open_external_url') as feedback:
-                            find('shellFeedbackButton').clicked.emit()
+                            find('feedbackOpenWebDirect').clicked.emit()
                             feedback.assert_called_once()
+                        controller.support.feedback.closeDialog()
+                        wait(lambda: not find('feedbackDialog').property('opened'), 'feedbackDialog close')
                         if not window.property('drawerDocked'):
                             find('shellDrawerButton').clicked.emit()
                         loaded('shellArtifactLoader')

@@ -1221,7 +1221,7 @@ ApplicationWindow {
                     {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
                         run: () => window.controller.support.showDiagnostics()},
                     {group: window.t("快捷命令"), label: window.t("在线反馈问题"), icon: "feedback",
-                        run: () => window.controller.support.openFeedback("bug", "", "app_command")}
+                        run: () => window.controller.support.openFeedbackDialog("bug", "", "app_command")}
                 ].filter(cmd => window.showChorus || cmd.icon !== "nav_chorus")
                 if (window.controller.songs.current.id) {
                     cmds.unshift({
@@ -1654,21 +1654,27 @@ ApplicationWindow {
                 Layout.topMargin: 2
                 implicitHeight: window.compact ? 32 : 34
                 theme: window.tokens
-                quiet: !window.issue.id
+                quiet: !window.issue.id && !(window.controller.support.feedback.unreadCount > 0)
                 warning: !!window.issue.id
+                primary: !window.issue.id && window.controller.support.feedback.unreadCount > 0
                 leftAligned: !window.compact
                 glyph: window.compact ? "feedback" : ""
                 leadingGlyph: window.compact ? "" : "feedback"
-                trailingGlyph: window.compact ? "" : "external"
+                trailingGlyph: ""
                 leftPadding: window.compact ? 0 : 10
                 rightPadding: window.compact ? 0 : 10
                 font.pixelSize: 12
                 text: window.compact ? window.t("在线反馈")
-                    : (window.issue.id ? window.t("反馈当前异常") : window.t("在线反馈与建议"))
-                helpText: window.t("打开在线反馈页（免 GitHub 账号，自动带出版本与算力后端，支持私密上传脱敏诊断包 .zip）")
+                    : (window.issue.id
+                        ? window.t("反馈当前异常")
+                        : (window.controller.support.feedback.unreadCount > 0
+                            ? window.t("反馈有新动态 ({0})").replace("{0}", String(window.controller.support.feedback.unreadCount))
+                            : window.t("在线反馈与建议")))
+                helpText: window.t("在应用内直接提交反馈与脱敏诊断包，或查看历史工单的处理进度与回复")
                 onClicked: {
-                    if (window.issue.id) window.controller.support.openFailureFeedback("app_error_bar")
-                    else window.controller.support.openFeedback("bug", "", "app_settings")
+                    if (window.issue.id) window.controller.support.openFailureFeedbackDialog("app_error_bar")
+                    else if (window.controller.support.feedback.unreadCount > 0) window.controller.support.feedback.openMyFeedbackSection()
+                    else window.controller.support.openFeedbackDialog("bug", "", "app_settings")
                 }
             }
 
@@ -2893,7 +2899,7 @@ ApplicationWindow {
             visible: !!text
             theme: window.tokens; primary: islandRow.tone === "error"; quiet: islandRow.tone !== "error"
             leadingGlyph: "feedback"; text: islandRow.feedbackLabel
-            onClicked: window.controller.support.openFailureFeedback("app_error_bar")
+            onClicked: window.controller.support.openFailureFeedbackDialog("app_error_bar")
         }
         UiButton {
             objectName: islandRow.controlPrefix + "Pause"
@@ -3020,7 +3026,7 @@ ApplicationWindow {
                         objectName: "manualFeedbackButton"
                         theme: window.tokens; quiet: true; leadingGlyph: "feedback"
                         text: window.t("在线反馈")
-                        onClicked: window.controller.support.openFeedback("help", "", "app_settings")
+                        onClicked: window.controller.support.openFeedbackDialog("help", "", "app_settings")
                     }
                     Item { Layout.fillWidth: true }
                     UiButton {
@@ -3040,6 +3046,18 @@ ApplicationWindow {
         property bool visited: false
         Component.onCompleted: setSource(Qt.resolvedUrl("DiagnosticsDialog.qml"), {
             theme: window.tokens, controller: Qt.binding(() => window.controller.support)
+        })
+        onLoaded: visited = true
+    }
+
+    Loader {
+        id: feedbackLoader
+        active: window.controller.support.feedback.dialogOpen || visited
+        property bool visited: false
+        Component.onCompleted: setSource(Qt.resolvedUrl("FeedbackDialog.qml"), {
+            theme: window.tokens,
+            support: Qt.binding(() => window.controller.support),
+            feedback: Qt.binding(() => window.controller.support.feedback)
         })
         onLoaded: visited = true
     }

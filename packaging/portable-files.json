@@ -322,6 +322,14 @@
       "source": "src/quick_ui/DiagnosticsDialog.qml"
     },
     {
+      "file": "src/quick_ui/FeedbackDialog.qml",
+      "source": "src/quick_ui/FeedbackDialog.qml"
+    },
+    {
+      "file": "src/quick_ui/FeedbackTicketsPanel.qml",
+      "source": "src/quick_ui/FeedbackTicketsPanel.qml"
+    },
+    {
       "file": "src/quick_ui/GlobalDropOverlay.qml",
       "source": "src/quick_ui/GlobalDropOverlay.qml"
     },
@@ -780,6 +788,10 @@
     {
       "file": "src/vwa/app/feature_components.py",
       "source": "src/vwa/app/feature_components.py"
+    },
+    {
+      "file": "src/vwa/app/feedback_client.py",
+      "source": "src/vwa/app/feedback_client.py"
     },
     {
       "file": "src/vwa/app/gpu_backend.py",
@@ -1708,6 +1720,10 @@
     {
       "file": "src/vwa/ui/quick_delivery.py",
       "source": "src/vwa/ui/quick_delivery.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_feedback.py",
+      "source": "src/vwa/ui/quick_feedback.py"
     },
     {
       "file": "src/vwa/ui/quick_gpu_geom.py",
