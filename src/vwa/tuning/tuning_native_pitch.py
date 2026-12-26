@@ -145,7 +145,7 @@ def _collect(data, format, part):
         values = step_values(ticks, bend_events, PIT_SPEC[0]) * step_values(ticks, sens_events, PBS_SPEC[0])
         return (_curve('held', ticks, values * (100. / 8192.)),)
     if format == 'acep':
-        from vwa.formats.acep_adapter import _ace_curve, PITCH_CHANNEL
+        from vwa.formats.acep_adapter import PITCH_CHANNEL
         params = part.get('parameters')
         if not isinstance(params, dict):
             return ()

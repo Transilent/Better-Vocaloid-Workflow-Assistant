@@ -17,7 +17,7 @@ from vwa.app import optional_components as components
 components.load_config = lambda *args, **kwargs: {'download_workers': 1, 'python': sys.executable}
 common.load_config = components.load_config
 (APP / 'work').mkdir(exist_ok=True)
-temporary = tempfile.TemporaryDirectory(prefix='component-tests-', dir=APP / 'work')
+temporary = tempfile.TemporaryDirectory(prefix='component-tests-', dir=APP / 'work', ignore_cleanup_errors=True)
 SCRATCH = Path(temporary.name)
 DATA = bytes(range(256)) * 10001
 ranges = []
@@ -143,7 +143,7 @@ assert components.status(SCRATCH / 'never-installed') == {
                      'sha256_checked': False, 'state': 'not_ready'},
 }
 # A Qwen uninstall only removes pinned files and shares the installer lock.
-with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
+with tempfile.TemporaryDirectory(dir=SCRATCH, ignore_cleanup_errors=True) as temp:
     root = Path(temp).resolve()
     revision = 'c' * 40
     target = root / 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/model.onnx'

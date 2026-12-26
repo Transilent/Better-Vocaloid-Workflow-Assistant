@@ -14,8 +14,8 @@ from vwa import (
     COMPONENTS_ROOT,
     DATA_ROOT,
     DEFAULT_JOBS_ROOT,
-    LAYOUT,
-    resolve_layout_roots,
+    LAYOUT as LAYOUT,
+    resolve_layout_roots as resolve_layout_roots,
 )
 
 _DATA_TOP_PREFIXES = frozenset({

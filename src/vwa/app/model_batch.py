@@ -9,7 +9,6 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import threading
-import time
 
 from vwa.app.compute_slot import inference_slot
 from vwa.app.vwa_io import resilient_tempdir, safe_rmtree, sweep_stale_tempdirs

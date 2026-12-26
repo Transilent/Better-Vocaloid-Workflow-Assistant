@@ -157,7 +157,7 @@ class TuningCurveTests(unittest.TestCase):
                     apply_style(data,'soft_ballad',track_indices=[0],density_mode='original')
                 self.assertEqual(data,frozen)
 
-        with tempfile.TemporaryDirectory(prefix='curve-io-',dir=TEST_TEMP) as folder:
+        with tempfile.TemporaryDirectory(prefix='curve-io-',dir=TEST_TEMP, ignore_cleanup_errors=True) as folder:
             root=Path(folder);source=root/'invalid.svp';destination=root/'candidate.svp'
             data=project();data['tracks'][0]['mainGroup']['parameters']['tension']={
                 'mode':'linear','points':[0,0.,Q,.1,Q,.2]}

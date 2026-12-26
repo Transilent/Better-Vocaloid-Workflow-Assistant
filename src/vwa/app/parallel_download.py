@@ -1,13 +1,11 @@
 """Bounded HTTP ranges written directly into one resumable, verified file."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from functools import partial
 import hashlib
 from http.client import IncompleteRead
 import math
 import json
 from pathlib import Path
-import re
 import shutil
 import threading
 import time

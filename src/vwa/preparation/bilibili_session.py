@@ -6,7 +6,7 @@ import math
 import time
 from pathlib import Path
 
-from vwa.app.common import DATA_ROOT, ROOT, atomic_json, direct_urlopen, load_config, native_path
+from vwa.app.common import DATA_ROOT, atomic_json, direct_urlopen, load_config, native_path
 
 BILIBILI_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',

@@ -3,7 +3,7 @@ import errno
 import json
 import shutil
 from pathlib import Path
-from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, job_directories, app_path, file_hash, native_path
+from vwa.app.common import ROOT, job_directories, app_path, file_hash
 from vwa.app.vwa_paths import effective_components_root, effective_data_root
 from vwa.state.task_store import size, checked_tree, locked, read_json, format_size
 from vwa.app.vwa_io import rmtree_checked

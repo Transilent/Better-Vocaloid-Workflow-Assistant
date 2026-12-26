@@ -13,7 +13,7 @@ from vwa.app.vwa_io import (
     preserve_corrupt_file,
     read_json_with_recovery,
 )
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 from vwa.state import legacy_reader
 
 UI_STATE_REL = Path("cache/ui-state.json")

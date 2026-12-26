@@ -1,7 +1,6 @@
 """Japanese alignment failures must not shift lyrics or break a whole MIDI job."""
 import sys
 import os
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,14 +42,14 @@ class JapaneseMidiTests(unittest.TestCase):
         self.assertEqual(len(words), 3)
 
     def test_alignment_cancellation_is_not_swallowed(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
             (Path(temp) / 'chunk_0.wav').touch()
             with self.assertRaises(InterruptedError):
                 run_tifa_fa(SimpleNamespace(timestep=.01), temp, language='ja',
                             g2p_pipeline=object(), cancel_checker=lambda: True)
 
     def test_invalid_text_is_skipped_without_losing_adjacent_chunks(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             for index in range(3):
                 (root / f'chunk_{index}.wav').touch()
@@ -80,7 +79,7 @@ class JapaneseMidiTests(unittest.TestCase):
         from application.config import PipelineConfig
         from inference.pipeline import auto_lyric_hybrid as hybrid, lyric_alignment
         from inference.io.note_io import NoteInfo
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             chunks = [{'waveform': np.zeros(44100, dtype=np.float32), 'offset': float(i)} for i in range(3)]
             cfg = PipelineConfig(audio_path='fixture.wav', output_filename='lead.wav', output_dir=root,
@@ -103,7 +102,7 @@ class JapaneseMidiTests(unittest.TestCase):
             self.assertEqual(inspect_midi(root / 'lead.mid')['notes'], 3)
 
     def test_incomplete_midi_is_rejected(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
             path = Path(temp) / 'incomplete.mid'
             path.write_bytes(b'MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0'
                              b'MTrk\x00\x00\x00\x09\x00\x90\x3c\x64\x83\x60\x80\x3c\x00')
@@ -111,7 +110,7 @@ class JapaneseMidiTests(unittest.TestCase):
                 inspect_midi(path)
 
     def test_merged_midi_is_valid_and_has_full_length_tempo_track(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             paths = []
             for voice, pitch, lyric in [('lead', 60, 'あ'), ('backing', 67, 'い')]:

@@ -4,7 +4,7 @@ The router only rewrites unauthenticated public files, including pinned PyPI
 and SJTU PyTorch wheel paths.  Authentication headers,
 cookies, signed query strings and private APIs must stay on the original route.
 """
-from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -16,7 +16,7 @@ import urllib.request
 
 from vwa.app.common import ROOT, direct_urlopen
 from vwa.app.vwa_net import (
-    _PUBLIC_HOST, _ROUTE_TIERS, _safe_parts, mirror_records as mirror_records,
+    _ROUTE_TIERS, _safe_parts, mirror_records as mirror_records,
     mirrored_asset, public_mirror_url,
 )
 

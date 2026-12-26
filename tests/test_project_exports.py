@@ -21,7 +21,7 @@ from inference.API.rmvpe_api import RmvpeResult
 from vwa.formats.project_exports import export_job,library,outputs_intact
 from vwa.app.common import load_config
 
-with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as temp:
+with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-', ignore_cleanup_errors=True) as temp:
     job=Path(temp)
     (job/'audio').mkdir()
     wave=(.2*np.sin(np.arange(44100*3)*2*np.pi*440/44100)).astype('float32')
@@ -46,7 +46,6 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     assert len(report['projects']['outputs'])==3 and len(report['audio'])==12
     # Styles are independent SVP candidates over the verified cached baseline.
     # Switching/retrying a style must not reconvert or compound the baseline.
-    import copy
     from vwa.app.common import file_hash
     from vwa.state import task_contract
     base_hashes={fmt:file_hash(job/'exports'/('voices.'+fmt)) for fmt in ('ustx','vsqx','svp')}
@@ -127,7 +126,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
         assert outputs_intact(job,projects_only)
     converters,_,SingingTrack,_=library()
     # Import the actual accompaniment after moving the complete task folder.
-    with tempfile.TemporaryDirectory(dir=APP/'work',prefix='relocated-') as moved:
+    with tempfile.TemporaryDirectory(dir=APP/'work',prefix='relocated-', ignore_cleanup_errors=True) as moved:
         moved_job=Path(moved)/'中文 song';shutil.copytree(job,moved_job)
         for fmt in ('ustx','vsqx','svp'):
             target=moved_job/'exports'/('voices.'+fmt)
@@ -279,7 +278,6 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='project-formats-') as te
     from vwa.tuning.tuning_expression_helpers import CONTROL_SPECS
     controls = CONTROL_SPECS
     from vwa.app.common import atomic_json,file_hash
-    import copy
     sf.write(job/'audio/source.wav',wave,44100,subtype='FLOAT')
     atomic_json(job/'request.json',request)
     tuned=project_data(job/'exports/voices.svp')

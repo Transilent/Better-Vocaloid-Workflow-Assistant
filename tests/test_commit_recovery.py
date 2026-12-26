@@ -62,7 +62,7 @@ def fake_tuning(data, options, *, cancel=lambda: None, progress=lambda text: Non
 
 class TuningCommitRecoveryTests(unittest.TestCase):
     def test_missing_receipt_is_repaired_without_reprocessing(self):
-        with tempfile.TemporaryDirectory(prefix='tune-receipt-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tune-receipt-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             source, session = tuning_session(root)
             source_before = source.read_bytes()
@@ -144,7 +144,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
             shutil.rmtree(native_path(root), ignore_errors=False)
 
     def test_register_requires_a_complete_verified_receipt(self):
-        with tempfile.TemporaryDirectory(prefix='tune-register-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tune-register-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             job = root / 'job'
             job.mkdir()
@@ -166,7 +166,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
                 register_result(session)
 
     def test_progress_after_commit_is_an_observer_not_a_failure(self):
-        with tempfile.TemporaryDirectory(prefix='tune-progress-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tune-progress-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             _, session = tuning_session(root)
             def progress(text):
@@ -181,7 +181,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
             self.assertTrue(Path(result['output']).is_file())
 
     def test_source_change_after_commit_is_rejected_before_receipt_repair(self):
-        with tempfile.TemporaryDirectory(prefix='tune-source-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tune-source-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             source, session = tuning_session(root)
             real_atomic = tuning_workflow.atomic_json
@@ -204,7 +204,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
             self.assertFalse(Path(first['receipt']).exists())
 
     def test_user_target_edit_is_backed_up_not_adopted_as_intent_output(self):
-        with tempfile.TemporaryDirectory(prefix='tune-target-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tune-target-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             _, session = tuning_session(root)
             real_atomic = tuning_workflow.atomic_json
@@ -227,7 +227,7 @@ class TuningCommitRecoveryTests(unittest.TestCase):
             self.assertNotIn('manualEdit', json.loads(Path(rebuilt['output']).read_text(encoding='utf-8').rstrip('\0')))
 
     def test_cancel_before_commit_aborts_and_post_commit_observer_interruption_keeps_result(self):
-        with tempfile.TemporaryDirectory(prefix='tune-cancel-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tune-cancel-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             _, session = tuning_session(root)
             options = {'track_indices': [0], 'expression_density': 'original'}

@@ -1,7 +1,6 @@
 """Portable format conformance, private-field rejection and stable bounded I/O."""
 import copy
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -206,7 +205,7 @@ class DocumentTests(unittest.TestCase):
         self.reject(doc)
 
     def test_bounded_regular_read_refuses_redirect_and_mid_read_change(self):
-        with tempfile.TemporaryDirectory(dir=native_path(APP / 'work'), prefix='preset-documents-') as folder:
+        with tempfile.TemporaryDirectory(dir=native_path(APP / 'work'), prefix='preset-documents-', ignore_cleanup_errors=True) as folder:
             root = Path(folder)
             path = root / 'sample.json'
             raw = documents.encode_document(self.samples['mixdown'])

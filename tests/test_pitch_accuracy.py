@@ -409,7 +409,7 @@ from vwa.formats.project_exports import library
 converters,Project,SingingTrack,InstrumentalTrack=library()
 from libresvip.model.base import SongTempo,TimeSignature,Note
 from vwa.tuning.vocal_expression import TempoMap
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-') as folder:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='absolute-pitch-', ignore_cleanup_errors=True) as folder:
     folder=Path(folder)
     f0=np.full(500,np.nan,dtype='float32')
     f0[100:200]=60+.25*np.sin(np.arange(100)*.3)

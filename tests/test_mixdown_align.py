@@ -106,7 +106,7 @@ class MixdownAlignTests(unittest.TestCase):
 
     def test_find_sibling_guide_vocal_discovers_prepared_stem(self):
         import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             d = Path(tmp)
             inst = d / 'instrumental.wav'
             lead = d / 'lead.wav'

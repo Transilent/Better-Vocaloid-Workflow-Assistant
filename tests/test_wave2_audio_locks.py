@@ -1,7 +1,7 @@
 """Wave 2 Sub-Package 2.5 regression suite: lock-free audio seek/params, transport, and preview locks."""
 from __future__ import annotations
 
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import shutil

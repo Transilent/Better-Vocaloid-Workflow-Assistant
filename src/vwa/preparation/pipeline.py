@@ -11,12 +11,10 @@ import datetime as dt
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 import traceback
 import uuid
-from contextlib import contextmanager
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -25,14 +23,13 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-from vwa.app.common import ROOT, BV_PATTERN, PausedError, atomic_json, cancelled, clean_lyrics, extract_bv, fingerprint, load_config, resolve_component_path, resolve_tools, completed_voice, file_hash, app_path, saved_path, output_directory, remember_job, validate_job_root
+from vwa.app.common import ROOT, BV_PATTERN, PausedError, atomic_json, cancelled, clean_lyrics, extract_bv, fingerprint, load_config, resolve_component_path, resolve_tools, completed_voice, file_hash, app_path, saved_path, remember_job, validate_job_root
 from vwa.state.project_state import read_preparation_status, save_preparation_status, update_project
 from vwa.app.common import direct_urlopen, native_path
-from vwa.app.common import exclusive_sidecar, SidecarBusy
 from vwa.app.common import cancellation_requested
 from vwa.preparation.check_dependencies import validate as validate_dependencies
 from vwa.preparation.preparation_languages import (
-    LANGUAGES, PROFILES, QWEN_FEATURE, DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, load_preparation_request,
+    LANGUAGES, DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, load_preparation_request,
 )
 from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
 
@@ -328,7 +325,6 @@ def reuse_download(previous, *, expected_bv=None, **options):
 def _reuse_download_locked(previous, **options):
     import shutil
     old = load_preparation_request(previous)
-    from vwa.state.task_store import read_json
     prior_steps = read_preparation_status(previous).get("steps")
     prior_steps = prior_steps if isinstance(prior_steps, dict) else {}
     local = old.get("source_kind") == "local"
@@ -1629,7 +1625,7 @@ def exports(job, request):
 STEPS = [("metadata", "抓取简介与来源", prepare_metadata), ("download", "下载原视频", download),
          ("audio", "提取原音频和封面", audio_and_cover), ("separation", "分离人声和伴奏", separate),
          ("midi", "生成 MIDI", midi), ('subtitles', '导出字幕', subtitles), ('exports','导出工程与音频',exports)]
-from vwa.state.task_contract import REQUIRED, requirements
+from vwa.state.task_contract import requirements
 
 
 _TERMINAL_STATUS_STATES = frozenset({'done', 'partial', 'paused', 'cancelled', 'failed', 'interrupted'})

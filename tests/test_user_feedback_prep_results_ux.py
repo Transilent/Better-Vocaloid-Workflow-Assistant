@@ -11,7 +11,6 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT), str(ROOT / 'tests')]
 
 class UserFeedbackPrepResultsTests(unittest.TestCase):
     def test_single_voice_mode_never_pairs_with_duality_karaoke(self):
-        from types import SimpleNamespace
         from unittest.mock import patch
         from vwa.preparation.preparation_commands import PreparationDraft, _job_arguments
         from vwa.preparation import preparation_recommendation as rec

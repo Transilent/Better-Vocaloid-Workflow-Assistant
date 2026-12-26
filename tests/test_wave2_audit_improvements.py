@@ -226,7 +226,6 @@ class TestWave2AuditImprovements(unittest.TestCase):
                     self.assertGreater(crop_start, 0.0)
 
     def test_render_diff_midpoint_ownership_labels_and_custom_report_path(self):
-        from types import SimpleNamespace
         from vwa.analysis import vocal_render_diff as vrd
         from vwa.state.project_state import update_project
         from vwa.state.song_whitebox_ops import diff_rendered_vocal

@@ -1,7 +1,6 @@
 """Regression tests for VWA 4.0 cross-stage workflow handoffs & wiring fixes (Batch 1)."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import sys
@@ -33,7 +32,7 @@ from PySide6.QtTest import QTest
 
 from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
 from vwa.state import draft_recovery
-from vwa.state.project_state import PROJECT_FILE, read_project, update_project
+from vwa.state.project_state import read_project, update_project
 from vwa.ui.quick_chorus import QuickChorus
 from vwa.ui.quick_history import QuickHistory
 from vwa.ui.quick_mixdown import QuickMixdown
@@ -291,7 +290,7 @@ class WorkflowHandoffWiringTests(unittest.TestCase):
             chosen = []
 
             class _FakeDraft:
-                input_mode = 'local'
+                fields = {'input_mode': 'local'}
                 music_path = str(a)
 
             class _FakeBridge(QObject):

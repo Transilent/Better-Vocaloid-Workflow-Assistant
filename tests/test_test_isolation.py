@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from isolation import application_copy, reset_state
 
 APP = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='isolation-contract-') as folder:
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='isolation-contract-', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     source, parent = root / 'installed', root / 'sandboxes'
     (source / 'packaging').mkdir(parents=True)

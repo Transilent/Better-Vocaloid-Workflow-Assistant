@@ -3,7 +3,6 @@
 from functools import lru_cache
 import importlib.util
 import os
-from pathlib import Path
 import sys
 
 from vwa.app.common import ROOT, environment_value

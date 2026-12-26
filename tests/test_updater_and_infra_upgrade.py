@@ -102,7 +102,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
             ua.validate_quick_program(set(ua.QUICK_PROGRAM_REQUIRED) | {'runtime/qt6/PySide6.dll'})
 
     def test_02_program_update_removed_cleanup_stale_temp_self_heal_and_rollback(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-up-rem-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-up-rem-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             runtime_sha, _ = _make_quick_root(root)
             obsolete_bytes = (root / 'src/vwa/app/obsolete_module.py').read_bytes()
@@ -180,7 +180,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
             self.assertEqual(list((root / 'cache/updates').glob('stage-*')), [])
 
     def test_03_runtime_patch_4x_apply_and_boundary_guard(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-rpatch-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-rpatch-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             src_sha, base_manifest = _make_quick_root(root)
             new_lib_bytes = b'__version__ = "2.10.0"\n'
@@ -254,7 +254,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
                 })
 
     def test_04_full_package_notice_and_legacy_upgrade_floor(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-fullpush-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-fullpush-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             _make_quick_root(root, version='3.0.0')
             notice = '【重要 · 本次需要全量更新】请保留 jobs/ 与 config.json，下载最新完整便携包。'
@@ -283,7 +283,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
                 ua.prepare_program_update('4.1.0', asset, root, downloader=lambda *_: self.fail('legacy download'))
 
     def test_05_storage_expanded_caches_disk_precheck_and_redacted_diagnostic_bundle(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-infra-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-infra-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             for sub in ('cache/chorus-cas/rmvpe', 'cache/v3', 'cache/updates/stage-old', 'cache/updates/stage-active'):
                 (root / sub).mkdir(parents=True, exist_ok=True)
@@ -315,7 +315,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
                 encoding='utf-8',
             )
             bundle_path = root / 'diag-out.zip'
-            info = operation_diagnostics.export_diagnostic_bundle(
+            operation_diagnostics.export_diagnostic_bundle(
                 bundle_path, f'Summary path C:\\Users\\SecretAlice\\file.wav {root}', root=root
             )
             self.assertTrue(bundle_path.is_file())
@@ -400,7 +400,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
             }],
             'wave_parts': [],
         }
-        with tempfile.TemporaryDirectory(prefix='vwa-layer-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-layer-', ignore_cleanup_errors=True) as tmp:
             p = Path(tmp) / 'song.ustx'
             p.write_bytes(encode(doc, b''))
             proj = ProjectNotes.load(p)

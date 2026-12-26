@@ -7,14 +7,13 @@ the preparation pipeline advance sequentially.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import time
 from typing import Any
 from uuid import uuid4
 
 from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 
 QUEUE_SCHEMA = 'vwa-prep-queue/1'
 MAX_QUEUE_ITEMS = 32

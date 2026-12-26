@@ -18,7 +18,6 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest import mock
 import zipfile
@@ -232,7 +231,7 @@ class _FakeSupport:
 
 class UpdateStateConsistencyTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory(prefix='vwa-update-state-test-')
+        self._tmp = tempfile.TemporaryDirectory(prefix='vwa-update-state-test-', ignore_cleanup_errors=True)
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
         self.root, self.runtime_sha = make_fixture(self.base, '4.0.5')

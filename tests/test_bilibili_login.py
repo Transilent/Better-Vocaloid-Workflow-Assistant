@@ -18,7 +18,7 @@ import yt_dlp
 def cookie(name='SESSDATA', value='fixture-session', domain='.bilibili.com', expires=-1):
     return dict(name=name, value=value, domain=domain, path='/', expires=expires, secure=True, httpOnly=True)
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-') as folder:
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='download-auth-', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     cookie_file = root / 'cookies.txt'
     cookie_file.write_bytes((

@@ -75,7 +75,7 @@ class DataMigratorTests(unittest.TestCase):
         cls._tmpdir = None
         cls.exe_path = None
         if os.name == 'nt' and CSC_PATH.is_file():
-            cls._tmpdir = tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vwa-setup-mig-')
+            cls._tmpdir = tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vwa-setup-mig-', ignore_cleanup_errors=True)
             cls.exe_path = Path(cls._tmpdir.name) / 'VWA-Setup.exe'
             ps_exe = Path(r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe')
             ps_bin = str(ps_exe) if ps_exe.is_file() else 'powershell.exe'

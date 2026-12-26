@@ -14,7 +14,6 @@ from inference.TiFA.align_word import _repair_short_word_boundaries
 from inference.TiFA.align_word import Word
 from inference.io.audio_io import _find_ffmpeg
 from application.config import PipelineConfig
-from application.pipeline import run_auto_lyric_job
 import json
 import tempfile
 from vwa.preparation import pipeline as assistant_pipeline
@@ -44,7 +43,7 @@ for language in ('en', 'zh', 'ja'):
         assert [(n.onset, n.offset, n.pitch, n.lyric) for n in notes] == [
             (1.25, 1.75, 60., 'word'), (1.75, 2.25, 60., '-')], notes
         assert inferred.call_count == 1
-    with tempfile.TemporaryDirectory(dir=ROOT/'work') as temporary:
+    with tempfile.TemporaryDirectory(dir=ROOT/'work', ignore_cleanup_errors=True) as temporary:
         target = Path(temporary)/'repeated.mid'
         _save_midi(notes, target)
         midi = mido.MidiFile(target, charset='utf8')
@@ -71,7 +70,7 @@ assert PipelineConfig.__dataclass_fields__['output_pitch_curve'].default is Fals
 
 # Exercise the memory-dependent scheduling branch without allocating another
 # multi-GB model on low-memory test machines. Real inference has a separate QA.
-with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as temporary:
+with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-', ignore_cleanup_errors=True) as temporary:
     job = Path(temporary)
     request = {'language':'zh', 'midi_backend':'v2', 'recognize_lyrics':True,
                'tools':{'vocal2midi':runtime, 'midi_device':'cpu'}}
@@ -168,7 +167,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work', prefix='native-session-') as t
 
 # Run the real bridge/commit path with a deterministic native-engine fixture;
 # preserve a MIDI edited in place without loading large models in this test.
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='native-edit-') as temporary:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='native-edit-', ignore_cleanup_errors=True) as temporary:
     import numpy as np
     import soundfile as sf
     import mido

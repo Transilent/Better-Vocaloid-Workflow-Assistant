@@ -21,7 +21,7 @@ for candidate in (os.environ.get('VWA_TEST_QT6_ROOT'), ROOT / 'runtime/qt6',
         sys.path.append(str(candidate))
 os.environ.update(QT_QPA_PLATFORM='offscreen', BVWA_TESTING='1', VWA_TESTING='1', QT_QUICK_BACKEND='software')
 
-from PySide6.QtCore import Qt, QUrl, qInstallMessageHandler
+from PySide6.QtCore import QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest

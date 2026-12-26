@@ -17,7 +17,7 @@ class StillImageDeliveryDurationTests(unittest.TestCase):
     def test_probe_audio_duration_reads_wav_precisely(self):
         import soundfile as sf
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             wav = Path(tmp) / "mix.wav"
             sr = 44100
             samples = np.zeros((int(sr * 3.25), 2), dtype=np.float32)
@@ -29,7 +29,7 @@ class StillImageDeliveryDurationTests(unittest.TestCase):
     def test_still_image_mux_passes_explicit_duration_t(self):
         import soundfile as sf
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             job = root / "job"
             job.mkdir()

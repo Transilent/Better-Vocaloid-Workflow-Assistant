@@ -148,7 +148,7 @@ class Phase2ABackendModernizationTests(unittest.TestCase):
         ])
         midi.tracks.append(track)
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             path = Path(tmp) / 'overlap.mid'
             midi_io.write_midi(midi, path)
             parsed = project_score_reader._parse_midi(path.read_bytes(), str(path))
@@ -273,7 +273,7 @@ class Phase2ABackendModernizationTests(unittest.TestCase):
         rate = 44100
         t = np.arange(rate, dtype=np.float32) / rate
         vocal = (0.25 * np.sin(2.0 * np.pi * 220.0 * t) + 0.12 * np.sin(2.0 * np.pi * 440.0 * t))[:, None]
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             wav = Path(tmp) / 'lead.wav'
             sf.write(wav, vocal, rate, subtype='FLOAT')
             track = Recording.read(wav, 'vocal', identity='t1')

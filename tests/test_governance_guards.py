@@ -1,6 +1,7 @@
 """L0 governance & wiring guard tests (invariants registry + QML/Python bindings)."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -24,6 +25,35 @@ class GovernanceGuardTests(unittest.TestCase):
         count = verify_invariants.verify(APP)
         self.assertGreaterEqual(count, 10)
 
+    def test_guard_references_resolve_without_importing_modules(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            registry = root / 'docs/invariants.json'
+            registry.parent.mkdir()
+            source = root / 'tests/check.py'
+            source.parent.mkdir()
+            source.write_text(
+                'raise RuntimeError("must not import")\n'
+                'def check():\n    def nested(): pass\n'
+                'class Suite:\n    async def test_case(self): pass\n', encoding='utf-8',
+            )
+            row = dict(id='demo', area=['tests'], severity='must', rule='demo', anchor='tests/check.py')
+
+            def verify(guard):
+                registry.write_text(json.dumps({'invariants': [dict(row, guard=guard)]}), encoding='utf-8')
+                return verify_invariants.verify(root)
+
+            valid = 'tests/check.py::check'
+            self.assertEqual(verify(valid), 1)
+            self.assertEqual(verify([valid, 'tests/check.py::Suite.test_case']), 1)
+            for bad in (None, [], [valid, 1], [valid, 'tests/check.py::missing'], 'tests/check.py::nested',
+                        'tests/check.py::Suite.missing', 'tests/check.py::test_case', 'tests/check.py::Suite',
+                        'tests/missing.py::check', 'tests/../tests/check.py::check', 'tests//check.py::check',
+                        'tests/./check.py::check', r'tests\check.py::check', '/tests/check.py::check',
+                        'C:/tests/check.py::check', 'tests/check.py', 'docs/invariants.json::check'):
+                with self.subTest(guard=bad), self.assertRaisesRegex(ValueError, 'guard'):
+                    verify(bad)
+
     def test_qml_bindings_shortcuts_and_icon_glyphs_are_valid(self):
         stats = verify_qml_bindings.verify(APP)
         self.assertGreater(stats['glyphs'], 20)
@@ -32,7 +62,7 @@ class GovernanceGuardTests(unittest.TestCase):
         self.assertGreater(stats['visible_bindings'], 50)
 
     def test_parent_child_visible_deadlock_detector_catches_regression(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-qml-guard-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-qml-guard-', ignore_cleanup_errors=True) as tmp:
             qml = Path(tmp) / 'src/quick_ui/Broken.qml'
             qml.parent.mkdir(parents=True, exist_ok=True)
             qml.write_text(

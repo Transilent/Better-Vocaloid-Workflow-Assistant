@@ -16,7 +16,6 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 sys.path.insert(1, str(APP))
 
-from vwa.app import component_operations as operations
 from vwa.app import error_recovery
 from vwa.app import gpu_backend
 from vwa.app import optional_components

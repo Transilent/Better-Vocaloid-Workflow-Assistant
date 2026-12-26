@@ -16,7 +16,7 @@ def write(path, data):
 
 class ProjectStateTests(unittest.TestCase):
     def test_v3_files_survive_read_and_explicit_save(self):
-        with TemporaryDirectory() as folder:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             root = Path(folder)
             job = root / 'jobs' / 'old'
             config = root / 'config.json'
@@ -55,7 +55,7 @@ class ProjectStateTests(unittest.TestCase):
             self.assertEqual(preset.read_bytes(), old_bytes[preset])
 
     def test_entire_song_moves_with_all_stage_paths(self):
-        with TemporaryDirectory() as folder:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             root = Path(folder).resolve()
             job = root / 'first' / 'song'
             audio = job / 'audio' / 'dry.wav'

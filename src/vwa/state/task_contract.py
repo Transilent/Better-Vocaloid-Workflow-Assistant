@@ -19,7 +19,7 @@ from vwa.app.common import app_path, atomic_json, file_hash, locked, native_path
 from vwa.formats.conversion_registry import EDITOR_PROJECT_SUFFIXES as _EDITOR_PROJECT_SUFFIXES
 from vwa.state.project_state import read_preparation_status
 from vwa.app.vwa_io import (
-    SidecarBusy, cached_file_hash, exclusive_sidecar, file_hash as _RAW_FILE_HASH,
+    SidecarBusy, cached_file_hash, file_hash as _RAW_FILE_HASH,
 )
 from vwa.app.vwa_paths import is_link_reparse
 

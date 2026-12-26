@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 import math
 from uuid import uuid4
-from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QTimer, Slot
 from vwa.app.i18n import tr
 from vwa.tuning import style_catalog
 from vwa.tuning.preset_documents import freeze_recipe

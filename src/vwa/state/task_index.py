@@ -14,7 +14,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 
 INDEX_SCHEMA_VERSION = 2
 INDEX_REL_PATH = Path("cache/tasks-index.sqlite3")

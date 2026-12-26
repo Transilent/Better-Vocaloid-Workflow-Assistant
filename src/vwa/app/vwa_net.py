@@ -7,7 +7,7 @@ import re
 import urllib.request
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from vwa.app.vwa_paths import DATA_ROOT, ROOT, effective_data_root
+from vwa.app.vwa_paths import ROOT, effective_data_root
 
 _PUBLIC_HOST = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}')
 _REDIRECT_HOST = re.compile(_PUBLIC_HOST.pattern.replace('[a-z0-9-]{0,61}', '[a-z0-9_-]{0,61}'))

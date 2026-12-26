@@ -11,7 +11,7 @@ from vwa.chorus.chorus_precision import (AMBIGUOUS_PHONES, PHONE_AMBIGUITY_NOTIC
 from vwa.app.i18n import tr
 from vwa.analysis.vocal_analyzer import analyze
 from vwa.analysis.vocal_structure import (
-    DIATONIC_SCALES as _DIATONIC_SCALES,
+    DIATONIC_SCALES as _DIATONIC_SCALES,  # noqa: F401 - compatibility re-export
     note_body_span as _note_body_span,
     estimate_ensemble_scale as _estimate_ensemble_scale,
     scale_aware_target as _scale_aware_target,

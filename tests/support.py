@@ -1,5 +1,4 @@
 """Synthetic video/cover fixtures; never fetch media or use a saved account."""
-import json
 import subprocess
 from pathlib import Path
 

@@ -9,13 +9,12 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import time
 from typing import Any
 
 from vwa.app.vwa_io import atomic_json
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 
 DRAFT_SCHEMA = 'vwa-draft-recovery/1'
 VALID_WORKSPACES = frozenset({'chorus', 'mixdown'})

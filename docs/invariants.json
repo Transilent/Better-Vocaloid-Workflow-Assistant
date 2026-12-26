@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-25",
+  "updated_at": "2026-12-26",
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
@@ -15,56 +15,73 @@
       "area": ["chorus", "dsp", "pitch"],
       "severity": "must",
       "rule": "Auto, manual, split, and hand-drawn pitch edits MUST compile through compile_pitch_spans() and render_continuous_pitch(); never switch engine or smooth window based on edit.manual or edit.points.",
-      "anchor": "src/vwa/chorus/chorus_audio.py"
+      "anchor": "src/vwa/chorus/chorus_audio.py",
+      "guard": "tests/test_chorus_precision.py::PrecisionTests.test_split_lock_cache_and_local_render"
     },
     {
       "id": "chorus.pitch.split_and_neighbor_exact",
       "area": ["chorus", "dsp", "pitch"],
       "severity": "must",
       "rule": "Splitting a vocal note with unchanged pitch curve MUST preserve PCM bit-for-bit; editing one continuous voiced span MUST NOT perturb non-continuous neighbors.",
-      "anchor": "src/vwa/chorus/chorus_audio.py"
+      "anchor": "src/vwa/chorus/chorus_audio.py",
+      "guard": "tests/test_chorus_precision.py::PrecisionTests.test_split_lock_cache_and_local_render"
     },
     {
       "id": "chorus.roles_and_cross_stage_score",
       "area": ["chorus", "ui", "handoff"],
       "severity": "must",
       "rule": "Chorus Recording roles are strictly ('vocal', 'guide', 'backing', 'take')—never pass 'lead'. Prepared-song score discovery MUST scan both 'preparation' and 'tuning' stages because _song_files reclassifies vocal synth projects to 'tuning'.",
-      "anchor": "src/vwa/ui/quick_chorus.py"
+      "anchor": "src/vwa/ui/quick_chorus.py",
+      "guard": [
+        "tests/test_workflow_handoff_wiring.py::WorkflowHandoffWiringTests.test_chorus_collect_prepared_assets_finds_tuning_stage_score",
+        "tests/test_workflow_handoff_wiring.py::WorkflowHandoffWiringTests.test_history_file_action_chorus_uses_valid_roles_and_skip_song_apply"
+      ]
     },
     {
       "id": "chorus.cas_cache.test_isolation",
       "area": ["chorus", "tests"],
       "severity": "must",
       "rule": "Cross-session CAS cache MUST stay disabled under BVWA_TESTING=1 unless VWA_CAS_CACHE_DIR is explicitly set, so monkeypatched unit tests never hit stale cache.",
-      "anchor": "src/vwa/chorus/chorus_cache.py"
+      "anchor": "src/vwa/chorus/chorus_cache.py",
+      "guard": "tests/test_chorus_workbench.py::check_cas_cache_and_impact_selector"
     },
     {
       "id": "ui.zero_race_navigation",
       "area": ["ui", "handoff", "navigation"],
       "severity": "must",
       "rule": "Explicit file handoffs across pages MUST call bridge.navigate(route, skip_song_apply=True) (or pass tuning_source) so songs.apply_to_page() never races with target loading; QuickTuning._load() supersedes in-flight loads via _pending_load.",
-      "anchor": "src/vwa/ui/quick_bridge.py"
+      "anchor": "src/vwa/ui/quick_bridge.py",
+      "guard": "tests/test_workflow_handoff_wiring.py::WorkflowHandoffWiringTests.test_artifact_drawer_send_file_to_uses_zero_race_routing"
     },
     {
       "id": "ui.stage_output_no_orphan_jobs",
       "area": ["ui", "state", "recovery"],
       "severity": "must",
       "rule": "Stage exports MUST persist via QuickSongWorkspace.record_stage_output() to refresh project.vwa.json and ArtifactDrawer. Autosave/recovery MUST check existing_song_for()/_existing_song_dir() and route standalone external files to cache/recovery/ rather than creating orphan folders under jobs/.",
-      "anchor": "src/vwa/ui/quick_song_workspace.py"
+      "anchor": "src/vwa/ui/quick_song_workspace.py",
+      "guard": [
+        "tests/test_workflow_handoff_wiring.py::WorkflowHandoffWiringTests.test_recovery_does_not_create_orphan_jobs_for_standalone_external_files",
+        "tests/test_workflow_handoff_wiring.py::WorkflowHandoffWiringTests.test_song_workspace_record_stage_output_persists_without_creating_orphan"
+      ]
     },
     {
       "id": "mixdown.per_track_fx_persistence",
       "area": ["mixdown", "state", "recovery"],
       "severity": "must",
       "rule": "Every editable per-track Mixdown state field (including bypass and per-track fx EQ/dynamics/reverb) MUST round-trip through mixdown_state_to_draft() and apply_mixdown_draft() so switching songs or restarting never drops mix settings.",
-      "anchor": "src/vwa/state/draft_recovery.py"
+      "anchor": "src/vwa/state/draft_recovery.py",
+      "guard": "tests/test_workflow_handoff_wiring.py::WorkflowHandoffWiringTests.test_mixdown_draft_persists_per_track_fx_and_bypass"
     },
     {
       "id": "ui.icon_and_i18n_parity",
       "area": ["ui", "qml", "i18n"],
       "severity": "must",
       "rule": "All QML UiIcon glyphs MUST exist in src/quick_ui/core/IconPaths.js, and every user-facing Chinese string MUST have matching en/ja entries in assets/i18n/{en,ja}/*.json with 0 missing keys.",
-      "anchor": "src/quick_ui/core/IconPaths.js"
+      "anchor": "src/quick_ui/core/IconPaths.js",
+      "guard": [
+        "tools/verify_qml_bindings.py::check_icon_glyphs",
+        "tools/extract_i18n.py::audit_i18n"
+      ]
     },
     {
       "id": "verification.provenance_separation",
@@ -78,112 +95,141 @@
       "area": ["workspace", "release", "packaging"],
       "severity": "must",
       "rule": "All application Python and QML sources live exclusively under src/ and load directly from src/ (no root mirror copies); keep packaging/package-rules.json, packaging/portable-files.json, and dependencies/manifest.json synced.",
-      "anchor": "packaging/package-rules.json"
+      "anchor": "packaging/package-rules.json",
+      "guard": [
+        "tools/verify_source_layout.py::verify",
+        "tools/sync_package_manifests.py::sync"
+      ]
     },
     {
       "id": "release.updater_qwen_canonical_names",
       "area": ["release", "updater", "installer"],
       "severity": "must",
       "rule": "Canonical Qwen3-ASR offline weight filenames MUST match components/runtime-features.json (qwen3_asr_encoder_backend.fp16.onnx, qwen3_asr_encoder_frontend.fp16.onnx, qwen3_asr_llm.f16.gguf). Never guess filenames.",
-      "anchor": "components/runtime-features.json"
+      "anchor": "components/runtime-features.json",
+      "guard": "tests/test_wave_a_ga_blockers.py::WaveAGABlockersTests.test_feature_components_tracks_and_installs_qwen_runtime_files"
     },
     {
       "id": "installer.dotnet48_zero_dependency",
       "area": ["installer", "migrator", "windows"],
       "severity": "must",
       "rule": "Standalone Windows installer/migrator utilities MUST compile cleanly with built-in .NET Framework 4.8 csc.exe (C# 5.0 syntax, /warn:4, zero external DLLs) and preserve/merge config.json.",
-      "anchor": "packaging/online-installer/MigrationEngine.cs"
+      "anchor": "packaging/online-installer/MigrationEngine.cs",
+      "guard": "tests/test_online_installer.py::OnlineInstallerTests.test_config_smart_merge_and_redirect_validation"
     },
     {
       "id": "runtime.amd_roformer_onnx_isolation",
       "area": ["runtime", "roformer", "amd"],
       "severity": "must",
       "rule": "Optional WebGPU separation runtimes MUST remain isolated under dependencies/optional/ from the bundled DirectML runtime and legacy PyTorch environments. Default production separation MUST NOT require PyTorch or CUDA.",
-      "anchor": "components/roformer-onnx.json"
+      "anchor": "components/roformer-onnx.json",
+      "guard": "tests/test_roformer_onnx_experimental.py::RoformerOnnxExperimentalTest.test_isolated_install_coexistence_strict_precision_and_verify"
     },
     {
       "id": "tests.tempdir_and_qt_hygiene",
       "area": ["tests", "windows", "qt"],
       "severity": "must",
-      "rule": "Tests and tools MUST pass ignore_cleanup_errors=True to tempfile.TemporaryDirectory() (architecture guard) and initialize QGuiApplication (never QCoreApplication) when running Qt6 offscreen tests in shared processes.",
-      "anchor": "tests/test_architecture_guards.py"
+      "rule": "Source, tools and tests (excluding frozen tests/fixtures) MUST pass ignore_cleanup_errors=True to tempfile.TemporaryDirectory() (architecture guard) and initialize QGuiApplication (never QCoreApplication) when running Qt6 offscreen tests in shared processes.",
+      "anchor": "tests/test_architecture_guards.py",
+      "guard": "tests/test_architecture_guards.py::test_no_bare_temporary_directory"
     },
     {
       "id": "runtime.game_singleton_no_shutdown",
       "area": ["preparation", "transcription", "cpu"],
       "severity": "must",
       "rule": "Never call model.shutdown() on cached GAME singletons in game_api._GAME_MODEL_CACHE after a voice finishes; doing so destroys the shared encoder and crashes dual-voice backing transcription on CPU with KeyError('encoder').",
-      "anchor": "src/vwa/analysis/transcription_quality.py"
+      "anchor": "src/vwa/analysis/transcription_quality.py",
+      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_dual_voice_cpu_game_singleton_cache_never_shuts_down_and_recovers_stale"
     },
     {
       "id": "ui.cross_vendor_gpu_truth",
       "area": ["ui", "gpu", "settings"],
       "severity": "must",
       "rule": "Hardware accelerator pills and descriptions MUST reflect NVIDIA CUDA/DirectML, AMD/Intel WebGPU/DirectML, and CPU accurately via describe_shell_accelerator() and refresh on both settingsChanged and componentCardsChanged.",
-      "anchor": "src/vwa/app/gpu_backend.py"
+      "anchor": "src/vwa/app/gpu_backend.py",
+      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_five_gpu_hardware_profiles_matrix"
     },
     {
       "id": "preparation.retry_cpu_preserves_separation",
       "area": ["preparation", "recovery", "cpu"],
       "severity": "must",
       "rule": "When a preparation job fails after separation has already completed, retry_with_cpu() MUST switch only midi_device to 'cpu' and preserve completed separation/dereverb stems rather than re-running separation on CPU.",
-      "anchor": "src/vwa/app/error_recovery.py"
+      "anchor": "src/vwa/app/error_recovery.py",
+      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_retry_with_cpu_state_machine_across_separation_modes"
     },
     {
       "id": "release.packaged_docs_and_hotfix_contract",
       "area": ["release", "docs", "updater"],
       "severity": "must",
       "rule": "Packaged archive READMEs (docs/Portable.zh-CN.md, docs/Portable.en.md) and root READMEs MUST contain zero retired 3.0 tokens and either use version-agnostic placeholders or match packaging/version.json when naming a literal VWA-Setup-<ver>-x64.exe (enforced by release_gate.check_release_docs_parity). Same-runtime hotfix catalogs MUST omit full_package_required and portable_variants, set min_inplace_version, and pin channels.json mirror_bases[0] to rev_meta.",
-      "anchor": "tools/release_gate.py"
+      "anchor": "tools/release_gate.py",
+      "guard": [
+        "tools/release_gate.py::check_release_docs_parity",
+        "tests/test_wave2_hotfix_overlay.py::Wave2HotfixOverlayTests.test_orchestrator_hotfix_and_full_stage_plans",
+        "tests/test_wave2_hotfix_overlay.py::Wave2HotfixOverlayTests.test_pin_channels_mirror_to_rev_updates_only_matching_channel_and_version"
+      ]
     },
     {
       "id": "diagnostics.bundle_attaches_redacted_failure_trace",
       "area": ["diagnostics", "support", "privacy"],
       "severity": "must",
       "rule": "export_diagnostic_bundle() MUST attach strictly redacted last-failed-job status.json and failure-trace.txt (full tracebacks without song titles or lyric text) so one-round user support resolves crashes without chasing raw logs.",
-      "anchor": "src/vwa/app/operation_diagnostics.py"
+      "anchor": "src/vwa/app/operation_diagnostics.py",
+      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_diagnostic_bundle_attaches_redacted_last_failed_job_trace"
     },
     {
       "id": "architecture.chorus_reuse_via_shared_analysis_layer",
       "area": ["architecture", "analysis", "chorus"],
       "severity": "must",
       "rule": "Core domains MUST NEVER import vwa.chorus directly. Shared acoustic, music-theory, phrase-segmentation, and score-matching algorithms reused across preparation, tuning, and chorus MUST live under src/vwa/analysis/ with thin re-exports in src/vwa/chorus/ (ADR-0007).",
-      "anchor": "docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md"
+      "anchor": "docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md",
+      "guard": "tests/test_architecture_guards.py::test_core_domains_do_not_import_chorus"
     },
     {
       "id": "mcp.thin_surface_and_whitebox_scope",
       "area": ["mcp", "architecture"],
       "severity": "must",
-      "rule": "src/vwa/mcp/ MUST stay at exactly 10 tools and <= 500 total lines across src/vwa/mcp/*.py; keep domain services under src/vwa/state/ or src/vwa/analysis/ and do not reintroduce the retired Stage 5 desktop GUI mailbox bridge (ADR-0007).",
-      "anchor": "tests/test_architecture_guards.py"
+      "rule": "src/vwa/mcp/ MUST stay at exactly 10 tools with <= 500 lines in server.py and <= 750 total lines across src/vwa/mcp/*.py; keep domain services under src/vwa/state/ or src/vwa/analysis/ and do not reintroduce the retired Stage 5 desktop GUI mailbox bridge (ADR-0007).",
+      "anchor": "tests/test_architecture_guards.py",
+      "guard": [
+        "tests/test_architecture_guards.py::test_wave3c_controller_facade_line_bounds",
+        "tests/test_phase_c2_whitebox_mcp.py::WhiteBoxMcpTests.test_mcp_hard_guardrails"
+      ]
     },
     {
       "id": "tuning.field_level_explicit_locks",
       "area": ["tuning", "formats", "review"],
       "severity": "must",
       "rule": "Explicit locks MUST be enforced at field granularity via explicit_lock_violated(): isProtected (VOCALOID phoneme lock) locks only lyric/pronunciation/phonemes and timingProtected locks only timing/structural ops—neither may block pitch-only edits. Review card canFix and applyReviewFix MUST share _review_fix_block_reason() as single source of truth.",
-      "anchor": "src/vwa/tuning/edit_policy.py"
+      "anchor": "src/vwa/tuning/edit_policy.py",
+      "guard": "tests/test_field_lock_and_review_fix.py::FieldLockSemanticsTests.test_explicit_lock_matrix"
     },
     {
       "id": "tuning.export_explicit_feedback_and_atomic_replace",
       "area": ["tuning", "export", "ui"],
       "severity": "must",
       "rule": "Tuning project exports MUST overwrite existing copies via vwa_io.replace_file (never bare os.rename/os.replace), MUST set FileDialog currentFolder alongside selectedFile, MUST never silently return from exportStudioProject(), and MUST surface concrete ValueError reasons via toast/dialog (including one-click original-folder redirect for cross-dir ACEP).",
-      "anchor": "src/vwa/ui/quick_tuning_studio.py"
+      "anchor": "src/vwa/ui/quick_tuning_studio.py",
+      "guard": "tests/test_architecture_guards.py::test_export_processed_project_uses_replace_file"
     },
     {
       "id": "ui.qml_loader_layout_integrity",
       "area": ["ui", "qml", "performance"],
       "severity": "must",
       "rule": "Wrapping QML subtrees in lazy Loaders MUST preserve every inner Layout.* property (never bulk-strip Layout.fillWidth) and MUST be guarded by both static stripped-layout detection and offscreen geometry non-overlap assertions.",
-      "anchor": "src/quick_ui/TuningArrangement.qml"
+      "anchor": "src/quick_ui/TuningArrangement.qml",
+      "guard": [
+        "tests/test_architecture_guards.py::test_qml_no_stripped_layout_double_indent",
+        "tests/test_architecture_guards.py::test_no_qml_loader_inner_layout_margins"
+      ]
     },
     {
       "id": "engineering.root_cause_and_scar_capture",
       "area": ["engineering", "process", "quality"],
       "severity": "must",
       "rule": "Every real user or developer bug fix MUST follow the Root-Cause-First 3-Question SOP (root cause, same-family blast radius, permanent automated guard) and record a concise scar entry in docs/bug-postmortems.md.",
-      "anchor": "docs/bug-postmortems.md"
+      "anchor": "docs/bug-postmortems.md",
+      "guard": "tests/test_architecture_guards.py::test_i18n_json_lf_and_postmortem_registry"
     }
   ]
 }

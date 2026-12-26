@@ -31,7 +31,7 @@ class ReviewAndDiagnosticsTests(unittest.TestCase):
         cls.app = QGuiApplication.instance() or QGuiApplication([])
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temp.cleanup)
         self.job = Path(temp.name) / 'song'
         self.engine, self.window, self.bridge, _ = create_workspace(

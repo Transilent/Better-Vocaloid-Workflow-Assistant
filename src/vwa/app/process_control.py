@@ -12,7 +12,6 @@ import time
 
 from vwa.app.common import (
     DATA_ROOT,
-    ROOT,
     SidecarBusy,
     cancellation_requested,
     cancelled,

@@ -17,8 +17,8 @@ from vwa.analysis.vocal_analyzer import energy_frames as energy_frames
 from vwa.analysis.vocal_analyzer import expression_boundaries, perceptual_loudness_frames
 from vwa.analysis.transcription_quality import load_job_phonemes as load_job_phonemes
 from vwa.analysis.transcription_quality import phoneme_purification, phoneme_spans
-from vwa.tuning.tuning_clock import SV_QUARTER, TempoMap
-from vwa.tuning.tuning_pitch_math import CURVE_TOLERANCE_DB, simplify
+from vwa.tuning.tuning_clock import SV_QUARTER as SV_QUARTER, TempoMap
+from vwa.tuning.tuning_pitch_math import simplify
 
 ALGORITHM_VERSION = 7
 CONTROL_NAMES = {**control_labels(), 'mouthOpening': 'mouthOpening'}

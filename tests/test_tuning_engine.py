@@ -19,7 +19,6 @@ sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / 'src'))
 
 from vwa.tuning import tuning_expression_helpers
-from vwa.tuning import tuning_engine
 from vwa.tuning.tuning_engine import process_project, settings, sources_for
 from vwa.tuning.tuning_expression_helpers import retain_project
 
@@ -134,7 +133,7 @@ class TuningEngineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '未知调音选项'):
             settings({'expression_mode': 'preserve', 'invented': True})
 
-        with tempfile.TemporaryDirectory(prefix='engine-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='engine-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             lead = write_dummy(root / 'lead.wav')
             backing = write_dummy(root / 'backing.wav')
@@ -178,7 +177,7 @@ class TuningEngineTests(unittest.TestCase):
             return output, {'status': 'applied', 'mode': 'reference', 'parameters': ['loudness'],
                             'tracks': [{'voice': s['voice']} for s in sources]}
 
-        with tempfile.TemporaryDirectory(prefix='engine-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='engine-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             lead = write_dummy(root / 'lead.wav')
             backing = write_dummy(root / 'backing.wav')
@@ -203,7 +202,7 @@ class TuningEngineTests(unittest.TestCase):
 
     def test_reference_refuses_to_stack_existing_selected_channel_offsets(self):
         data=base_project();frozen=copy.deepcopy(data)
-        with tempfile.TemporaryDirectory(prefix='reference-bias-',dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='reference-bias-',dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             reference=write_dummy(Path(temp)/'reference.wav')
             options={'expression_mode':'reference','track_indices':[0],'reference_dynamics':True,
                      'reference_sources':[{'track_index':0,'voice':'lead','path':str(reference)}],
@@ -426,7 +425,7 @@ class TuningEngineTests(unittest.TestCase):
     def test_zero_strength_primary_does_not_analyze_or_change_input(self):
         data = base_project()
         frozen = copy.deepcopy(data)
-        with tempfile.TemporaryDirectory(prefix='zero-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='zero-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             reference = write_dummy(Path(temp) / 'reference.wav')
             options = {
                 'expression_mode': 'reference', 'track_indices': [0], 'reference_dynamics': True,

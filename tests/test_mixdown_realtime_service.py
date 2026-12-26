@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import os
 from pathlib import Path
 import sys
@@ -399,7 +398,8 @@ class RealtimeServerTests(unittest.TestCase):
     def test_actual_graph_and_session_no_device_baseline(self):
         try:
             import numpy as np
-            import scipy.signal
+            from importlib import import_module
+            import_module('scipy.signal')
             from vwa.mixdown import graph_engine as graph_module
             from vwa.mixdown import mixdown_realtime_session as session_module
         except ImportError as error:
@@ -1061,7 +1061,7 @@ class MockTransportService(MixdownRealtimeService):
 
 class SubprocessTransportTests(unittest.TestCase):
     def test_shared_transport_bootstrap_uses_subclass_worker_module(self):
-        with tempfile.TemporaryDirectory(dir=str(APP / "work")) as directory:
+        with tempfile.TemporaryDirectory(dir=str(APP / "work"), ignore_cleanup_errors=True) as directory:
             root = Path(directory)
             module_name = "mixdown_realtime_mock_transport_worker_%d" % os.getpid()
             script = textwrap.dedent('''

@@ -11,7 +11,6 @@ _LOG = logging.getLogger(__name__)
 from pathlib import Path
 import queue
 import subprocess
-import sys
 import tempfile
 import threading
 import time

@@ -12,7 +12,7 @@ import time
 from vwa.ui.quick_runtime import acquire_application_lock, configure_quick_runtime
 
 
-from vwa import APP_ROOT as ROOT, DATA_ROOT
+from vwa import APP_ROOT as ROOT
 from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
 
 _LAST_CLOSE_HAD_STRAGGLERS = False

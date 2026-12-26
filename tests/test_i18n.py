@@ -78,7 +78,7 @@ for mod in extract_i18n.DOMAIN_MODULES:
 assert i18n.catalog('zh-CN') == {}
 
 # 2. Runtime isolation: loading 'en' never parses 'ja', and __TODO__ never leaks to UI.
-with tempfile.TemporaryDirectory() as temporary:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
     tmp_i18n = Path(temporary)
     (tmp_i18n / 'en').mkdir()
     (tmp_i18n / 'ja').mkdir()
@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as temporary:
         i18n._translate.cache_clear()
 
 # 3. QML extraction & dynamic pattern translation + allowlist preservation
-with tempfile.TemporaryDirectory() as temporary:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
     root = Path(temporary)
     source = root / 'src/quick_ui'
     source.mkdir(parents=True)
@@ -134,7 +134,7 @@ assert i18n.tr('试音文件内容与校准预设不匹配：demo.wav') != '试�
 i18n.set_language('zh-CN')
 
 # 4. --sync, __TODO__ rejection, --audit-unused, and --prune-unused in isolated temp workspace
-with tempfile.TemporaryDirectory() as temporary:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
     root = Path(temporary)
     (root / 'src/vwa/tuning').mkdir(parents=True)
     (root / 'src/vwa/app').mkdir(parents=True)
@@ -162,6 +162,8 @@ with tempfile.TemporaryDirectory() as temporary:
                 encoding='utf-8',
             )
 
+    (root / 'tests').mkdir()
+    (root / 'tests/test_demo.py').write_text("OLD = '已废弃旧键'", encoding='utf-8')
     sync_res = extract_i18n.sync_missing(root)
     assert sync_res['added_counts'] == {'en': 1, 'ja': 1}, sync_res
     assert sync_res['added_by_module']['en'] == {'tuning': 1}, sync_res

@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER_PROJECT = ROOT / "packaging" / "velopack-launcher" / "VwaLauncher.csproj"
@@ -133,7 +132,7 @@ def publish_launcher(
     out.mkdir(parents=True, exist_ok=True)
     asm_ver = assembly_version(version)
     import tempfile
-    with tempfile.TemporaryDirectory(prefix="vwa-launcher-obj-") as tmp_build:
+    with tempfile.TemporaryDirectory(prefix="vwa-launcher-obj-", ignore_cleanup_errors=True) as tmp_build:
         obj_dir = str((Path(tmp_build) / "obj").resolve()) + os.sep
         bin_dir = str((Path(tmp_build) / "bin").resolve()) + os.sep
         cmd = [

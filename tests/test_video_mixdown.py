@@ -56,7 +56,7 @@ def decoded(path, rate):
     return data
 
 
-with tempfile.TemporaryDirectory(dir=APP/'work', prefix='mixdown-') as folder:
+with tempfile.TemporaryDirectory(dir=APP/'work', prefix='mixdown-', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     rate, length = 8000, 12
     source = root/'reference.wav'

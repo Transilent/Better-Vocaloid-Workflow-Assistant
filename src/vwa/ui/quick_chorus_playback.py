@@ -6,16 +6,16 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 import os
 import threading
-from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
-from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard, make_wasapi_output
+from vwa.mixdown.audio_device_recovery import make_wasapi_output
 from vwa.app.model_batch import safe_rmtree
-from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, PITCH_ENGINES, ROLES, SYLLABLE_GAIN, VARIANTS,
-                            ChorusProject, Edit, Lyric, Recording, Score, number)
-from vwa.chorus.chorus_review_service import _analysis_sources, _check, _meter
-from vwa.app.common import DATA_ROOT, ROOT
+from vwa.chorus.chorus_project import (VARIANTS,
+                            number)
+from vwa.chorus.chorus_review_service import _check, _meter
+from vwa.app.common import DATA_ROOT
 from vwa.formats.project_convert_compat import strip_extended_prefix
-from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane, prepared_import_identity, wait_for_lanes
+from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes
 _LOG = logging.getLogger(__name__)
 def _path(value):
     if isinstance(value, QUrl):

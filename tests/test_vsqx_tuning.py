@@ -79,7 +79,7 @@ class VsqxTuningTests(unittest.TestCase):
     def setUp(self):
         parent = APP / 'work'
         parent.mkdir(exist_ok=True)
-        scratch = tempfile.TemporaryDirectory(dir=parent, prefix='vsqx-')
+        scratch = tempfile.TemporaryDirectory(dir=parent, prefix='vsqx-', ignore_cleanup_errors=True)
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
 

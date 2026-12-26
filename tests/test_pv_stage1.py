@@ -22,7 +22,7 @@ class Stage1PvTests(unittest.TestCase):
         self.assertTrue(expected_exts.issubset(pv_lyrics.ALL_LYRIC_SOURCE_EXTENSIONS))
 
     def test_multi_format_score_and_subtitle_lyric_extraction(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-pv-formats-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-pv-formats-', ignore_cleanup_errors=True) as tmp:
             tdir = Path(tmp)
             # 1. Subtitle formats: LRC, SRT, VTT, CSV
             (tdir / 'a.lrc').write_text('[00:01.00]夜风吹过\n[00:04.00]星光落海\n', encoding='utf-8')
@@ -240,7 +240,7 @@ class Stage1PvTests(unittest.TestCase):
                 self.assertFalse(jizura_studio.jizura_status(root)['ready'])
 
     def test_jizura_bridge_server_offline_html_auth_and_save_callbacks(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-jizura-test-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-jizura-test-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             inst = root / 'jizura'
             inst.mkdir()
@@ -325,7 +325,6 @@ class Stage1PvTests(unittest.TestCase):
 
     def test_real_material_still_pv_and_real_jizura_bundle_if_present(self):
         ffmpeg = Path(r'C:\vwa\workspace\preview\vwa\dependencies\ffmpeg\ffmpeg.exe')
-        ffprobe = ffmpeg.with_name('ffprobe.exe')
         real_job = Path(r'C:\vwa\workspace\preview\vwa\jobs\BV1V61KzuEcc_20261205-152408-370603')
         real_cover = Path(r'C:\vwa\workspace\preview\vwa\assets\moonlight-background.png')
         real_jizura = Path(r'C:\vwa\workspace\preview\vwa\dependencies\optional\jizura\current')
@@ -345,7 +344,7 @@ class Stage1PvTests(unittest.TestCase):
 
         # 2. Slice first 6s of real audio and render REAL 1080p Still-Image PV with ASS + waveform!
         lead_wav = real_job / 'audio' / 'lead.wav'
-        with tempfile.TemporaryDirectory(prefix='vwa-real-pv-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-real-pv-', ignore_cleanup_errors=True) as tmp:
             tdir = Path(tmp)
             clip_wav = tdir / 'clip6s.wav'
             subprocess.check_call([

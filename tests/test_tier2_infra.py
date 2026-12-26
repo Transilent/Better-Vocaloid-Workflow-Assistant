@@ -26,7 +26,7 @@ from vwa.state import task_index
 from vwa.app import vwa_config
 
 
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m2-") as tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m2-", ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
 
     # --- 1. vwa_config migration + self-healing + unknown field retention ---
@@ -183,7 +183,6 @@ assert (APP / "src/quick_ui/TuningPage.qml").is_file()
 
 # --- 5. M4: Unified WorkerRunner, SBOM/SHA256SUMS, Inno Setup/winget & pytest conftest ---
 import threading
-import time as _time
 sys.path.insert(0, str(APP / "tools"))
 import generate_sbom
 from vwa.app import worker_runner
@@ -221,7 +220,7 @@ except TimeoutError:
     pass
 
 # CycloneDX 1.5 SBOM + SHA256SUMS.txt generation
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m4-sbom-") as sbom_tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier2-m4-sbom-", ignore_cleanup_errors=True) as sbom_tmp:
     rel_dir = Path(sbom_tmp)
     (rel_dir / "VWA-Windows-x64.zip").write_bytes(b"fake-portable-archive-payload")
     out_paths = generate_sbom.write_release_supply_chain(APP, rel_dir)

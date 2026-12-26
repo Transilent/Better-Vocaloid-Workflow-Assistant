@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-import types
 from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]

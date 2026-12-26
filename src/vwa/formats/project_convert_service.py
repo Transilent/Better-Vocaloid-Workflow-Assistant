@@ -11,10 +11,8 @@ import os
 import tempfile
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
-import time
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -25,7 +23,7 @@ from vwa.app.worker_runner import run_worker_process
 
 
 from vwa.formats.conversion_registry import (
-    EXTENSION_TO_FORMAT, FORMAT_SPECS, NATIVE_INSPECT_FORMATS, READABLE_FORMATS,
+    EXTENSION_TO_FORMAT, NATIVE_INSPECT_FORMATS, READABLE_FORMATS,
     SPECS_BY_ID, WRITABLE_FORMATS, FormatSpec, export_runtime,
 )
 

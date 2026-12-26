@@ -482,7 +482,6 @@ def retry_voiced_pauses(model, outcome, chunks, sr, pitch, native_run, cancel_ch
     """
     import numpy as np
     from vwa.app.vwa_io import resilient_tempdir
-    from pathlib import Path
     import soundfile as sf
     from inference.API import game_api as game
     if pitch is None or not outcome:

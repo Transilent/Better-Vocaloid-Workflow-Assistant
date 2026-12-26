@@ -172,7 +172,6 @@ class UxContradictionGuardsTests(unittest.TestCase):
 
     @unittest.skipUnless(_HAS_PYSIDE6, 'PySide6 unavailable in --ci-l0')
     def test_runtime_chorus_save_project_supports_zero_arg_slot_and_recovery_skip_song_apply(self):
-        from PySide6.QtCore import QMetaObject
         from vwa.ui.quick_chorus import QuickChorus
         from vwa.ui.quick_recovery import QuickRecoveryBridge
 

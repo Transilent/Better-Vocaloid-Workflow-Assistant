@@ -2,9 +2,9 @@
 from copy import deepcopy
 
 from vwa.formats.ustx_adapter import (
-    BLICK, CHANNELS, Layout, MAX_BYTES, MAX_POINTS, MAX_SAMPLES, Note, Part, QUARTER, RESOLUTION,
-    STYLE_ONLY, Track, VERSIONS, _add_native_delta, _native_curve, _native_samples,
-    encode, encode_native_curve, read, selected_indices,
+    BLICK as BLICK, CHANNELS, Layout, MAX_BYTES as MAX_BYTES, MAX_POINTS as MAX_POINTS, MAX_SAMPLES as MAX_SAMPLES, Note as Note, Part as Part, QUARTER as QUARTER, RESOLUTION as RESOLUTION,
+    STYLE_ONLY as STYLE_ONLY, Track as Track, VERSIONS as VERSIONS, _add_native_delta, _native_curve, _native_samples as _native_samples,
+    encode as encode, encode_native_curve as encode_native_curve, read as read, selected_indices,
 )
 
 

@@ -77,7 +77,7 @@ class SV2TuningTest(unittest.TestCase):
         original = project()
         # Real SV2 clips normally store explicit bounds even with no cut notes.
         original['tracks'][0]['groups'][1].update(blickAbsoluteBegin=13 * Q, blickAbsoluteEnd=17 * Q)
-        with tempfile.TemporaryDirectory(prefix='sv2-note-edit-', dir=APP) as temp:
+        with tempfile.TemporaryDirectory(prefix='sv2-note-edit-', dir=APP, ignore_cleanup_errors=True) as temp:
             path = write_project(temp, original, native_envelope=True)
             raw = path.read_bytes()
             baseline = ProjectNotes.load(path)
@@ -102,7 +102,7 @@ class SV2TuningTest(unittest.TestCase):
 
     def test_real_group_coordinates_survive_timeline_session_and_export(self):
         source = project()
-        with tempfile.TemporaryDirectory(prefix='sv2-tuning-', dir=APP) as temp:
+        with tempfile.TemporaryDirectory(prefix='sv2-tuning-', dir=APP, ignore_cleanup_errors=True) as temp:
             path = write_project(temp, source, native_envelope=True)
             sha = hashlib.sha256(path.read_bytes()).hexdigest()
             notes = ProjectNotes.load(path)
@@ -158,7 +158,7 @@ class SV2TuningTest(unittest.TestCase):
         cropped = deepcopy(source)
         cropped['tracks'][0]['groups'][0]['blickAbsoluteBegin'] = 9 * Q
         for data, why in ((shared, '多个片段'), (cropped, '裁剪')):
-            with self.subTest(why=why), tempfile.TemporaryDirectory(dir=APP) as temp:
+            with self.subTest(why=why), tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
                 notes = ProjectNotes.load(write_project(temp, data))
                 lead = notes.editable[0]
                 visible = notes.visible([lead], 0, 20)
@@ -185,7 +185,7 @@ class SV2TuningTest(unittest.TestCase):
 
         data = {**project(), 'version': 203}
         data['tracks'][0]['groups'][0]['blickAbsoluteEnd'] = 10 * Q + Q // 2
-        with tempfile.TemporaryDirectory(dir=APP) as temp:
+        with tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
             path = write_project(temp, data, native_envelope=True)
             source = read_source(path)
             self.assertEqual(source.data, data)
@@ -200,7 +200,7 @@ class SV2TuningTest(unittest.TestCase):
 
     def test_newer_sv2_format_version_remains_writable_when_structure_is_valid(self):
         data = {**project(), 'version': 203}
-        with tempfile.TemporaryDirectory(dir=APP) as temp:
+        with tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
             notes = ProjectNotes.load(write_project(temp, data))
             self.assertEqual(notes.project['format_version'], 203)
             lead = next(iter(notes.tracks))
@@ -218,7 +218,7 @@ class SV2TuningTest(unittest.TestCase):
         broken_notes = deepcopy(source)
         broken_notes['library'][0]['notes'] = 'invalid'
         for data, why in ((overlap, '重叠'), (missing, '引用缺失'), (broken_notes, '音符列表')):
-            with self.subTest(why=why), tempfile.TemporaryDirectory(dir=APP) as temp:
+            with self.subTest(why=why), tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
                 notes = ProjectNotes.load(write_project(temp, data))
                 lead = next(iter(notes.tracks))
                 self.assertFalse(notes.tracks[lead]['editable'])

@@ -43,7 +43,7 @@ class TuneLabPhase1Tests(unittest.TestCase):
 
     def test_tlpx_only_and_svp_only_exports_isolate_intermediate_midi_files(self):
         for fmt, suffix in (('tlpx', '.tlpx'), ('svp', '.svp')):
-            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory(prefix=f'vwa-export-{fmt}-') as td:
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory(prefix=f'vwa-export-{fmt}-', ignore_cleanup_errors=True) as td:
                 job = Path(td) / 'demo-song'
                 (job / 'audio').mkdir(parents=True)
                 (job / 'midi' / 'lead').mkdir(parents=True)
@@ -113,7 +113,7 @@ class TuneLabPhase1Tests(unittest.TestCase):
                 self.assertTrue(quick_results._artifact(job, exported_row)['openable'])
 
     def test_save_preparation_status_two_stage_and_legacy_410_purification(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-two-stage-') as td:
+        with tempfile.TemporaryDirectory(prefix='vwa-two-stage-', ignore_cleanup_errors=True) as td:
             job = Path(td) / 'two-stage-song'
             (job / 'audio').mkdir(parents=True)
             (job / 'midi' / 'lead').mkdir(parents=True)
@@ -148,7 +148,7 @@ class TuneLabPhase1Tests(unittest.TestCase):
             self.assertEqual(persisted['preparation']['projects'], ['exports/voices.svp'])
 
     def test_bridge_discover_and_open_project_modes(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-tl-bridge-') as td:
+        with tempfile.TemporaryDirectory(prefix='vwa-tl-bridge-', ignore_cleanup_errors=True) as td:
             root = Path(td)
             gui = root / ('TuneLab.exe' if tunelab_bridge._GUI_NAME.endswith('.exe') else 'TuneLab')
             cli = root / tunelab_bridge._CLI_NAME
@@ -214,7 +214,7 @@ class TuneLabPhase1Tests(unittest.TestCase):
                 )
             ],
         )
-        with tempfile.TemporaryDirectory(prefix='vwa-tl-rt-') as td:
+        with tempfile.TemporaryDirectory(prefix='vwa-tl-rt-', ignore_cleanup_errors=True) as td:
             tdir = Path(td)
             p_tlpx = tdir / 'demo.tlpx'
             p_tlp = tdir / 'demo.tlp'

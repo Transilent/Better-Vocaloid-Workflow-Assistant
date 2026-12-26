@@ -7,7 +7,6 @@ if __package__ in (None, ""):
 
 import argparse
 from contextlib import contextmanager
-import hashlib
 from http.client import IncompleteRead
 import json
 import os

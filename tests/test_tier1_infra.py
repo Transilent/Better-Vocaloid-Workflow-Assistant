@@ -57,7 +57,7 @@ if os.name == "nt":
         expected_size,
     )
     with patch.dict(sys.modules, {"win32job": None}):
-        with tempfile.TemporaryDirectory(dir=APP / "work", prefix="job-obj-") as tmp:
+        with tempfile.TemporaryDirectory(dir=APP / "work", prefix="job-obj-", ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             child_pid_file = root / "grandchild.pid"
             launcher = root / "spawn_tree.py"

@@ -14,7 +14,7 @@ class BoundedProcessTests(unittest.TestCase):
     def test_timeout_reclaims_owned_descendant_tree(self):
         root = APP / 'work/temp'
         root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='runner-tree-', dir=root) as temporary:
+        with tempfile.TemporaryDirectory(prefix='runner-tree-', dir=root, ignore_cleanup_errors=True) as temporary:
             folder = Path(temporary)
             started = folder / 'child-started'
             marker = folder / 'descendant-survived'

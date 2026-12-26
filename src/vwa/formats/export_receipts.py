@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.workflow import expression_options

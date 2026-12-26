@@ -8,8 +8,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -102,7 +100,7 @@ def make_directory_link(link, target):
 
 
 passed = []
-with tempfile.TemporaryDirectory(prefix='component-health-', dir=APP / 'work') as temporary:
+with tempfile.TemporaryDirectory(prefix='component-health-', dir=APP / 'work', ignore_cleanup_errors=True) as temporary:
     base = Path(temporary)
 
     root, manifest, spec = build_fixture(base / 'normal')
@@ -369,7 +367,7 @@ with tempfile.TemporaryDirectory(prefix='component-health-', dir=APP / 'work') a
     passed.append('installer-writes-critical-sha-and-status-compatible')
 
 # ComponentsPage lifecycle is covered by the Quick component workspace.
-with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
     root = Path(temp).resolve()
     pinned = root / 'dependencies/ffmpeg/ffmpeg.exe'
     pinned.parent.mkdir(parents=True)

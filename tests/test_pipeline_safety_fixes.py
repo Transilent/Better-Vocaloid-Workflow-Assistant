@@ -28,7 +28,6 @@ from vwa.app.multi_file_commit import (
     commit_file_pair,
 )
 from vwa.preparation.source_contract import (
-    BILIBILI_SUBPAGE_QUERY_KEYS,
     UNSUPPORTED_BILIBILI_SUBPAGE,
     SourceContractError,
     bilibili_query_pairs,

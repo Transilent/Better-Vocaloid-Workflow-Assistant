@@ -495,7 +495,7 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
     min_space = max(256 * 1024**2, mixdown.stat().st_size * 2 + 128 * 1024**2)
     require_free_space(output.parent, min_space, '合成视频')
     (job / 'temp').mkdir(parents=True, exist_ok=True)
-    with resilient_tempdir(job / 'temp', 'video-mix-') as folder:
+    with resilient_tempdir(job / 'temp', 'video-mix-'):
         filters = _offset_filters(offset)
         loudness = None
         if normalize:

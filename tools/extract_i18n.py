@@ -211,25 +211,6 @@ def file_to_domain(rel: str) -> str:
     return "common"
 
 
-def _test_file_to_domain(rel: str) -> str:
-    name = rel.lower()
-    if "tuning" in name or "vpr" in name or "style" in name:
-        return "tuning"
-    if "chorus" in name:
-        return "chorus"
-    if "mixdown" in name:
-        return "mixdown"
-    if "preparation" in name or "chinese_model" in name:
-        return "preparation"
-    if "delivery" in name or "convert" in name or "midi" in name:
-        return "delivery"
-    if "preset" in name or "settings" in name:
-        return "settings"
-    if "updat" in name:
-        return "updater"
-    return "common"
-
-
 def route_files_to_domain(files: set[str], fallback: str = "common") -> str:
     domains = {file_to_domain(rel) for rel in files}
     if not domains:
@@ -342,7 +323,7 @@ def load_dynamic_allowlist(root: Path) -> dict[str, str]:
 
 
 def collect_reachable_keys(root: Path) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """Collect every reachable CJK string across src, dynamic-allowlist, tests, and config JSONs."""
+    """Collect every reachable CJK string across src, dynamic-allowlist, and config JSONs."""
     src_dir = root / "src"
     key_sources: dict[str, set[str]] = defaultdict(set)
     key_domains: dict[str, set[str]] = defaultdict(set)
@@ -373,22 +354,6 @@ def collect_reachable_keys(root: Path) -> tuple[dict[str, set[str]], dict[str, s
     for k, dom in allowlist.items():
         key_sources[k].add("assets/i18n/dynamic-allowlist.json")
         key_domains[k].add(dom)
-
-    tests_dir = root / "tests"
-    if tests_dir.is_dir():
-        for py_path in sorted(tests_dir.rglob("*.py")):
-            rel = py_path.relative_to(root).as_posix()
-            if rel.startswith("tests/fixtures/"):
-                continue
-            try:
-                tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=rel)
-            except (OSError, SyntaxError):
-                continue
-            dom = _test_file_to_domain(rel)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str) and _CJK_RE.search(node.value):
-                    key_sources[node.value].add(rel)
-                    key_domains[node.value].add(dom)
 
     for folder in ("assets", "components", "packaging"):
         base = root / folder
@@ -570,7 +535,7 @@ def audit_i18n(root: Path) -> dict[str, Any]:
 
 
 def audit_unused(root: Path) -> dict[str, Any]:
-    """Report catalog keys not referenced by extracted strings, src constants/JoinedStr, allowlist, or tests/JSON."""
+    """Report catalog keys not referenced by extracted strings, src constants/JoinedStr, allowlist, or config JSON."""
     by_lang_mod, merged, _ = load_domain_catalogs(root)
     key_sources, _ = collect_reachable_keys(root)
     reachable = set(key_sources)
@@ -674,7 +639,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--missing", nargs="?", const="*", default=None,
                         help="List missing strings grouped by file (optional substring filter).")
     parser.add_argument("--audit-unused", action="store_true",
-                        help="Report catalog keys unused across extracted strings, src constants, allowlist, and tests.")
+                        help="Report catalog keys unused across extracted strings, src constants, allowlist, and config JSON.")
     parser.add_argument("--prune-unused", action="store_true",
                         help="Remove provably unused keys from assets/i18n/{en,ja}/*.json.")
     parser.add_argument("--sync", action="store_true",

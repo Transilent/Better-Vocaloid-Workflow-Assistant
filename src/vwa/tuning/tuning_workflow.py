@@ -14,10 +14,9 @@ def canonical_kind(value):
 import argparse
 from contextlib import contextmanager
 import copy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime,timezone
 import hashlib
-from importlib import import_module
 import json
 import math
 import os
@@ -29,15 +28,13 @@ import threading
 import uuid
 
 from vwa.app.common import atomic_json,file_hash,native_path,preserve_changed_file,exclusive_sidecar,SidecarBusy
-from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,rebuild_prepared_svp_pitch,selected_indices
-from vwa.tuning.tuning_clock import ProjectClock
-from vwa.tuning.tuning_native import NativeProject
+from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,rebuild_prepared_svp_pitch
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, SVP_PHONEME_ATTRIBUTES, reference_detail_options
 from vwa.tuning.tuning_sources import (
-    RETAINED_CHANNELS, all_standard_vpr, apply_native_source, reference_pitch_measure,
-    restore_prepared_curves, restore_prepared_pitch, restore_vsqx_sequence, sources_for, validate_source,
+    RETAINED_CHANNELS, apply_native_source, reference_pitch_measure,
+    restore_prepared_curves, restore_prepared_pitch, restore_vsqx_sequence, sources_for,
 )
-from vwa.formats.svp_adapter import Layout, encode as encode_svp
+from vwa.formats.svp_adapter import encode as encode_svp
 from vwa.formats.project_io import (
     copy_project_data,
     STYLE_ADAPTERS,

@@ -5,7 +5,7 @@ import os
 import re
 import stat
 from pathlib import Path
-from vwa.app.common import DATA_ROOT, ROOT, app_path, is_registered_job, job_directories, workspace_state
+from vwa.app.common import ROOT, app_path, is_registered_job, job_directories, workspace_state
 from vwa.state.project_state import PROJECT_FILE, read_preparation_status, read_project, update_project
 from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_io import rmtree_checked

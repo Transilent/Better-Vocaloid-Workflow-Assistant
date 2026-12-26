@@ -87,7 +87,7 @@ def preset_context(binding,spec,options,data):
     local={'vocal_tracks':indices}
     if checked['bindings'].get('confirm_candidate_baseline') is True:local['confirm_candidate_baseline']=True
     if mode=='reference':
-        sources=sources_for(options,indices)
+        sources_for(options,indices)
         local['reference_audio']=copy.deepcopy(options['reference_sources'])
     elif mode=='retained':
         local['retained_project']=copy.deepcopy(options['retained_sources'])

@@ -44,7 +44,7 @@ class Wave3AVelopackSecurityAndToolingTest(unittest.TestCase):
         src = (ROOT / "tools/build_velopack.py").read_text(encoding="utf-8")
         self.assertNotIn("velopack-poc-20261206", src)
         commit = "a" * 40
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             feed = Path(tmp) / "releases.beta.json"
             feed.write_text(
                 json.dumps({
@@ -79,7 +79,7 @@ class Wave3AVelopackSecurityAndToolingTest(unittest.TestCase):
 
 class Wave3AFirstRunMigrationTest(unittest.TestCase):
     def test_auto_migrate_skips_flat_and_testing_modes(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             flat_root = Path(tmp) / "flat"
             flat_root.mkdir()
             with mock.patch.dict(os.environ, {"VWA_TESTING": "0"}):
@@ -97,7 +97,7 @@ class Wave3AFirstRunMigrationTest(unittest.TestCase):
                 self.assertIsNone(res_test)
 
     def test_auto_migrate_runs_once_in_velopack_mode_with_schema_v2_receipt(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             legacy = root / "old-vwa"
             (legacy / "cache").mkdir(parents=True)

@@ -61,7 +61,7 @@ def playback_tick(seconds):
 
 
 (APP / 'work').mkdir(exist_ok=True)
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-pitch-') as temp:
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-pitch-', ignore_cleanup_errors=True) as temp:
     job = Path(temp)
     lead, backing = (job / f'midi/{v}/{v}.ustx' for v in ('lead', 'backing'))
     # The first note ends between F0 frames and its synthesized tail guard.

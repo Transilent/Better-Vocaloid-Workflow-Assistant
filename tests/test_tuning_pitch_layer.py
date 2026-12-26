@@ -61,7 +61,7 @@ class ManualPitchTest(unittest.TestCase):
     def setUp(self):
         parent = APP / 'work'
         parent.mkdir(exist_ok=True)
-        scratch = tempfile.TemporaryDirectory(dir=native_path(parent), prefix='pitch-')
+        scratch = tempfile.TemporaryDirectory(dir=native_path(parent), prefix='pitch-', ignore_cleanup_errors=True)
         self.addCleanup(scratch.cleanup)
         self.root = parent / Path(scratch.name).name
 

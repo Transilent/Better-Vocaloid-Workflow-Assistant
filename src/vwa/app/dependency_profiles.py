@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from stat import S_ISREG
 
-from vwa.app.vwa_paths import ROOT, dependency_manifest, effective_components_root, relative_file_stat, resolved_root
+from vwa.app.vwa_paths import dependency_manifest, effective_components_root, relative_file_stat, resolved_root
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE,
     ROMAJI_MODEL, TIFA_MODEL,

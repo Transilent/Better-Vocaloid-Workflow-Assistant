@@ -10,7 +10,7 @@ sys.path.insert(0, str(APP))
 assert os.environ.get("BVWA_TESTING") == "1"
 
 from vwa.app import vwa_config as sp
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m1-") as tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m1-", ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
     (root / "config.json").write_text(json.dumps({"theme": "dark"}), encoding="utf-8")
     prefs = sp.load_preferences(root)
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m1-") as tmp:
 # --- T3-M2: Multi-monitor-safe window geometry & route persistence ---
 from vwa.state import ui_state as ui_state
 
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m2-") as tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m2-", ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
     ui_state.save_last_route("chorus", root=root)
     assert ui_state.load_last_route(root) == "chorus"
@@ -64,7 +64,7 @@ from vwa.ui import win_taskbar as wt
 from vwa.chorus.chorus_project import ChorusProject
 from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState
 
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m3-") as tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m3-", ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
     # 1. Chorus draft write / read / clear
     proj = ChorusProject.fresh("测试合唱草稿")
@@ -120,7 +120,7 @@ assert 'objectName: "recoveryBanner"' in banner_qml and "restoreChorusDraft" in 
 # --- T3-M4: Global MRU, window-level smart drop & full Ctrl+K palette ---
 from vwa.state import ui_state as ri
 
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m4-") as tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m4-", ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
     f1 = root / "song_a.vwachorus"
     f2 = root / "song_b.svp"
@@ -181,7 +181,7 @@ assert adr.resolve_device_index("USB DAC", devices=fake_devs) == 1
 assert adr.resolve_device_index("Missing Headset", devices=fake_devs) == -1
 
 # 2. Happy Eyeballs mirror racing with 24h health cache
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-mirror-") as tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-mirror-", ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
     cands = [
         "https://github.com/org/repo/releases/download/v1/a.zip",
@@ -206,7 +206,7 @@ with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-mirror-") as
     assert _urlsplit(ranked_cached[0]).hostname == "gh-proxy.com" and _urlsplit(ranked_cached[-1]).hostname == "github.com"
 
 # 3. Multi-song Preparation Queue persistence
-with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-queue-") as tmp:
+with tempfile.TemporaryDirectory(dir=APP / "work", prefix="tier3-m5-queue-", ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
     q = PrepQueueStore(root)
     s1 = root / "first.wav"

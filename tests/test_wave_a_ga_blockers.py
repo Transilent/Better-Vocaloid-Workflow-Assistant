@@ -22,7 +22,7 @@ class WaveAGABlockersTests(unittest.TestCase):
     def test_v2m_runtime_pitch_only_skips_qwen_dll_and_exports_env(self):
         from vwa.app import v2m_runtime
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp) / 'v2m'
             root.mkdir()
             with patch.object(v2m_runtime, 'load_config', return_value={'ffmpeg': str(root / 'ffmpeg.exe')}), \
@@ -44,7 +44,7 @@ class WaveAGABlockersTests(unittest.TestCase):
         weight_rel = 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/w.onnx'
         dll_rel = 'dependencies/vocal2midi/inference/qwen3asr_dml/bin/llama.dll'
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             archive_src = root / 'qwen-rt.zip'
             with zipfile.ZipFile(archive_src, 'w') as zf:
@@ -189,7 +189,7 @@ class WaveAGABlockersTests(unittest.TestCase):
     def test_split_root_does_not_shadow_vocal2midi_code_dir(self):
         from vwa.app import common
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             app_root = Path(tmp) / 'app'
             comp_root = Path(tmp) / 'comp'
             (app_root / 'dependencies/vocal2midi2/application').mkdir(parents=True)
@@ -230,7 +230,7 @@ class WaveAGABlockersTests(unittest.TestCase):
     def test_ipc_name_normalizes_extended_prefix_and_fallback_probe_persists(self):
         from vwa.ui import quick_app
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             normal = Path(tmp)
             extended = Path('\\\\?\\' + str(normal.resolve())) if os.name == 'nt' else normal
             self.assertEqual(quick_app._ipc_server_name(normal), quick_app._ipc_server_name(extended))
@@ -256,7 +256,7 @@ class WaveAGABlockersTests(unittest.TestCase):
         from tools import build_update_catalog as cat
 
         rev = 'c' * 40
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             folder = Path(tmp)
             manifest = folder / 'manifest.json'
             manifest.write_text('{"entries":[]}', encoding='utf-8')

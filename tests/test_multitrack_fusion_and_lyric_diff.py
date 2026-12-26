@@ -33,10 +33,8 @@ from vwa.formats.project_io import voices_for
 from vwa.preparation import preparation_commands as prep_cmd
 from vwa.preparation.workflow import DEFAULT_OPTIONS
 from vwa.tuning.lyric_alignment_diff import (
-    banded_nw_align,
     compare_score_lyrics,
     export_lyric_diff_csv,
-    tokenize_reference_lyrics,
 )
 from vwa.tuning.tuning_timeline import ProjectNotes
 
@@ -165,7 +163,7 @@ class TestModuleATranscriptionTuning(unittest.TestCase):
         env = np.where((t >= 0.10) & (t <= 1.15), 0.35, 0.002)
         env = np.where((t >= 0.58) & (t <= 0.68), 0.02, env)
         wav = env * np.sin(2 * np.pi * 440.0 * t)
-        with TemporaryDirectory() as td:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as td:
             wav_p = _write_wav(Path(td) / 'dip.wav', wav, sr)
             times = np.arange(0.0, 1.4, 0.01)
             pitch_res = SimpleNamespace(
@@ -229,7 +227,7 @@ class TestModuleBNStemAndVoiceRoles(unittest.TestCase):
         self.assertIn('合唱女高', default_voice_title('vocal_2', labels={'vocal_2': '合唱女高'}, roles=roles['tracks']))
 
     def test_preparation_draft_accepts_extra_vocal_stems(self):
-        with TemporaryDirectory() as td:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as td:
             td_p = Path(td)
             sig = np.sin(2 * np.pi * 220 * np.arange(4410) / 44100.0)
             w1 = _write_wav(td_p / 'lead.wav', sig)
@@ -249,7 +247,7 @@ class TestModuleBNStemAndVoiceRoles(unittest.TestCase):
                 draft.set_stem('bad_key', str(w1))
 
     def test_audio_peak_ratio_check(self):
-        with TemporaryDirectory() as td:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as td:
             td_p = Path(td)
             orig = _write_wav(td_p / 'orig.wav', np.full(4410, 0.5))
             weak = _write_wav(td_p / 'weak.wav', np.full(4410, 0.002))
@@ -311,7 +309,7 @@ class TestModuleCLyricDiffAndReplace(unittest.TestCase):
             (2 * q, q, 64, '-'),
             (3 * q, q, 65, '尾'),
         ])
-        with TemporaryDirectory() as td:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as td:
             td_p = Path(td)
             svp_path = td_p / 'base.svp'
             svp_path.write_text(json.dumps(svp, ensure_ascii=False), encoding='utf-8')
@@ -353,7 +351,7 @@ class TestModuleCLyricDiffAndReplace(unittest.TestCase):
 
         q = 705_600_000
         svp = _sample_svp([(0, q, 60, '风'), (q, q, 62, '起'), (2 * q, q, 64, '了')])
-        with TemporaryDirectory() as td:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             job = root / 'song_demo'
             (job / 'exports').mkdir(parents=True)

@@ -15,7 +15,7 @@ from vwa.preparation import download_sources as routes
 
 class ModelScopeComponentsTests(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=ROOT / 'work')
+        scratch = tempfile.TemporaryDirectory(dir=ROOT / 'work', ignore_cleanup_errors=True)
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         (self.root / 'components').mkdir()

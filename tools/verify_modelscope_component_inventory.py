@@ -8,7 +8,6 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
-import sys
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 

@@ -137,7 +137,7 @@ class WaveBMixdownAndVideoTests(unittest.TestCase):
     def test_preview_alignment_still_image_uses_loop_and_even_scale(self):
         from vwa.delivery import video_mixdown
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             img = root / 'cover.png'
             img.write_bytes(b'\x89PNG\r\n\x1a\n' + b'\x00' * 16)
@@ -253,7 +253,7 @@ class WaveBPostDshRegressionTests(unittest.TestCase):
     def test_foxjoy_install_and_component_lock_no_cancelled_collision(self):
         from vwa.preparation import dereverb_analysis
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             owned = Path(tmp) / 'dereverb-foxjoy'
             # Must expose _component_lock for component_operations uninstall
             with dereverb_analysis._component_lock(owned) as locked:
@@ -360,7 +360,7 @@ class WaveBPostDshRegressionTests(unittest.TestCase):
     def test_retry_with_cpu_preserves_completed_separation_devices(self):
         from vwa.app import error_recovery
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             job = Path(tmp)
             req = {
                 'voice_mode': 'duality',
@@ -394,7 +394,7 @@ class WaveBPostDshRegressionTests(unittest.TestCase):
         import zipfile
         from vwa.app import operation_diagnostics as diag
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             job = root / 'jobs' / 'Local_PrivateSongTitle_20261214'
             job.mkdir(parents=True)

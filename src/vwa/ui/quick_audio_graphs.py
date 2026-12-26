@@ -85,7 +85,6 @@ class _AudioGraphItem(QQuickItem):
         self._owned_children = []
 
     def _build_chunks(self, dpr: float) -> list[np.ndarray]:
-        import numpy as np
         return []
 
     def _paint_software(self, painter: QPainter):
@@ -334,7 +333,6 @@ class ChorusWaveformItem(_AudioGraphItem):
 
     def _build_chunks(self, dpr: float) -> list[np.ndarray]:
         from vwa.ui.quick_gpu_geom import color_rgba, extrude_vertical_bars
-        import numpy as np
         bars = self._sample_bars()
         if bars is None:
             return []
@@ -545,7 +543,6 @@ class MixdownWaveformItem(_AudioGraphItem):
 
     def _build_chunks(self, dpr: float) -> list[np.ndarray]:
         from vwa.ui.quick_gpu_geom import color_rgba, extrude_vertical_bars
-        import numpy as np
         env = self._visible_envelope()
         if env is None:
             return []

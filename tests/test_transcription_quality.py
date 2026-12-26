@@ -13,8 +13,7 @@ configure(os.environ.get('VWA_TEST_V2M_ROOT', ROOT / 'dependencies/vocal2midi2')
 from inference.API import game_api
 from inference.io.note_io import NoteInfo
 from inference.API.rmvpe_api import RmvpeResult
-from vwa.analysis.transcription_quality import (chinese_boundaries,refine_notes,_plateau_splits,syllables_from_alignment,
-    install,expand_reference_match,collapsed_windows,connect_phrase_notes,retry_collapsed_alignment,unvoiced_from_alignment,
+from vwa.analysis.transcription_quality import (chinese_boundaries,refine_notes,_plateau_splits,install,expand_reference_match,collapsed_windows,connect_phrase_notes,retry_collapsed_alignment,unvoiced_from_alignment,
     japanese_tail_windows,accept_japanese_tails,japanese_boundaries,continue_releases,confirm_note_boundaries,
     aligned_coverage_gaps,aligned_phonemes_from_alignment)
 
@@ -101,7 +100,7 @@ broken=[aligned(0,.5,'da'),aligned(.5,.52,'bei',.51),aligned(.52,.6,'pan'),
     aligned(1.6,1.8,'de'),aligned(1.8,2.,'zhe'),aligned(2.,2.3,'sheng'),aligned(2.3,3.5,'xia')]
 assert collapsed_windows(broken,game_api)==[(1,9)]
 assert not collapsed_windows([word(0,.02,'a'),word(.02,.05,'i'),word(.05,.4,'u')],game_api)
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='alignment-retry-test-') as temp:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='alignment-retry-test-', ignore_cleanup_errors=True) as temp:
     folder=Path(temp);sf.write(folder/'chunk_0.wav',np.zeros(64000),16000)
     model=SimpleNamespace(dataset=['original'],predictions=['original'],alignment_errors={'original':True})
     prior=(model.dataset,model.predictions,model.alignment_errors)
@@ -424,7 +423,7 @@ with patch('vwa.analysis.transcription_quality.japanese_tail_windows',side_effec
     assert hybrid._run_game_stage([],44100,SimpleNamespace(fa_language='ja'),SimpleNamespace(pred_dict={},chars_dict={}))==[]
 # Internal verification is independent of exported curves. The real export
 # hook receives measured f0 for checks, then withholds it from a pitch-off writer.
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-pitch-policy-') as directory:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-pitch-policy-', ignore_cleanup_errors=True) as directory:
     report=Path(directory)/'quality.json'
     install('ja',ROOT/'work/not-read.wav',report,pitch_available=True)
     hybrid._extract_pitch_curve(np.zeros(100),44100,**arguments)
@@ -453,7 +452,7 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-pitch-policy-') as
         assert receipt['aligned_coverage']['intentional_exclusions_ignored']==1
 # The actual stage protocol reuses local inference, records failures and does
 # not accept a contour-only split when that inference cannot confirm it.
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='local-note-boundary-') as directory:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='local-note-boundary-', ignore_cleanup_errors=True) as directory:
     path=Path(directory)/'audio.wav';sf.write(path,np.zeros(44100),44100)
     stage_notes[:]=[NoteInfo(0,.32,61,'ka')]
     outcome=SimpleNamespace(pred_dict={'chunk_0':(None,1.,[word(0,.32,'ka','a')])},chars_dict={'chunk_0':['ka']})

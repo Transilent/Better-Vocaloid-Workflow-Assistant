@@ -2,19 +2,18 @@
 from __future__ import annotations
 
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 import unittest
 import zipfile
 
-from mirror_http_fixture import backup_bytes, serve
+from mirror_http_fixture import LoopbackServer, backup_bytes, serve
 
 APP = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = APP / 'tools/build_setup.ps1'
@@ -79,9 +78,9 @@ def _start_range_server(files: dict[str, bytes]):
             self.end_headers()
             self.wfile.write(data)
 
-    srv = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    srv = LoopbackServer(('127.0.0.1', 0), Handler)
     srv.daemon_threads = True
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': .02}, daemon=True).start()
     return srv, f'http://127.0.0.1:{srv.server_address[1]}', stats
 
 
@@ -284,7 +283,7 @@ class OnlineInstallerTests(unittest.TestCase):
         cls.exe_path = None
         cls.route_harness = None
         if os.name == 'nt' and CSC_PATH.is_file():
-            cls._tmpdir = tempfile.TemporaryDirectory(dir=APP / 'work', prefix='online-inst-')
+            cls._tmpdir = tempfile.TemporaryDirectory(dir=APP / 'work', prefix='online-inst-', ignore_cleanup_errors=True)
             cls.exe_path = Path(cls._tmpdir.name) / 'VWA-Online-Installer.exe'
             ps_exe = Path(r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe')
             ps_bin = str(ps_exe) if ps_exe.is_file() else 'powershell.exe'
@@ -442,7 +441,7 @@ class OnlineInstallerTests(unittest.TestCase):
     def test_core_edition_from_standalone_metadata(self):
         if self.exe_path is None:
             self.skipTest('Built-in .NET 4.x csc.exe not available on this host')
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as temp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             archive = 'VWA-Windows-x64-Core.zip'
             data = _make_portable_zip(root / archive, include_qwen=False)
@@ -591,7 +590,7 @@ class OnlineInstallerTests(unittest.TestCase):
                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
 
     def test_locked_root_rolls_back_then_retries_without_losing_models(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             old, stage = Path(tmp) / 'VWA', Path(tmp) / 'stage'
             for root, version in ((old, '4.0.0-beta.4'), (stage, '4.0.0-beta.5')):
                 (root / 'dependencies').mkdir(parents=True)
@@ -641,7 +640,7 @@ class OnlineInstallerTests(unittest.TestCase):
 
     def test_v3_upgrade_preserves_flat_config_output_dir_and_qwen_runtime(self):
         from vwa.app import vwa_config
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             old, stage = Path(tmp) / 'VWA', Path(tmp) / 'stage'
             custom_jobs = Path(tmp) / 'CustomSongs'
             custom_jobs.mkdir()
@@ -745,7 +744,7 @@ class OnlineInstallerTests(unittest.TestCase):
                 {'id': 'modelscope', 'base_url': 'https://modelscope.cn/datasets/example/test/resolve/' + 'f'*40, 'priority': 50},
             ],
         }
-        with tempfile.TemporaryDirectory(dir=APP/'work') as temporary:
+        with tempfile.TemporaryDirectory(dir=APP/'work', ignore_cleanup_errors=True) as temporary:
             data = Path(temporary)/'test.json'
             data.write_text(json.dumps(manifest), encoding='utf-8')
             result = self.run_harness('catalog', data)
@@ -771,7 +770,7 @@ class OnlineInstallerTests(unittest.TestCase):
         for mode in ('slow', 'drop', 'corrupt', 'dirty-drop'):
             with (self.subTest(mode=mode), serve(payload) as (port, requests),
                   serve(payload, '127.0.0.2') as (backup_port, backup_requests),
-                  tempfile.TemporaryDirectory(dir=APP/'work') as temp):
+                  tempfile.TemporaryDirectory(dir=APP/'work', ignore_cleanup_errors=True) as temp):
                 target = Path(temp)/'fixture.bin'
                 urls = f'http://127.0.0.1:{port}/{mode}|http://127.0.0.2:{backup_port}/good'
                 started = time.monotonic()

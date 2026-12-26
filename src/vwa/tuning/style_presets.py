@@ -29,7 +29,7 @@ from vwa.tuning import style_catalog as style_registry
 from vwa.tuning.preset_documents import recipe_settings
 from vwa.tuning.style_patch import recipe_reference
 from vwa.tuning.style_helpers import (
-    DETAIL_DEFAULTS, PHRASE_GAP, _curve, _note_spans, _phrases, _range_gate,
+    DETAIL_DEFAULTS as DETAIL_DEFAULTS, PHRASE_GAP, _curve, _note_spans, _phrases, _range_gate,
     detail_settings, time_range_settings,
 )
 

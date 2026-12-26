@@ -41,7 +41,6 @@ from vwa.mixdown.mixdown_nodes import (
     DEFAULT_BANDS,
     RESPONSE_POINTS,
     default_bands as _shared_default_bands,
-    biquad_coefficients,
     logarithmic_frequencies,
     normalize_band,
 )

@@ -47,7 +47,7 @@ class Wave3BPrimitivesErrorsAndCacheTest(unittest.TestCase):
         self.assertIn("roformer_onnx", clean)
         self.assertNotIn("secret_user_path", clean)
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             handler = vwa_errors.configure_rotating_file_handler(Path(tmp) / "logs" / "vwa.log")
             try:
                 self.assertEqual(handler.backupCount, vwa_errors.DEFAULT_LOG_BACKUP_COUNT)
@@ -55,7 +55,7 @@ class Wave3BPrimitivesErrorsAndCacheTest(unittest.TestCase):
                 handler.close()
 
     def test_cache_manager_enforces_ttl_and_lru_and_respects_protected(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             mgr = cache_manager.CacheManager(data_root=tmp)
             ns = mgr.namespace_dir("analysis")
             ns.mkdir(parents=True, exist_ok=True)
@@ -117,7 +117,7 @@ class Wave3BSchemasSqliteAndSingleLockTest(unittest.TestCase):
             vwa_schemas.build_create_job_spec(unknown_field_xyz=1)
 
     def test_preset_sqlite_store_wal_and_lossless_migration(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             legacy_entries = [
                 {
@@ -165,7 +165,7 @@ class Wave3BSchemasSqliteAndSingleLockTest(unittest.TestCase):
             self.assertEqual(store.count(), 1)
 
     def test_single_reentrant_job_state_lock_unifies_project_and_contract(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             job = Path(tmp) / "song-1"
             job.mkdir()
             # Nested project_state + task_contract locking on the same thread must NOT deadlock
@@ -210,7 +210,7 @@ class Wave3BComponentEngineAndScoreIRTest(unittest.TestCase):
             })
 
     def test_midi_bridge_configparser_qsettings_reader(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             ini = Path(tmp) / "vocal2midi.ini"
             ini.write_text("device=cuda\nLanguage=zh\n[Other]\nignored=1\n", encoding="utf-8")
             parsed = midi_bridge._read_qsettings_ini(ini)

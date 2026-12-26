@@ -3,12 +3,11 @@
 import math
 from pathlib import Path
 from time import monotonic
-from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QUrl, Slot
 from vwa.app.i18n import tr
 from vwa.tuning import tuning_engine as engine
 from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
-from vwa.tuning.tuning_timeline import (ProjectNotes, TuningState, batch_lyric_row, draft_options, freeze_plan,
-                             normalize_timeline_draft)
+from vwa.tuning.tuning_timeline import (ProjectNotes, batch_lyric_row)
 _REVIEW_CATEGORIES = {
     'score_anomaly': ('pitch', '音高偏差'),
     'octave_or_pitch': ('pitch', '音高偏差'), 'mild_pitch_offset': ('pitch', '轻微音高偏差'),

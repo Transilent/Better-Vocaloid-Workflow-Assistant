@@ -38,7 +38,7 @@ def score():
 class TimelineTest(unittest.TestCase):
     def setUp(self):
         (APP / 'work').mkdir(exist_ok=True)
-        work = tempfile.TemporaryDirectory(dir=native_path(APP / 'work'), prefix='tuning-timeline-')
+        work = tempfile.TemporaryDirectory(dir=native_path(APP / 'work'), prefix='tuning-timeline-', ignore_cleanup_errors=True)
         self.addCleanup(work.cleanup)
         self.root = APP / 'work' / Path(work.name).name
         self.raw = score()

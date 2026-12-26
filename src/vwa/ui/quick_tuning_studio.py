@@ -4,24 +4,18 @@ import logging
 import math
 from pathlib import Path
 from time import monotonic
-from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtCore import QTimer, QUrl, Slot
+from PySide6.QtGui import QDesktopServices
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.tuning import style_catalog
-from vwa.state.project_state import song_directory, song_writes
+from vwa.state.project_state import song_writes
 from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning import tuning_engine as engine
-from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, PRESERVE_FOR_EDIT, editor_options
+from vwa.tuning.tuning_execution import editor_options
 from vwa.tuning.tuning_timeline import (
-    SourceChanged,
-    draft_projection as _draft_projection,
-    load_project as _load_project,
-    preview_project as _preview,
     read_json_file as _read_json_file,
-    session_candidate as _session_candidate,
     stop_check as _stop_check,
-    verify_input as _verify_input,
 )
 from vwa.tuning import tuning_workflow as workflow
 _REFERENCE_FLAGS = tuple('reference_' + name for name in engine.REFERENCE)

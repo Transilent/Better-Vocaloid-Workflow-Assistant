@@ -57,7 +57,7 @@ def wheel_bytes():
 
 
 passed = []
-with tempfile.TemporaryDirectory(prefix='component-recovery-', dir=APP / 'work') as temporary:
+with tempfile.TemporaryDirectory(prefix='component-recovery-', dir=APP / 'work', ignore_cleanup_errors=True) as temporary:
     base = Path(temporary)
 
     root = base / 'normal-rollback'

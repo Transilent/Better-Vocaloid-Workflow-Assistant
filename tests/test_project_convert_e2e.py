@@ -62,7 +62,7 @@ class ProjectConvertE2ETests(unittest.TestCase):
         import wave
         from zipfile import ZipFile
 
-        with tempfile.TemporaryDirectory(prefix='vwa-vocaloid-clock-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-vocaloid-clock-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             src = _write_svp(root / 'clock.svp')
             result = svc.convert_project_file(src, 'vpr', root / 'base', {'selected_tracks': [0]})
@@ -109,7 +109,7 @@ class ProjectConvertE2ETests(unittest.TestCase):
             return sorted((n.pitch, n.start_sec, n.end_sec) for t in read_source(path).score.tracks
                           if t.role == 'vocal' for n in t.notes)
 
-        with tempfile.TemporaryDirectory(prefix='vwa-vsqx-origin-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-vsqx-origin-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             source = _write_svp(root / 'origin.svp')
             result = svc.convert_project_file(source, 'vsqx', root / 'base', {'selected_tracks': [0]})
@@ -136,7 +136,7 @@ class ProjectConvertE2ETests(unittest.TestCase):
         import xml.etree.ElementTree as ET
         import yaml
 
-        with tempfile.TemporaryDirectory(prefix='vwa-vsqx-slur-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-vsqx-slur-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             svp = _write_svp(root / 'song.svp', version=122)
             reference = svc.convert_project_file(svp, 'ustx', root / 'reference', {'selected_tracks': [0]})
@@ -173,7 +173,7 @@ class ProjectConvertE2ETests(unittest.TestCase):
     def test_failed_readback_does_not_publish_or_replace_a_file(self):
         if not svc.export_runtime_available():
             self.skipTest('dependencies/export runtime not present')
-        with tempfile.TemporaryDirectory(prefix='vwa-convert-gate-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-convert-gate-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             source = _write_svp(root / 'song.svp')
             target_dir = root / 'existing'
@@ -192,7 +192,7 @@ class ProjectConvertE2ETests(unittest.TestCase):
     def test_second_split_readback_failure_does_not_publish_first(self):
         if not svc.export_runtime_available():
             self.skipTest('dependencies/export runtime not present')
-        with tempfile.TemporaryDirectory(prefix='vwa-convert-gate-split-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-convert-gate-split-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             source = _write_svp(root / 'song.svp')
             original = source.read_bytes()
@@ -212,7 +212,7 @@ class ProjectConvertE2ETests(unittest.TestCase):
     def test_core_format_matrix_split_and_lyrics_export(self):
         if not svc.export_runtime_available():
             self.skipTest('dependencies/export runtime not present')
-        with tempfile.TemporaryDirectory(prefix='vwa-conv-e2e-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-conv-e2e-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             out_dir = root / 'out'
             svp = _write_svp(root / 'song.svp', version=122)

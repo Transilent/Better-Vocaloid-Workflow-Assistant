@@ -225,7 +225,7 @@ for preset,amount in (('none',.6),('power_pop',0.)):
     out,r=styles.apply_style(project(),preset,strength=amount,pitch_enabled=True)
     assert out==project() and r['status']=='not_selected'
 
-with tempfile.TemporaryDirectory(dir=APP/'work') as temporary:
+with tempfile.TemporaryDirectory(dir=APP/'work', ignore_cleanup_errors=True) as temporary:
     a=Path(temporary)/'A.svp';b=Path(temporary)/'B.svp'
     a.write_text(json.dumps(project(),ensure_ascii=False),encoding='utf-8')
     original=a.read_bytes();r=styles.apply_style_svp(a,b,preset='power_pop',pitch_enabled=True)

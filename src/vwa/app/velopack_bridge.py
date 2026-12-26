@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import queue
-import re
 import subprocess
 import threading
 from typing import Any, Callable, Iterable
 
-from vwa import APP_ROOT, DATA_ROOT, LAYOUT, resolve_layout_roots
+from vwa import APP_ROOT, LAYOUT, resolve_layout_roots
 from vwa.app.process_control import assign_process_job, terminate_tree
 from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key as _version_key
 from vwa.app.vwa_paths import effective_data_root, environment_value

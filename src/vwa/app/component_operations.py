@@ -33,7 +33,7 @@ from vwa.app import optional_components
 from vwa.preparation import ort_webgpu_runtime
 from vwa.preparation import roformer_onnx_component
 from vwa.preparation.preparation_languages import (
-    KASHI_G2P_MODEL, QWEN_FEATURE, QWEN_MODEL, QWEN_TITLE, ROMAJI_MODEL, TIFA_MODEL,
+    KASHI_G2P_MODEL, QWEN_MODEL, ROMAJI_MODEL, TIFA_MODEL,
 )
 
 

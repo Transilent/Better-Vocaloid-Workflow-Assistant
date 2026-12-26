@@ -3,11 +3,8 @@
 import os
 from pathlib import Path
 from uuid import uuid4
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
+from PySide6.QtCore import QUrl, Slot, QTimer
 from vwa.app.common import (
-    DATA_ROOT,
-    DEFAULT_JOBS_ROOT,
-    ROOT,
     load_config,
     output_directory,
     register_job_folder,

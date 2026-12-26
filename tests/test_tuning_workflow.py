@@ -2,7 +2,6 @@
 import copy
 import hashlib
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -140,7 +139,7 @@ class TuningWorkflowTests(unittest.TestCase):
                  'phoneme_overrides': [{'index': 0, 'phoneme': 'ko', 'offset': 0}]},
             ]}],
         }
-        with tempfile.TemporaryDirectory(dir=TEST_TEMP) as folder:
+        with tempfile.TemporaryDirectory(dir=TEST_TEMP, ignore_cleanup_errors=True) as folder:
             source = Path(folder) / 'test.ustx'
             source.write_bytes(encode(score, b''))
             parsed = read_source(source).data
@@ -175,7 +174,7 @@ class TuningWorkflowTests(unittest.TestCase):
         self.assertEqual(cleaned['tracks'][0]['mainGroup']['parameters']['breathiness'], curves['breathiness'])
 
     def test_inspect_has_actual_indices_and_rejects_wrong_payload_or_no_vocal(self):
-        with tempfile.TemporaryDirectory(prefix='workflow-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='workflow-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             source = write_svp(root / 'source.svp')
             info = inspect_project(source)
@@ -206,7 +205,7 @@ class TuningWorkflowTests(unittest.TestCase):
                 inspect_project(write_svp(root / 'no-vocal.svp', instrumental))
 
     def test_job_projects_puts_verified_original_first_and_lists_styled_only_for_import(self):
-        with tempfile.TemporaryDirectory(prefix='job-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='job-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             job = Path(temp)
             baseline = write_job(job)
             styled = write_svp(job / 'exports/styled.svp', project())
@@ -224,7 +223,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertGreaterEqual(len(rows), 2)
 
     def test_create_session_snapshots_bytes_and_refuses_existing_destination(self):
-        with tempfile.TemporaryDirectory(prefix='create-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='create-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             job = root / 'job'
             write_job(job)
@@ -243,7 +242,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertTrue(media.is_file())
 
     def test_invalid_job_does_not_leave_partial_session_directory(self):
-        with tempfile.TemporaryDirectory(prefix='bad-job-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='bad-job-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
             destination = root / 'must-not-exist'
@@ -252,7 +251,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertFalse(destination.exists())
 
     def test_run_relocates_media_once_but_does_not_modify_source_and_cache_is_independent(self):
-        with tempfile.TemporaryDirectory(prefix='run-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='run-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             media = make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -284,7 +283,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertEqual((root / 'session/inputs/source.svp').read_bytes(), raw)
 
     def test_manual_candidate_edit_is_backed_up_then_rebuilt_without_stacking(self):
-        with tempfile.TemporaryDirectory(prefix='manual-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='manual-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -308,7 +307,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertEqual(second['project_commit_count'], 1)
 
     def test_save_copy_does_not_overwrite_companion_receipt_or_a_concurrent_project(self):
-        with tempfile.TemporaryDirectory(prefix='tuning-copy-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tuning-copy-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             source = write_svp(root / 'source.svp', project())
             session = create_session(source, root / 'session')
@@ -336,7 +335,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertFalse(list(root.glob('*.pending')))
 
     def test_original_change_stops_and_missing_original_still_recovers_from_snapshot(self):
-        with tempfile.TemporaryDirectory(prefix='source-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='source-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -360,7 +359,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertEqual((root / 'recoverable/inputs/source.svp').read_bytes(), original_bytes)
 
     def test_cancel_or_failure_never_commits_and_retry_succeeds(self):
-        with tempfile.TemporaryDirectory(prefix='cancel-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='cancel-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -385,7 +384,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertEqual(json.loads((root / 'session/status.json').read_text(encoding='utf-8'))['state'], 'done')
 
     def test_audio_changes_invalidate_result_signatures_and_retired_profiles_are_rejected(self):
-        with tempfile.TemporaryDirectory(prefix='dependencies-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='dependencies-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
             reference = root / 'reference.wav'
@@ -417,7 +416,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertEqual(Path(second['output']).read_bytes(), previous)
 
     def test_snapshot_tamper_is_rejected_before_run(self):
-        with tempfile.TemporaryDirectory(prefix='tamper-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='tamper-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -430,7 +429,7 @@ class TuningWorkflowTests(unittest.TestCase):
                 run_session(session, {'track_indices': [0], 'expression_density': 'original'})
 
     def test_manual_result_change_is_not_registered(self):
-        with tempfile.TemporaryDirectory(prefix='register-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='register-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             write_job(root / 'job')
             make_media(root)
@@ -443,7 +442,7 @@ class TuningWorkflowTests(unittest.TestCase):
                 register_result(session)
 
     def test_reference_change_during_run_fails_before_commit(self):
-        with tempfile.TemporaryDirectory(prefix='midrun-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='midrun-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             reference = root / 'reference.wav'
             reference.write_bytes(b'first')
@@ -465,7 +464,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertFalse(list((root / 'session/outputs').glob('tuned-*.svp')) if (root / 'session/outputs').exists() else [])
 
     def test_snapshot_change_during_run_is_rechecked_before_commit(self):
-        with tempfile.TemporaryDirectory(prefix='snapshot-midrun-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='snapshot-midrun-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -481,7 +480,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertFalse(list((root / 'session/outputs').glob('tuned-*.svp')) if (root / 'session/outputs').exists() else [])
 
     def test_final_replace_failure_leaves_no_committed_candidate(self):
-        with tempfile.TemporaryDirectory(prefix='atomic-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='atomic-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -501,7 +500,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertTrue(Path(retried['output']).is_file())
 
     def test_completed_result_registers_only_by_explicit_job_action(self):
-        with tempfile.TemporaryDirectory(prefix='register-ok-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='register-ok-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             write_job(root / 'job')
             request_before = (root / 'job/request.json').read_bytes()
@@ -516,7 +515,7 @@ class TuningWorkflowTests(unittest.TestCase):
             self.assertIn('project', metadata.get('bindings', {}))
 
     def test_cli_reads_session_and_writes_only_session_output(self):
-        with tempfile.TemporaryDirectory(prefix='cli-', dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='cli-', dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             make_media(root)
             source = write_svp(root / 'source.svp', project(media='media/accompaniment.wav'))
@@ -536,7 +535,7 @@ class TuningWorkflowTests(unittest.TestCase):
 
 class RegionalStyleSessionTests(unittest.TestCase):
     def test_region_identity_cache_cancel_and_retry_use_the_immutable_input(self):
-        with tempfile.TemporaryDirectory(prefix='regions-',dir=TEST_TEMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='regions-',dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             root=Path(temp);make_media(root)
             source=write_svp(root/'source.svp',project(media='media/accompaniment.wav'))
             raw=source.read_bytes();session=create_session(source,root/'session')

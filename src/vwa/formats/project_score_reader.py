@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import bisect
-from collections import defaultdict, deque
+from collections import defaultdict
 from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path

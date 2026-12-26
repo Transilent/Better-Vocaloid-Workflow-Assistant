@@ -10,26 +10,26 @@ import numpy as np
 
 from vwa.formats.score_contract import SCORE_SUFFIXES
 from vwa.analysis.score_matching import (
-    ScoreMatch,
-    _CONSONANT_HARMONY_INTERVALS,
-    detect_harmony_phrases,
-    _PART_HINTS,
-    _normalize_token,
-    _polyphonic_indices,
-    _pair_score,
-    match_vocal_to_score,
-    shift_score_notes,
-    expand_vocal_notes_for_score,
-    estimate_phrase_score_shift,
-    detect_track_key_mismatch,
-    midi_timing_anchors,
+    ScoreMatch as ScoreMatch,
+    _CONSONANT_HARMONY_INTERVALS as _CONSONANT_HARMONY_INTERVALS,
+    detect_harmony_phrases as detect_harmony_phrases,
+    _PART_HINTS as _PART_HINTS,
+    _normalize_token as _normalize_token,
+    _polyphonic_indices as _polyphonic_indices,
+    _pair_score as _pair_score,
+    match_vocal_to_score as match_vocal_to_score,
+    shift_score_notes as shift_score_notes,
+    expand_vocal_notes_for_score as expand_vocal_notes_for_score,
+    estimate_phrase_score_shift as estimate_phrase_score_shift,
+    detect_track_key_mismatch as detect_track_key_mismatch,
+    midi_timing_anchors as midi_timing_anchors,
     _best_octave_for_register,
     _score_offset_grid,
-    inspect_score_anomalies,
-    match_note_across_lanes,
+    inspect_score_anomalies as inspect_score_anomalies,
+    match_note_across_lanes as match_note_across_lanes,
     _part_bucket,
     _search_alignment,
-    estimate_score_offset_and_octave,
+    estimate_score_offset_and_octave as estimate_score_offset_and_octave,
 )
 
 
@@ -64,7 +64,6 @@ def estimate_score_alignment(project, curves, *, track_ids=None, max_search_seco
         # Resample onto common step if needed
         if abs(t_step - step) > 1e-6:
             grid_t = np.arange(0., track.duration, step)
-            src_t = np.arange(len(midi)) * t_step
             finite = np.isfinite(midi)
             if np.count_nonzero(finite) < 5:
                 continue

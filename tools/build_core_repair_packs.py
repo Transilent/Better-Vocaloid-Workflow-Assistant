@@ -21,7 +21,7 @@ TREE = "https://www.modelscope.cn/api/v1/datasets/Transilent/vwa-release-mirror/
 def build_pack_from_dir(source_dir, items, destination):
     """Build a verified standalone repair ZIP directly from a local VWA runtime directory."""
     source_dir = Path(source_dir).resolve()
-    with TemporaryDirectory(dir=destination.parent) as scratch:
+    with TemporaryDirectory(dir=destination.parent, ignore_cleanup_errors=True) as scratch:
         staged = Path(scratch) / destination.name
         with zipfile.ZipFile(staged, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as pack:
             for item in sorted(items, key=lambda row: row['file']):
@@ -53,7 +53,7 @@ def build_pack_from_dir(source_dir, items, destination):
 
 
 def build_pack(archive, items, destination):
-    with TemporaryDirectory(dir=destination.parent) as scratch:
+    with TemporaryDirectory(dir=destination.parent, ignore_cleanup_errors=True) as scratch:
         staged = Path(scratch) / destination.name
         with zipfile.ZipFile(staged, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as pack:
             for item in sorted(items, key=lambda row: row['file']):

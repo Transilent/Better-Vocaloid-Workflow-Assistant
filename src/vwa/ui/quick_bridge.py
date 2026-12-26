@@ -5,36 +5,27 @@ from functools import cached_property
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
-from uuid import uuid4
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, QSignalBlocker, Qt, QUrl, Signal, Slot, QTimer
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtCore import QObject, Property, QSignalBlocker, QUrl, Signal, Slot, QTimer
+from PySide6.QtGui import QDesktopServices
 
 from vwa.app.common import (
-    DATA_ROOT,
-    DEFAULT_JOBS_ROOT,
     ROOT,
     load_config,
     output_directory,
-    register_job_folder,
-    remember_job,
-    reset_output_directory,
-    save_output_directory,
-    unregister_job_root,
-    validate_job_root,
 )
 from vwa.app.i18n import tr
-from vwa.app.operation_diagnostics import clock_text, describe, error_text, failure_fields, journal_for, operation_event, phase
+from vwa.app.operation_diagnostics import clock_text, describe, error_text, journal_for
 from vwa.preparation import preparation_commands as preparation
 from vwa.preparation.preparation_languages import PROFILES
 from vwa.ui import quick_results
 from vwa.ui.quick_list_model import VwaListModel
-from vwa.ui.quick_media_handoff import artifact_identity, verify_task_artifact
+from vwa.ui.quick_media_handoff import verify_task_artifact
 from vwa.ui.quick_audio_focus import AudioFocusCoordinator
 from vwa.ui.quick_piano_tone import PianoTonePreview
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.state.workspace_controller import WorkspaceController
-from vwa.state.workspace_settings import ShellAccelerator, component_source_preferences, save_component_source_preferences
+from vwa.state.workspace_settings import ShellAccelerator, component_source_preferences
 from vwa.state.ui_state import save_ui_state
 from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_extended_prefix
 from vwa.preparation import workflow

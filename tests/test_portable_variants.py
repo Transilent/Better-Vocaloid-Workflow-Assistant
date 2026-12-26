@@ -72,7 +72,7 @@ gate=subprocess.run([sys.executable,'-B',str(script),'--output',str(output),'--v
                     cwd=APP,capture_output=True,timeout=15)
 assert gate.returncode!=0 and b'user testing' in gate.stderr.lower() and not output.exists()
 
-with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-') as folder:
+with tempfile.TemporaryDirectory(dir=native_path(APP/'work/temp'),prefix='pv-', ignore_cleanup_errors=True) as folder:
     root=Path(folder)
     prefix='dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/'
     chinese={prefix+name:('pinned '+name).encode() for name in ('encoder.onnx','frontend.onnx','llm.gguf')}

@@ -159,7 +159,7 @@ assert roformer_cpu['installed_bytes'] == 0
 assert roformer_cpu['can_install'] and not roformer_cpu['can_verify']
 assert not roformer_cpu['can_use'] and 'CPU' in roformer_cpu['detail']
 
-with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
+with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     install_root = root / 'some-volume' / 'dependencies' / 'optional'
     install_root.parents[1].mkdir()

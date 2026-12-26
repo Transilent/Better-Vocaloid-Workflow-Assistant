@@ -9,7 +9,7 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 
-from vwa.app.common import DATA_ROOT, ROOT, extract_bv
+from vwa.app.common import DATA_ROOT, extract_bv
 from vwa.app.i18n import tr
 from vwa.delivery import publication
 from vwa.app.vwa_io import resilient_tempdir

@@ -215,7 +215,7 @@ class HotfixRegressionsTest(unittest.TestCase):
 
             return _Proc()
 
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as tmp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp) / 'bs-roformer'
             manifest_path = Path(tmp) / 'roformer.json'
             manifest_path.write_text(json.dumps(spec), encoding='utf-8')

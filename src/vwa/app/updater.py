@@ -4,10 +4,7 @@ import os
 from pathlib import Path
 
 from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key
-import re
 import subprocess
-import sys
-import tempfile
 from urllib.parse import quote
 
 from vwa.app.common import ROOT, file_hash, load_config, environment_value

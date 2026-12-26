@@ -223,7 +223,6 @@ class TuningPresetDocumentTests(unittest.TestCase):
             validate_plan(pending)
         self.assertEqual(caught.exception.code, 'plan_incomplete')
 
-        order = (2, 0)
         bindings = {
             'vocal_tracks': [2, 0],
             'reference_audio': reference_rows((0, 2)),

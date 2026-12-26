@@ -2,28 +2,22 @@
 
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QGuiApplication
-from vwa.app.common import DATA_ROOT, ROOT, atomic_json, file_hash, native_path, output_directory, validate_job_root, workspace_state
+from PySide6.QtCore import QTimer, QUrl, Slot
+from PySide6.QtGui import QDesktopServices
+from vwa.app.common import file_hash
 from vwa.app.i18n import tr
 from vwa.tuning.preset_documents import PresetError
 from vwa.tuning import style_catalog
-from vwa.state.project_state import song_directory, song_writes
+from vwa.state.project_state import song_writes
 from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning.style_patch import recipe_has_pitch
-from vwa.tuning.style_presets import DETAIL_DEFAULTS, region_settings, time_range_settings
+from vwa.tuning.style_presets import time_range_settings
 from vwa.tuning import tuning_engine as engine
-from vwa.tuning.tuning_timeline import (ProjectNotes, TuningState, batch_lyric_row, draft_options, freeze_plan,
-                             normalize_timeline_draft)
+from vwa.tuning.tuning_timeline import (draft_options, freeze_plan)
 from vwa.tuning.tuning_execution import make_document, plan_application
 from vwa.tuning import tuning_timeline as _session_store
 from vwa.tuning.tuning_timeline import (
-    SourceChanged,
-    draft_projection as _draft_projection,
-    load_project as _load_project,
     preview_project as _preview,
-    read_json_file as _read_json_file,
-    session_candidate as _session_candidate,
     stop_check as _stop_check,
     verify_input as _verify_input,
 )

@@ -7,8 +7,7 @@ against an already frozen render request.
 """
 from __future__ import annotations
 
-from datetime import datetime
-import copy, json, logging, math
+import logging, math
 from pathlib import Path
 import shutil, threading, time, uuid
 from typing import Any
@@ -16,24 +15,16 @@ from typing import Any
 _LOG = logging.getLogger(__name__)
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices
 
-from vwa.state.draft_recovery import apply_mixdown_draft
-from vwa.state.project_state import read_project, resolve_paths, song_writes
 from vwa.ui.quick_undo import QtUndoHistory
 from vwa.mixdown import mixdown_export
 from vwa.mixdown import mixdown_handoff_service as _handoff_svc
-from vwa.mixdown.mixdown_contract import DEFAULT_DEESS_STRENGTH
-from vwa.mixdown.mixdown_nodes import PEAK_CEILING_DBFS
-from vwa.mixdown.mixdown_request import export_guard_warnings
 from vwa.mixdown.mixdown_preview_controller import MixdownPreviewController
 from vwa.mixdown.mixdown_runtime import (
     MixdownCancelled,
     cached_optional_packages,
     child_python,
     component_manifest,
-    file_sha256,
-    normal_path_key,
     optional_packages,
     worker_environment,
 )
@@ -50,11 +41,10 @@ from vwa.mixdown.mixdown_workspace_state import (
     update_gr_history,
 )
 from vwa.state.preset_store import PresetStore
-from vwa.app.common import DATA_ROOT, ROOT
+from vwa.app.common import DATA_ROOT
 from vwa.app.i18n import tr
-from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.ui.quick_list_model import VwaListModel
-from vwa.ui.quick_work import WorkerLane, prepared_import_identity
+from vwa.ui.quick_work import WorkerLane
 
 
 _METER_INTERVAL_SECONDS = .05

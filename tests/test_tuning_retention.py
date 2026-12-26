@@ -226,7 +226,7 @@ class TuningRetentionTests(unittest.TestCase):
         def read_project(path):
             return json.loads(Path(path).read_text(encoding='utf-8'))
 
-        with tempfile.TemporaryDirectory(prefix='legacy-wrapper-', dir=TEST_TMP) as temp:
+        with tempfile.TemporaryDirectory(prefix='legacy-wrapper-', dir=TEST_TMP, ignore_cleanup_errors=True) as temp:
             target_path, source_path = Path(temp) / 'target.svp', Path(temp) / 'source.svp'
             target_path.write_text(json.dumps(target, ensure_ascii=False), encoding='utf-8')
             source_path.write_text(json.dumps(source, ensure_ascii=False), encoding='utf-8')

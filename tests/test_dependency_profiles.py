@@ -1,6 +1,5 @@
 """Missing-language isolation, original-weight repair and explicit device settings."""
 import hashlib
-import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -50,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 try:
-    with tempfile.TemporaryDirectory(dir=native_path(APP/'work'),prefix='fp-') as tmp:
+    with tempfile.TemporaryDirectory(dir=native_path(APP/'work'),prefix='fp-', ignore_cleanup_errors=True) as tmp:
         root=Path(tmp)
         native=root/'native';native.mkdir()
         audio=root/'audio.wav';audio.write_bytes(b'not consumed by model validation')

@@ -4,19 +4,16 @@ This module does not write projects. Acoustic analysis may use its own feature
 cache. Candidate/session I/O belongs to tuning_workflow.
 """
 import copy
-import hashlib
 import json
-import math
 from pathlib import Path
 
-from vwa.formats.svp_adapter import GROUP_STYLE_ONLY, Layout
+from vwa.formats.svp_adapter import Layout
 from vwa.tuning.tuning_plan_core import (
-    DEFAULTS,
+    DEFAULTS as DEFAULTS,
     EXPRESSION,
     REFERENCE_CONTROLS as REFERENCE,
     StyleTargets,
     VERSION,
-    _apply_style_layers,
     _has_incomplete,
     apply_style_plan,
     digest,

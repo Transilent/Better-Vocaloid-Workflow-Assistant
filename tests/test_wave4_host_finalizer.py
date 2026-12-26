@@ -124,7 +124,7 @@ class WaveFourHostFinalizerTests(unittest.TestCase):
 
     def test_svp_honest_gate_then_portable_package_turns_green(self):
         # 1) Unbound voicebank + silent instrumental -> dry_run honestly reports host_ready=False
-        silent_wav = _write_wav(self.job / 'audio/silent.wav', amplitude=0.0)
+        _write_wav(self.job / 'audio/silent.wav', amplitude=0.0)
         real_wav = _write_wav(self.exchange / 'real_inst.wav', amplitude=0.25)
         self.data['tracks'][0]['mainRef']['database']['name'] = ''
         self.data['tracks'].append({

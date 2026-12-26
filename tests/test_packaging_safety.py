@@ -30,7 +30,7 @@ def record(name, data):
 
 class PackagingSafetyTests(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(tempfile.TemporaryDirectory(prefix='vwa-packaging-safety-'))
+        folder = self.enterContext(tempfile.TemporaryDirectory(prefix='vwa-packaging-safety-', ignore_cleanup_errors=True))
         self.root = Path(folder).resolve()
         self.enterContext(patch.object(builder, 'ROOT', self.root))
         rules = deepcopy(builder.RELEASE_POLICY)

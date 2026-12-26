@@ -3,7 +3,7 @@ import math
 from vwa.analysis.vocal_analyzer import (
     RICH_PITCH_FIELDS,
     copy_rich_pitch_attrs,
-    prepare_audio,
+    prepare_audio as prepare_audio,
     prepared_pitch,
     supported_pitch,
 )

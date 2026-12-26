@@ -131,7 +131,6 @@ class Wave3HardwareMatrixAndCpuResilienceTests(unittest.TestCase):
 
     def test_dual_voice_cpu_game_singleton_cache_never_shuts_down_and_recovers_stale(self):
         """Simulate lead -> backing on CPU sharing game_api._GAME_MODEL_CACHE without KeyError('encoder')."""
-        from vwa.analysis import transcription_quality as tq
 
         class FakeGameModel:
             def __init__(self, instance_id: int):

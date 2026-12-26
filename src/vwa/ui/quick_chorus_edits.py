@@ -3,10 +3,9 @@
 from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
-from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QUrl, Slot
 from vwa.chorus.chorus_precision import mapped_time, phrase_for
-from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, PITCH_ENGINES, ROLES, SYLLABLE_GAIN, VARIANTS,
-                            ChorusProject, Edit, Lyric, Recording, Score, number)
+from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, SYLLABLE_GAIN, Edit, Lyric, Score, number)
 from vwa.chorus import chorus_review_service as _review_svc
 from vwa.chorus.chorus_review_service import _analysis_sources, _check, _meter
 from vwa.chorus.chorus_speech import alignment_ready

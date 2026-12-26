@@ -22,7 +22,7 @@ for function in (lambda: lrc('[00:99]bad'), lambda: render([Cue(2,1,'bad')]),
         raise AssertionError('Invalid timing accepted')
     except ValueError:
         pass
-with tempfile.TemporaryDirectory(dir=APP/'work',prefix='subtitle-') as folder:
+with tempfile.TemporaryDirectory(dir=APP/'work',prefix='subtitle-', ignore_cleanup_errors=True) as folder:
     path = Path(folder)/'日本語.mid'
     midi = mido.MidiFile(charset='utf8')
     midi.tracks.append(mido.MidiTrack([mido.MetaMessage('set_tempo',tempo=500000),mido.MetaMessage('set_tempo',tempo=1000000,time=480)]))

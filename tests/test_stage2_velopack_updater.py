@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -21,7 +20,7 @@ from vwa.state.workspace_settings import SettingsState
 
 class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
     def test_p0_beta_fresh_install_defaults_to_beta_channel_and_respects_override(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-stage2-ch-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-stage2-ch-", ignore_cleanup_errors=True) as tmp:
             data_dir = Path(tmp).resolve()
             with patch("vwa.state.workspace_settings.DATA_ROOT", data_dir), \
                  patch.object(updater, "current_channel", return_value="beta"):
@@ -38,7 +37,7 @@ class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
                 self.assertEqual(state2.values["update_channel"], "stable")
 
     def test_p1_min_inplace_version_compares_full_prerelease_semver(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-stage2-min-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-stage2-min-", ignore_cleanup_errors=True) as tmp:
             root = Path(tmp).resolve()
             (root / "version.json").write_text(
                 json.dumps({
@@ -104,7 +103,7 @@ class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
         self.assertIn("reader=lambda url, route, **kwargs: read_small(url, route, timeout=5, check=stop.is_set, **kwargs)", source)
 
     def test_velopack_bridge_check_download_pending_apply_contract(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-stage2-bridge-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-stage2-bridge-", ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()
             # Build a portable Velopack layout stub
             (base / "Update.exe").write_bytes(b"stub")

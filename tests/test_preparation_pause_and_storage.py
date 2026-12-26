@@ -50,7 +50,7 @@ class DirectMLHardeningTests(unittest.TestCase):
 
     def test_asr_timeout_triggers_local_fallback(self):
         from vwa.preparation.pipeline import _worker_gpu_fault_reason
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             job = Path(tmp)
             (job/'midi_lead.log').write_text('TimeoutError: ASR batch 4/16 timed out after 420s', encoding='utf8')
             self.assertIn('ASR batch', _worker_gpu_fault_reason(job, 'midi_lead', RuntimeError('exit')))
@@ -58,7 +58,7 @@ class DirectMLHardeningTests(unittest.TestCase):
     def test_worker_gpu_fault_reason_detects_native_and_log_dml_errors(self):
         from vwa.preparation.pipeline import _worker_gpu_fault_reason
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             job = Path(tmp)
             # Native 0xC0000005 crash exit code
             reason = _worker_gpu_fault_reason(job, "midi_voices", RuntimeError("midi_voices 失败（退出码 3221225477）；详情见 midi_voices.log。"))
@@ -85,7 +85,7 @@ class PreparationSafePauseTests(unittest.TestCase):
     def test_pause_vs_cancel_flag_precedence(self):
         from vwa.app.vwa_io import PausedError, cancellation_requested, cancelled, pause_requested
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             job = Path(tmp)
             self.assertFalse(pause_requested(job))
             self.assertFalse(cancellation_requested(job))
@@ -119,7 +119,7 @@ class PreparationSafePauseTests(unittest.TestCase):
         from vwa.preparation import pipeline
         from vwa.state import project_state, task_contract
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             job = Path(tmp) / "Local_pause_test"
             job.mkdir()
             (job / "request.json").write_text(
@@ -178,7 +178,7 @@ class PreparationSafePauseTests(unittest.TestCase):
         from vwa.preparation import mdx, pipeline
         from vwa.tuning import vocal_partition
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             job = Path(tmp) / "Local_sep_resume"
             audio_dir = job / "audio"
             audio_dir.mkdir(parents=True)
@@ -254,7 +254,7 @@ class CustomJobStorageTests(unittest.TestCase):
         from vwa.state import task_store
 
         # Windows' default TEMP is inside AppData, a forbidden task root.
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as tmp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()
             fake_root = base / "app"
             (fake_root / "jobs").mkdir(parents=True)

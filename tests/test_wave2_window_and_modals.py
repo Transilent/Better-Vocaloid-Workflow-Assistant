@@ -13,7 +13,7 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('VWA_TESTING', '1')
 
-from PySide6.QtCore import QCoreApplication, QObject, QSize, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QSize, Qt, QUrl
 from PySide6.QtGui import QGuiApplication, QWindow
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
@@ -138,7 +138,7 @@ class ModalAndAsyncStartupTests(unittest.TestCase):
             self.assertGreaterEqual(len(bridge.dmlAdapterChoices), 2)
             mock_dml.assert_called_once()
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             hub = QuickUxHub(bridge, root=Path(tmp))
             with patch('vwa.mixdown.audio_device_recovery.list_wasapi_devices', return_value=[
                 {'index': 0, 'name': 'Speakers', 'is_default': True},

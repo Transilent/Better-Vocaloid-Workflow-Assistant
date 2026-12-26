@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, atomic_json, dependency_manifest, native_path
+from vwa.app.common import ROOT, atomic_json, dependency_manifest, native_path
 from vwa.app.vwa_paths import effective_components_root, effective_data_root
 
 _SHA256 = re.compile(r'[a-f0-9]{64}')

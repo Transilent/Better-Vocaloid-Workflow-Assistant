@@ -2,7 +2,6 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 from vwa.app.vwa_paths import native_path

@@ -253,7 +253,7 @@ class Wave3ANativeMixdownCoreTest(unittest.TestCase):
         sr = 48000
         vocal = _synthetic_vocal_signal(sr, 0.6)
         backing = _synthetic_vocal_signal(sr, 0.6) * 0.25
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             v_path = root / "vocal.wav"
             b_path = root / "backing.wav"

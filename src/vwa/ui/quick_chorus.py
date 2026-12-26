@@ -4,28 +4,20 @@ from dataclasses import replace
 import logging
 from math import nextafter
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from time import monotonic
-import os
-import threading
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices
 
 from vwa.state.project_state import read_project, resolve_paths, song_directory
 from vwa.ui.quick_undo import QtUndoHistory
-from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard, make_wasapi_output
-from vwa.app.model_batch import safe_rmtree
-from vwa.chorus.chorus_precision import mapped_time, phrase_for
-from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, PITCH_ENGINES, ROLES, SYLLABLE_GAIN, VARIANTS,
-                            ChorusProject, Edit, Lyric, Recording, Score, number)
+from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard
+from vwa.chorus.chorus_precision import mapped_time
+from vwa.chorus.chorus_project import (PITCH_ENGINES, ROLES, VARIANTS,
+                            ChorusProject, Edit, Recording, Score, number)
 from vwa.chorus import chorus_review_service as _review_svc
-from vwa.chorus.chorus_review_service import _analysis_sources, _check, _meter
-from vwa.chorus.chorus_speech import alignment_ready
+from vwa.chorus.chorus_review_service import _check, _meter
 from vwa.chorus import chorus_viewmodel as _vm
-from vwa.app.common import DATA_ROOT, ROOT
-from vwa.formats.project_convert_compat import strip_extended_prefix
-from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane, prepared_import_identity, wait_for_lanes
+from vwa.app.common import ROOT as ROOT
+from vwa.ui.quick_work import WorkerLane, prepared_import_identity
 
 _LOG = logging.getLogger(__name__)
 

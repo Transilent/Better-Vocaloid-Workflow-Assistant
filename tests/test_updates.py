@@ -66,7 +66,7 @@ for script, name in (('build_app_update.py', 'BVWA-App-Update.zip'), ('build_por
     assert result.returncode == 2 and b'Local user testing must be confirmed' in result.stderr
     assert not target.exists(), 'Archive creation must wait for user testing confirmation'
 
-with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work') as folder:
+with tempfile.TemporaryDirectory(prefix='app-update-', dir=APP / 'work', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     (root / 'dependencies').mkdir()
     (root / 'dependencies/manifest.json').write_bytes(b'fixed-runtime')

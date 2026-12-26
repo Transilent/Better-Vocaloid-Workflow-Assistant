@@ -24,7 +24,7 @@ def reader(path,data):
 assert search('歌名 歌手',reader=reader)[0]['artists']=='作者'
 ref=fetch('12345',reader=reader)
 assert ref.text=='原文歌词' and len(ref.cues)==1
-with tempfile.TemporaryDirectory(dir=APP/'work',prefix='lyrics-') as temp:
+with tempfile.TemporaryDirectory(dir=APP/'work',prefix='lyrics-', ignore_cleanup_errors=True) as temp:
     file=Path(temp)/'reference.yrc'
     file.write_text('[1000,500](1000,200,0)あ(1200,300,0)い',encoding='utf-8')
     assert from_file(file).text=='あい'
@@ -67,7 +67,7 @@ def test_preparation_lrc_rejects_invalid_files(tmp_path):
             raise AssertionError(name)
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(dir=APP/'work', prefix='preparation-lrc-') as temp:
+    with tempfile.TemporaryDirectory(dir=APP/'work', prefix='preparation-lrc-', ignore_cleanup_errors=True) as temp:
         test_preparation_lrc_preserves_source_lines(Path(temp))
         test_preparation_lrc_rejects_invalid_files(Path(temp))
     print('PASS: preparation LRC preserves source lines and rejects invalid files')

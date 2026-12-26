@@ -1,9 +1,8 @@
 """Content receipts for resumable stages and narrowly scoped inference inputs."""
 from pathlib import Path
 
-from vwa.app.common import (ROOT, _custom_hash, app_path, atomic_json, dependency_manifest, file_hash,
-                    fingerprint, inference_inputs, model_identity, native_path, pinned_files,
-                    resolve_tools)
+from vwa.app.common import (app_path, file_hash,
+                    fingerprint, model_identity, native_path, resolve_tools)
 
 ARTIFACT_CACHE_SCHEMA_VERSION = 3  # Bump when preparation stage receipt semantics change.
 ROFORMER_ADAPTER_VERSION = 1

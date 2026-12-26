@@ -399,7 +399,6 @@ def _add_spectral_cues(path, frames, metadata, cancel, channel_mode, spectral, m
 
 def _write_feature_cache(cache, signature, frames, metadata, cancel):
     import json
-    import os
     import tempfile
     from pathlib import Path
     import numpy as np

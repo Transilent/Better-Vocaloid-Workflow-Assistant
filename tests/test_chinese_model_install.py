@@ -11,7 +11,6 @@ sys.path.insert(0, str(APP))
 
 from vwa.preparation import check_dependencies as checks
 from vwa.app import dependency_profiles as profiles
-from vwa.preparation import download_sources
 from vwa.app import feature_components as features
 from vwa.app.common import native_path
 
@@ -88,7 +87,7 @@ def status_fixture(root, rows):
 
 TEST_TMP = Path(native_path(APP / 'work/temp'))
 TEST_TMP.mkdir(parents=True, exist_ok=True)
-with tempfile.TemporaryDirectory(prefix='cf-', dir=TEST_TMP) as temporary:
+with tempfile.TemporaryDirectory(prefix='cf-', dir=TEST_TMP, ignore_cleanup_errors=True) as temporary:
     base = Path(temporary)
 
     # A later-file failure preserves the verified target and cache, never ready.
@@ -204,7 +203,7 @@ with tempfile.TemporaryDirectory(prefix='cf-', dir=TEST_TMP) as temporary:
             assert '路径' in str(error)
     assert never.calls == [] and not (base / 'outside.bin').exists()
 
-with tempfile.TemporaryDirectory(prefix='lf-', dir=TEST_TMP) as temporary:
+with tempfile.TemporaryDirectory(prefix='lf-', dir=TEST_TMP, ignore_cleanup_errors=True) as temporary:
     root = Path(temporary)
     chinese_file = 'dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml/backend.bin'
     japanese_file = 'dependencies/vocal2midi/experiments/romajiASR/model.bin'

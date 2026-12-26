@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from io import BytesIO
 import json
 import math
-from pathlib import Path
 import struct
 from vwa.app.common import ROOT, bundled_export_module
 from vwa.formats.svp_adapter import Note, Track

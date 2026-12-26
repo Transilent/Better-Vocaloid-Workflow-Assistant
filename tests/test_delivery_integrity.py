@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +11,6 @@ import zipfile
 APP = Path(__file__).resolve().parents[1]
 POWERSHELL = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
 sys.path.insert(0, str(APP))
-from tools import build_update_catalog
 from tools import build_windows_launcher as launcher
 from tools.build_update_catalog import build as build_catalog
 
@@ -31,7 +29,7 @@ def write(path, data):
 
 
 def test_catalog_binding_and_archive_fail_closed():
-    with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-catalog-') as directory:
+    with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-catalog-', ignore_cleanup_errors=True) as directory:
         root = Path(directory)
         target_data = json.dumps({'format': 1, 'entries': [record(RUNTIME, b'new engine')]}).encode()
         target = root / 'verified-manifest.json'
@@ -110,7 +108,7 @@ def test_launcher_metadata_is_rendered_from_version_json():
     compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     if not compiler.is_file():
         return
-    with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-launcher-') as directory:
+    with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-launcher-', ignore_cleanup_errors=True) as directory:
         scratch = Path(directory)
         source = scratch / 'Launcher.generated.cs'
         executable = scratch / 'Launcher.version-test.exe'
@@ -135,7 +133,7 @@ def test_portable_parts_stay_in_release_folder():
     if os.name != 'nt':
         return
     script = APP / 'tools/Merge-PortableParts.ps1'
-    with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-parts-') as directory:
+    with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-parts-', ignore_cleanup_errors=True) as directory:
         release = Path(directory)
         archive_name = 'BVWA-Windows-x64.zip'
         archive_data = b'portable archive bytes for merge test'

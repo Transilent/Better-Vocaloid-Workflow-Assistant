@@ -2,7 +2,6 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-import json
 from pathlib import Path
 
 from vwa.app.vwa_io import fast_json_dumps_bytes, fast_json_loads

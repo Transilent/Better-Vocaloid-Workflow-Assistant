@@ -131,7 +131,7 @@ class UstxTuningTest(unittest.TestCase):
             {'position': 660, 'duration': 240, 'tone': 65, 'lyric': '了',
              'phoneme_overrides': [{'index': 0, 'phoneme': 'le', 'offset': 0}]},
         ]
-        with tempfile.TemporaryDirectory(prefix='ustx-phrase-', dir=APP) as root:
+        with tempfile.TemporaryDirectory(prefix='ustx-phrase-', dir=APP, ignore_cleanup_errors=True) as root:
             source = write_source(root, score)
             baseline = ProjectNotes.load(source)
             track = baseline.editable[0]
@@ -171,7 +171,7 @@ class UstxTuningTest(unittest.TestCase):
         note = score['voice_parts'][1]['notes'][0]
         note.pop('phoneme_overrides')
         note.pop('phoneme_expressions')
-        with tempfile.TemporaryDirectory(prefix='ustx-edit-', dir=APP) as root:
+        with tempfile.TemporaryDirectory(prefix='ustx-edit-', dir=APP, ignore_cleanup_errors=True) as root:
             source = write_source(root, score)
             raw = source.read_bytes()
             baseline = ProjectNotes.load(source)
@@ -191,7 +191,7 @@ class UstxTuningTest(unittest.TestCase):
                 baseline.with_note_edits([dict(edit, duration=900)])
             self.assertAlmostEqual(baseline.with_note_edits([edit]).notes[target['id']]['start'], target['start'] + .25)
             session = create_session(source, Path(root) / 'session')
-            result = run_session(session, {'note_edits': [edit]})
+            run_session(session, {'note_edits': [edit]})
             out = Path(root) / 'edited.ustx'
             export_verified_copy(verified_result(session), out)
             self.assertEqual(source.read_bytes(), raw)
@@ -207,7 +207,7 @@ class UstxTuningTest(unittest.TestCase):
 
     def test_native_session_only_changes_selected_curve_samples_and_wave_reference(self):
         original = project()
-        with tempfile.TemporaryDirectory(prefix='ustx-session-', dir=APP) as root:
+        with tempfile.TemporaryDirectory(prefix='ustx-session-', dir=APP, ignore_cleanup_errors=True) as root:
             source = write_source(root, original)
             self.assertEqual(read(source.read_bytes()), original)
             from vwa.formats.project_io import read_source
@@ -265,7 +265,7 @@ class UstxTuningTest(unittest.TestCase):
         data = project()
         data.update(ustx_version='0.5', bpm=164, beat_per_bar=4, beat_unit=4)
         data.pop('tempos')
-        with tempfile.TemporaryDirectory(prefix='ustx-legacy-', dir=APP) as root:
+        with tempfile.TemporaryDirectory(prefix='ustx-legacy-', dir=APP, ignore_cleanup_errors=True) as root:
             path = write_source(root, data)
             notes = ProjectNotes.load(path)
             self.assertEqual(notes.project['format_version'], '0.5')

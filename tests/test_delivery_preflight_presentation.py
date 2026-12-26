@@ -24,7 +24,7 @@ class DeliveryAndConversionTests(unittest.TestCase):
         cls.app = QGuiApplication.instance() or QGuiApplication([])
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temp.cleanup)
         self.job = Path(temp.name).resolve() / 'song'
         self.job.mkdir()

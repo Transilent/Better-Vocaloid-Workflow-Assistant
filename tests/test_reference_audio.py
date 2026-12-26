@@ -50,7 +50,7 @@ data={'time':{'tempo':[{'position':0,'bpm':120}]},'tracks':[{
     'mainRef':{'database':{'name':'Fixture'}}}]}
 pitch=SimpleNamespace(midi_pitch=pitches,voiced_mask=np.ones(len(times),dtype=bool),time_step_seconds=.02)
 selection=match(0,60,.9,2)
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='reference-audio-') as folder:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='reference-audio-', ignore_cleanup_errors=True) as folder:
     path=Path(folder)/'teacher.svp';atomic_json(path,data)
     record={'file':str(path),'sha256':'fixture','bvid':'A','id':1}
     samples=exact_acoustic_samples(record,selection,frames,pitch)

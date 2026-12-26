@@ -19,7 +19,7 @@ rows = [
      'status': 'missing', 'can_use': False, 'can_install': True, 'can_verify': False,
      'download_sources': [('自动', 'auto'), ('直连', 'direct'), ('清华', 'pypi-tuna')]},
 ]
-with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
+with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder:
     music = Path(folder) / '素材 example.wav'
     music.write_bytes(b'test source')
     assert controller.set_music(str(music))

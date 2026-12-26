@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import getpass
-import json
 import logging
 import platform
 import shutil
@@ -27,7 +26,6 @@ from vwa.app.operation_diagnostics import (
 )
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.app.support_info import (
-    FEEDBACK_URL,
     QQ_GROUP,
     WEBSITE_URL,
     build_feedback_url,

@@ -9,7 +9,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -50,7 +49,7 @@ class PresetLibraryTests(unittest.TestCase):
     def setUp(self):
         TEST_WORK.mkdir(parents=True, exist_ok=True)
         self._temporary = tempfile.TemporaryDirectory(
-            prefix="preset-library-tests-", dir=native_path(TEST_WORK)
+            prefix="preset-library-tests-", dir=native_path(TEST_WORK), ignore_cleanup_errors=True
         )
         self.addCleanup(self._temporary.cleanup)
         self.base = Path(self._temporary.name)

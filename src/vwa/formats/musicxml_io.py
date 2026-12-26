@@ -7,8 +7,7 @@ from io import BytesIO
 import re
 from pathlib import Path
 import stat
-from xml.etree.ElementTree import Element, SubElement, TreeBuilder
-from xml.parsers import expat
+from xml.etree.ElementTree import Element, SubElement
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 _XML_LIMIT = 24 * 1024 * 1024

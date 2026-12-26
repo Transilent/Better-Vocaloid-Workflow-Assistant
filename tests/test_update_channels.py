@@ -164,7 +164,7 @@ class DualChannelUpdateTests(unittest.TestCase):
         self.assertEqual(res["channel"], "stable")
 
     def test_build_update_catalog_creates_and_updates_channels_manifest(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             folder = Path(tmp)
             runtime = folder / "manifest.json"
             runtime.write_text('{"entries":[]}', encoding="utf-8")

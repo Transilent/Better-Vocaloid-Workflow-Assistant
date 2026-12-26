@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 
 from vwa.app import vwa_config
-from vwa.app.vwa_paths import DATA_ROOT, ROOT, resolve_component_path
+from vwa.app.vwa_paths import DATA_ROOT, resolve_component_path
 
 _RECOVERABLE_KEYWORDS = (
     'disconnected',

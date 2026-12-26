@@ -118,7 +118,7 @@ class VprTuningTests(unittest.TestCase):
         import soundfile as sf
 
         data = project()
-        with tempfile.TemporaryDirectory() as work:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
             directory = Path(work)
             source = write_source(directory / 'source.vpr', data)
             reference = directory / 'reference.wav'
@@ -162,7 +162,7 @@ class VprTuningTests(unittest.TestCase):
             {'name': PIT, 'events': [{'pos': 143, 'value': 4096}, {'pos': 144, 'value': 0}]},
             {'name': PBS, 'events': [{'pos': 0, 'value': 2}]},
         ]
-        with tempfile.TemporaryDirectory(prefix='vpr-preview-', dir=APP) as folder:
+        with tempfile.TemporaryDirectory(prefix='vpr-preview-', dir=APP, ignore_cleanup_errors=True) as folder:
             timeline = ProjectNotes.load(write_source(Path(folder) / 'pulse.vpr', score))
             notes = timeline.matches('青')
             series = timeline.pitch_layer.plot(notes, 0., 3., {})['original']
@@ -175,7 +175,7 @@ class VprTuningTests(unittest.TestCase):
 
     def test_note_edits_write_pronunciation_and_timing_without_rebuilding_vpr(self):
         original = editable_score()
-        with tempfile.TemporaryDirectory(prefix='vpr-score-', dir=APP) as folder:
+        with tempfile.TemporaryDirectory(prefix='vpr-score-', dir=APP, ignore_cleanup_errors=True) as folder:
             root = Path(folder)
             source = write_source(root / 'score.vpr', original)
             source_sha = sha256(source.read_bytes()).hexdigest()
@@ -235,7 +235,7 @@ class VprTuningTests(unittest.TestCase):
     def test_manual_pitch_keeps_pbs_audio_and_style_outside_the_stroke(self):
         data = project()
         data['tracks'][1]['parts'][0]['notes'][0]['isProtected'] = False
-        with tempfile.TemporaryDirectory(prefix='vpr-ink-', dir=APP) as root:
+        with tempfile.TemporaryDirectory(prefix='vpr-ink-', dir=APP, ignore_cleanup_errors=True) as root:
             root = Path(root)
             source = write_source(root / 'source.vpr', data)
             source_bytes = source.read_bytes()
@@ -304,7 +304,7 @@ class VprTuningTests(unittest.TestCase):
         part = data['tracks'][1]['parts'][0]
         curve(part, PBS)['events'] = [{'pos': 0, 'value': 1}]
         curve(part, PIT)['events'] = [{'pos': 1200, 'value': 4096}]  # +50 cents at PBS=1, outside stroke
-        with tempfile.TemporaryDirectory(prefix='vpr-ink-pbs-', dir=APP) as root:
+        with tempfile.TemporaryDirectory(prefix='vpr-ink-pbs-', dir=APP, ignore_cleanup_errors=True) as root:
             root = Path(root)
             source = write_source(root / 'source.vpr', data)
             timeline = ProjectNotes.load(source)
@@ -324,7 +324,7 @@ class VprTuningTests(unittest.TestCase):
             self.assertAlmostEqual(untouched_pit * (new_pbs * 100.0 / 8192.0), 50.0, delta=0.5)
     def test_session_keeps_audio_and_non_selected_samples(self):
         data = project()
-        with tempfile.TemporaryDirectory(prefix='vpr-qa-', dir=APP) as root:
+        with tempfile.TemporaryDirectory(prefix='vpr-qa-', dir=APP, ignore_cleanup_errors=True) as root:
             root = Path(root)
             source = write_source(root / 'original.vpr', data)
             source_sha = sha256(source.read_bytes()).hexdigest()

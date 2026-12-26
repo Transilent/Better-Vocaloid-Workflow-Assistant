@@ -21,7 +21,7 @@ from vwa.state import task_store
 from vwa.preparation import workflow
 from vwa.app.vwa_io import SidecarBusy, exclusive_sidecar
 from vwa.app.optional_components import use_ready
-from vwa.preparation.artifact_cache import receipt, valid_receipt
+from vwa.preparation.artifact_cache import valid_receipt
 from vwa.formats.midi_bridge import silent_audio
 
 def run_fixture_job(job, **kwargs):
@@ -30,7 +30,7 @@ def run_fixture_job(job, **kwargs):
 
 
 (APP / 'jobs').mkdir(exist_ok=True)
-with tempfile.TemporaryDirectory(dir=APP / 'jobs', prefix='cache-integrity-') as tmp:
+with tempfile.TemporaryDirectory(dir=APP / 'jobs', prefix='cache-integrity-', ignore_cleanup_errors=True) as tmp:
     root = Path(tmp)
     source = root / 'input.wav'
     wave = np.full((44100 * 2, 2), .04, dtype='float32')

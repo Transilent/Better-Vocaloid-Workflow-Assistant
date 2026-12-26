@@ -46,7 +46,7 @@ class TuningLyricPanelTests(unittest.TestCase):
 
     def test_sv_style_overflow_underflow_repeat_and_large_track(self):
         from vwa.tuning.tuning_timeline import ProjectNotes
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             notes = [
                 {'position': i * 240, 'duration': 200, 'tone': 60 + (i % 7), 'lyric': 'a'}
                 for i in range(180)
@@ -105,7 +105,7 @@ class TuningLyricPanelTests(unittest.TestCase):
         app = QGuiApplication.instance() or QGuiApplication([])
         engine, window, bridge, _ = create_workspace(app, root=Path.cwd(), show=True, viewport=(1080, 680), scale=100)
         try:
-            with tempfile.TemporaryDirectory() as temp:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                 test_source = Path(shutil.copy2(source, Path(temp) / 'fill.ustx'))
                 expected_bytes = test_source.read_bytes()
                 bridge.navigate('tuning', skip_song_apply=True)

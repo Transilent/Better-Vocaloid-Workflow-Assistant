@@ -40,7 +40,7 @@ fake_pipeline.run_auto_lyric_job = transcription_fixture
 sys.modules['application.pipeline'] = fake_pipeline
 from vwa.formats.midi_bridge import run
 
-with tempfile.TemporaryDirectory(prefix='chinese-export-', dir=APP / 'work') as folder:
+with tempfile.TemporaryDirectory(prefix='chinese-export-', dir=APP / 'work', ignore_cleanup_errors=True) as folder:
     root = Path(folder)
     audio = np.sin(np.arange(44100) * 2 * np.pi * 220 / 44100) * .03
     input_file = root / 'input.wav'

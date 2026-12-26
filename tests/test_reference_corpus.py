@@ -7,7 +7,7 @@ import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tools/research')]
-from reference_corpus import inspect,curve_info,score_fingerprint,song_clusters,song_splits,sample_groups,fit_priors
+from reference_corpus import inspect,score_fingerprint,song_clusters,song_splits,sample_groups,fit_priors
 from vwa.app.common import atomic_json,file_hash
 
 Q=705600000
@@ -17,7 +17,7 @@ def data():
             'mainGroup':{'uuid':'main','notes':[{'onset':i*Q,'duration':Q,'pitch':60+i%3,
                 'lyrics':'ka','attributes':{'evenSyllableDuration':True,'dF0Vbr':0.,'tF0Left':.08}} for i in range(20)],
                 'parameters':{'pitchDelta':{'mode':'linear','points':[0,0,Q,0,2*Q,0]}}}}]}
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='reference-corpus-') as folder:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='reference-corpus-', ignore_cleanup_errors=True) as folder:
     path=Path(folder)/'test.svp';base=data();atomic_json(path,base);sha=file_hash(path)
     assert not inspect(path)['eligible'],'Zero placeholders/uniform converter presets entered supervision'
     assert file_hash(path)==sha

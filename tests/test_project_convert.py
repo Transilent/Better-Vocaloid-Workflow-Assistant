@@ -168,7 +168,7 @@ def _mixed_lyric_midi(path):
 
 class ProjectConvertServiceTests(unittest.TestCase):
     def test_midi_lyrics_use_event_bytes_and_note_positions(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-midi-lyrics-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-midi-lyrics-', ignore_cleanup_errors=True) as tmp:
             source = Path(tmp) / 'mixed.mid'
             expected = _mixed_lyric_midi(source)
             score = read_score(source)
@@ -182,7 +182,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
             self.skipTest('LibreSVIP required; set VWA_EXPORT_RUNTIME to the existing export runtime')
         from vwa.formats.project_io import read_source
 
-        with tempfile.TemporaryDirectory(prefix='vwa-midi-svp-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-midi-svp-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             source = root / 'mixed.mid'
             preserved = _mixed_lyric_midi(source)
@@ -255,7 +255,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
             self.assertEqual(classify_dropped_files([path])['category'], 'vocal_project')
 
     def test_native_inspection_svp_sv2_ufdata_and_midi(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-conv-l0-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-conv-l0-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             svp = _sample_svp(root / 'demo.svp', version=122)
             info = svc.inspect_project_file(svp)
@@ -295,7 +295,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
             self.assertTrue(info_mid['tracks'][0]['hasLyrics'])
 
     def test_precheck_warnings_and_non_clobbering_plan(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-plan-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-plan-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             svp = _sample_svp(root / '测试工程.svp', version=122)
             info = svc.inspect_project_file(svp)
@@ -342,7 +342,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
 
     def test_native_midi_selection_keeps_events_and_rejects_shared_state(self):
         import mido
-        with tempfile.TemporaryDirectory(prefix='vwa-event-midi-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-event-midi-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             source = root / 'source.mid'
             mf = mido.MidiFile(type=1, ticks_per_beat=960, charset='latin1')
@@ -391,7 +391,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
 
 
     def test_exact_copy_preserves_bytes_name_suffix_and_source_directory(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-exact-copy-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-exact-copy-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             source = root / '模版.midi'
             original = b'MThd native data\x00\r\n'
@@ -413,7 +413,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
             self.assertEqual(len(list(root.iterdir())), 3)
 
     def test_output_publication_never_overwrites_a_racing_writer(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-publish-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-publish-', ignore_cleanup_errors=True) as tmp:
             pending, target = Path(tmp)/'.pending', Path(tmp)/'same.svp'
             pending.write_bytes(b'new')
             target.write_bytes(b'existing')
@@ -423,7 +423,7 @@ class ProjectConvertServiceTests(unittest.TestCase):
 
     def test_split_is_staged_before_publish_and_never_overwrites(self):
         for scenario in ('failed readback', 'cancelled worker', 'late cancel', 'late claim', 'success'):
-            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 root = Path(tmp)
                 first, second = root / 'lead.svp', root / 'harmony.svp'
                 source = root / 'source.vprx'

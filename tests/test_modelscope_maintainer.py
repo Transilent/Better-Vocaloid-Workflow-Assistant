@@ -37,7 +37,7 @@ class MirrorMaintainerTests(unittest.TestCase):
             dict(direct_rule, extra={'disabled': True})]))
 
     def test_planned_tree_does_not_allow_unreviewed_files_or_path_escape(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             base = Path(temp)
             root = base / 'stage'
             asset = root / 'components/wheels/example.whl'

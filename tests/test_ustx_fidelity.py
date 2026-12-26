@@ -49,7 +49,7 @@ def _fixture(path, *, graph=False, invalid=False):
 
 class USTXFidelityTests(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
+        tmp = TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         wav = self.root / 'media' / 'test.wav'

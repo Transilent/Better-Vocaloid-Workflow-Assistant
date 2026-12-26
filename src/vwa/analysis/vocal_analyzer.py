@@ -23,7 +23,7 @@ import sys
 from zipfile import BadZipFile
 
 from vwa.app.vwa_io import cached_file_hash, exclusive_sidecar
-from vwa.app.vwa_paths import DATA_ROOT, ROOT, effective_components_root, effective_data_root, native_path, resolve_component_path
+from vwa.app.vwa_paths import ROOT, effective_components_root, effective_data_root, native_path, resolve_component_path
 
 if TYPE_CHECKING:
     import numpy as np

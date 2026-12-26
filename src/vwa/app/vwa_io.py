@@ -30,7 +30,7 @@ from typing import Any
 import uuid
 import weakref
 
-from vwa.app.vwa_paths import is_link_reparse, native_path, strip_extended_prefix
+from vwa.app.vwa_paths import is_link_reparse, native_path
 from vwa import installation_file
 
 _ATOMIC_LOCKS = weakref.WeakValueDictionary()

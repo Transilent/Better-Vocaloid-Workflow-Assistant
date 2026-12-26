@@ -3,8 +3,16 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 import socket
+from socketserver import TCPServer
 import threading
 import time
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer resolves the host name via reverse DNS even for numeric loopback IPs.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 @contextmanager
@@ -53,7 +61,7 @@ def serve(payload, host='127.0.0.1'):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
-    server = ThreadingHTTPServer((host, 0), Handler)
+    server = LoopbackServer((host, 0), Handler)
     worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .05}, daemon=True)
     worker.start()
     try:

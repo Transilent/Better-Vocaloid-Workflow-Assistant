@@ -104,7 +104,7 @@ with patch.object(styles,'MAX_POINTS',10):
     try:styles.apply_style(original,'power_pop');raise AssertionError('Budget ignored')
     except ValueError:pass
 
-with tempfile.TemporaryDirectory(prefix='style-presets-',dir=APP/'work') as folder:
+with tempfile.TemporaryDirectory(prefix='style-presets-',dir=APP/'work', ignore_cleanup_errors=True) as folder:
     root=Path(folder);source=root/'A 原表现.svp';destination=root/'B 柔和.svp'
     source.write_bytes(json.dumps(original,ensure_ascii=False).encode('utf-8')+b'\x00')
     raw=source.read_bytes()

@@ -357,7 +357,7 @@ class ManifestMirrorTests(unittest.TestCase):
             sources.mirror_records([{'id': 'r2', 'url': 'https://example.org/file', 'sha256': 'f'*64}])
 
     def test_modelscope_dry_run_checks_scatter_parts_and_reconstruction(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             root = Path(folder)
             def record(name, data):
                 (root/name).write_bytes(data)

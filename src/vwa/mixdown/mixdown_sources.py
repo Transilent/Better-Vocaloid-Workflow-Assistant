@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import threading
 from typing import Any, Callable, Mapping
@@ -14,7 +13,7 @@ import uuid
 
 import re
 from vwa.app.vwa_io import atomic_json
-from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled, MixdownError, _check_cancel, _ffmpeg_executable, _run_ffmpeg
+from vwa.mixdown.mixdown_ffmpeg import MixdownError, _check_cancel, _ffmpeg_executable, _run_ffmpeg
 from vwa.mixdown import mixdown_request as request_contract
 from vwa.mixdown import mixdown_nodes as nodes
 

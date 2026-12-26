@@ -41,7 +41,7 @@ assert not matched("we will sing now", "we will bring now")[1]
 # Do not borrow an end/beginning word from an adjacent slice.
 assert matched("yesterday we will find another way today", "we will find another way")[1] == "we will find another way"
 
-with tempfile.TemporaryDirectory() as folder:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     directory = Path(folder)
     chars, _ = lfa_api.process_asr_to_phonemes(
         [{'text': "we can still find way today"}, {'text': "you’re not in that song"}],
@@ -95,7 +95,7 @@ assert render_slots(['echo','+'], ['rest','rest'], 'en') == []
 for lang in ('zh','ja'):
     assert render_slots(['echo','+'], ['rest','C4'], lang) == ['+']
 
-with tempfile.TemporaryDirectory() as folder:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     job = Path(folder)
     native = job / 'midi'
     native.mkdir()

@@ -3,22 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from vwa.mixdown import mixdown_export
 from vwa.mixdown import mixdown_handoff_service as _handoff_svc
 from vwa.mixdown.mixdown_nodes import PEAK_CEILING_DBFS
 from vwa.mixdown.mixdown_workspace_state import (
-    GR_HISTORY_BUCKET_MS,
-    MixdownWorkspaceState,
-    ease_spectrum_display,
-    empty_gr_history,
     eq_curve,
-    meters_from_telemetry,
-    reverb_curve_from_telemetry,
-    spectrum_from_telemetry,
-    telemetry_identity,
-    update_gr_history,
 )
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
@@ -192,7 +183,7 @@ class QuickMixdownControlsMixin:
             self._match_key, self._match = self._match_cache
             self._schedule_preview(0)
             return
-        cache_dir, dll = self._cache_dir, self._native_dll
+        cache_dir = self._cache_dir
         output = Path(cache_dir) / 'level-match-unused.wav'
         a = self._state.request(output, bypass_processing=True)
         b = self._state.request(output)

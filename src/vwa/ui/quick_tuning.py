@@ -13,45 +13,32 @@ from uuid import uuid4
 from typing import Any, Callable
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtGui import QGuiApplication
 
-from vwa.app.common import DATA_ROOT, ROOT, atomic_json, file_hash, native_path, output_directory, validate_job_root, workspace_state
+from vwa.app.common import DATA_ROOT, ROOT, atomic_json, native_path, output_directory, validate_job_root, workspace_state
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.formats import commonnote
 from vwa.formats.project_io import copy_project_data
 from vwa.tuning.tuning_clock import SV_QUARTER
-from vwa.tuning.preset_documents import PresetError
 from vwa.tuning.review_audio_preview import ReviewAudioPreview, resolve_review_audio_sources
 from vwa.state.preset_store import PresetStore
 from vwa.tuning import style_catalog
 from vwa.state.undo_stack import AutoSave
 from vwa.ui.quick_undo import QtUndoHistory
-from vwa.state.project_state import song_directory, song_writes
-from vwa.tuning.preset_documents import freeze_recipe
+from vwa.state.project_state import song_directory
 from vwa.tuning.style_patch import recipe_has_pitch
-from vwa.tuning.style_presets import DETAIL_DEFAULTS, region_settings, time_range_settings
 from vwa.tuning import tuning_engine as engine
-from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, PRESERVE_FOR_EDIT, editor_options
-from vwa.tuning.tuning_note_detail import DETAILS
-from vwa.tuning.tuning_pitch_layer import (EDGE_SECONDS, FORMATS as DRAW_FORMATS, MAX_CENTS, MIN_STROKE_SECONDS,
-                                UNSUPPORTED as DRAW_UNSUPPORTED)
-from vwa.tuning.tuning_score_edits import FORMATS as SCORE_EDIT_FORMATS, UNSUPPORTED as SCORE_EDIT_UNSUPPORTED
-from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
-from vwa.tuning.tuning_timeline import (ProjectNotes, TuningState, batch_lyric_row, draft_options, freeze_plan,
-                             normalize_timeline_draft)
-from vwa.tuning.tuning_execution import make_document, plan_application
+from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options
+from vwa.tuning.tuning_pitch_layer import (EDGE_SECONDS, MAX_CENTS, MIN_STROKE_SECONDS)
+from vwa.tuning.tuning_timeline import (TuningState, draft_options)
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS
 from vwa.tuning import tuning_timeline as _session_store
 from vwa.tuning.tuning_timeline import (
     SourceChanged,
     draft_projection as _draft_projection,
     load_project as _load_project,
-    preview_project as _preview,
-    read_json_file as _read_json_file,
-    session_candidate as _session_candidate,
     stop_check as _stop_check,
-    verify_input as _verify_input,
 )
 from vwa.tuning import tuning_workflow as workflow
 from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes

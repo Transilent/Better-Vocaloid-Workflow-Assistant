@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 if str(APP / 'src') not in sys.path:

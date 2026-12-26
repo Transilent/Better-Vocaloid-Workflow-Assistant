@@ -25,7 +25,7 @@ WEIGHT = 'bs_roformer_karaoke_frazer_becruily.ckpt'
 
 class LocalJournal(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='op-', dir=APP / 'work')
+        self.temp = tempfile.TemporaryDirectory(prefix='op-', dir=APP / 'work', ignore_cleanup_errors=True)
         self.root = Path(self.temp.name)
         self.journal = diag.Journal(self.root, max_bytes=4096, version='2.0.0')
 

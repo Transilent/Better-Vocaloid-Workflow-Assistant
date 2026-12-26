@@ -404,7 +404,6 @@ class _RealtimeWorkerServer:
             "python": sys.version.split()[0],
             "silent_probe": self._silent_probe,
         })
-        shutdown_requested = False
         try:
             for line in sys.stdin:
                 text = line.strip()
@@ -419,7 +418,6 @@ class _RealtimeWorkerServer:
                     self._emit_protocol_error("command must be a JSON object")
                     continue
                 if command.get("cmd") == "shutdown":
-                    shutdown_requested = True
                     break
                 self.handle_command(command)
         finally:

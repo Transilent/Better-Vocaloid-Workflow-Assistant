@@ -12,7 +12,7 @@ from vwa.app import vwa_config as state
 
 class PreferencesTests(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory(prefix='startup-state-',dir=APP/'work')
+        self.temp=tempfile.TemporaryDirectory(prefix='startup-state-',dir=APP/'work', ignore_cleanup_errors=True)
         self.root=Path(self.temp.name)
         (self.root/'config.json').write_text(json.dumps({'python':'keep.exe','theme':'dark','other':{'x':1}}),encoding='utf-8')
     def tearDown(self):self.temp.cleanup()

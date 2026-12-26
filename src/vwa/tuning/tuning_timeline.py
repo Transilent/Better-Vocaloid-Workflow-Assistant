@@ -13,12 +13,10 @@ import unicodedata
 from uuid import uuid4
 from typing import Any, Callable
 
-from vwa.app.common import ROOT, atomic_json, file_hash, native_path
+from vwa.app.common import atomic_json, file_hash, native_path
 from vwa.app.i18n import tr
 from vwa.formats.project_convert_compat import strip_extended_prefix
 from vwa.tuning import tuning_engine as engine, tuning_workflow as workflow
-from vwa.tuning.style_patch import recipe_has_pitch
-from vwa.tuning.tuning_pitch_layer import EDGE_SECONDS, MAX_CENTS, MIN_STROKE_SECONDS
 
 from vwa.preparation.preparation_languages import normalize_english_punctuation
 from vwa.formats.project_io import context_for_snapshot, copy_project_data, note_components

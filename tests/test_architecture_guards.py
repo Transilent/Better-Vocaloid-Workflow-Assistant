@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import ast
+from functools import cache
+from itertools import chain
+import gc
 from pathlib import Path
 import re
 import sys
@@ -20,16 +23,57 @@ HEAVY_FORBIDDEN_IN_STARTUP = frozenset({'torch', 'onnxruntime', 'scipy', 'libros
 QT_MODULES = frozenset({'PySide6', 'PyQt6', 'PyQt5'})
 
 
+# One read-only snapshot per isolated guard run. Never mutate the shared trees.
+@cache
+def _text(path: Path) -> str:
+    return path.read_text(encoding='utf-8')
+
+
+@cache
+def _tree(path: Path) -> ast.Module:
+    return ast.parse(_text(path), filename=str(path))
+
+
+@cache
+def _nodes(path: Path):
+    # Index each tree once. Only guards concerned with module-level order read tree.body.
+    groups = {kind: [] for kind in (ast.Import, ast.ImportFrom, ast.Call, ast.ExceptHandler,
+                                    ast.BinOp, ast.Attribute, ast.Constant)}
+    pending = [_tree(path)]
+    while pending:
+        node = pending.pop()
+        kind = type(node)
+        group = groups.get(kind)
+        if group is not None:
+            group.append(node)
+        # Names and literals have no descendants of interest (only context or scalar data).
+        if kind is ast.Name or kind is ast.Constant or not isinstance(node, ast.AST):
+            continue
+        for field in node._fields:
+            value = getattr(node, field, None)
+            if isinstance(value, list):
+                pending.extend(value)
+            elif isinstance(value, ast.AST):
+                pending.append(value)
+    return {kind: tuple(nodes) for kind, nodes in groups.items()}
+
+
+@cache
 def _iter_source_py():
-    return [SRC / 'launch.py', *sorted(path for path in (SRC / 'vwa').rglob('*.py')
-                                            if path.name != '__init__.py')]
+    modules = sorted(path for path in (SRC / 'vwa').rglob('*.py') if path.name != '__init__.py')
+    return (SRC / 'launch.py', *modules)
+
+
+def _imports(path: Path):
+    nodes = _nodes(path)
+    return chain(nodes[ast.Import], nodes[ast.ImportFrom])
 
 
 def test_core_domains_do_not_import_chorus():
     offenders = []
     for domain in ('app', 'analysis', 'preparation', 'tuning', 'mixdown', 'delivery', 'formats', 'state'):
         for path in (SRC / 'vwa' / domain).rglob('*.py'):
-            for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            for node in _imports(path):
                 if isinstance(node, ast.Import):
                     names = [item.name for item in node.names]
                 elif isinstance(node, ast.ImportFrom):
@@ -49,8 +93,7 @@ def test_no_qt_in_domain_modules():
         mod = path.stem
         if path.parent.name == 'ui' or mod in ('launch', 'main', 'gui', 'app', 'desktop'):
             continue
-        tree = ast.parse(path.read_text(encoding='utf-8'))
-        for node in ast.walk(tree):
+        for node in _imports(path):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name.split('.')[0] in QT_MODULES:
@@ -66,8 +109,7 @@ def test_no_qt_in_domain_modules():
 def test_no_silent_except_exception():
     offenders = []
     for path in _iter_source_py():
-        tree = ast.parse(path.read_text(encoding='utf-8'))
-        for node in ast.walk(tree):
+        for node in _nodes(path)[ast.ExceptHandler]:
             if isinstance(node, ast.ExceptHandler):
                 if node.type is None:
                     offenders.append(f'{path.name}:{node.lineno} (bare except)')
@@ -84,8 +126,7 @@ def test_circular_import_ratchet():
     for path in py_files:
         mod = path.stem
         deps = set()
-        tree = ast.parse(path.read_text(encoding='utf-8'))
-        for node in ast.walk(tree):
+        for node in _imports(path):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     root = alias.name.rsplit('.', 1)[-1]
@@ -152,7 +193,7 @@ def test_no_eager_heavy_imports_in_ui_and_mdx():
         mod = path.stem
         if not (mod.startswith('quick_') or mod in ('launch', 'mdx')):
             continue
-        tree = ast.parse(path.read_text(encoding='utf-8'))
+        tree = _tree(path)
         for node in tree.body:
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -202,7 +243,7 @@ def test_file_size_ratchet():
         targets.extend(sorted(qml_dir.rglob('*.qml')))
     for path in targets:
         rel = path.relative_to(SRC).as_posix()
-        lines = len(path.read_text(encoding='utf-8').splitlines())
+        lines = len(_text(path).splitlines())
         if lines > MAX_SOURCE_FILE_LINES:
             offenders.append(f'{rel}: {lines} lines > sanity limit {MAX_SOURCE_FILE_LINES}')
     assert not offenders, (
@@ -210,14 +251,19 @@ def test_file_size_ratchet():
     )
 
 
+@cache
+def _repository_python():
+    return tuple(path for sub in ('src', 'tools', 'tests')
+                 for path in sorted((ROOT / sub).rglob('*.py')) if '__pycache__' not in path.parts)
+
+
 def test_no_bare_temporary_directory():
     """Enforce Windows-resilient temp dirs (vwa_io.resilient_tempdir or ignore_cleanup_errors=True)."""
     offenders = []
-    for path in _iter_source_py():
-        tree = ast.parse(path.read_text(encoding='utf-8'))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
+    for path in _repository_python():
+        if path.is_relative_to(ROOT / 'tests/fixtures'):
+            continue
+        for node in _nodes(path)[ast.Call]:
             func = node.func
             is_td = (
                 (isinstance(func, ast.Name) and func.id == 'TemporaryDirectory')
@@ -230,7 +276,7 @@ def test_no_bare_temporary_directory():
                 for kw in node.keywords
             )
             if not has_ignore:
-                offenders.append(f'{path.name}:{node.lineno}')
+                offenders.append(f'{path.relative_to(ROOT)}:{node.lineno}')
     assert not offenders, (
         'Bare TemporaryDirectory() risks Windows [WinError 32] on cleanup; '
         f'use vwa_io.resilient_tempdir() or ignore_cleanup_errors=True: {offenders}'
@@ -242,10 +288,7 @@ def test_no_unguarded_open_url_from_local_file():
     allowed_cleaners = frozenset({'strip_extended_prefix', 'clean_local_path', 'local_file_path'})
     offenders = []
     for path in _iter_source_py():
-        tree = ast.parse(path.read_text(encoding='utf-8'))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
+        for node in _nodes(path)[ast.Call]:
             func = node.func
             if not (isinstance(func, ast.Attribute) and func.attr == 'openUrl' and node.args):
                 continue
@@ -276,29 +319,20 @@ def test_no_unsafe_yaml_load():
     """Forbid yaml.unsafe_load() and unsafe yaml.load() loaders across src/, tools/, and tests/."""
     unsafe_loaders = frozenset({'UnsafeLoader', 'FullLoader', 'Loader', 'CLoader'})
     offenders = []
-    for sub in ('src', 'tools', 'tests'):
-        folder = ROOT / sub
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.rglob('*.py')):
-            if '__pycache__' in path.parts:
+    for path in _repository_python():
+        rel = path.relative_to(ROOT).as_posix()
+        for node in _nodes(path)[ast.Call]:
+            func = node.func
+            if not isinstance(func, ast.Attribute):
                 continue
-            tree = ast.parse(path.read_text(encoding='utf-8'))
-            rel = path.relative_to(ROOT).as_posix()
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                if not isinstance(func, ast.Attribute):
-                    continue
-                if func.attr == 'unsafe_load':
-                    offenders.append(f'{rel}:{node.lineno} (yaml.unsafe_load)')
-                elif func.attr == 'load' and isinstance(func.value, ast.Name) and func.value.id == 'yaml':
-                    loader_kw = next((kw for kw in node.keywords if kw.arg == 'Loader'), None)
-                    if loader_kw is None:
-                        offenders.append(f'{rel}:{node.lineno} (yaml.load without Loader=)')
-                    elif isinstance(loader_kw.value, ast.Attribute) and loader_kw.value.attr in unsafe_loaders:
-                        offenders.append(f'{rel}:{node.lineno} (yaml.load with unsafe {loader_kw.value.attr})')
+            if func.attr == 'unsafe_load':
+                offenders.append(f'{rel}:{node.lineno} (yaml.unsafe_load)')
+            elif func.attr == 'load' and isinstance(func.value, ast.Name) and func.value.id == 'yaml':
+                loader_kw = next((kw for kw in node.keywords if kw.arg == 'Loader'), None)
+                if loader_kw is None:
+                    offenders.append(f'{rel}:{node.lineno} (yaml.load without Loader=)')
+                elif isinstance(loader_kw.value, ast.Attribute) and loader_kw.value.attr in unsafe_loaders:
+                    offenders.append(f'{rel}:{node.lineno} (yaml.load with unsafe {loader_kw.value.attr})')
     assert not offenders, (
         'Unsafe YAML deserialization is forbidden (use yaml.safe_load or a SafeLoader subclass): '
         f'{offenders}'
@@ -338,7 +372,7 @@ def test_no_nested_native_file_dialog_chains():
         return
     offenders = []
     for path in sorted(qml_dir.rglob('*.qml')):
-        text = path.read_text(encoding='utf-8')
+        text = _text(path)
         # Collect ids of all FileDialog / FolderDialog blocks in this file
         dialog_ids = set(re.findall(r'\b(?:FileDialog|FolderDialog)\s*\{[^}]*?\bid\s*:\s*([A-Za-z_]\w*)', text, re.S))
         if not dialog_ids:
@@ -359,8 +393,7 @@ def test_no_raw_reparse_bitmask_outside_vwa_paths():
     for path in sorted((SRC / 'vwa').rglob('*.py')):
         if path.name == 'vwa_paths.py':
             continue
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-        for node in ast.walk(tree):
+        for node in chain(_nodes(path)[ast.BinOp], _nodes(path)[ast.Attribute], _nodes(path)[ast.Constant]):
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitAnd):
                 for side in (node.left, node.right):
                     if isinstance(side, ast.Constant) and side.value == 0x400:
@@ -383,10 +416,8 @@ def test_no_raw_os_replace_outside_vwa_io():
     for path in sorted((SRC / 'vwa').rglob('*.py')):
         if path.name in allowed:
             continue
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Attribute)
+        for node in _nodes(path)[ast.Call]:
+            if (isinstance(node.func, ast.Attribute)
                     and node.func.attr == 'replace'
                     and isinstance(node.func.value, ast.Name)
                     and node.func.value.id == 'os'):
@@ -398,8 +429,7 @@ def test_no_pedalboard_import_in_src():
     """Forbid importing GPL pedalboard anywhere in src/vwa/ (retired in Wave 4)."""
     offenders = []
     for path in _iter_source_py():
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-        for node in ast.walk(tree):
+        for node in chain(_imports(path), _nodes(path)[ast.Call]):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name.split('.')[0] == 'pedalboard':
@@ -434,7 +464,7 @@ def test_project_format_ssot_consistency():
     assert task_contract._EDITOR_PROJECT_SUFFIXES == conversion_registry.EDITOR_PROJECT_SUFFIXES
     assert conversion_registry.PROJECT_PRIMARY_SUFFIXES <= quick_results.OPENABLE_SUFFIXES
 
-    prep_qml = (SRC / 'quick_ui' / 'PreparationPage.qml').read_text(encoding='utf-8')
+    prep_qml = _text(SRC / 'quick_ui' / 'PreparationPage.qml')
     qml_ids = set(re.findall(r'\{id:\s*"([a-z0-9_]+)",\s*label:', prep_qml))
     ui_expected = expected_ids - {'tlp'}  # .tlp is legacy TuneLab JSON; Prep UI exposes .tlpx
     assert ui_expected <= qml_ids, f'PreparationPage.qml missing export formats: {sorted(ui_expected - qml_ids)}'
@@ -464,13 +494,13 @@ def test_wave3c_controller_facade_line_bounds():
     }
     offenders = []
     for name, ceiling in ceilings.items():
-        lines = len((SRC / 'vwa' / 'ui' / name).read_text(encoding='utf-8').splitlines())
+        lines = len(_text(SRC / 'vwa' / 'ui' / name).splitlines())
         if lines > ceiling:
             offenders.append(f'{name}: {lines} > {ceiling}')
-    mcp_server_lines = len((SRC / 'vwa' / 'mcp' / 'server.py').read_text(encoding='utf-8').splitlines())
+    mcp_server_lines = len(_text(SRC / 'vwa' / 'mcp' / 'server.py').splitlines())
     if mcp_server_lines > 500:
         offenders.append(f'src/vwa/mcp/server.py: {mcp_server_lines} > 500')
-    mcp_lines = sum(len(p.read_text(encoding='utf-8').splitlines()) for p in (SRC / 'vwa' / 'mcp').glob('*.py'))
+    mcp_lines = sum(len(_text(p).splitlines()) for p in (SRC / 'vwa' / 'mcp').glob('*.py'))
     if mcp_lines > 750:
         offenders.append(f'src/vwa/mcp/*.py total: {mcp_lines} > 750')
     assert not offenders, f'UI controller / MCP facade line ceiling exceeded: {offenders}'
@@ -479,7 +509,7 @@ def test_wave3c_controller_facade_line_bounds():
 def _qt_importing_ui_modules() -> frozenset[str]:
     qt_mods = set()
     for path in sorted((SRC / 'vwa' / 'ui').glob('*.py')):
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        tree = _tree(path)
         for stmt in tree.body:
             if isinstance(stmt, ast.Import):
                 if any(a.name.split('.')[0] in QT_MODULES for a in stmt.names):
@@ -547,7 +577,7 @@ def _walk_unguarded_qt_imports(
         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if _has_qt_skip_decorator(stmt):
                 continue
-            body_text = ast.unparse(stmt)
+            body_text = ast.unparse(stmt) if not isinstance(stmt, ast.ClassDef) else ''
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
                 'skipTest' in body_text and any(tok in body_text for tok in ('PySide6', 'PYSIDE', 'find_spec'))
             ):
@@ -574,7 +604,9 @@ def test_ci_l0_tests_have_no_top_level_qt_imports():
     offenders = []
     for name in run_tests.classify_tests(tests_dir)['l0_shared']:
         path = tests_dir / name
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        if not any(_is_qt_import_node(node, qt_ui_mods) for node in _imports(path)):
+            continue
+        tree = _tree(path)
         hits: list[tuple[int, str]] = []
         _walk_unguarded_qt_imports(tree.body, qt_ui_mods, hits)
         for lineno, label in hits:
@@ -592,7 +624,7 @@ def test_qml_no_stripped_layout_double_indent():
     cont_end = ('?', ':', '(', '[', '+', '-', '*', '/', '||', '&&', ',', '=')
     offenders = []
     for path in sorted((SRC / 'quick_ui').rglob('*.qml')):
-        lines = path.read_text(encoding='utf-8').splitlines()
+        lines = _text(path).splitlines()
         for idx in range(1, len(lines)):
             cur, prev = lines[idx], lines[idx - 1]
             s_cur, s_prev = cur.strip(), prev.strip()
@@ -612,8 +644,7 @@ def test_qml_no_stripped_layout_double_indent():
 
 def test_export_processed_project_uses_replace_file():
     """Ensure tuning export overwrites existing copies atomically via vwa_io.replace_file (PM-002)."""
-    workflow_src = (SRC / 'vwa' / 'tuning' / 'tuning_workflow.py').read_text(encoding='utf-8')
-    tree = ast.parse(workflow_src, filename='tuning_workflow.py')
+    tree = _tree(SRC / 'vwa' / 'tuning' / 'tuning_workflow.py')
     fn = next(
         (node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'export_processed_project'),
         None,
@@ -648,7 +679,7 @@ def test_no_qml_loader_inner_layout_margins():
     pattern = re.compile(r'sourceComponent:\s*\w+\s*\{[^{}]{0,400}Layout\.(?:left|right|top|bottom)?Margin')
     offenders = []
     for path in sorted((SRC / 'quick_ui').rglob('*.qml')):
-        text = path.read_text(encoding='utf-8')
+        text = _text(path)
         for match in pattern.finditer(text):
             line = text[:match.start()].count('\n') + 1
             offenders.append(f'{path.relative_to(ROOT).as_posix()}:{line}')
@@ -659,6 +690,22 @@ def test_no_qml_loader_inner_layout_margins():
 
 
 def main():
+    # The snapshot lives for the entire run. Avoid repeated GC scans of retained ASTs.
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        _run_guards()
+    finally:
+        _iter_source_py.cache_clear()
+        _repository_python.cache_clear()
+        _nodes.cache_clear()
+        _tree.cache_clear()
+        _text.cache_clear()
+        if enabled:
+            gc.enable()
+
+
+def _run_guards():
     test_core_domains_do_not_import_chorus()
     test_no_qt_in_domain_modules()
     test_no_silent_except_exception()

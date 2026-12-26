@@ -20,7 +20,7 @@ def record(name, data):
 
 class V4UpdateTests(unittest.TestCase):
     def test_core_full_metadata_and_v4_floor(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             folder = Path(temp)
             runtime = folder / 'manifest.json'
             runtime.write_text('{"entries":[]}', encoding='utf-8')
@@ -41,7 +41,7 @@ class V4UpdateTests(unittest.TestCase):
                 catalog.build(folder, '3.0.0', target_manifest=runtime)
 
     def test_program_update_stages_and_preserves_user_state(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             home = Path(temp)
             install = home / 'installed'
             install.mkdir()

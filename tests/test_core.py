@@ -1,12 +1,11 @@
 """Regression checks for timekeeping, content integrity and portable paths."""
 import json
-import os
 import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(APP), str(APP / 'vendor')]
-from vwa.app.common import app_path, clean_lyrics, extract_bv, load_config, file_hash
+from vwa.app.common import app_path, clean_lyrics, extract_bv, file_hash
 from vwa.delivery.publication import load_bundle, validate_content
 from tests.support import ensure_fixture
 import mido

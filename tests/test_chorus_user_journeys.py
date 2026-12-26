@@ -110,7 +110,7 @@ class TestWorkerTempCleanupAndLocks(unittest.TestCase):
     """Exact Bug 1 regression tests: [WinError 32] on worker.log must never crash playback."""
 
     def test_safe_rmtree_retries_transient_winerror32(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
             target = Path(root) / 'model-retry'
             target.mkdir()
             (target / 'worker.log').write_text('ok', encoding='utf-8')
@@ -130,7 +130,7 @@ class TestWorkerTempCleanupAndLocks(unittest.TestCase):
             self.assertFalse(target.exists())
 
     def test_resilient_tempdir_never_raises_on_persistent_lock(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
             def always_locked(_path, *_args, **_kwargs):
                 raise PermissionError(13, 'WinError 32 locked worker.log')
 
@@ -142,7 +142,7 @@ class TestWorkerTempCleanupAndLocks(unittest.TestCase):
             self.assertTrue(saved_path.exists())
 
     def test_sweep_stale_tempdirs_only_cleans_old_matching_prefixes(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
             base = Path(root)
             stale = base / 'model-stale01'
             fresh = base / 'model-fresh02'
@@ -442,7 +442,7 @@ class TestQuickChorusUserJourneys(unittest.TestCase):
                 ctrl.selectTrack(lead_id)
                 notes = ctrl._cached_vocal_notes(ctrl.project.track(lead_id))
                 self.assertGreaterEqual(len(notes), 2)
-                n0, n1 = notes[0], notes[1]
+                n0 = notes[0]
                 ctrl.selectPitchNotes([[n0.start, n0.end]])
                 ctrl.shiftPitchNotes([], 50.0)
                 self.assertEqual(ctrl.view['variant'], 'processed')

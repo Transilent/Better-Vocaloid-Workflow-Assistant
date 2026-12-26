@@ -1,10 +1,10 @@
 """QuickMixdown export, registration, preset CRUD/undo, component install, stem discovery, and handoffs."""
 from __future__ import annotations
 
-import copy, json, logging, math
+import copy
 from pathlib import Path
 from typing import Any
-from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from vwa.state.draft_recovery import apply_mixdown_draft
 from vwa.state.project_state import read_project, resolve_paths, song_writes
@@ -13,27 +13,12 @@ from vwa.mixdown import mixdown_handoff_service as _handoff_svc
 from vwa.mixdown.mixdown_request import export_guard_warnings
 from vwa.mixdown.mixdown_runtime import (
     MixdownCancelled,
-    cached_optional_packages,
-    child_python,
-    component_manifest,
     file_sha256,
-    normal_path_key,
-    optional_packages,
-    worker_environment,
 )
 from vwa.mixdown.mixdown_workspace_state import (
-    GR_HISTORY_BUCKET_MS,
     MixdownWorkspaceState,
-    ease_spectrum_display,
-    empty_gr_history,
-    eq_curve,
-    meters_from_telemetry,
-    reverb_curve_from_telemetry,
-    spectrum_from_telemetry,
-    telemetry_identity,
-    update_gr_history,
 )
-from vwa.ui.quick_work import WorkerLane, prepared_import_identity
+from vwa.ui.quick_work import prepared_import_identity
 def _local_url(value: Any) -> Path:
     if isinstance(value, QUrl):
         if not value.isLocalFile():

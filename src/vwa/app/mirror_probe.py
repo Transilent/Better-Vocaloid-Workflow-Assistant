@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from vwa.app.vwa_io import atomic_json
 from vwa.app.vwa_net import direct_urlopen
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 
 HEALTH_SCHEMA = 'vwa-mirror-health/1'
 HEALTH_TTL_SECONDS = 900.0

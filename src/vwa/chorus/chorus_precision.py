@@ -3,7 +3,6 @@ from dataclasses import dataclass, replace
 from statistics import median
 from uuid import uuid4
 
-import numpy as np
 
 from vwa.analysis.vocal_render_diff import ordered_phone_matches
 from vwa.chorus.chorus_project import Edit, LYRIC_LANGUAGES, Lyric, Phrase

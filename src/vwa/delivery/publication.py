@@ -17,7 +17,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from vwa.app.vwa_io import resilient_tempdir
-from vwa.app.common import DATA_ROOT, ROOT, atomic_json, file_hash, load_config, app_path
+from vwa.app.common import DATA_ROOT, atomic_json, file_hash, load_config, app_path
 
 XIAOHONGSHU = 'xiaohongshu'
 XIAOHONGSHU_CREATOR_URL = 'https://creator.xiaohongshu.com/'

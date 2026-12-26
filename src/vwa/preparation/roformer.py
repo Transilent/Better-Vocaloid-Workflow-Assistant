@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 import time
-from vwa.app.common import DATA_ROOT, ROOT, atomic_json, cancelled, file_hash, native_path, load_config
+from vwa.app.common import DATA_ROOT, cancelled, file_hash, native_path, load_config
 from vwa.app.multi_file_commit import FileTransactionError, commit_file_pair
 
 

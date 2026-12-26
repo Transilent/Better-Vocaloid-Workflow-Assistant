@@ -15,7 +15,7 @@ class XStudioFormatsTests(unittest.TestCase):
     def setUp(self):
         if not svc.export_runtime_available():
             self.skipTest('requires real LibreSVIP conversion runtime')
-        tmp = TemporaryDirectory()
+        tmp = TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         worker._bootstrap_libresvip()

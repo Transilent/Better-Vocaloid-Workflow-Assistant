@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import hashlib
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 import json
 from pathlib import Path
 import shutil
@@ -19,6 +19,7 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from mirror_http_fixture import LoopbackServer
 from tools import release_gate, verify_qml_bindings
 from vwa.app import component_catalog, component_operations
 from vwa.preparation import download_sources
@@ -77,10 +78,6 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             self.assertFalse(release_gate.run_qml_lint(ROOT, require_qml_lint=True)["ok"])
             self.assertEqual(release_gate.run_qml_lint(ROOT),
                              {"ok": True, "skipped": True, "reason": "qmllint not installed"})
-            result = release_gate.run_preflight(root=ROOT, check_qml_lint=True)
-            self.assertTrue(result["ok"], result)
-            self.assertTrue(result["gates"]["qml_lint"]["skipped"])
-            self.assertTrue(result["gates"]["qml_bindings"]["ok"])
 
     def test_qml_lint_discovers_sdk_tools_and_reports_real_failures(self):
         with tempfile.TemporaryDirectory(prefix="vwa-qml-lint-", ignore_cleanup_errors=True) as tmp:
@@ -124,7 +121,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertEqual(audit["legacy_fallback_only"], [])
 
     def test_catalog_rejects_unpinned_modelscope_master_branch_url(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-stage3-pin-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-pin-", ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()
             (base / "components").mkdir()
             (base / "components" / "catalog.json").write_text(
@@ -154,7 +151,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertIn(gh_url, routes)
 
     def test_pinned_component_item_reads_mirrors_from_catalog_json(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-stage3-cat-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-cat-", ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()
             (base / "components").mkdir()
             sha = "b" * 64
@@ -182,7 +179,12 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
 
     def test_release_gate_version_sync_and_preflight(self):
         # 1. Live workspace preflight with strict 100% mirror coverage enforced
-        preflight = release_gate.run_preflight(root=ROOT, strict_mirrors=True, check_launcher_build=False)
+        with patch.object(release_gate, "_find_qmllint", return_value=None):
+            preflight = release_gate.run_preflight(
+                root=ROOT, strict_mirrors=True, check_launcher_build=False, check_qml_lint=True,
+            )
+        self.assertTrue(preflight["gates"]["qml_lint"]["skipped"])
+        self.assertTrue(preflight["gates"]["qml_bindings"]["ok"])
         self.assertTrue(preflight["ok"], json.dumps(preflight, ensure_ascii=False, indent=2))
         self.assertEqual(preflight["gates"]["component_catalog"]["missing_modelscope"], [])
         self.assertEqual(preflight["gates"]["component_catalog"]["legacy_fallback_only"], [])
@@ -221,7 +223,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             self.assertTrue(vs["ok"], vs)
 
     def test_release_gate_verify_artifacts_and_live_http_mirror_check(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-stage3-rel-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-stage3-rel-", ignore_cleanup_errors=True) as tmp:
             rel_dir = Path(tmp).resolve()
             full_bytes = b"FULL_NUPKG_CONTENT_" * 4000
             delta_bytes = b"DELTA_NUPKG_CONTENT" * 100
@@ -270,8 +272,8 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
                 def log_message(self, *_a):
                     pass
 
-            srv = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            srv = LoopbackServer(("127.0.0.1", 0), QuietHandler)
+            threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': .02}, daemon=True).start()
             try:
                 # Local SimpleHTTPRequestHandler serves full files; test local verification & small-file mirror parity
                 ok_local = release_gate.verify_release_artifacts(rel_dir, channel="beta", expect_delta=True)

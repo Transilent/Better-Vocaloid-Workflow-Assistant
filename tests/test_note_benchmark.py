@@ -1,5 +1,4 @@
 """One-to-one note matching, timing tolerances and real MIDI tempo handling."""
-import math
 from pathlib import Path
 import sys,tempfile
 ROOT=Path(__file__).resolve().parents[1]
@@ -27,7 +26,7 @@ for bad in (n(0,0),n(1,0),n(0,1,float('nan')),n(0,1,128)):
     try:notes([bad]);raise AssertionError('Invalid note accepted')
     except ValueError:pass
 
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-benchmark-') as directory:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='note-benchmark-', ignore_cleanup_errors=True) as directory:
     path=Path(directory)/'tempo.mid';m=mido.MidiFile(ticks_per_beat=480)
     m.tracks.append(mido.MidiTrack([
         mido.MetaMessage('set_tempo',tempo=500000,time=0),

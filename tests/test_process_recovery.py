@@ -25,7 +25,7 @@ def alive(pid):
         return code.value==259
     finally:kernel.CloseHandle(ctypes.c_void_p(handle))
 
-with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-') as temp:
+with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-', ignore_cleanup_errors=True) as temp:
     job=Path(temp)
     owner = application_lock(job)
     assert owner is not None and application_lock(job) is None
@@ -145,7 +145,7 @@ with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-') as tem
         preserve_changed_file(job,job.parent/'outside.mid')
         raise AssertionError('Output backup escaped its task')
     except ValueError:pass
-with tempfile.TemporaryDirectory(dir=APP/'work',prefix='exited-wrapper-') as temp:
+with tempfile.TemporaryDirectory(dir=APP/'work',prefix='exited-wrapper-', ignore_cleanup_errors=True) as temp:
     root=Path(temp);flag=root/'owned-child.pid';script=root/'wrapper.py'
     script.write_text('import subprocess,sys\nfrom pathlib import Path\n'
         'child=subprocess.Popen([sys.executable,"-B","-c","import time;time.sleep(120)"],'

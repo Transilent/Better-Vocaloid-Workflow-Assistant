@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import stat
 import sys
 import tempfile
 import unittest
@@ -93,7 +92,7 @@ def write_receipt(path, payload):
 
 class CandidateOriginTests(unittest.TestCase):
     def test_supplied_hash_cannot_replace_current_project_bytes(self):
-        with tempfile.TemporaryDirectory(prefix='candidate-origin-',dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix='candidate-origin-',dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root=Path(temporary);candidate,raw=write_project(root)
             write_receipt(Path(str(candidate)+'.style.json'),style_receipt(candidate))
             good=identity.inspect_candidate_origin(project(candidate,raw),sha256=sha(raw))
@@ -105,7 +104,7 @@ class CandidateOriginTests(unittest.TestCase):
             self.assertIn('调用方',bad['reason'])
 
     def test_real_style_and_tuning_shapes_verify_current_bytes(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate, raw = write_project(root)
             info = project(candidate, raw)
@@ -136,7 +135,7 @@ class CandidateOriginTests(unittest.TestCase):
             })
 
     def test_project_without_exact_sidecars_returns_none(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate, raw = write_project(root)
             replacement_style = root / (candidate.stem + ".style.json")
@@ -144,7 +143,7 @@ class CandidateOriginTests(unittest.TestCase):
             self.assertIsNone(identity.inspect_candidate_origin(project(candidate, raw)))
 
     def test_changed_candidate_bytes_are_unverified_even_with_stale_inspect_result(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate, raw = write_project(root)
             stale = project(candidate, raw)
@@ -160,7 +159,7 @@ class CandidateOriginTests(unittest.TestCase):
             self.assertIn("不一致", result["reason"])
 
     def test_malformed_unverified_and_oversized_receipts_remain_advisory(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate, raw = write_project(root)
             info = project(candidate, raw)
@@ -197,7 +196,7 @@ class CandidateOriginTests(unittest.TestCase):
             self.assertIn("上限", oversized["reason"])
 
     def test_vpr_identity_uses_same_container_limit_as_import(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate = root / "Edited.VPR"
             candidate.write_bytes(b"container" * 32)
@@ -208,7 +207,7 @@ class CandidateOriginTests(unittest.TestCase):
                 self.assertFalse(identity.inspect_candidate_origin(candidate)["verified"])
 
     def test_tuning_sidecar_has_priority_over_style(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate, raw = write_project(root)
             info = project(candidate, raw)
@@ -233,7 +232,7 @@ class CandidateOriginTests(unittest.TestCase):
             self.assertEqual(fallback["source_sha256"], "a" * 64)
 
     def test_directories_and_links_are_not_followed(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate, raw = write_project(root)
             info = project(candidate, raw)
@@ -276,7 +275,7 @@ class CandidateOriginTests(unittest.TestCase):
             self.assertTrue("链接" in linked["reason"] or "重解析点" in linked["reason"])
 
     def test_output_path_inside_receipt_is_not_opened(self):
-        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP) as temporary:
+        with tempfile.TemporaryDirectory(prefix="candidate-origin-", dir=TEST_TEMP, ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             candidate, raw = write_project(root)
             info = project(candidate, raw)

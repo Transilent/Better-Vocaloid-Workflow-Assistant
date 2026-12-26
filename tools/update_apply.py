@@ -13,7 +13,6 @@ import sys
 import tempfile
 import time
 import urllib.request
-import uuid
 from urllib.parse import quote, urlsplit
 import zipfile
 

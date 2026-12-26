@@ -25,7 +25,7 @@ MAX_POINTS = 16_384
 MAX_BYTES = 224 * 1024
 MIN_STROKE_SECONDS = .012
 EDGE_SECONDS = .018
-from vwa.tuning.tuning_pitch_math import CAPACITY, LIMIT, PROTECTED, mix_pitch_samples, pitch_tick_grid
+from vwa.tuning.tuning_pitch_math import CAPACITY, PROTECTED, mix_pitch_samples
 
 UNSUPPORTED = '此工程格式暂不支持手绘音高。'
 SHORT = '音符太短，无法留出手绘过渡。'

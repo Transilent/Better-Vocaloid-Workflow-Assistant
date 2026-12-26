@@ -52,7 +52,7 @@ assert set(group['parameters']) == {'pitchDelta', 'loudness', 'tension'}
 assert clear_explicit_pitch_scaffolding({'parameters': {}}) == []
 
 
-with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='tuning-audit-fixes-') as directory:
+with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='tuning-audit-fixes-', ignore_cleanup_errors=True) as directory:
     root = Path(directory)
     job = root / 'job'
     (job / 'exports').mkdir(parents=True)

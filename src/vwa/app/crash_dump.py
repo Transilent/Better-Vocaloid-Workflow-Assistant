@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 
 DUMP_DIR_REL = Path("cache/diagnostics/dumps")
 TRACEBACK_FILE_REL = Path("cache/diagnostics/crash-traceback.log")

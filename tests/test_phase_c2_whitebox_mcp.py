@@ -7,7 +7,6 @@ import sys
 import tempfile
 import unittest
 
-import numpy as np
 import soundfile as sf
 
 ROOT = Path(__file__).resolve().parents[1]

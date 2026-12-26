@@ -69,7 +69,7 @@ def retained_project(*,source=False):
 
 temp_root=Path(os.environ.get('BVWA_TEST_TEMP',APP/'work/temp'))
 temp_root.mkdir(parents=True,exist_ok=True)
-with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root) as folder:
+with tempfile.TemporaryDirectory(prefix='bvwa-tuning-transforms-',dir=temp_root, ignore_cleanup_errors=True) as folder:
     root=Path(folder)
     rate=24000
     seconds=5

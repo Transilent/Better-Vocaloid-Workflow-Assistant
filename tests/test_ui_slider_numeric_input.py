@@ -31,13 +31,13 @@ class NoteDetailDefaultTests(unittest.TestCase):
 
 class UiSliderQt6Tests(unittest.TestCase):
     def test_inline_numeric_edit_and_modifier_wheel(self):
-        from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QUrl
+        from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QUrl
         from PySide6.QtGui import QGuiApplication, QWheelEvent
         from PySide6.QtQml import QQmlApplicationEngine
         from PySide6.QtQuick import QQuickItem  # noqa: F401
         from PySide6.QtTest import QTest
 
-        app = QGuiApplication.instance() or QGuiApplication([])
+        _app = QGuiApplication.instance() or QGuiApplication([])
         engine = QQmlApplicationEngine()
         engine.addImportPath(str(SRC / "quick_ui"))
         qml_dir = (SRC / "quick_ui").as_posix()

@@ -13,7 +13,7 @@ from vwa.app.i18n import tr
 from vwa.preparation.preparation_queue import PrepQueueStore
 from vwa.state import ui_state as recent_items
 from vwa.app import vwa_config
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT
 from vwa.ui.quick_work import WorkerLane
 
 _LOG = logging.getLogger(__name__)

@@ -64,7 +64,7 @@ class DirectNetworkTests(unittest.TestCase):
                             download_sources.read_small(url, source='direct')
                     with patch('vwa.app.vwa_net._proxy_preferences', return_value=('direct', '')):
                         self.assertEqual(download_sources.read_small(url, source='direct'), b'public fixture')
-                    with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
+                    with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder:
                         item = {'name': 'component.bin', 'url': url, 'bytes': len(b'public fixture'),
                                 'sha256': hashlib.sha256(b'public fixture').hexdigest()}
                         with patch('vwa.app.vwa_net._proxy_preferences', return_value=('direct', '')):
@@ -93,7 +93,7 @@ class DirectNetworkTests(unittest.TestCase):
             self.assertEqual(pipeline.get_view('BV1000000000'), data['data'])
             self.assertIn('bvid=BV1000000000', opening.call_args.args[0].full_url)
             self.assertIs(opening.call_args.kwargs['allow_system_proxy'], False)
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder, \
              patch.object(cover_art, 'direct_urlopen', return_value=io.BytesIO(b'\xff\xd8\xfffixture')) as opening:
             image, record = cover_art.original_cover({'bvid': 'BV1000000000',
                 'pic': 'https://i0.hdslb.com/bfs/archive/fixture.jpg'}, folder)
@@ -103,7 +103,7 @@ class DirectNetworkTests(unittest.TestCase):
             self.assertIs(opening.call_args.kwargs['allow_system_proxy'], False)
 
     def test_original_cover_retries_transient_timeout_and_bad_gateway(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder, \
              patch.object(cover_art, 'direct_urlopen', side_effect=[
                  urllib.error.URLError(TimeoutError('timed out')),
                  io.BytesIO(b'\xff\xd8\xffretried'),
@@ -117,7 +117,7 @@ class DirectNetworkTests(unittest.TestCase):
             self.assertEqual(record['url'], 'https://i2.hdslb.com/bfs/archive/fixture.jpg')
             self.assertEqual(opening.call_count, 2)
             self.assertTrue(all(call.kwargs['allow_system_proxy'] is False for call in opening.call_args_list))
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder, \
              patch.object(cover_art, 'direct_urlopen', side_effect=[
                  urllib.error.HTTPError('https://i2.hdslb.com/x.jpg', 502, 'Bad Gateway', {}, None),
                  io.BytesIO(b'\xff\xd8\xffok'),
@@ -129,7 +129,7 @@ class DirectNetworkTests(unittest.TestCase):
             )
             self.assertTrue(image.is_file())
             self.assertEqual(opening.call_count, 2)
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder, \
              patch.object(cover_art, 'direct_urlopen', side_effect=urllib.error.HTTPError(
                  'https://i2.hdslb.com/x.jpg', 404, 'Not Found', {}, None)) as opening:
             with self.assertRaises(urllib.error.HTTPError):
@@ -156,7 +156,7 @@ class DirectNetworkTests(unittest.TestCase):
                 (job / 'video/source.mp4').write_bytes(b'fixture' * 200)
                 return {'title': 'Fixture', 'duration': 1}
 
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder, \
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder, \
              patch.object(yt_dlp, 'YoutubeDL', Downloader), \
              patch.object(pipeline, 'resolve_tools', return_value={'ffmpeg': 'fixture'}):
             job = Path(folder)
@@ -218,7 +218,7 @@ class DirectNetworkTests(unittest.TestCase):
                 self.value = value
                 return formats
 
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder:
             job = Path(folder)
             (job / 'source-info.json').write_text(json.dumps({
                 'bvid': 'BV1000000000', 'cid': 456,
@@ -288,7 +288,7 @@ class DirectNetworkTests(unittest.TestCase):
                 return {**info, 'requested_formats': info['formats']}
 
         settings = {'use_login': False, 'timeout': 5, 'retries': 1}
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder:
             job = Path(folder)
             play_info = {'dash': {
                 'video': [{'baseUrl': video_base, 'backupUrl': [video_backup_1, video_backup_2]}],
@@ -345,7 +345,7 @@ class DirectNetworkTests(unittest.TestCase):
             'audio': [{'baseUrl': audio_base, 'backupUrl': [audio_backup]}],
         }}
         settings = {'use_login': False, 'timeout': 5, 'retries': 1}
-        with tempfile.TemporaryDirectory(dir=APP / 'work') as folder:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as folder:
             job = Path(folder)
             with patch.object(yt_dlp, 'YoutubeDL', Downloader), \
                  patch.object(pipeline, '_bilibili_retry_media', return_value=(play_info, formats)), \
@@ -368,7 +368,7 @@ class DirectNetworkTests(unittest.TestCase):
     def test_cover_timeout_keeps_verified_pcm(self):
         from types import SimpleNamespace
         from vwa.state.task_contract import requirements
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             job = Path(directory)
             request = {'source_kind': 'bilibili', 'tools': {}}
             info = SimpleNamespace(frames=44100, samplerate=44100, duration=1.)

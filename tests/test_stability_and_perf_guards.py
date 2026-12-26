@@ -59,7 +59,7 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
 
     def test_dirty_unicode_special_paths_and_mixed_audio_formats_resilience(self):
         """Real users have Chinese/Japanese/space/#/%/& paths, mixed mono/stereo/rates, and silent/short takes."""
-        with tempfile.TemporaryDirectory(prefix='vwa-stability-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-stability-', ignore_cleanup_errors=True) as tmp:
             tricky = Path(tmp) / '翻唱 合集 [v2] #1 & 100% (日文テスト)'
             tricky.mkdir(parents=True)
 
@@ -104,7 +104,7 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
 
     def test_corrupted_project_and_bundle_files_fail_gracefully(self):
         """Truncated or garbage JSON/SVP/manifest files must raise clean ValueError/return None."""
-        with tempfile.TemporaryDirectory(prefix='vwa-corrupt-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-corrupt-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             bad_svp = root / 'broken.svp'
             bad_svp.write_bytes(b'{"tracks": [invalid json truncated')
@@ -128,7 +128,7 @@ class StabilityAndPerfGuardTests(unittest.TestCase):
 
     def test_repeated_cache_and_atomic_json_cycles_leak_no_handles_tmp_or_memory(self):
         """Simulate prolonged editing sessions: repeated CAS writes, LRU eviction, and atomic JSON saves."""
-        with tempfile.TemporaryDirectory(prefix='vwa-handles-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-handles-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             cache_dir = root / 'cas'
             json_target = root / 'state.json'

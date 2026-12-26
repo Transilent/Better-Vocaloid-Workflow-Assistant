@@ -1,7 +1,6 @@
 """Wave 4.2 regression tests: GPU curve/graph rendering, orjson, icon provider, compute worker."""
 from __future__ import annotations
 
-import math
 import os
 from pathlib import Path
 import sys

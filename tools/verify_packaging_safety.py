@@ -20,7 +20,6 @@ from tools.package_inventory import REQUIRED_QT_FILES
 from tools.verify_source_layout import verify as verify_source
 from vwa.app.common import native_path
 from vwa.app.vwa_paths import TOOL_PATHS
-from vwa.ui.quick_runtime import legacy_widget_runtime_file
 
 GATES = ('required_assets', 'forbidden_assets', 'inventories_sha256',
          'tier_policy_budget', 'third_party_notices', 'isolated_layout_imports')

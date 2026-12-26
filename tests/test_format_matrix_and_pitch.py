@@ -1,6 +1,5 @@
 """All-direction format conversion matrix and pitch/expression preservation tests."""
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,7 +10,7 @@ APP = Path(__file__).resolve().parents[1]
 if str(APP / 'src') not in sys.path:
     sys.path.insert(0, str(APP / 'src'))
 
-from vwa.formats.conversion_registry import SPECS_BY_ID, export_runtime
+from vwa.formats.conversion_registry import SPECS_BY_ID
 from vwa.formats.project_convert_worker import _bootstrap_libresvip, _handle_convert
 from vwa.formats.project_io import read_source
 from vwa.tuning.tuning_native import at_path
@@ -181,7 +180,7 @@ def _native_has_pitch(path: Path, fmt: str) -> bool:
 @unittest.skipUnless(_has_export_runtime(), 'LibreSVIP export runtime not available in this sandbox')
 class FormatConversionMatrixTests(unittest.TestCase):
     def test_01_sv2_high_fidelity_preserves_pitch_and_expressions_across_targets(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-sv2-') as tmp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-sv2-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             sv2 = _make_sv2_with_pitch_and_expressions(root / 'source_sv2.svp')
 
@@ -225,7 +224,7 @@ class FormatConversionMatrixTests(unittest.TestCase):
                     self.assertTrue(res['outputs'][0]['verified'], (target_fmt, res))
 
     def test_02_all_core_bidirectional_conversion_matrix_preserves_notes_and_pitch(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-matrix-') as tmp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-matrix-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             sv2 = _make_sv2_with_pitch_and_expressions(root / 'seed.svp')
             mid = _make_midi_with_continuations(root / 'seed.mid')
@@ -257,7 +256,7 @@ class FormatConversionMatrixTests(unittest.TestCase):
                             self.assertNotIn('la', lyrics, f'MIDI->SVP turned - into la: {lyrics}')
 
     def test_03_pitch_strip_clears_pitch_on_targets(self):
-        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-strip-') as tmp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-strip-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             sv2 = _make_sv2_with_pitch_and_expressions(root / 'seed.svp')
             for dst_fmt in ('svp', 'ustx', 'vpr', 'vsqx', 'ufdata', 'acep'):
@@ -275,7 +274,7 @@ class FormatConversionMatrixTests(unittest.TestCase):
         from vwa.tuning import style_presets, tuning_workflow as tw
         preset_key = next(k for k in style_presets.PRESETS if k != 'none')
 
-        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-tune-') as tmp:
+        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='fmt-tune-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             # Clean SV1 seed (no pitchControls) so tuning pitch/style applies across all 5 writable formats
             sv1_path = root / 'clean_sv1.svp'

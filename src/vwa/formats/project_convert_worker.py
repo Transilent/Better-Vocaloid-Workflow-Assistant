@@ -14,7 +14,6 @@ if __package__ in (None, ""):
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import re
 import sys
@@ -23,7 +22,7 @@ from typing import Any
 
 
 from vwa.app.common import DATA_ROOT, ROOT, file_hash
-from vwa.formats.conversion_registry import CONVERTER_REGISTRY, SPECS_BY_ID, converter_class, export_runtime
+from vwa.formats.conversion_registry import CONVERTER_REGISTRY, SPECS_BY_ID, converter_class
 from vwa.formats.project_convert_compat import (
     _acep_tempo_ticks_to_secs,
     _extract_acep_track_pitch,
@@ -263,7 +262,7 @@ _SVIP3_REBUILD_LIMIT = 'SVIP3 跨格式仅迁移可见唱音和时间轴；请�
 
 def _load_svip3(path, *, expected_sha=None):
     from collections import Counter
-    from libresvip.model.base import SingingTrack, SongTempo
+    from libresvip.model.base import SongTempo
     from libresvip.plugins.svip3.constants import TYPE_URL_BASE, Svip3TrackType
     from libresvip.plugins.svip3.model import Svip3Project, Svip3SingingTrack
     from libresvip.plugins.svip3.options import InputOptions

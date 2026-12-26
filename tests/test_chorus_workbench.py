@@ -487,11 +487,11 @@ def check_ensemble(root, guide, take):
 
 
 def check_natural_pitch_and_score_matching(root):
-    from vwa.chorus.chorus_audio import _shift_pitch, compiled_pitch_semitones
+    from vwa.chorus.chorus_audio import compiled_pitch_semitones
     from vwa.chorus.chorus_notes import (effective_note_offset, merge_vocal_notes, reset_vocal_notes,
                               segment_vocal_notes, shift_vocal_notes, split_vocal_note)
-    from vwa.chorus.chorus_pitch_dsp import render_continuous_pitch, signalsmith_available
-    from vwa.chorus.chorus_project import ScoreLane, ScoreNote
+    from vwa.chorus.chorus_pitch_dsp import signalsmith_available
+    from vwa.chorus.chorus_project import ScoreNote
     from vwa.chorus.chorus_score_match import match_vocal_to_score, recommend_score_lanes
 
     # 1. Vibrato-tolerant vocal note segmentation & split/merge/shift persistence
@@ -732,7 +732,7 @@ def check_cas_cache_and_impact_selector(root):
 
 
 def main():
-    with TemporaryDirectory() as folder:
+    with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         root = Path(folder)
         guide_path, target_path, score_path = (root / name for name in ('guide.wav', 'take.wav', 'score.mid'))
         write_audio(guide_path, 16000)

@@ -19,7 +19,7 @@ from vwa.app.data_migration import RECEIPT_REL, detect_legacy_install, migrate_l
 
 class Stage1PathLayersTests(unittest.TestCase):
     def test_resolve_layout_roots_all_four_modes(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-layout-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-layout-", ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()
             fake_local = base / "LocalAppData"
             fake_profile = base / "UserProfile"
@@ -81,7 +81,7 @@ class Stage1PathLayersTests(unittest.TestCase):
             self.assertEqual(split.default_jobs_root, base / "custom-jobs")
 
     def test_split_roots_subprocess_writes_only_to_data_root(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-split-sub-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-split-sub-", ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()
             data_dir = base / "data"
             comp_dir = data_dir / "components-data"
@@ -197,7 +197,7 @@ print("SPLIT_OK")
             self.assertIn("SPLIT_OK", proc.stdout)
 
     def test_legacy_migration_non_destructive_and_idempotent(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-mig-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vwa-mig-", ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()
             legacy = base / "old-flat-vwa"
             data_root = base / "new-data-root"

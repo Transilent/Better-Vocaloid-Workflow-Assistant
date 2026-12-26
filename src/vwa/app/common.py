@@ -5,20 +5,19 @@ import os
 import stat
 import re
 import unicodedata
-import urllib.request
 from functools import lru_cache
 from pathlib import Path
 
 from vwa.app.vwa_paths import (
     COMPONENTS_ROOT,
-    DATA_ROOT,
-    DEFAULT_JOBS_ROOT,
+    DATA_ROOT as DATA_ROOT,
+    DEFAULT_JOBS_ROOT as DEFAULT_JOBS_ROOT,
     ROOT,
     TOOL_PATHS,
     app_path,
-    canonical_kind,
-    component_install_path,
-    data_path,
+    canonical_kind as canonical_kind,
+    component_install_path as component_install_path,
+    data_path as data_path,
     dependency_manifest,
     effective_components_root,
     effective_data_root,
@@ -36,21 +35,21 @@ from vwa.app.vwa_paths import (
     strip_extended_prefix,
 )
 from vwa.app.vwa_io import (
-    PausedError,
-    SidecarBusy,
-    _write_json,
-    atomic_json,
-    bundled_export_module,
-    cancellation_requested,
-    cancelled,
-    checked_tree,
-    exclusive_sidecar,
+    PausedError as PausedError,
+    SidecarBusy as SidecarBusy,
+    _write_json as _write_json,
+    atomic_json as atomic_json,
+    bundled_export_module as bundled_export_module,
+    cancellation_requested as cancellation_requested,
+    cancelled as cancelled,
+    checked_tree as checked_tree,
+    exclusive_sidecar as exclusive_sidecar,
     file_hash,
     fingerprint,
-    hard_cancellation_requested,
-    locked,
-    pause_requested,
-    preserve_changed_file,
+    hard_cancellation_requested as hard_cancellation_requested,
+    locked as locked,
+    pause_requested as pause_requested,
+    preserve_changed_file as preserve_changed_file,
 )
 from vwa.app import vwa_net
 

@@ -16,7 +16,7 @@ import numpy as np
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-from vwa.formats.acep_adapter import ACEP, UFDATA
+from vwa.formats.acep_adapter import ACEP
 from vwa.app.common import atomic_json, file_hash
 from vwa.tuning.tuning_timeline import ProjectNotes
 from vwa.tuning import tuning_workflow as workflow
@@ -190,7 +190,7 @@ class AceFormats(unittest.TestCase):
 
     def setUp(self):
         (APP/'work').mkdir(exist_ok=True)
-        temp = TemporaryDirectory(prefix='ace-workflow-',dir=APP/'work')
+        temp = TemporaryDirectory(prefix='ace-workflow-',dir=APP/'work', ignore_cleanup_errors=True)
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.zstd, _ = codecs()

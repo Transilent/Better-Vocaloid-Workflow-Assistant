@@ -254,7 +254,6 @@
   "粘贴本家 BV 号或链接": "Paste the original video’s BV ID or link",
   "系统无法打开这个文件，请在工程目录中查看。": "The system could not open this file. Please view it in the project folder.",
   "纯音符底稿必须保存在任务目录内。": "Keep the clean note score inside the task folder.",
-  "结束": "End",
   "继续转换": "Continue conversion",
   "缓慢推进运镜": "Subtle Zoom Motion",
   "缺少 LibreSVIP 工程互转运行库。请用 VWA 安装程序修复当前安装。": "The LibreSVIP conversion runtime is missing. Repair this installation with VWA Setup.",

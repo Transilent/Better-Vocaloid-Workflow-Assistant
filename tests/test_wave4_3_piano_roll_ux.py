@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import struct
 import sys
 import tempfile
 import unittest
@@ -184,7 +183,7 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         return parent, lane, tuning
 
     def test_marquee_delete_split_merge_insert_left_resize_and_brush(self):
-        with tempfile.TemporaryDirectory(prefix='vwa-wave43-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='vwa-wave43-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             parent, lane, tuning = self._make_tuning(root)
             try:
@@ -474,7 +473,7 @@ Window {
         from vwa.ui.quick_work import WorkerLane
 
         quarter = 705_600_000
-        with tempfile.TemporaryDirectory(prefix='vwa-w43-curved-') as temp:
+        with tempfile.TemporaryDirectory(prefix='vwa-w43-curved-', ignore_cleanup_errors=True) as temp:
             root = Path(temp)
             data = _sample_svp_dict()
             # Populate native pitchDelta and loudness parameters like a real tuned/prepared SVP.
@@ -694,7 +693,7 @@ Window {
         notes[1]['pitchControls'] = [{'type': 'point', 'pos': 0, 'pitch': 62}]
         svp['tracks'][0]['mainGroup']['parameters']['pitchDelta'] = {'mode': 'cubic', 'points': [0, 12.0, 705_600_000, -8.0]}
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             svp_path = Path(tmp) / 'prepared.svp'
             svp_path.write_text(json.dumps(svp, ensure_ascii=False), encoding='utf-8')
 

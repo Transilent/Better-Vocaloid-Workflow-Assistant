@@ -19,7 +19,7 @@ from tests.support import ensure_fixture
 
 config = common.load_config()
 fixture = load_bundle(ensure_fixture(APP), 'bilibili')
-with tempfile.TemporaryDirectory(prefix='output-directory-', dir=APP / 'work') as folder:
+with tempfile.TemporaryDirectory(prefix='output-directory-', dir=APP / 'work', ignore_cleanup_errors=True) as folder:
     scratch = Path(folder)
     private = scratch / 'assistant'
     private.mkdir()

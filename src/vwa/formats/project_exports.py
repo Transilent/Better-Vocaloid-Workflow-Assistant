@@ -16,7 +16,6 @@ import sys
 import xml.etree.ElementTree as ET
 from uuid import uuid4
 
-from vwa import APP_ROOT as ROOT
 
 from vwa.app.common import atomic_json, cancelled, file_hash, resolve_tools, preserve_changed_file
 from vwa.app.vwa_io import atomic_write_bytes, cached_file_hash, publish_without_overwrite
@@ -37,14 +36,11 @@ JAPANESE_VSQX_VOICE = {'default_lang_id': 0, 'default_comp_id': 'BCX538C32N67536
 
 
 from vwa.formats.export_receipts import (
-    PREPARATION_NATIVE_REFERENCE_FORMATS, cached_output, clean_base_request, commit_receipt, project_expression_request, project_input,
-    project_signatures, read_receipts, _compact_receipt_value,
+    PREPARATION_NATIVE_REFERENCE_FORMATS, cached_output, clean_base_request, commit_receipt, project_expression_request, project_signatures, read_receipts, _compact_receipt_value,
 )
 from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options
 from vwa.state.task_contract import STYLE_PROFILE_FILE, read_style_profile, style_profile_path
 from vwa.formats.project_io import (
-    AUDIO_FORMATS,
-    PROJECT_FORMATS,
     library,
     read_ustx,
     ustx_playback as _ustx_playback,

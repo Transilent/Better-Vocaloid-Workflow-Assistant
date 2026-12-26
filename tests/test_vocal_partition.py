@@ -13,7 +13,7 @@ from vwa.app import common
 common.ROOT=ROOT
 from vwa.tuning.vocal_partition import VocalPartitionError,coherent_transfer,repair,_checked_nonnegative_power
 from vwa.app.vwa_io import error_payload
-from vwa.app.common import atomic_json,file_hash,load_config
+from vwa.app.common import file_hash,load_config
 from vwa.preparation.artifact_cache import stage_signature
 from vwa.preparation import pipeline
 from vwa.tuning import vocal_partition
@@ -60,7 +60,7 @@ for length in (1,100,2047):
     a=np.zeros((length,2),dtype='float32')
     assert coherent_transfer(a,a,sr).shape==a.shape
 
-with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='partition-') as temp:
+with tempfile.TemporaryDirectory(dir=ROOT/'work',prefix='partition-', ignore_cleanup_errors=True) as temp:
     job=Path(temp);audio=job/'audio';audio.mkdir()
     lead=.5*main;total=lead+backing
     def write():
