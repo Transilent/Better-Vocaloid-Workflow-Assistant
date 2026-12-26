@@ -26,7 +26,16 @@ from vwa.app.operation_diagnostics import (
     issue_package_bytes, journal_for, support_lines,
 )
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
-from vwa.app.support_info import FEEDBACK_URL, QQ_GROUP
+from vwa.app.support_info import (
+    FEEDBACK_URL,
+    QQ_GROUP,
+    WEBSITE_URL,
+    build_feedback_url,
+    build_structured_failure_title,
+    feedback_category_for_failure,
+    infer_feedback_host,
+    normalize_feedback_backend,
+)
 from vwa.state.task_store import format_size
 from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
 from vwa.state.workspace_settings import SettingsState, load_update_recovery
@@ -215,6 +224,7 @@ class QuickSupport(QObject):
         self._restart_timer.setInterval(1000)
         self._restart_timer.timeout.connect(self._tick_auto_restart)
         self._diagnostics = {'open': False, 'text': '', 'busy': False, 'message': ''}
+        self._last_opened_url = ''
         self._issue_snapshot = None
         self._issue_bytes = b''
         self._issue_message = ''
@@ -1569,8 +1579,71 @@ class QuickSupport(QObject):
         source = self.state.values.get('download_source', 'auto')
         QDesktopServices.openUrl(QUrl(updater.release_page_url(version, source)))
 
+    def _feedback_host(self):
+        tuning = getattr(self.owner, 'loaded_panel', lambda _name: None)('tuning')
+        if tuning is not None:
+            view = getattr(tuning, 'view', None)
+            if isinstance(view, dict):
+                fmt = str(view.get('format') or '')
+                if fmt:
+                    return infer_feedback_host(
+                        fmt, svp_version='sv2_native' if view.get('sv2Native') else 'sv1_compat'
+                    )
+        prep = getattr(self.owner, 'preparation', None)
+        if isinstance(prep, dict):
+            fmts = prep.get('project_formats') or ()
+            if fmts:
+                return infer_feedback_host(str(fmts[0]), svp_version=str(prep.get('svp_version') or ''))
+        return ''
+
+    def _feedback_backend(self):
+        accel = str((getattr(self.owner, 'shellStatus', {}) or {}).get('accelerator') or '')
+        return normalize_feedback_backend(accel)
+
+    def _open_external_url(self, url: str) -> bool:
+        self._last_opened_url = url
+        if environment_value('VWA_TESTING') == '1':
+            return True
+        opened = False
+        try:
+            opened = bool(QDesktopServices.openUrl(QUrl(url)))
+        except (OSError, RuntimeError, ValueError):
+            opened = False
+        if not opened:
+            clipboard = QGuiApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setText(url)
+            self.owner.pushToast(tr('未能打开默认浏览器，已复制链接到剪贴板：{0}', url), 'warning')
+        return opened
+
     @Slot()
-    def openFeedback(self): QDesktopServices.openUrl(QUrl(FEEDBACK_URL))
+    def openWebsite(self):
+        self._open_external_url(WEBSITE_URL)
+
+    @Slot()
+    @Slot(str)
+    @Slot(str, str)
+    def openFeedback(self, category='bug', title=''):
+        url = build_feedback_url(
+            version=self.version,
+            backend=self._feedback_backend(),
+            host=self._feedback_host(),
+            category=category,
+            title=title,
+            extra_terms=self._issue_private_terms(),
+        )
+        self._open_external_url(url)
+
+    @Slot()
+    def openFailureFeedback(self):
+        issue = getattr(self.owner, 'latestOperationIssue', None)
+        if not isinstance(issue, dict) or not issue.get('id'):
+            issue = self.journal.latest_failure() or {}
+        category = feedback_category_for_failure(
+            issue.get('kind', ''), issue.get('phase', ''), issue.get('code', '')
+        )
+        title = build_structured_failure_title(issue, extra_terms=self._issue_private_terms())
+        self.openFeedback(category, title)
     @Slot()
     def copyCommunity(self):
         QGuiApplication.clipboard().setText(QQ_GROUP)
@@ -1812,7 +1885,7 @@ class QuickSupport(QObject):
                 self._diagnostics['message'] = tr('导出诊断包失败：') + str(error)[:400]
             else:
                 self._diagnostics['message'] = tr(
-                    '已保存脱敏诊断包：{0}。请直接把该 ZIP 文件发到 QQ 群 490619616 或 GitHub Issues 即可。',
+                    '已保存脱敏诊断包：{0}。可直接点右侧「在线反馈」上传该 ZIP，或发到 QQ 群 490619616 / GitHub Issues。',
                     result.get('path', target),
                 )
             self.diagnosticsChanged.emit()

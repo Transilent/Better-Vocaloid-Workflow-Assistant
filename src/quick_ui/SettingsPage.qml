@@ -595,8 +595,9 @@ Rectangle {
                     title: page.t("项目主页与许可")
                     action: RowLayout {
                         spacing: 6
+                        Action { objectName: "openWebsite"; leadingGlyph: "external"; text: page.t("访问官网"); onClicked: page.controller.openWebsite() }
+                        Action { objectName: "settingsOpenFeedback"; text: page.t("提交问题反馈"); onClicked: page.controller.openFeedback() }
                         Action { leadingGlyph: "external"; text: page.t("访问 GitHub 主页"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant") }
-                        Action { text: page.t("提交问题反馈"); onClicked: page.controller.openFeedback() }
                         Action { text: page.t("开源许可"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/LICENSE") }
                     }
                 }

@@ -59,7 +59,7 @@ Dialog {
                 spacing: Math.round(4 * theme.scale)
                 Text {
                     Layout.fillWidth: true
-                    text: dialog.tr("遇到报错、卡住或闪退？点下方「导出反馈压缩包（.zip）」，把文件发到 QQ 群 490619616 或 GitHub 即可。不会自动上传，已自动隐藏歌名、歌词、本地路径与账号隐私。")
+                    text: dialog.tr("遇到报错、卡住或闪退？点下方「导出反馈压缩包（.zip）」，通过「在线反馈」上传，或发到 QQ 群 490619616 / GitHub 即可。不会自动上传，已自动隐藏歌名、歌词、本地路径与账号隐私。")
                     color: dialog.theme.text
                     font.pixelSize: Math.round(12 * theme.scale)
                     wrapMode: Text.Wrap
@@ -162,8 +162,10 @@ Dialog {
                 objectName: "diagnosticsFeedback"
                 theme: dialog.theme
                 quiet: true
-                text: dialog.tr("GitHub 反馈")
-                onClicked: dialog.controller.openFeedback()
+                leadingGlyph: "external"
+                text: dialog.tr("在线反馈")
+                helpText: dialog.tr("打开在线反馈页（自动预填版本号、算力后端与报错阶段），可直接上传导出的 .zip 诊断包。")
+                onClicked: dialog.controller.openFailureFeedback()
             }
             Item { Layout.fillWidth: true }
             UiButton {

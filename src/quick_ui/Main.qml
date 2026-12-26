@@ -1219,7 +1219,9 @@ ApplicationWindow {
                     {group: window.t("快捷命令"), label: window.t("安全保存并退出"), icon: "save",
                         run: () => safeExitDialog.open()},
                     {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
-                        run: () => window.controller.support.showDiagnostics()}
+                        run: () => window.controller.support.showDiagnostics()},
+                    {group: window.t("快捷命令"), label: window.t("在线反馈问题"), icon: "external",
+                        run: () => window.controller.support.openFeedback()}
                 ].filter(cmd => window.showChorus || cmd.icon !== "nav_chorus")
                 if (window.controller.songs.current.id) {
                     cmds.unshift({
@@ -2724,6 +2726,7 @@ ApplicationWindow {
                 detail: window.issue.hint || ""
                 tone: isErrorNotice ? "error" : "ready"
                 diagnosticLabel: isErrorNotice ? window.t("本机诊断") : ""
+                feedbackLabel: isErrorNotice ? window.t("反馈此问题") : ""
                 primaryLabel: window.issue.route && !window.sameSection(window.issue.route, window.controller.route)
                     ? window.t("查看工作区") : ""
                 secondaryLabel: window.t("关闭")
@@ -2740,6 +2743,7 @@ ApplicationWindow {
         property string tone
         property string controlPrefix: ""
         property string diagnosticLabel: ""
+        property string feedbackLabel: ""
         property string pauseLabel: ""
         property bool pauseEnabled: true
         property string primaryLabel
@@ -2857,6 +2861,12 @@ ApplicationWindow {
             visible: !!text
             theme: window.tokens; quiet: true; leadingGlyph: "activity"; text: islandRow.diagnosticLabel
             onClicked: window.controller.support.showDiagnostics()
+        }
+        UiButton {
+            objectName: islandRow.controlPrefix + "Feedback"
+            visible: !!text
+            theme: window.tokens; quiet: true; leadingGlyph: "external"; text: islandRow.feedbackLabel
+            onClicked: window.controller.support.openFailureFeedback()
         }
         UiButton {
             objectName: islandRow.controlPrefix + "Pause"
