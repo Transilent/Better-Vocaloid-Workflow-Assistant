@@ -158,6 +158,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     shellUpdateBannerChanged = Signal()
     jobFolderChanged = Signal()
     shellDiagnosticsChanged = Signal()
+    shellFeedbackChanged = Signal()
     settingsTabChanged = Signal()
     tuningTabChanged = Signal()
     quickGuideRequested = Signal()
@@ -342,6 +343,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         QTimer.singleShot(0, self.shellUpdateBannerChanged.emit)
         panel.settingsChanged.connect(self._sync_component_mirror)
         panel.diagnosticsChanged.connect(self.shellDiagnosticsChanged)
+        panel.feedback.dialogChanged.connect(self.shellFeedbackChanged)
+        panel.feedback.ticketsChanged.connect(self.shellFeedbackChanged)
+        QTimer.singleShot(0, self.shellFeedbackChanged.emit)
         for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery, panel.audio_probe_lane):
             self._observe_lane(lane)
         self._quiet_lanes.extend((panel.inspect_lane, panel.discovery))
@@ -1008,6 +1012,16 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def shellDiagnosticsOpen(self):
         support = self.loaded_panel('support')
         return bool(support and support.diagnostics.get('open'))
+
+    @Property(bool, notify=shellFeedbackChanged)
+    def shellFeedbackOpen(self):
+        support = self.loaded_panel('support')
+        return bool(support and support.feedback.dialogOpen)
+
+    @Property(int, notify=shellFeedbackChanged)
+    def shellFeedbackUnread(self):
+        support = self.loaded_panel('support')
+        return int(support.feedback.unreadCount) if support is not None else 0
 
     @Slot()
     def warmPanelModules(self):

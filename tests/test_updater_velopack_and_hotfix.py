@@ -66,7 +66,9 @@ class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
             # 4.0.0-beta.3 < 4.0.0-beta.4 MUST be rejected (not truncated to [:3])
             self.assertIsNone(updater.compatible_update(inventory, root=root))
 
-            # 4.0.0-beta.4 >= 4.0.0-beta.4 MUST be accepted
+            # 4.0.0-beta.4 >= 4.0.0-beta.4 MUST be accepted (invalidate _VERSION_CACHE to avoid
+            # Windows 15.6ms same-mtime + same-size StatCache hit on immediate in-place overwrite).
+            from vwa.app import vwa_io
             (root / "version.json").write_text(
                 json.dumps({
                     "version": "4.0.0-beta.4",
@@ -76,6 +78,7 @@ class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
+            vwa_io._VERSION_CACHE.invalidate((root / "version.json").resolve())
             self.assertIsNotNone(updater.compatible_update(inventory, root=root))
 
     def test_p1_public_file_regex_covers_onnx_uvr_and_velopack_assets(self):

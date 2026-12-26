@@ -1654,9 +1654,9 @@ ApplicationWindow {
                 Layout.topMargin: 2
                 implicitHeight: window.compact ? 32 : 34
                 theme: window.tokens
-                quiet: !window.issue.id && !(window.controller.support.feedback.unreadCount > 0)
+                quiet: !window.issue.id && !(window.controller.shellFeedbackUnread > 0)
                 warning: !!window.issue.id
-                primary: !window.issue.id && window.controller.support.feedback.unreadCount > 0
+                primary: !window.issue.id && window.controller.shellFeedbackUnread > 0
                 leftAligned: !window.compact
                 glyph: window.compact ? "feedback" : ""
                 leadingGlyph: window.compact ? "" : "feedback"
@@ -1667,13 +1667,13 @@ ApplicationWindow {
                 text: window.compact ? window.t("在线反馈")
                     : (window.issue.id
                         ? window.t("反馈当前异常")
-                        : (window.controller.support.feedback.unreadCount > 0
-                            ? window.t("反馈有新动态 ({0})").replace("{0}", String(window.controller.support.feedback.unreadCount))
+                        : (window.controller.shellFeedbackUnread > 0
+                            ? window.t("反馈有新动态 ({0})").replace("{0}", String(window.controller.shellFeedbackUnread))
                             : window.t("在线反馈与建议")))
                 helpText: window.t("在应用内直接提交反馈与脱敏诊断包，或查看历史工单的处理进度与回复")
                 onClicked: {
                     if (window.issue.id) window.controller.support.openFailureFeedbackDialog("app_error_bar")
-                    else if (window.controller.support.feedback.unreadCount > 0) window.controller.support.feedback.openMyFeedbackSection()
+                    else if (window.controller.shellFeedbackUnread > 0) window.controller.support.feedback.openMyFeedbackSection()
                     else window.controller.support.openFeedbackDialog("bug", "", "app_settings")
                 }
             }
@@ -3052,7 +3052,7 @@ ApplicationWindow {
 
     Loader {
         id: feedbackLoader
-        active: window.controller.support.feedback.dialogOpen || visited
+        active: window.controller.shellFeedbackOpen || visited
         property bool visited: false
         Component.onCompleted: setSource(Qt.resolvedUrl("FeedbackDialog.qml"), {
             theme: window.tokens,
