@@ -201,9 +201,21 @@ CoreTimelineCanvas {
         onOpened: syncOk()
         contentItem: Column {
             spacing: 6
-            UiTextField { id: cents; width: 236; theme: lane.theme; placeholderText: lane.t("音高偏移（音分）"); Accessible.name: placeholderText; validator: DoubleValidator { bottom: -1200; top: 1200 }; onTextChanged: precise.syncOk() }
-            UiTextField { id: startMs; width: 236; theme: lane.theme; placeholderText: lane.t("起点移动（毫秒）"); Accessible.name: placeholderText; validator: DoubleValidator { bottom: -1000; top: 1000 }; onTextChanged: precise.syncOk() }
-            UiTextField { id: endMs; width: 236; theme: lane.theme; placeholderText: lane.t("终点移动（毫秒）"); Accessible.name: placeholderText; validator: DoubleValidator { bottom: -1000; top: 1000 }; onTextChanged: precise.syncOk() }
+            UiTextField {
+                id: cents; width: 236; theme: lane.theme; placeholderText: lane.t("音高偏移（音分）"); Accessible.name: placeholderText
+                validator: DoubleValidator { bottom: -1200; top: 1200 }
+                onTextChanged: precise.syncOk()
+            }
+            UiTextField {
+                id: startMs; width: 236; theme: lane.theme; placeholderText: lane.t("起点移动（毫秒）"); Accessible.name: placeholderText
+                validator: DoubleValidator { bottom: -1000; top: 1000 }
+                onTextChanged: precise.syncOk()
+            }
+            UiTextField {
+                id: endMs; width: 236; theme: lane.theme; placeholderText: lane.t("终点移动（毫秒）"); Accessible.name: placeholderText
+                validator: DoubleValidator { bottom: -1000; top: 1000 }
+                onTextChanged: precise.syncOk()
+            }
         }
         onAccepted: if (cents.acceptableInput && startMs.acceptableInput && endMs.acceptableInput && lane.contextNote) {
             const note = lane.contextNote

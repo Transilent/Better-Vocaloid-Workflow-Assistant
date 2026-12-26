@@ -272,6 +272,26 @@ def check_parent_child_visible_deadlocks(root: Path) -> tuple[int, list[str]]:
     return checked, errors
 
 
+_INLINE_OBJECT_SEMI_RE = re.compile(r'\b[a-z][A-Za-z0-9_]*\s*:\s*[A-Z][A-Za-z0-9_.]*\s*\{[^}]*\}\s*;')
+
+
+def check_inline_object_semicolons(root: Path) -> tuple[int, list[str]]:
+    """Reject Qt 6 QML syntax error: trailing ';' after inline object property binding."""
+    errors: list[str] = []
+    checked = 0
+    for qml in sorted((root / 'src/quick_ui').rglob('*.qml')):
+        checked += 1
+        rel = qml.relative_to(root).as_posix()
+        for lineno, raw in enumerate(qml.read_text(encoding='utf-8-sig').splitlines(), 1):
+            code = raw.split('//', 1)[0]
+            if _INLINE_OBJECT_SEMI_RE.search(code):
+                errors.append(
+                    f'Illegal semicolon after inline QML object binding at {rel}:{lineno} '
+                    '(split across lines instead of `prop: Type { ... };`)'
+                )
+    return checked, errors
+
+
 def verify(root: Path = ROOT) -> dict[str, int]:
     root = Path(root).resolve()
     glyph_count, glyph_errs = check_icon_glyphs(root)
@@ -280,7 +300,8 @@ def verify(root: Path = ROOT) -> dict[str, int]:
     vis_count, vis_errs = check_parent_child_visible_deadlocks(root)
     theme_count, theme_errs = check_theme_tokens(root)
     module_count, module_errs = check_style_modules(root)
-    errors = [*glyph_errs, *shortcut_errs, *ref_errs, *vis_errs, *theme_errs, *module_errs]
+    _qml_files, semi_errs = check_inline_object_semicolons(root)
+    errors = [*glyph_errs, *shortcut_errs, *ref_errs, *vis_errs, *theme_errs, *module_errs, *semi_errs]
     if errors:
         raise ValueError('QML binding audit failed:\n  - ' + '\n  - '.join(errors))
     return {
