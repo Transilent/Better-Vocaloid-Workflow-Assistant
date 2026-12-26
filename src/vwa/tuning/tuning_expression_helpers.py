@@ -273,13 +273,17 @@ def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None,
                     raise ValueError('参数插值超出原曲线范围。')
             if mode == 'editable':
                 spans = [(n['onset'], n['onset']+n['duration']) for n in notes]
-                # Long constant rests are absent from the 5 ms grid. Pin a
-                # flat shoulder at each end so cubic derivatives vanish there.
+                # Long constant rests are absent from the 5 ms grid. Pin flat
+                # shoulders only at rest ends adjacent to real variation so cubic
+                # derivatives vanish without starving sparse tracks' anchor budget.
                 gaps = np.flatnonzero((np.diff(dense_x) > SV_QUARTER/4) & (np.diff(dense_y) == 0))
                 protected = set()
+                n_dense = len(dense_x)
                 for j in gaps:
-                    a, b = dense_x[j], dense_x[j+1]
-                    protected.update((a, a+1, b-1, b))
+                    if j > 0 and dense_y[j - 1] != dense_y[j]:
+                        protected.update((dense_x[j], dense_x[j] + 1))
+                    if j + 2 < n_dense and dense_y[j + 2] != dense_y[j + 1]:
+                        protected.update((dense_x[j + 1] - 1, dense_x[j + 1]))
                 if name == 'pitchDelta':
                     protected.update(_pitch_landmarks(x, y))
                     protected.update((pitch_knots or {}).get(index, ()))
@@ -321,7 +325,8 @@ def finalize_expression(data, *, step=.005, mode='editable', cancel=lambda:None,
     cancel()
     for curve, name, fit in editable:
         group = {'parameters': {name: curve}}
-        curve.update(encode_automation_patch(group, name, fit.anchors, mode=fit.target_mode,
+        pairs = [(_serialized_position(a.time), float(a.value)) for a in fit.anchors]
+        curve.update(encode_automation_patch(group, name, pairs, mode=fit.target_mode,
                                              preserve_existing_mode=False))
     for curve,points in updates:curve['points']=points
     controls=[c for row in rows for c in row['controls'].values()]

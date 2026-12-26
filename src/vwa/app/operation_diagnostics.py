@@ -851,7 +851,7 @@ def _filter_diagnostic_log_lines(raw_text: str, *, max_chars: int = 32768) -> st
 
 
 def _read_job_status_doc(job_dir: Path) -> dict | None:
-    for name in ('vwa-project.json', 'status.json'):
+    for name in ('project.vwa.json', 'vwa-project.json', 'status.json'):
         p = job_dir / name
         if not p.is_file() or p.is_symlink():
             continue
@@ -860,7 +860,7 @@ def _read_job_status_doc(job_dir: Path) -> dict | None:
         except (OSError, ValueError, TypeError):
             continue
         if isinstance(doc, dict):
-            if name == 'vwa-project.json' and isinstance(doc.get('preparation'), dict):
+            if name in ('project.vwa.json', 'vwa-project.json') and isinstance(doc.get('preparation'), dict):
                 preparation = doc['preparation']
                 processor = preparation.get('processor')
                 return processor if isinstance(processor, dict) else preparation
@@ -915,7 +915,7 @@ def _recent_failed_job_bundle_entries(root: Path, raw_root: str) -> dict[str, by
             if not isinstance(status, dict) or status.get('state') != 'failed':
                 continue
             mtime = 0.0
-            for marker in ('vwa-project.json', 'status.json', 'pipeline.log'):
+            for marker in ('project.vwa.json', 'vwa-project.json', 'status.json', 'pipeline.log'):
                 mp = entry / marker
                 try:
                     if mp.is_file() and not mp.is_symlink():

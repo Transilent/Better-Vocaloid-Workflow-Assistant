@@ -36,10 +36,29 @@ class LocalJournal(unittest.TestCase):
     def test_current_project_processor_failure_in_bundle(self):
         job = self.root / 'jobs' / 'song'
         job.mkdir(parents=True)
+        processor = {'state': 'failed', 'current_step': 'exports', 'error': 'exports 失败（退出码 1）'}
+        doc = {'preparation': {'status': 'error', 'processor': processor}}
+        (job / 'project.vwa.json').write_text(json.dumps(doc), encoding='utf8')
+        (job / 'exports.log').write_text(
+            PRIVATE + '\nTraceback (most recent call last):\nValueError: SVP 的发声强度未写入有效变化',
+            encoding='utf8',
+        )
+        files = diag._recent_failed_job_bundle_entries(self.root, str(self.root))
+        self.assertEqual(json.loads(files['last-failed-job/status.json'])['current_step'], 'exports')
+        trace = files['last-failed-job/failure-trace.txt'].decode()
+        self.assertIn('ValueError', trace)
+        self.assertNotIn(PRIVATE, trace)
+
+    def test_legacy_vwa_project_filename_still_collected(self):
+        job = self.root / 'jobs' / 'song_legacy'
+        job.mkdir(parents=True)
         processor = {'state': 'failed', 'current_step': 'midi', 'error': 'midi_lead 失败（退出码 1）'}
         doc = {'preparation': {'status': 'error', 'processor': processor}}
-        (job/'vwa-project.json').write_text(json.dumps(doc), encoding='utf8')
-        (job/'midi_lead.log').write_text(PRIVATE + '\nTraceback (most recent call last):\nTimeoutError: ASR batch 4/16 timed out', encoding='utf8')
+        (job / 'vwa-project.json').write_text(json.dumps(doc), encoding='utf8')
+        (job / 'midi_lead.log').write_text(
+            PRIVATE + '\nTraceback (most recent call last):\nTimeoutError: ASR batch 4/16 timed out',
+            encoding='utf8',
+        )
         files = diag._recent_failed_job_bundle_entries(self.root, str(self.root))
         self.assertEqual(json.loads(files['last-failed-job/status.json'])['current_step'], 'midi')
         trace = files['last-failed-job/failure-trace.txt'].decode()

@@ -48,6 +48,61 @@ class SparseTests(unittest.TestCase):
                 self.assertEqual(receipt.status, 'conflict')
                 self.assertEqual(lane, before)
 
+    def test_editable_fit_preserves_subtle_variation_and_resists_guard_starvation(self):
+        from vwa.tuning.tuning_clock import SV_QUARTER
+        from vwa.tuning.tuning_expression_helpers import finalize_expression
+        from vwa.tuning.vocal_expression import curve_statistics
+
+        # 1) Subtle voicing/tension/loudness below legacy 0.04 / 0.45 thresholds must never flatten.
+        x = np.arange(0, 1200, dtype=np.float64) * 7056000.0
+        notes = [{'onset': int(i * SV_QUARTER), 'duration': int(SV_QUARTER * 0.8), 'pitch': 60, 'lyrics': 'a'}
+                 for i in range(6)]
+        envelope = np.exp(-0.5 * ((np.arange(len(x)) - 600.0) / 45.0) ** 2)
+        voicing_y = 1.0 - 0.025 * envelope
+        tension_y = 0.022 * envelope
+        loudness_y = -0.30 * envelope
+        svp = {
+            'version': 135,
+            'time': {
+                'meter': [{'index': 0, 'numerator': 4, 'denominator': 4}],
+                'tempo': [{'position': 0, 'bpm': 120.0}],
+            },
+            'library': [],
+            'tracks': [{
+                'name': 'Lead Vocal',
+                'mainGroup': {
+                    'name': 'main',
+                    'notes': notes,
+                    'parameters': {
+                        'voicing': {'mode': 'linear', 'points': [v for pair in zip(x.astype(np.int64).tolist(), voicing_y.tolist()) for v in pair]},
+                        'tension': {'mode': 'linear', 'points': [v for pair in zip(x.astype(np.int64).tolist(), tension_y.tolist()) for v in pair]},
+                        'loudness': {'mode': 'linear', 'points': [v for pair in zip(x.astype(np.int64).tolist(), loudness_y.tolist()) for v in pair]},
+                    },
+                },
+                'mainRef': {'isInstrumental': False, 'blickOffset': 0},
+            }],
+        }
+        report = finalize_expression(svp, mode='editable')
+        self.assertEqual(report['status'], 'editable')
+        params = svp['tracks'][0]['mainGroup']['parameters']
+        for name in ('voicing', 'tension', 'loudness'):
+            stats = curve_statistics(params, name, require_variation=True)
+            self.assertGreaterEqual(stats['point_count'], 3)
+            self.assertTrue(all(type(pos) is int for pos in params[name]['points'][::2]))
+
+        # 2) Excess neutral protected_times (e.g. sparse harmony rests) must not starve real peaks.
+        dense_x = np.arange(0, 2000, dtype=np.float64)
+        dense_y = np.ones_like(dense_x)
+        dense_y[900:1100] = 1.0 - 0.14 * np.sin(np.linspace(0, np.pi, 200))
+        many_neutral_guards = [float(i) for i in range(10, 850, 4)]
+        fit = fit_editable_curve(
+            dense_x, dense_y, channel='voicing', note_spans=[(900, 1000), (1000, 1100)],
+            protected_times=many_neutral_guards, enforce_budget=True, max_anchors=32,
+        )
+        vals = [a.value for a in fit.anchors]
+        self.assertGreater(max(vals) - min(vals), 0.10)
+        self.assertLessEqual(len(fit.anchors), 32)
+
 
 if __name__ == '__main__':
     unittest.main()

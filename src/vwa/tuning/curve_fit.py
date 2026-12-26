@@ -29,7 +29,8 @@ EDITABLE_TOLERANCES = {
     **dict.fromkeys(('pitch', 'pitchDelta', 'pitd', 'toneShift'), 15.),
     **dict.fromkeys(('loudness', 'energy'), .45),
     **dict.fromkeys(('dynamics', 'DYN', 'D'), 2.5),
-    **dict.fromkeys(('tension', 'breathiness', 'voicing', 'mouthOpening', 'gender', 'release'), .04),
+    'voicing': .015,
+    **dict.fromkeys(('tension', 'breathiness', 'mouthOpening', 'gender', 'release'), .04),
 }
 
 
@@ -82,6 +83,13 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
     if (not x.size or x.ndim != 1 or x.shape != y.shape or not np.all(np.diff(x) > 0)
             or not np.isfinite(x).all() or not np.isfinite(y).all()):
         raise ValueError('Expected finite samples at increasing times')
+    ptp = float(np.ptp(y))
+    if tolerance is None and ptp > 1e-6:
+        # Never let a fixed absolute tolerance flatten a subtle but genuine curve.
+        cap_peak = max(1e-5, ptp * .35)
+        if peak > cap_peak:
+            peak = cap_peak
+            rms = min(rms, peak / 2)
     before = len(x)
     spans = tuple(note_spans)
     for limit in (max_anchors, max_points_per_note):
@@ -104,15 +112,33 @@ def fit_editable_curve(times, values, *, channel='loudness', mode=None, note_spa
     if any(t < x[0] or t > x[-1] for t in pins):
         raise ValueError('Pinned anchor outside sampled domain')
     guards = {t for t in guards if x[0] <= t <= x[-1]}
+    salient_time = None
+    if ptp > 1e-6 and (not enforce_budget or budget >= 3):
+        endpoint_vals = [float(y[0]), float(y[-1]), *(float(a.value) for a in pins.values())]
+        if max(endpoint_vals) - min(endpoint_vals) <= 1e-6:
+            salient_idx = int(np.argmax(np.abs(y - y[0])))
+            if abs(float(y[salient_idx] - y[0])) > 1e-6:
+                salient_time = x[salient_idx].item()
     capped = False
     if enforce_budget:
         required = set(pins) | {x[0], x[-1]}
+        if salient_time is not None and len(required | {salient_time}) <= budget:
+            required.add(salient_time)
+            guards.add(salient_time)
         if len(required) > budget:
             raise ValueError('Pinned anchors and endpoints exceed the anchor budget')
         if len(required | guards) > budget:
             optional = sorted(guards - required)
-            guards = required | {optional[i] for i in np.linspace(0, len(optional)-1, budget-len(required), dtype=int)}
+            # Reserve at least half the remaining budget for real waveform peaks.
+            max_optional = max(0, min(len(optional), (budget - len(required)) // 2))
+            if max_optional > 0:
+                chosen = np.linspace(0, len(optional) - 1, max_optional, dtype=int)
+                guards = required | {optional[i] for i in chosen}
+            else:
+                guards = set(required)
             capped = True
+    elif salient_time is not None:
+        guards.add(salient_time)
     if guards:
         grid = np.union1d(x, list(guards))
         y = np.interp(grid, x, y)

@@ -152,7 +152,7 @@ def finalize_project(output,indices,mode,cancel,*,before=None,regions=()):
                     spans.append((row['start'], row['end']))
             scoped[index] = spans
     report=finalize_expression(view,mode=mode,cancel=cancel,regions_by_track=scoped,
-                               generated_channels=EXPRESSION if before is None and mode == 'editable' else None)
+                               generated_channels=(*EXPRESSION, 'mouthOpening') if before is None and mode == 'editable' else None)
     for row in report['tracks']:row['track_index']=indices[row['track_index']]
     return report
 

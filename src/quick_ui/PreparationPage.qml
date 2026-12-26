@@ -1975,10 +1975,12 @@ Rectangle {
                                             TapHandler {
                                                 enabled: !page.locked
                                                 onTapped: {
+                                                    const dlg = recommendationDialogLoader.item
                                                     const bundleId = recCard.modelData.bsBundleId
                                                     const targetId = recCard.modelData.bsInstallId
-                                                    recommendationDialog.close()
-                                                    if (bundleId && recCard.modelData.bsSpaceOk) {
+                                                    const spaceOk = recCard.modelData.bsSpaceOk
+                                                    if (dlg) dlg.close()
+                                                    if (bundleId && spaceOk) {
                                                         page.controller.openStageTool("components", "processing")
                                                         page.controller.installPreparationBundle(bundleId)
                                                     } else {
@@ -2055,9 +2057,10 @@ Rectangle {
                                             text: recCard.modelData.installLabel || ""
                                             enabled: !page.locked && !recommendationDialog.plan.busy
                                             onClicked: {
+                                                const dlg = recommendationDialogLoader.item
                                                 const bundleId = recCard.modelData.installBundle
                                                 const targetId = recCard.modelData.installId
-                                                recommendationDialog.close()
+                                                if (dlg) dlg.close()
                                                 page.controller.openStageTool("components", "processing")
                                                 if (bundleId) {
                                                     page.controller.installPreparationBundle(bundleId)
@@ -2076,10 +2079,13 @@ Rectangle {
                                             enabled: !!recCard.modelData.canApply && !recCard.modelData.alreadyMatched
                                                 && !page.locked && !recommendationDialog.plan.busy
                                             onClicked: {
-                                                if (page.sources.applyRecommendationCard(recCard.modelData.key))
-                                                    recommendationDialog.close()
-                                                else
+                                                const dlg = recommendationDialogLoader.item
+                                                const key = recCard.modelData.key
+                                                if (page.sources.applyRecommendationCard(key)) {
+                                                    if (dlg) dlg.close()
+                                                } else {
                                                     page.controller.pushToast(page.t("当前有任务正在运行或方案已变化，请重新检测后再应用。"), "warning")
+                                                }
                                             }
                                         }
                                     }
@@ -2154,8 +2160,9 @@ Rectangle {
                                 enabled: !page.locked
                                 text: modelData.name
                                 onClicked: {
+                                    const dlg = recommendationDialogLoader.item
                                     page.controller.applyPreparationPreset(modelData.key)
-                                    recommendationDialog.close()
+                                    if (dlg) dlg.close()
                                 }
                             }
                         }
