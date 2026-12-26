@@ -1,56 +1,53 @@
-# VWA feedback and support / 反馈与求助
+# VWA Feedback & Support / 反馈与支持体系
 
-Use [New issue](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose) and choose **Bug report**, **Feature request** or **Help**. Chinese, English and Japanese are welcome. Search [existing issues](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues) first; add evidence to a matching issue rather than opening duplicates.
+VWA 提供统一的**三端协同反馈体系**（桌面端一键带参 → 在线反馈门户 → GitHub Issues 自动留档），支持简体中文、English 与日本語。
 
-从[新建反馈](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose)选择**问题反馈、功能建议或使用求助**。一个 Issue 描述一个问题，标题写出发生位置和具体症状，例如“[Bug]: 简易混音拖动进度条后暂停”。不确定原因或不知道版本也可以求助；不要为了填表猜测信息。
+## 1. 渠道分级（选哪一个最方便？）
 
-## What to include / 应提供的信息
+| 渠道 | 入口 | 适用场景 | 隐私边界 |
+| :--- | :--- | :--- | :--- |
+| **在线反馈通道（推荐）** | [vwa.transilent.dev/feedback](https://vwa.transilent.dev/feedback)（或应用内「提交问题反馈 / 在线反馈 / 反馈此问题」） | 日常报错、宿主兼容、性能问题、功能建议；**无需 GitHub 账号**，支持直接上传脱敏 `.zip` 诊断包或截图（≤ 5 MB） | 附件与可选联系方式**仅存于服务端私密存储，绝不公开**；正文经整理后自动同步为 GitHub Issue 以便追踪进度 |
+| **GitHub Issues** | [New issue](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose) | 开发者公开追踪、关联 PR、检索历史问题或 `vwa-mcp` 跨平台问题 | **正文与附件完全公开可见**；提交前请自行检查脱敏 |
+| **官方交流 QQ 群** | **490619616** | 实时答疑、交流调音经验与快速确认是否已知问题 | 群消息与群文件对全体群成员可见；重要 Bug 仍请通过在线反馈留档编号 |
 
-- Bugs: VWA version or development commit, installation source, Windows version, expected/actual behavior and steps/frequency. Add only relevant hardware, audio-device, model or input-format details.
-- Suggestions: the task you want to complete, where the current workflow falls short and desired behavior. An implementation design is optional.
-- Help: the goal, page/options, messages shown and what you tried.
+> **官网主页**：[vwa.transilent.dev](https://vwa.transilent.dev) · **使用指南**：[UserGuide.zh-CN.md](../docs/UserGuide.zh-CN.md)
 
-错误报告附版本/提交、安装来源、Windows 版本、预期与实际表现、复现步骤和频率。卡顿或音频问题请补充相关设备、素材时长、采样率、触发操作和等待时间。功能建议先描述使用场景；用法问题选“使用求助”即可。
+---
 
-The forms apply existing `bug`, `enhancement` or `question` labels. Maintainers may reclassify, link duplicates or request missing information; these labels do not promise a delivery date. Feature suggestions do not require a PR.
+## 2. 如何导出脱敏诊断包（最快定位方式）
 
-## Logs and attachments / 日志与附件
+在 VWA 桌面端遇到报错、卡住或闪退时，推荐使用内置一键脱敏导出（不会自动联网上传任何文件）：
 
-**Issues and uploaded attachments in this public repository are public.** Review both text and files before submitting. VWA does not collect or upload logs when you open the feedback page.
+1. 打开 **设置 → 关于与更新 → 打开本机诊断与导出**（任务报错时也可直接点击底部状态条的 **「本机诊断」**，或按 `Ctrl+K` 搜索「查看诊断信息」）。
+2. 点击 **「导出反馈压缩包（.zip）」**，保存脱敏诊断包；导出完成后可点 **「定位压缩包」** 直接在资源管理器中选中文件。
+3. 点击 **「在线反馈」**（或底部报错条的 **「反馈此问题」**），系统浏览器会自动打开 `vwa.transilent.dev/feedback` 并预填版本号、安装形态、计算后端、目标宿主、涉及模块与结构化错误码，直接将 `.zip` 拖入附件区提交即可。
+4. 如你使用 Codex / Claude Code / Cursor / Antigravity 等本地 AI 工具，也可点 **「复制 AI 排障提示词」** 做本机只读初筛。
 
-**公开仓库中的正文和附件都可被他人访问。打开反馈页不会自动收集或上传日志。** 日志不是必填；优先提交错误原文附近的少量内容。截图请遮挡账号、路径、歌词或作品信息。
+### 脱敏诊断包包含什么（`schema: 2`）
 
-If relevant, manually select a short excerpt from:
+| 文件 | 用途 | 脱敏保证 |
+| :--- | :--- | :--- |
+| `manifest.json` | 机器可读索引（版本、安装方式、系统版本、后端、最近失败操作 ID 与错误码、包含文件清单） | 仅结构化枚举与版本号，零用户路径 |
+| `summary.txt` | 本机环境摘要与近期事件时间线 | 自动剥离用户目录与安装根路径 |
+| `operations.jsonl` | 结构化操作事件流（按短操作编号索引） | 严格白名单字段，不含歌名、歌词或本地路径 |
+| `last-failed-job/status.json` & `failure-trace.txt` | 最新失败任务的步骤状态与脱敏报错堆栈（如 `exports.log` / `midi_*.log` / `pipeline.log`） | 仅保留技术里程碑与 Python Traceback，丢弃原始歌词与路径 |
+| `launcher-tail.txt` / `crash-traceback.txt` / `crash-dumps.json` | 启动器尾部与崩溃堆栈 | 自动脱敏本地路径 |
+| `config-snapshot.json` / `update-state.json` / `dependency-quick-check.json` | 脱敏配置快照、更新回执与依赖体检 | 不含账号、Cookie、令牌或路径 |
 
-| File | When it helps |
-| --- | --- |
-| `launcher.log` in the VWA program folder | Startup failures |
-| `diagnostics.log` in the VWA program folder | Output from `tools/Start-Diagnostics.bat`, if used |
-| `pipeline.log` in the affected task folder | Preparation/processing failures; the task/results page can help locate it |
-| `cache/diagnostics/operations.jsonl` and `operations.jsonl.1` | Recent structured operation records, keyed by the short operation ID in Local Diagnostics |
+---
 
-Start with **Settings & Support → Support & Logs → Local Diagnostics → Copy summary**. The status bar also opens the same summary during a task or after a failure. Refresh it after reproducing the problem. It includes elapsed time, the last measured progress, recent failure codes, and, for fixed component files, attempted hosts and reusable download bytes. It does not copy raw task logs. Nothing is sent until you choose to share it.
+## 3. 禁止提交的隐私内容
 
-优先在 **设置与支持 → 支持与日志 → 本机诊断 → 复制摘要**，任务运行中或报错后也可从底部状态条打开。复现后刷新摘要。开发者可用摘要中的短操作编号在程序目录的 `cache/diagnostics/operations.jsonl` 及轮换副本 `operations.jsonl.1` 查找对应记录。摘要记录实际阶段、耗时、错误码；固定组件下载还记录尝试的站点和可续传字节。任务原始日志仍从任务页单独打开。
+无论使用哪一渠道，请**不要**上传以下内容：
+- `cache/accounts`、B 站 Cookie、浏览器资料、登录令牌或 API Key；
+- 未经允许公开的原始歌曲音频、分轨、商业工程、模型权重或声库文件；
+- 未脱敏的本地绝对路径（如含 Windows 用户名或私人歌名）。
 
-For a model download failure, include the component, CPU/CUDA if applicable, selected source, and the full error from the component card. If the error shows only a timeout, include the filename or progress shown just before the failure.
+如某工程解析问题确需复现样本，建议优先制作最小合成测试工程，或在 Issue / 在线反馈中先与维护者确认最小共享范围。
 
-模型下载失败时请贴组件卡片上的完整报错，并写明组件名、运行库（如 CPU/CUDA）和所选来源。如果旧版只显示超时，补上报错前停在哪个文件或进度。
+---
 
-按问题选择相关片段：启动看程序目录的 `launcher.log`；使用诊断启动后看 `diagnostics.log`；准备任务失败看对应任务目录的 `pipeline.log`。不存在的日志不必补造，也无需提交整个目录。原始配置和 JSON 状态文件可能包含路径或作品信息，除非已明确筛选脱敏，否则不要附上。
+## 4. 跨端协议与贡献指南
 
-Remove usernames, full paths, cookies, tokens, account information, lyrics and private project/media names. Do not upload full configuration, `cache/accounts`, browser profiles, projects, songs/stems, models or voicebank files. Prefer a small synthetic or otherwise shareable example. Ask in the issue before sending additional material if you cannot safely redact it; no private upload channel is provided by this setup.
-
-不要上传账号目录、浏览器资料、完整配置、工程、歌曲/分轨、模型或声库。建议用可公开的小型示例复现；需要进一步材料时先在 Issue 讨论合适的范围。本轮没有提供私密日志上传渠道。截图/ZIP 可拖入表单的附件文字框，建议小于 20 MB；GitHub 的实际附件限制仍适用。
-
-## Community
-
-**QQ group / 用户交流群：490619616**
-
-Use the group for discussion and quick guidance. Important bugs and suggestions should have an issue so their evidence, decisions and fixes remain traceable. Group messages/files are visible to other members; the same redaction guidance applies. This number is not an invitation URL or a promise of immediate support.
-
-群内适合交流和简短答疑。需要持续跟踪的问题请保留 Issue 编号；群聊和群文件也不适合贴未检查的日志。没有 GitHub 账号时可先在群内描述症状，由维护者按需整理为可公开的问题。
-
-## Contributing
-
-Code and documentation changes use a focused branch and pull request to `main`. See [English contribution guide](../CONTRIBUTING.md) or [中文贡献规范](../CONTRIBUTING.zh-CN.md). Use the PR template to explain behavior, verification and any project/preset/interface migration.
+- 桌面端、网页反馈门户与 GitHub Issues 共享统一的分类、模块与诊断包规范，详见 [docs/feedback-system-spec.md](../docs/feedback-system-spec.md)。
+- 代码与文档贡献请基于独立分支向 `main` 提交 PR，参阅 [CONTRIBUTING.md](../CONTRIBUTING.md) / [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)。

@@ -1221,7 +1221,7 @@ ApplicationWindow {
                     {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
                         run: () => window.controller.support.showDiagnostics()},
                     {group: window.t("快捷命令"), label: window.t("在线反馈问题"), icon: "external",
-                        run: () => window.controller.support.openFeedback()}
+                        run: () => window.controller.support.openFeedback("bug", "", "app_command")}
                 ].filter(cmd => window.showChorus || cmd.icon !== "nav_chorus")
                 if (window.controller.songs.current.id) {
                     cmds.unshift({
@@ -2866,7 +2866,7 @@ ApplicationWindow {
             objectName: islandRow.controlPrefix + "Feedback"
             visible: !!text
             theme: window.tokens; quiet: true; leadingGlyph: "external"; text: islandRow.feedbackLabel
-            onClicked: window.controller.support.openFailureFeedback()
+            onClicked: window.controller.support.openFailureFeedback("app_error_bar")
         }
         UiButton {
             objectName: islandRow.controlPrefix + "Pause"

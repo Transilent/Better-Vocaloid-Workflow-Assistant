@@ -113,14 +113,28 @@ Dialog {
                 Accessible.name: dialog.tr("本机诊断摘要正文")
             }
         }
-        Text {
-            objectName: "diagnosticsNotice"
+        RowLayout {
             Layout.fillWidth: true
-            text: dialog.diagnostic.message || ""
-            visible: text.length > 0
-            color: dialog.theme.accent
-            font.pixelSize: Math.round(11 * theme.scale)
-            wrapMode: Text.Wrap
+            visible: (dialog.diagnostic.message || "").length > 0 || !!(dialog.diagnostic.bundlePath || "")
+            spacing: Math.round(8 * theme.scale)
+            Text {
+                objectName: "diagnosticsNotice"
+                Layout.fillWidth: true
+                text: dialog.diagnostic.message || ""
+                visible: text.length > 0
+                color: dialog.theme.accent
+                font.pixelSize: Math.round(11 * theme.scale)
+                wrapMode: Text.Wrap
+            }
+            UiButton {
+                objectName: "revealExportedBundle"
+                visible: !!(dialog.diagnostic.bundlePath || "")
+                theme: dialog.theme
+                quiet: true
+                leadingGlyph: "folder"
+                text: dialog.tr("定位压缩包")
+                onClicked: dialog.controller.revealExportedBundle()
+            }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -165,7 +179,7 @@ Dialog {
                 leadingGlyph: "external"
                 text: dialog.tr("在线反馈")
                 helpText: dialog.tr("打开在线反馈页（自动预填版本号、算力后端与报错阶段），可直接上传导出的 .zip 诊断包。")
-                onClicked: dialog.controller.openFailureFeedback()
+                onClicked: dialog.controller.openFailureFeedback("app_diagnostics")
             }
             Item { Layout.fillWidth: true }
             UiButton {

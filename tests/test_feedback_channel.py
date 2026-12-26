@@ -13,12 +13,18 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from vwa.app.support_info import (
+    DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+    FEEDBACK_AREAS,
     FEEDBACK_BASE_URL,
+    FEEDBACK_CATEGORIES,
+    FEEDBACK_SCHEMA_VERSION,
     FEEDBACK_URL,
     WEBSITE_URL,
     build_feedback_url,
     build_structured_failure_title,
+    compact_os_tag,
     feedback_category_for_failure,
+    infer_feedback_area,
     infer_feedback_host,
     normalize_feedback_backend,
     sanitize_feedback_title,
@@ -40,7 +46,13 @@ class FeedbackChannelTests(unittest.TestCase):
         url = build_feedback_url()
         parsed = urlparse(url)
         self.assertEqual(f'{parsed.scheme}://{parsed.netloc}{parsed.path}', FEEDBACK_BASE_URL)
-        self.assertEqual(parse_qs(parsed.query), {'category': ['bug']})
+        self.assertEqual(
+            parse_qs(parsed.query),
+            {'schema': [str(FEEDBACK_SCHEMA_VERSION)], 'category': ['bug']},
+        )
+        self.assertEqual(DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, 2)
+        self.assertIn('help', FEEDBACK_CATEGORIES)
+        self.assertIn('preparation', FEEDBACK_AREAS)
 
     def test_version_prefix_backend_normalization_and_encoding(self):
         url = build_feedback_url(
@@ -48,20 +60,46 @@ class FeedbackChannelTests(unittest.TestCase):
             backend='NVIDIA CUDA · RTX 4060 Ti',
             host='ACE Studio',
             category='compat',
+            area='preparation',
+            install='velopack',
+            os_tag='Win11-26200',
+            lang='zh-CN',
+            source='app_diagnostics',
+            op_id='3edcf82a9ae6',
+            error_code='child_exit',
             title='[Exports] 导出工程 失败',
         )
         parsed = urlparse(url)
         qs = parse_qs(parsed.query)
+        self.assertEqual(qs['schema'], ['1'])
+        self.assertEqual(qs['source'], ['app_diagnostics'])
         self.assertEqual(qs['category'], ['compat'])
+        self.assertEqual(qs['area'], ['preparation'])
         self.assertEqual(qs['version'], ['v4.2.1'])
+        self.assertEqual(qs['install'], ['velopack'])
+        self.assertEqual(qs['os'], ['Win11-26200'])
         self.assertEqual(qs['backend'], ['cuda'])
         self.assertEqual(qs['host'], ['ACE Studio'])
+        self.assertEqual(qs['lang'], ['zh-CN'])
+        self.assertEqual(qs['op'], ['3edcf82a9ae6'])
+        self.assertEqual(qs['code'], ['child_exit'])
         self.assertEqual(qs['title'], ['[Exports] 导出工程 失败'])
 
-        # Existing v prefix is not doubled.
-        qs2 = parse_qs(urlparse(build_feedback_url(version='v4.2.1', backend='DirectML (AMD)')).query)
+        # Existing v prefix is not doubled and unknown area/source/install are omitted.
+        qs2 = parse_qs(urlparse(build_feedback_url(
+            version='v4.2.1',
+            backend='DirectML (AMD)',
+            area='unknown_area',
+            source='unknown_src',
+            install='unknown_inst',
+            category='help',
+        )).query)
         self.assertEqual(qs2['version'], ['v4.2.1'])
         self.assertEqual(qs2['backend'], ['directml'])
+        self.assertEqual(qs2['category'], ['help'])
+        self.assertNotIn('area', qs2)
+        self.assertNotIn('source', qs2)
+        self.assertNotIn('install', qs2)
 
     def test_invalid_category_fallback_and_length_truncation(self):
         url = build_feedback_url(
@@ -119,6 +157,13 @@ class FeedbackChannelTests(unittest.TestCase):
         self.assertEqual(feedback_category_for_failure('tuning-exporting', '', 'invalid_input'), 'compat')
         self.assertEqual(feedback_category_for_failure('preparation', 'exports', 'child_exit'), 'bug')
 
+        self.assertEqual(infer_feedback_area(kind='preparation', phase='exports'), 'preparation')
+        self.assertEqual(infer_feedback_area(kind='tuning-exporting'), 'tuning')
+        self.assertEqual(infer_feedback_area(kind='chorus-import'), 'chorus')
+        self.assertEqual(infer_feedback_area(route='audio_mixdown'), 'mixdown')
+        self.assertEqual(infer_feedback_area(route='updates'), 'startup_update')
+        self.assertTrue(bool(compact_os_tag()))
+
         title = build_structured_failure_title({
             'kind': 'preparation',
             'phase': 'exports',
@@ -170,15 +215,21 @@ class FeedbackChannelTests(unittest.TestCase):
                 support.openWebsite()
                 self.assertEqual(support._last_opened_url, WEBSITE_URL)
 
-                support.openFeedback()
+                support.openFeedback('bug', '', 'app_settings')
                 qs = parse_qs(urlparse(support._last_opened_url).query)
+                self.assertEqual(qs['schema'], ['1'])
+                self.assertEqual(qs['source'], ['app_settings'])
                 self.assertEqual(qs['category'], ['bug'])
                 self.assertEqual(qs['backend'], ['cuda'])
                 self.assertEqual(qs['host'], ['Synthesizer V 2'])
                 self.assertTrue(qs['version'][0].startswith('v'))
 
-                support.openFailureFeedback()
+                support.openFailureFeedback('app_diagnostics')
                 qs_fail = parse_qs(urlparse(support._last_opened_url).query)
+                self.assertEqual(qs_fail['source'], ['app_diagnostics'])
+                self.assertEqual(qs_fail['area'], ['preparation'])
+                self.assertEqual(qs_fail['op'], ['op1234'])
+                self.assertEqual(qs_fail['code'], ['child_exit'])
                 self.assertEqual(qs_fail['category'], ['bug'])
                 self.assertEqual(qs_fail['title'], ['[preparation/exports] child_exit (exit_code=1)'])
                 self.assertNotIn('PrivateTitle', support._last_opened_url)

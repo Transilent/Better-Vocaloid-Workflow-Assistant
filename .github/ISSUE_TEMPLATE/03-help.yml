@@ -1,5 +1,5 @@
 name: "使用求助 / Help"
-description: "询问用法、配置或难以判断的问题 / Ask for usage help."
+description: "询问用法、配置、宿主联动或难以判断的问题 / Ask for usage or setup help."
 title: "[Question]: "
 labels: ["question"]
 body:
@@ -8,27 +8,28 @@ body:
       value: |
         中文、English、日本語均可。不确定是否是 Bug 时也可先在这里求助。
         Use this form if you need help or are unsure whether something is a bug.
-        用户 QQ 群：**490619616**。请勿在公开 Issue 中留下私人联系方式或账号资料。
-        [先看反馈与日志说明 / Support guide](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md)
+        - 在线反馈（免 GitHub 账号）：[**vwa.transilent.dev/feedback**](https://vwa.transilent.dev/feedback?schema=1&source=github&category=help)
+        - 官方交流 QQ 群：**490619616**
+        - [反馈与诊断说明 / Support guide](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md)
   - type: input
     id: version
     attributes:
       label: "VWA 版本与安装方式 / Version and installation"
-      placeholder: "例如 1.1.0 Full；不知道版本也可以求助 / Version and package, if known"
+      placeholder: "例如 v4.2.1 (Velopack) 或 vwa-mcp 4.3.2；不确定也可求助"
     validations:
       required: false
   - type: textarea
     id: question
     attributes:
       label: "想完成什么、在哪一步遇到困难？ / Goal and question"
-      description: "请附所在页面、相关选项和看到的提示。 / Include the page, relevant options and any message shown."
+      description: "请附所在页面、目标宿主、相关选项和看到的提示。 / Include the page, target host, relevant options and any message shown."
     validations:
       required: true
   - type: textarea
     id: tried
     attributes:
       label: "已尝试的方法与补充 / What you tried"
-      description: "可选。正文及附件公开可见，只提交检查过的截图或简短日志。 / Optional; share only redacted evidence."
+      description: "可选。正文及附件公开可见，只提交检查过的截图或脱敏摘要。 / Optional; share only redacted evidence."
     validations:
       required: false
   - type: checkboxes

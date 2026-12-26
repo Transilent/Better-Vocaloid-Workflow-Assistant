@@ -49,6 +49,31 @@ class LocalJournal(unittest.TestCase):
         self.assertIn('ValueError', trace)
         self.assertNotIn(PRIVATE, trace)
 
+        # Full exported diagnostic ZIP carries schema=2 manifest.json alongside failure trace.
+        import zipfile
+        out_zip = self.root / 'diag.zip'
+        res = diag.export_diagnostic_bundle(
+            out_zip,
+            'VWA: 4.2.1',
+            root=self.root,
+            bundle_meta={
+                'app_version': '4.2.1',
+                'install_mode': 'velopack',
+                'backend': 'cuda',
+                'latest_failure': {'id': '3edcf82a9ae6', 'kind': 'preparation', 'area': 'preparation', 'phase': 'exports', 'code': 'child_exit', 'exit_code': 1},
+            },
+        )
+        self.assertIn('manifest.json', res['files'])
+        with zipfile.ZipFile(out_zip, 'r') as zf:
+            manifest = json.loads(zf.read('manifest.json').decode('utf-8'))
+            self.assertEqual(manifest['schema'], 2)
+            self.assertEqual(manifest['app_version'], '4.2.1')
+            self.assertEqual(manifest['install_mode'], 'velopack')
+            self.assertEqual(manifest['backend'], 'cuda')
+            self.assertTrue(manifest['has_failed_job_trace'])
+            self.assertEqual(manifest['latest_failure']['id'], '3edcf82a9ae6')
+            self.assertIn('last-failed-job/failure-trace.txt', manifest['files'])
+
     def test_legacy_vwa_project_filename_still_collected(self):
         job = self.root / 'jobs' / 'song_legacy'
         job.mkdir(parents=True)

@@ -32,7 +32,9 @@ from vwa.app.support_info import (
     WEBSITE_URL,
     build_feedback_url,
     build_structured_failure_title,
+    compact_os_tag,
     feedback_category_for_failure,
+    infer_feedback_area,
     infer_feedback_host,
     normalize_feedback_backend,
 )
@@ -223,7 +225,7 @@ class QuickSupport(QObject):
         self._restart_timer = QTimer(self)
         self._restart_timer.setInterval(1000)
         self._restart_timer.timeout.connect(self._tick_auto_restart)
-        self._diagnostics = {'open': False, 'text': '', 'busy': False, 'message': ''}
+        self._diagnostics = {'open': False, 'text': '', 'busy': False, 'message': '', 'bundlePath': ''}
         self._last_opened_url = ''
         self._issue_snapshot = None
         self._issue_bytes = b''
@@ -1616,6 +1618,20 @@ class QuickSupport(QObject):
             self.owner.pushToast(tr('未能打开默认浏览器，已复制链接到剪贴板：{0}', url), 'warning')
         return opened
 
+    def _install_mode(self):
+        from vwa.app.vwa_paths import LAYOUT
+        return str(getattr(LAYOUT, 'mode', '') or '')
+
+    def _active_area(self, issue=None):
+        route = str(getattr(self.owner, 'route', '') or '')
+        if isinstance(issue, dict) and issue:
+            return infer_feedback_area(
+                route=str(issue.get('route') or route),
+                kind=str(issue.get('kind') or ''),
+                phase=str(issue.get('phase') or ''),
+            )
+        return infer_feedback_area(route=route)
+
     @Slot()
     def openWebsite(self):
         self._open_external_url(WEBSITE_URL)
@@ -1623,19 +1639,26 @@ class QuickSupport(QObject):
     @Slot()
     @Slot(str)
     @Slot(str, str)
-    def openFeedback(self, category='bug', title=''):
+    @Slot(str, str, str)
+    def openFeedback(self, category='bug', title='', source='app_settings'):
         url = build_feedback_url(
             version=self.version,
             backend=self._feedback_backend(),
             host=self._feedback_host(),
             category=category,
+            area=self._active_area(),
+            install=self._install_mode(),
+            os_tag=compact_os_tag(),
+            lang=str(self.state.values.get('ui_language') or ''),
+            source=source,
             title=title,
             extra_terms=self._issue_private_terms(),
         )
         self._open_external_url(url)
 
     @Slot()
-    def openFailureFeedback(self):
+    @Slot(str)
+    def openFailureFeedback(self, source='app_diagnostics'):
         issue = getattr(self.owner, 'latestOperationIssue', None)
         if not isinstance(issue, dict) or not issue.get('id'):
             issue = self.journal.latest_failure() or {}
@@ -1643,7 +1666,22 @@ class QuickSupport(QObject):
             issue.get('kind', ''), issue.get('phase', ''), issue.get('code', '')
         )
         title = build_structured_failure_title(issue, extra_terms=self._issue_private_terms())
-        self.openFeedback(category, title)
+        url = build_feedback_url(
+            version=self.version,
+            backend=self._feedback_backend(),
+            host=self._feedback_host(),
+            category=category,
+            area=self._active_area(issue),
+            install=self._install_mode(),
+            os_tag=compact_os_tag(),
+            lang=str(self.state.values.get('ui_language') or ''),
+            source=source,
+            op_id=str(issue.get('id') or ''),
+            error_code=str(issue.get('code') or ''),
+            title=title,
+            extra_terms=self._issue_private_terms(),
+        )
+        self._open_external_url(url)
     @Slot()
     def copyCommunity(self):
         QGuiApplication.clipboard().setText(QQ_GROUP)
@@ -1882,13 +1920,40 @@ class QuickSupport(QObject):
         def finish(result, error):
             self._diagnostics['busy'] = False
             if error is not None:
+                self._diagnostics['bundlePath'] = ''
                 self._diagnostics['message'] = tr('导出诊断包失败：') + str(error)[:400]
             else:
+                out_path = str(result.get('path', target))
+                self._diagnostics['bundlePath'] = out_path
                 self._diagnostics['message'] = tr(
                     '已保存脱敏诊断包：{0}。可直接点右侧「在线反馈」上传该 ZIP，或发到 QQ 群 490619616 / GitHub Issues。',
-                    result.get('path', target),
+                    out_path,
                 )
             self.diagnosticsChanged.emit()
+
+        issue = getattr(self.owner, 'latestOperationIssue', None)
+        if not isinstance(issue, dict) or not issue.get('id'):
+            issue = self.journal.latest_failure() or {}
+        latest_failure = None
+        if isinstance(issue, dict) and issue.get('id'):
+            latest_failure = {
+                'id': str(issue.get('id') or ''),
+                'kind': str(issue.get('kind') or ''),
+                'area': self._active_area(issue),
+                'phase': str(issue.get('phase') or ''),
+                'code': str(issue.get('code') or ''),
+                **({'exit_code': issue['exit_code']}
+                   if isinstance(issue.get('exit_code'), int) and not isinstance(issue.get('exit_code'), bool) else {}),
+            }
+        bundle_meta = {
+            'app_version': self.version,
+            'install_mode': self._install_mode(),
+            'os': compact_os_tag(),
+            'backend': self._feedback_backend(),
+            'host': self._feedback_host(),
+            'ui_language': str(self.state.values.get('ui_language') or ''),
+            'latest_failure': latest_failure,
+        }
 
         def _export(_stop, _send):
             from vwa.preparation import check_dependencies
@@ -1897,9 +1962,32 @@ class QuickSupport(QObject):
                 summary_text,
                 root=DATA_ROOT,
                 dependency_check=check_dependencies.check,
+                bundle_meta=bundle_meta,
             )
 
         return self._diagnostic_lane.start('diagnostics-export', _export, finish)
+
+    @Slot()
+    def revealExportedBundle(self):
+        raw = str(self._diagnostics.get('bundlePath') or '').strip()
+        if not raw:
+            return
+        path = Path(raw)
+        if not path.is_file():
+            self._diagnostics['message'] = tr('找不到已导出的诊断包，请重新导出。')
+            self.diagnosticsChanged.emit()
+            return
+        if environment_value('VWA_TESTING') == '1':
+            return
+        clean = strip_extended_prefix(path)
+        if sys.platform == 'win32':
+            import subprocess
+            try:
+                subprocess.Popen(['explorer', '/select,', str(clean)])
+                return
+            except OSError:
+                pass
+        QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path.parent)))
 
     @Slot()
     def openDiagnosticLogs(self):

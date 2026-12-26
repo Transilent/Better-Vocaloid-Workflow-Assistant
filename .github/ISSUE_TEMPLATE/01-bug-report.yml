@@ -1,5 +1,5 @@
-name: "问题反馈 / Bug report"
-description: "报告错误、崩溃、卡顿或与预期不符的行为 / Report a defect."
+name: "问题反馈 / Bug, Compatibility & Performance"
+description: "报告程序报错、崩溃、宿主工程兼容或卡顿/显存问题 / Report a bug, host compatibility or performance issue."
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -7,16 +7,27 @@ body:
     attributes:
       value: |
         中文、English、日本語均可。一个 Issue 描述一个问题，请用具体症状补全标题。
-        Describe one problem and use a specific title. Search existing issues first.
-        **内容和附件公开可见。不要上传账号、Cookie、令牌、完整配置或私人作品。**
-        Posts and attachments are public. Check and redact them before submitting.
-        [反馈说明 / Support guide](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md)
+        Describe one problem with a specific title. Search existing issues first.
+
+        > **需要上传诊断包或不想公开附件？** 推荐直接使用 [**VWA 在线反馈通道**](https://vwa.transilent.dev/feedback?schema=1&source=github)（免 GitHub 账号，附件私密存储不公开，正文自动同步到本仓库 Issues）。
+        > **GitHub 仓库中的正文和附件全部公开可见，请勿上传账号、Cookie、令牌、完整配置或未脱敏的私人作品。**
+        > [反馈与诊断说明 / Support guide](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md)
+  - type: dropdown
+    id: category
+    attributes:
+      label: "问题类型 / Category"
+      options:
+        - "程序报错 / 崩溃 / 功能异常 (bug)"
+        - "宿主工程 / 格式读写 / 音高参数兼容 (compat)"
+        - "卡顿 / 显存内存 / GPU 算力异常 (perf)"
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
       label: "VWA 版本 / Version"
-      description: "填写版本号；开发版附提交 SHA。不确定可写“不确定 / unknown”。"
-      placeholder: "1.1.0 / development commit abc1234"
+      description: "在「设置 → 关于与更新」查看，或填写 vwa-mcp 版本 / 开发提交 SHA。"
+      placeholder: "v4.2.1 / vwa-mcp 4.3.2 / commit abc1234"
     validations:
       required: true
   - type: dropdown
@@ -24,35 +35,56 @@ body:
     attributes:
       label: "安装来源 / Installation"
       options:
-        - "官方完整包 / Official Full"
-        - "官方 JPN 包 / Official JPN"
-        - "从旧版更新 / Updated installation"
-        - "源码开发版 / Source checkout"
-        - "第三方打包 / Third-party package"
+        - "VWA-Setup 在线安装器 (Velopack)"
+        - "官方便携包 (Full / Core)"
+        - "应用内热更新 (In-app update)"
+        - "vwa-mcp (PyPI / uvx)"
+        - "源码开发版 (Source checkout)"
         - "不确定 / Unknown"
     validations:
       required: true
   - type: dropdown
     id: area
     attributes:
-      label: "发生位置 / Area"
+      label: "发生模块 / Area"
       options:
-        - "启动、安装或更新 / Startup, installation or updates"
-        - "准备、分离或转录 / Preparation, separation or transcription"
-        - "调音与工程 / Tuning and projects"
-        - "简易混音与试听 / Mixing and playback"
-        - "视频或字幕 / Video or subtitles"
-        - "发布 / Publishing"
-        - "预设与风格 / Presets and styles"
-        - "Agent / MCP"
-        - "界面、设置或其他 / Interface, settings or other"
+        - "启动、安装、更新或数据迁移 (startup_update)"
+        - "分离与扒谱 / 已有工程注入原唱 (preparation)"
+        - "校对与快速调教 / 风格卡 / 成品质检 (tuning)"
+        - "真人人声修音 (chorus)"
+        - "混音与试听 (mixdown)"
+        - "导出视频、字幕或 JIZURA (delivery)"
+        - "格式互转 (convert)"
+        - "历史工程与存储清理 (history)"
+        - "vwa-mcp / AI Agent 集成 (mcp)"
+        - "界面、设置、多语言或其他 (ui_settings)"
     validations:
       required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: "计算后端 / Compute backend"
+      options:
+        - "CUDA (NVIDIA)"
+        - "DirectML (AMD / Intel)"
+        - "WebGPU"
+        - "CPU"
+        - "vwa-mcp (Python)"
+        - "不确定 / Unknown"
+    validations:
+      required: false
+  - type: input
+    id: host
+    attributes:
+      label: "涉及的宿主编辑器或工程格式（可选）/ Target host or format"
+      placeholder: "Synthesizer V / Synthesizer V 2 / ACE Studio / OpenUtau / TuneLab / VOCALOID"
+    validations:
+      required: false
   - type: input
     id: windows
     attributes:
-      label: "Windows 版本 / Windows version"
-      placeholder: "Windows 11 24H2；不确定可写 unknown"
+      label: "操作系统 / OS version"
+      placeholder: "Windows 11 24H2 (build 26200) / Linux / macOS (for vwa-mcp)"
     validations:
       required: true
   - type: textarea
@@ -62,7 +94,7 @@ body:
       placeholder: |
         预期 / Expected:
         实际 / Actual:
-        报错原文（如有）/ Error text, if any:
+        报错原文或短操作编号（如有）/ Error message or short operation ID:
     validations:
       required: true
   - type: textarea
@@ -78,17 +110,10 @@ body:
     validations:
       required: true
   - type: textarea
-    id: environment
-    attributes:
-      label: "相关环境 / Relevant environment"
-      description: "仅填写相关信息：CPU/GPU、内存、音频设备/采样率、模型或输入格式。卡顿请补充素材时长、触发操作和等待时间。不要贴完整配置。"
-    validations:
-      required: false
-  - type: textarea
     id: evidence
     attributes:
-      label: "已检查的日志、截图或最小示例 / Redacted evidence"
-      description: "可选。贴简短报错片段或拖入截图/ZIP，建议附件不超过 20 MB；不会自动收集。不要附原始歌曲、分轨、工程或账号目录。"
+      label: "脱敏诊断摘要、截图或最小示例 / Redacted diagnostics or evidence"
+      description: "推荐在 VWA「设置 → 关于与更新 → 打开本机诊断与导出」中复制环境摘要，或使用在线反馈页私密上传导出的 .zip 诊断包。请勿公开附带原始歌曲、分轨、工程或账号目录。"
     validations:
       required: false
   - type: checkboxes
@@ -98,5 +123,5 @@ body:
       options:
         - label: "我已搜索现有 Issues；如有相关问题，已在上方引用。 / I searched existing issues and linked related reports."
           required: true
-        - label: "我已检查正文和附件，不含账号、Cookie、令牌、完整配置或未经允许公开的作品。 / I checked the post and attachments for private data."
+        - label: "我已检查正文和附件，不含账号、Cookie、令牌、本地用户名路径或未经允许公开的作品。 / I checked the post and attachments for private data."
           required: true

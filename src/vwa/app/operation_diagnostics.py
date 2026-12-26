@@ -996,7 +996,14 @@ def _recent_failed_job_bundle_entries(root: Path, raw_root: str) -> dict[str, by
     return result
 
 
-def export_diagnostic_bundle(target_zip, summary_text: str, *, root=DATA_ROOT, dependency_check=None) -> dict:
+def export_diagnostic_bundle(
+    target_zip,
+    summary_text: str,
+    *,
+    root=DATA_ROOT,
+    dependency_check=None,
+    bundle_meta: dict | None = None,
+) -> dict:
     """Write a strictly redacted diagnostic ZIP bundle without user media, lyrics or tokens."""
     import zipfile
 
@@ -1087,12 +1094,32 @@ def export_diagnostic_bundle(target_zip, summary_text: str, *, root=DATA_ROOT, d
         except (OSError, ValueError, TypeError, ImportError):
             pass
 
+        failed_entries = {}
         try:
-            for rel_name, payload in _recent_failed_job_bundle_entries(root, raw_root).items():
+            failed_entries = _recent_failed_job_bundle_entries(root, raw_root)
+            for rel_name, payload in failed_entries.items():
                 zf.writestr(rel_name, payload)
                 included.append(rel_name)
         except (OSError, ValueError, TypeError):
             pass
+
+        from vwa.app.support_info import DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, compact_os_tag
+        meta = dict(bundle_meta) if isinstance(bundle_meta, dict) else {}
+        manifest = {
+            'schema': DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+            'generated_at_utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'app_version': str(meta.get('app_version') or ''),
+            'install_mode': str(meta.get('install_mode') or ''),
+            'os': str(meta.get('os') or compact_os_tag()),
+            'backend': str(meta.get('backend') or ''),
+            'host': str(meta.get('host') or ''),
+            'ui_language': str(meta.get('ui_language') or ''),
+            'latest_failure': meta.get('latest_failure') if isinstance(meta.get('latest_failure'), dict) else None,
+            'has_failed_job_trace': 'last-failed-job/failure-trace.txt' in failed_entries,
+            'files': ['manifest.json', *included],
+        }
+        zf.writestr('manifest.json', (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+        included.insert(0, 'manifest.json')
 
     return {'path': str(target), 'files': included, 'bytes': target.stat().st_size}
 

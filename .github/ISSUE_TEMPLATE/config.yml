@@ -1,8 +1,14 @@
 blank_issues_enabled: false
 contact_links:
+  - name: "在线反馈通道（推荐 · 免 GitHub 账号 · 支持私密诊断包） / Online feedback portal"
+    url: "https://vwa.transilent.dev/feedback?schema=1&source=github"
+    about: "无需登录 GitHub，支持直接上传脱敏 .zip 诊断包（附件私密留档不公开），正文自动同步至本仓库 Issues。"
+  - name: "VWA 官网 / Official website"
+    url: "https://vwa.transilent.dev"
+    about: "最新版本下载、功能概览与在线反馈入口 / Downloads, overview and online feedback."
   - name: "使用指南 / User guide"
     url: "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/UserGuide.zh-CN.md"
     about: "先查看工作流、安装和使用说明 / Read the workflow and usage guide."
-  - name: "QQ群 490619616 与反馈说明 / Community and support"
-    url: "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md#community"
-    about: "群号、反馈范围和日志提交方法 / Community, feedback and log guidance."
+  - name: "QQ 群 490619616 与反馈说明 / Community and support"
+    url: "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md"
+    about: "反馈通道分级、隐私边界与脱敏诊断包说明 / Support channels, privacy boundaries and diagnostic bundle guide."

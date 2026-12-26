@@ -1,14 +1,31 @@
 name: "功能建议 / Feature request"
-description: "提出新功能或现有工作流的改进 / Suggest an improvement."
+description: "提出新功能或现有工作流的改进 / Suggest a feature or workflow improvement."
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        中文、English、日本語均可。请围绕一个使用场景说明需求，具体实现方案可留给讨论。
-        Describe one use case. You do not need to design the implementation.
+        中文、English、日本語均可。请围绕一个真实使用场景说明需求，具体实现方案可留给讨论。
+        Describe one concrete use case; an implementation design is optional.
+        没有 GitHub 账号也可通过 [**VWA 在线反馈通道**](https://vwa.transilent.dev/feedback?schema=1&source=github&category=feature) 提交。
         正文与附件公开可见，请勿包含私人作品或账号资料。
+  - type: dropdown
+    id: area
+    attributes:
+      label: "涉及模块 / Area"
+      options:
+        - "分离与扒谱 / 已有工程注入原唱 (preparation)"
+        - "校对与快速调教 / 风格卡 / 成品质检 (tuning)"
+        - "真人人声修音 (chorus)"
+        - "混音与试听 (mixdown)"
+        - "导出视频、字幕或 JIZURA (delivery)"
+        - "格式互转 (convert)"
+        - "历史工程与存储清理 (history)"
+        - "vwa-mcp / AI Agent 集成 (mcp)"
+        - "安装、更新、界面或其他 (ui_settings)"
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
@@ -20,7 +37,7 @@ body:
     id: proposal
     attributes:
       label: "期望的改进 / Proposed improvement"
-      placeholder: "希望操作后出现什么行为？如有参考项目，请附链接并说明参考点。 / Describe the desired behavior and relevant references."
+      placeholder: "希望操作后出现什么行为？如有参考软件或项目，请附说明。 / Describe the desired behavior and relevant references."
     validations:
       required: true
   - type: textarea
