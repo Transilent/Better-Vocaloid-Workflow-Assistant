@@ -1714,6 +1714,14 @@ Rectangle {
                     onClicked: page.controller.openSettingsTab("hardware")
                 }
                 Action {
+                    objectName: "preparationFailureFeedback"
+                    visible: !page.busy && page.task.state === "failed"
+                    leadingGlyph: "feedback"
+                    text: page.t("诊断与反馈")
+                    helpText: page.t("打开本机诊断弹窗，一键导出脱敏 .zip 日志并直达在线反馈页。")
+                    onClicked: page.controller.support.showDiagnostics()
+                }
+                Action {
                     objectName: "retryPreparationCpu"
                     visible: page.canRetryCpu
                     leadingGlyph: "refresh"

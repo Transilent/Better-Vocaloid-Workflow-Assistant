@@ -574,7 +574,22 @@ Rectangle {
                 }
             }
             Group {
-                title: page.t("问题排查")
+                title: page.t("问题排查与在线反馈")
+                Setting {
+                    title: page.t("在线反馈与建议")
+                    detail: page.t("免 GitHub 账号，自动带出版本号与算力后端，支持私密上传脱敏诊断包（.zip）。")
+                    action: RowLayout {
+                        spacing: 6
+                        Action {
+                            objectName: "settingsOpenFeedback"
+                            primary: true
+                            leadingGlyph: "feedback"
+                            trailingGlyph: "external"
+                            text: page.t("在线提交反馈")
+                            onClicked: page.controller.openFeedback("bug", "", "app_settings")
+                        }
+                    }
+                }
                 Setting {
                     title: page.t("本机诊断")
                     action: RowLayout {
@@ -596,7 +611,6 @@ Rectangle {
                     action: RowLayout {
                         spacing: 6
                         Action { objectName: "openWebsite"; leadingGlyph: "external"; text: page.t("访问官网"); onClicked: page.controller.openWebsite() }
-                        Action { objectName: "settingsOpenFeedback"; text: page.t("提交问题反馈"); onClicked: page.controller.openFeedback("bug", "", "app_settings") }
                         Action { leadingGlyph: "external"; text: page.t("访问 GitHub 主页"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant") }
                         Action { text: page.t("开源许可"); onClicked: Qt.openUrlExternally("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/LICENSE") }
                     }

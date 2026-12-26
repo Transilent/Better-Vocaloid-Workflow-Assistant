@@ -50,23 +50,60 @@ Dialog {
             Layout.fillWidth: true
             radius: Math.round(8 * theme.scale)
             color: dialog.theme.raised
-            border.color: dialog.theme.line
-            implicitHeight: guideCol.implicitHeight + Math.round(16 * theme.scale)
+            border.color: (dialog.diagnostic.bundlePath || "").length > 0 ? dialog.theme.accent : dialog.theme.line
+            implicitHeight: guideCol.implicitHeight + Math.round(18 * theme.scale)
             ColumnLayout {
                 id: guideCol
                 anchors.fill: parent
-                anchors.margins: Math.round(8 * theme.scale)
-                spacing: Math.round(4 * theme.scale)
-                Text {
+                anchors.margins: Math.round(9 * theme.scale)
+                spacing: Math.round(6 * theme.scale)
+                RowLayout {
                     Layout.fillWidth: true
-                    text: dialog.tr("遇到报错、卡住或闪退？点下方「导出反馈压缩包（.zip）」，通过「在线反馈」上传，或发到 QQ 群 490619616 / GitHub 即可。不会自动上传，已自动隐藏歌名、歌词、本地路径与账号隐私。")
-                    color: dialog.theme.text
-                    font.pixelSize: Math.round(12 * theme.scale)
-                    wrapMode: Text.Wrap
+                    spacing: Math.round(7 * theme.scale)
+                    Rectangle {
+                        width: Math.round(18 * theme.scale); height: width; radius: width / 2
+                        color: (dialog.diagnostic.bundlePath || "").length > 0 ? dialog.theme.success : dialog.theme.accent
+                        Text {
+                            anchors.centerIn: parent
+                            text: "1"
+                            color: dialog.theme.base
+                            font.pixelSize: Math.round(11 * theme.scale)
+                            font.bold: true
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: dialog.tr("先点下方「导出反馈压缩包（.zip）」，自动脱敏打包近期报错与环境摘要（隐藏歌名、歌词、本地路径与账号）。")
+                        color: dialog.theme.text
+                        font.pixelSize: Math.round(12 * theme.scale)
+                        wrapMode: Text.Wrap
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Math.round(7 * theme.scale)
+                    Rectangle {
+                        width: Math.round(18 * theme.scale); height: width; radius: width / 2
+                        color: dialog.theme.accent
+                        Text {
+                            anchors.centerIn: parent
+                            text: "2"
+                            color: dialog.theme.base
+                            font.pixelSize: Math.round(11 * theme.scale)
+                            font.bold: true
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: dialog.tr("再点「去在线反馈页提交」（免 GitHub 账号，自动预填版本号、算力后端与错误码），直接拖入 .zip 即可，附件仅作者私密可见；也可发至 QQ 群 490619616。")
+                        color: dialog.theme.text
+                        font.pixelSize: Math.round(12 * theme.scale)
+                        wrapMode: Text.Wrap
+                    }
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: dialog.tr("会用 Codex / Claude Code / Cursor 等本地 AI 工具？可点「复制 AI 排障提示词」直接粘贴给 AI，让它只读排查并生成给作者的精简反馈。")
+                    text: dialog.tr("会用 Codex / Claude Code / Cursor 等本地 AI 工具？可点「复制 AI 排障提示词」做本机只读排查。")
                     color: dialog.theme.muted
                     font.pixelSize: Math.round(11 * dialog.theme.scale)
                     wrapMode: Text.Wrap
@@ -137,16 +174,28 @@ Dialog {
             }
         }
         RowLayout {
+            id: diagActionRow
             Layout.fillWidth: true
             spacing: Math.round(7 * dialog.theme.scale)
+            readonly property bool bundleReady: !!(dialog.diagnostic.bundlePath || "")
             UiButton {
                 objectName: "exportDiagnosticsBundle"
                 theme: dialog.theme
-                primary: true
+                primary: !diagActionRow.bundleReady
                 text: dialog.tr("导出反馈压缩包（.zip）")
                 helpText: dialog.tr("打包近期错误记录与环境信息（已自动隐藏隐私），适合直接发给作者排查。")
                 enabled: !dialog.diagnostic.busy && !!dialog.diagnostic.text
                 onClicked: exportBundleDialog.open()
+            }
+            UiButton {
+                objectName: "diagnosticsFeedback"
+                theme: dialog.theme
+                primary: diagActionRow.bundleReady
+                leadingGlyph: "feedback"
+                trailingGlyph: "external"
+                text: dialog.tr("去在线反馈页提交")
+                helpText: dialog.tr("打开在线反馈页（自动预填版本号、算力后端与报错阶段），可直接上传导出的 .zip 诊断包。")
+                onClicked: dialog.controller.openFailureFeedback("app_diagnostics")
             }
             UiButton {
                 objectName: "copyLocalAgentPrompt"
@@ -171,15 +220,6 @@ Dialog {
                 quiet: true
                 text: dialog.tr("日志目录")
                 onClicked: dialog.controller.openDiagnosticLogs()
-            }
-            UiButton {
-                objectName: "diagnosticsFeedback"
-                theme: dialog.theme
-                quiet: true
-                leadingGlyph: "external"
-                text: dialog.tr("在线反馈")
-                helpText: dialog.tr("打开在线反馈页（自动预填版本号、算力后端与报错阶段），可直接上传导出的 .zip 诊断包。")
-                onClicked: dialog.controller.openFailureFeedback("app_diagnostics")
             }
             Item { Layout.fillWidth: true }
             UiButton {

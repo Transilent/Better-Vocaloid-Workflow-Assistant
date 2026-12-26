@@ -1220,7 +1220,7 @@ ApplicationWindow {
                         run: () => safeExitDialog.open()},
                     {group: window.t("快捷命令"), label: window.t("查看诊断信息"), icon: "activity",
                         run: () => window.controller.support.showDiagnostics()},
-                    {group: window.t("快捷命令"), label: window.t("在线反馈问题"), icon: "external",
+                    {group: window.t("快捷命令"), label: window.t("在线反馈问题"), icon: "feedback",
                         run: () => window.controller.support.openFeedback("bug", "", "app_command")}
                 ].filter(cmd => window.showChorus || cmd.icon !== "nav_chorus")
                 if (window.controller.songs.current.id) {
@@ -1645,6 +1645,32 @@ ApplicationWindow {
             Item { Layout.fillHeight: true; Layout.minimumHeight: 8 }
             UiDivider { theme: window.tokens; Layout.fillWidth: true }
             NavGroup { group: window.navGroups[2] }
+
+            // Permanent one-click online feedback entry (highlights on active error)
+            UiButton {
+                id: sidebarFeedbackButton
+                objectName: "shellFeedbackButton"
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                implicitHeight: window.compact ? 32 : 34
+                theme: window.tokens
+                quiet: !window.issue.id
+                warning: !!window.issue.id
+                leftAligned: !window.compact
+                glyph: window.compact ? "feedback" : ""
+                leadingGlyph: window.compact ? "" : "feedback"
+                trailingGlyph: window.compact ? "" : "external"
+                leftPadding: window.compact ? 0 : 10
+                rightPadding: window.compact ? 0 : 10
+                font.pixelSize: 12
+                text: window.compact ? window.t("在线反馈")
+                    : (window.issue.id ? window.t("反馈当前异常") : window.t("在线反馈与建议"))
+                helpText: window.t("打开在线反馈页（免 GitHub 账号，自动带出版本与算力后端，支持私密上传脱敏诊断包 .zip）")
+                onClicked: {
+                    if (window.issue.id) window.controller.support.openFailureFeedback("app_error_bar")
+                    else window.controller.support.openFeedback("bug", "", "app_settings")
+                }
+            }
 
             // Compact frosted sidebar footer: accelerator pill + theme toggle + sidebar collapse
             Rectangle {
@@ -2865,7 +2891,8 @@ ApplicationWindow {
         UiButton {
             objectName: islandRow.controlPrefix + "Feedback"
             visible: !!text
-            theme: window.tokens; quiet: true; leadingGlyph: "external"; text: islandRow.feedbackLabel
+            theme: window.tokens; primary: islandRow.tone === "error"; quiet: islandRow.tone !== "error"
+            leadingGlyph: "feedback"; text: islandRow.feedbackLabel
             onClicked: window.controller.support.openFailureFeedback("app_error_bar")
         }
         UiButton {
@@ -2988,6 +3015,12 @@ ApplicationWindow {
                         theme: window.tokens; quiet: true
                         text: window.t("查看快捷键")
                         onClicked: { userManualDialog.close(); window.showShortcutSheet(false) }
+                    }
+                    UiButton {
+                        objectName: "manualFeedbackButton"
+                        theme: window.tokens; quiet: true; leadingGlyph: "feedback"
+                        text: window.t("在线反馈")
+                        onClicked: window.controller.support.openFeedback("help", "", "app_settings")
                     }
                     Item { Layout.fillWidth: true }
                     UiButton {

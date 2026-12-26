@@ -18,6 +18,7 @@ var paths = {
         plus: "M12 5 V19 M5 12 H19",
         sliders: "M4 6 H8 M12 6 H20 M4 12 H14 M18 12 H20 M4 18 H7 M11 18 H20 M8 4 V8 H12 V4 Z M14 10 V14 H18 V10 Z M7 16 V20 H11 V16 Z",
         external: "M13 4 H20 V11 M20 4 L11 13 M11 5 H5 V19 H19 V13",
+        feedback: "M5 5 H19 A2 2 0 0 1 21 7 V15 A2 2 0 0 1 19 17 H9 L4 20.5 V7 A2 2 0 0 1 6 5 Z M8.5 9.5 H15.5 M8.5 13 H13",
         edit: "M4 20 L5 15 L16 4 L20 8 L9 19 Z M13 7 L17 11",
         lyrics: "M5 5 H19 V19 H5 Z M8 9 H16 M8 13 H16 M8 16 H13",
         issues: "M12 3 L22 20 H2 Z M12 9 V13 M12 16 V16.4",
