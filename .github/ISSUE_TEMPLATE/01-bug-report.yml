@@ -9,7 +9,7 @@ body:
         中文、English、日本語均可。一个 Issue 描述一个问题，请用具体症状补全标题。
         Describe one problem with a specific title. Search existing issues first.
 
-        > **需要上传诊断包或不想公开附件？** 推荐直接使用 [**VWA 在线反馈通道**](https://vwa.transilent.dev/feedback?schema=1&source=github)（免 GitHub 账号，附件私密存储不公开，正文自动同步到本仓库 Issues）。
+        > Use Feedback V2 in VWA 4.x for PoW submission and local ticket tracking, or use the [web form](https://vwa.transilent.dev/feedback?schema=1&source=github). Admins may promote selected redacted reports. Attachments stay private there.
         > **GitHub 仓库中的正文和附件全部公开可见，请勿上传账号、Cookie、令牌、完整配置或未脱敏的私人作品。**
         > [反馈与诊断说明 / Support guide](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/.github/SUPPORT.md)
   - type: dropdown
@@ -35,7 +35,7 @@ body:
     attributes:
       label: "安装来源 / Installation"
       options:
-        - "VWA-Setup 在线安装器 (Velopack)"
+        - "VWA-Setup (online installer)"
         - "官方便携包 (Full / Core)"
         - "应用内热更新 (In-app update)"
         - "vwa-mcp (PyPI / uvx)"

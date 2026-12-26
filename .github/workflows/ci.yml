@@ -76,19 +76,24 @@ jobs:
           $env:PYTHONPATH = "$((Resolve-Path src).Path);$((Resolve-Path .).Path)"
           python -B -c "from PySide6 import QtGui, QtQuick, QtQml, QtTest"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($test in @(
-            'tests/test_qml_zero_warning_gate.py',
-            'tests/test_perf_p0p1_startup_and_nav.py',
-            'tests/test_qml_loader_and_dialog_matrix.py',
-            'tests/test_feedback_v2_client.py',
-            'tests/test_feedback_channel.py',
-            'tests/test_ux_contradictions_p0_p2.py',
-            'tests/test_setup_import_component_presentation.py',
-            'tests/test_ui_slider_numeric_input.py'
-          )) {
-            python -B -u $test -v
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          $env:VWA_TEST_QT6_ROOT = python -c "import pathlib, PySide6; print(pathlib.Path(PySide6.__file__).parents[1])"
+          python -B tests/run_tests.py --ci-qt6 --jobs 2
+
+  windows-utilities:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile Setup with the .NET Framework compiler
+        shell: powershell
+        run: .\tools\build_setup.ps1
+      - name: Compile the Velopack launcher
+        run: dotnet build packaging/velopack-launcher/VwaLauncher.csproj -c Release
 
   source-and-l0:
     name: Source Layout, Lint, i18n & L0 Guards
@@ -110,10 +115,12 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/workflows/ci.yml
 
       - name: Install lint and L0 test dependencies
         shell: pwsh
-        run: python -m pip install --upgrade ruff numpy mido pyyaml scipy soundfile soxr lxml
+        run: python -m pip install --upgrade ruff==0.17.6 numpy mido pyyaml scipy soundfile soxr lxml
 
       - name: Prepare generated source tree
         shell: pwsh

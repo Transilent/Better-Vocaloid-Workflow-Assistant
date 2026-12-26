@@ -2,7 +2,7 @@
 
 [文档总索引](README.md) · [路线图](ROADMAP.md) · [架构说明](Architecture.zh-CN.md) · [领域不变量](invariants.json) · [架构决策记录 (ADR)](adr/README.md) · [贡献规范与推荐方向](../CONTRIBUTING.zh-CN.md) · [Agent 协作宪法](../AGENTS.md)
 
-本指南面向参与 VWA（Vocaloid Workflow Assistant）功能开发、格式保真、硬件适配或缺陷修复的协作者与 AI 代理，帮助你 5 分钟理解 VWA 4.x（当前 v4.1 基线）的仓库布局、本地开发与测试分层、CI 强制护栏，以及接下来最值得投入的演进方向。
+本指南面向参与 VWA（Vocaloid Workflow Assistant）功能开发、格式保真、硬件适配或缺陷修复的协作者与 AI 代理，帮助你 5 分钟理解 VWA 4.x（当前 v4.2+ 基线）的仓库布局、本地开发与测试分层、CI 强制护栏，以及接下来最值得投入的演进方向。
 
 ---
 
@@ -80,7 +80,7 @@ ctest --test-dir build/native --output-on-failure
 ```
 
 - 离线构建可通过 `-DVWA_MINIAUDIO_DIR=...`、`-DVWA_SIGNALSMITH_STRETCH_DIR=...`、`-DVWA_SIGNALSMITH_LINEAR_DIR=...` 指定本地头文件目录；未指定时 CMake `FetchContent` 按固定 commit 与 SHA-256 自动拉取。
-- 编译产物复制到本地 `components/native-audio/` 即可被开发态加载（`.dll` 不入 Git）。
+- Keep generated DLLs and their matching build receipts in `components/native-audio/` outside Git. Packaging verifies the source hashes for `vwa_native_output.dll`, `vwa_chorus_pitch.dll` and `vwa_mixdown_core.dll` and checks the binaries during a physical audit.
 
 ---
 
@@ -92,7 +92,7 @@ VWA 4.2 已完成白盒人声中枢转型（[ADR-0007](adr/0007-whitebox-vocal-p
 | :--- | :--- | :--- | :--- |
 | **真宿主回开与成品质检校准** | 提升稀疏工程在各商业/开源宿主内的真实编辑手感与诊断排序 | `src/vwa/analysis/vocal_render_diff.py`、`src/vwa/state/host_finalizer.py`、`src/vwa/formats/` | 提交真实宿主回开案例与渲染干声对比样本；细化 `finalize_host_project` 多宿主声库/伴奏规则与成品质检建议权重 |
 | **v4.3 声学研究与蓝海探索** | 基于严格定量门槛推进新能力 | `src/vwa/analysis/`、`src/vwa/preparation/`、`src/vwa/delivery/` | 官方伴奏亚采样反相提取（相关性门控）、中粤人工音素金标与 SOFA 对照、华语/粤语「倒字协音」质检、连续曲线驱动 PV |
-| **测试现代化与 Qt6 CI 闭环** | 精简碎片化测试并强化 UI 自动化门禁 | `tests/`、`tools/verify_qml_bindings.py`、`.github/workflows/ci.yml` | 按领域归并时间戳测试、补齐 GitHub Actions `qt6-offscreen` + `qmllint` 懒加载 `Loader` 实例化冒烟 |
+| **Wave T1–T5 completed** | Domain suites and isolated CI runners | `tests/run_tests.py`, `tools/verify_qml_bindings.py` | Maintain `--ci-l0`, `--ci-qt6` and the required qmllint gate when adding coverage. |
 | **横向专项** 质量与硬件 | 持续稳固跨平台与多硬件体验 | `src/vwa/formats/`、`src/vwa/preparation/separation_onnx.py`、`assets/i18n/` | 16+ 格式边界回开测试、AMD/Intel WebGPU/DirectML 实测基准与三语词库完善 |
 
 ---
@@ -105,7 +105,7 @@ VWA 将验证严格区分为 **四维证据**，PR 说明中需分列报告，�
 | :--- | :--- | :--- |
 | **`unit_isolated`** | 隔离单测、架构护栏、不变量与 QML 绑定审计、i18n | `python -B tests/run_tests.py --ci-l0 --jobs 4`、`tools/release_gate.py --mode preflight --strict-mirrors` |
 | **`real_material_dsp`** | 真实音频/工程因果验证（分离消融、EQ/混响/修音、多格式、真实 GPU） | `tools/benchmark_separation_ablation.py` 等真实素材脚本与实测回执 |
-| **`quick_offscreen`** | Qt 6 离屏界面交互（0 QML 警告、跨页交接、开关与布局） | `tests/test_wave3_qml_zero_warning_gate.py`、`tests/test_m5_interop_and_chorus_decoupling.py` |
+| **`quick_offscreen`** | Qt 6 离屏界面交互（0 QML 警告、跨页交接、开关与布局） | `tests/test_qml_zero_warning_gate.py`、`tests/test_workflow_handoff_wiring.py` |
 | **`human_listening`** | 真人整曲试听、盲听对比与真实宿主回开验证 | 人工启动桌面版完整试听、盲听包核验与目标编辑器实测 |
 
 ### 提 PR 前必跑自检命令（与 `.github/workflows/ci.yml` 对齐）

@@ -266,8 +266,8 @@ def validate_and_migrate(raw: Any) -> tuple[dict[str, Any], list[str], bool]:
     # Validate download_workers (1..8)
     workers = result.get("download_workers")
     if type(workers) is not int or not (1 <= workers <= 8):
-        warnings.append(f"config_invalid_download_workers: {workers!r} -> 4")
-        result["download_workers"] = 4
+        result["download_workers"] = CONFIG_DEFAULTS["download_workers"]
+        warnings.append(f"config_invalid_download_workers: {workers!r} -> {result['download_workers']}")
 
     # Validate mdx_overlap (0.0 <= x < 1.0)
     overlap = result.get("mdx_overlap")

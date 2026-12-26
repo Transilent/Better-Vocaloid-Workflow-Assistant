@@ -30,6 +30,6 @@ description: Troubleshoot VWA 4.x user issues, edit the consolidated Diagnostics
 
 ## Verify
 ```powershell
-.\VWA.ps1 run-test operation_diagnostics wave2_hotfix_overlay test_i18n
+.\VWA.ps1 run-test test_operation_diagnostics test_updater_velopack_and_hotfix test_i18n
 .\VWA.ps1 check
 ```

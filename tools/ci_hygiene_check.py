@@ -133,11 +133,26 @@ def check_forbidden_patterns(files: list[Path]) -> list[str]:
     return errors
 
 
+def check_test_references() -> list[str]:
+    errors = []
+    for folder in ('docs', '.agents/skills'):
+        for path in (ROOT / folder).rglob('*.md'):
+            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                names = set(re.findall(r'\btest_\w+\.py\b', line))
+                if 'VWA.ps1 run-test ' in line:
+                    names.update(name + '.py' for name in re.findall(r'\btest_\w+\b(?!\.py)', line))
+                for name in sorted(names):
+                    if not (ROOT / 'tests' / name).is_file():
+                        errors.append(f'{path.relative_to(ROOT)}:{number} references missing tests/{name}')
+    return errors
+
+
 def main() -> int:
     files = _tracked_files()
     errors: list[str] = []
     errors.extend(check_conflict_markers(files))
     errors.extend(check_json_and_yaml())
+    errors.extend(check_test_references())
     errors.extend(check_oversized_binaries(files))
     errors.extend(check_forbidden_patterns(files))
     if errors:

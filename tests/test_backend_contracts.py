@@ -488,7 +488,7 @@ class ConfigContracts(unittest.TestCase):
                     self.assertEqual(clean['hardware']['chorus_pitch_engine'], 'legacy-nested')
                     self.assertEqual(clean['proxy_url'], raw['proxy_url'])
                     self.assertEqual(clean['network_proxy_url'], clean['network_storage']['proxy_url'])
-                    self.assertEqual(clean['download_workers'], 4)
+                    self.assertEqual(clean['download_workers'], config.CONFIG_DEFAULTS['download_workers'])
                     self.assertEqual(clean['mdx_overlap'], .5)
                     self.assertEqual(clean['ui_scale'], 100)
                     self.assertTrue(any('config_invalid_mdx_overlap' in warning for warning in warnings))

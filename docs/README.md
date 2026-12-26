@@ -5,6 +5,7 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 ---
 
 ## 1. Users & Getting Started
+- [Feedback V2 and privacy](feedback-system-spec.md) · [Bug postmortems and regression coverage](bug-postmortems.md)
 - [README (EN)](../README.md) · [简体中文说明](../README.zh-CN.md) · [日本語](../README.ja.md) · [Changelog](../CHANGELOG.md)
 - [Quick Start (ZH)](QuickStart.zh-CN.md) · [User Guide (EN)](UserGuide.en.md) · [完整使用指南 (ZH)](UserGuide.zh-CN.md)
 - [Portable Packages & Setup (EN)](Portable.en.md) · [便携版与安装说明 (ZH)](Portable.zh-CN.md)

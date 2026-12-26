@@ -1,8 +1,12 @@
 # VWA 统一反馈与诊断体系规范（App · Web · GitHub 三端长效协议）
 
-> **协议版本**：URL Query `schema=1` · 诊断包 `manifest.json` `schema=2`  
-> **适用范围**：VWA 桌面端（`src/vwa/app/support_info.py` / `operation_diagnostics.py` / `quick_support.py`）、在线反馈门户（`vwa.transilent.dev/feedback` 及后台 `/admin`）、主仓库 GitHub Issues（`.github/ISSUE_TEMPLATE/` 与 `.github/SUPPORT.md`）。  
-> **用途**：本规范既作为仓库长期契约，也可**直接交接给 `transilent.dev` 网页开发 Session** 作为前后端升级改造蓝图。
+## Feedback V2 on VWA 4.x
+
+Setup, Core and Full installations use the same [desktop client](../src/vwa/app/feedback_client.py). On explicit submission the client requests a challenge, solves a proof of work (PoW) and uploads the report with any chosen attachment. The browser form remains available if direct submission is disabled or rate limited. URL prefill uses `schema=1` and exported diagnostic manifests use `schema=2`.
+
+The app stores up to 50 tickets in `feedback-tickets.json` under the data root. It posts ticket IDs and status tokens to `/api/vwa/feedback/status` in batches of up to 20. Keep this file and tracking links private. The token belongs in the tracking URL fragment. Open states are `open`, `in_progress` and `need_info`. Final states are `resolved` and `wontfix`.
+
+**Admin-first Plan A** sends desktop and web reports to private triage. Maintainers decide which redacted summaries to promote to public GitHub Issues. Contact details, tracking credentials and attachments remain private. See [client tests](../tests/test_feedback_v2_client.py).
 
 ---
 
@@ -21,15 +25,16 @@ flowchart LR
     App -- "本地保存 + 一键定位文件" --> Bundle
     Bundle -. "用户手动拖拽上传 (<= 5 MB)" .-> Web
     Web -- "正文 + 附件 + 联系方式" --> Admin
-    Web -- "仅公开正文 + 标签 (绝不传附件/联系方式)" --> GH
+    App -- "Feedback V2 + PoW" --> Admin
+    Admin -- "Selected redacted summaries" --> GH
     GH -. "免账号/私密日志分流 (source=github)" .-> Web
     App -. "实时交流" .-> QQ
 ```
 
 ### 铁律（三端共同遵守）
-1. **桌面端永不静默上传**：客户端只做本地脱敏导出与系统浏览器打开 URL，不内嵌任何提交密钥、不绕过 Cloudflare Turnstile。
+1. Direct submission requires user action. Exporting diagnostics alone never triggers upload.
 2. **URL Query 零隐私**：`title` 等参数必须由结构化枚举（`kind/phase/code/exit_code`）生成并过脱敏清洗，**严禁**出现 Windows 用户名、本地绝对路径、歌名、歌词、邮箱或令牌（防止泄漏到浏览器历史与服务器访问日志）。
-3. **公私分流**：网页收到的诊断附件（`.zip`/`.log`/`.txt`/图片）与用户选填联系方式**只存服务端私密目录 + SQLite**，同步到 GitHub Issue 时只写脱敏公开正文、环境表格与站内工单号（供维护者跳转 `/admin` 查看私密附件）。
+3. Admins review reports before any selective publication. Direct GitHub submissions are public.
 
 ---
 
@@ -142,7 +147,7 @@ VWA 桌面端通过 [operation_diagnostics.py](../src/vwa/app/operation_diagnost
 2. **解析并结构化入库**：
    - SQLite 反馈表补充可选列（均可空、向后兼容）：`schema_version`, `source`, `area`, `install_mode`, `os_tag`, `ui_lang`, `op_id`, `error_code`, `zip_manifest_json`。
    - 若用户上传了合法 VWA `.zip` 且表单未传 `version/backend/area/op/code`，后端可从 `.zip` 内 `manifest.json` 自动回填缺失的结构化字段！
-3. **GitHub Issue 同步增强**：
+3. **Optional GitHub Issue promotion**：
    - 支持 5 类 `category`（新增 `help` → `[Question]: ` + `question` 标签；`compat` / `perf` 保持或补充对应标签）。
    - 同步到 GitHub Issue 的正文采用统一 Markdown 环境卡片（版本 / 安装来源 / 系统 / 后端 / 模块 / 宿主 / 错误码 / 短操作 ID），并在末尾附一句：`（含私密诊断附件，站内工单 #<id>）`——**绝不把附件内容或联系方式写入 GitHub**。
 

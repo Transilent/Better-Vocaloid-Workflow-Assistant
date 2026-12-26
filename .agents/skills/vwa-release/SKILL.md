@@ -10,7 +10,7 @@ description: Run a VWA 4.x hotfix or beta release safely (version bump, two-stag
 - Large new features, architecture/runtime changes, or risky refactors → ship to **`beta`** first.
 
 ## Exact steps (from `C:\vwa`)
-1. **Bump version** (never edit the 5 packaging files by hand; docs use `<version>` placeholders and stay untouched on patch releases):
+1. **Bump version** (sync all seven targets including Winget and the root project together). Keep release docs version agnostic.
    ```powershell
    .\VWA.ps1 bump 4.0.5
    ```
@@ -19,6 +19,7 @@ description: Run a VWA 4.x hotfix or beta release safely (version bump, two-stag
 3. **Verify & push**:
    ```powershell
    .\VWA.ps1 check
+   .\VWA.ps1 run-test test_release_gate_and_catalog test_updater_velopack_and_hotfix
    .\VWA.ps1 git --worktree vwa add -- <explicit files>
    .\VWA.ps1 git --worktree vwa commit -m "chore(release): freeze VWA 4.0.5 stable hotfix"
    .\VWA.ps1 git --worktree vwa push origin HEAD:refs/heads/main HEAD:refs/heads/dev/workspace-20261026
@@ -29,7 +30,7 @@ description: Run a VWA 4.x hotfix or beta release safely (version bump, two-stag
    - Write user-facing `C:\vwa\outputs\releases\v4.0.5\RELEASE_NOTES.md` with the pinned `rev_payload` direct link for `VWA-Setup-4.0.5-x64.exe`.
 5. **Wait for GitHub CI** (`VWA CI` + `CodeQL Security Analysis`) to pass green on the exact pushed 40-char SHA (`gh run watch <id> --exit-status`).
 6. **Publish & verify live E2E**:
-   - Resume `release_orchestrator.py` without `--through` (`gh_publish` → `sync_channels` → `live_verify` → `finalize`).
+   - Resume `release_orchestrator.py` without `--through` (`gh_publish` → `sync_channels` → `live_verify` → `finalize`). Include `--update-winget` to finalize the local Setup checksum from `UPLOAD_MANIFEST.json`.
    - Simulate `4.0.0..prev → target` with `updater.check_release(source='auto', channel=...)`, download `VWA-Program-Update.zip` from `candidate[0]`, and verify exact byte length + SHA-256.
    - Verify ModelScope and GitHub `channels.json` match byte-for-byte and point to `rev_meta`.
    - Run `.\VWA.ps1 sync-preview` and verify `drift_after.diff == 0`.

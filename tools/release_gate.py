@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
@@ -44,8 +46,30 @@ def _semver_to_pep440(ver: str) -> str:
     return base
 
 
+WINGET = "packaging/winget/Transilent.VWA.yaml"
+
+
+def update_winget(root: Path, version: str, sha256: str | None = None) -> None:
+    path = root / WINGET
+    text = path.read_text(encoding="utf-8")
+    fields = {
+        "PackageVersion": version,
+        "InstallerUrl": ("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/"
+                         f"releases/download/v{version}/VWA-Setup-{version}-x64.exe"),
+    }
+    if sha256 is not None:
+        if not re.fullmatch("[0-9a-fA-F]{64}", sha256):
+            raise ValueError("Invalid Winget installer SHA-256")
+        fields["InstallerSha256"] = sha256.upper()
+    for key, value in fields.items():
+        text, count = re.subn(rf"(?m)^([ ]*{key}: ).*$", lambda m: m[1] + value, text)
+        if count != 1:
+            raise ValueError(f"Expected one Winget {key} field")
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def sync_version_metadata(version: str, *, channel: str | None = None, root: Path = ROOT) -> dict:
-    """Atomically synchronize version across packaging files and root pyproject.toml."""
+    """Synchronize version across packaging files and root pyproject.toml."""
     ver = version.strip().removeprefix("v")
     m = _SEMVER.fullmatch(ver)
     if not m:
@@ -143,6 +167,8 @@ def sync_version_metadata(version: str, *, channel: str | None = None, root: Pat
             pyproj_path.write_text(new_pyproj, encoding="utf-8", newline="\n")
             updated.append("pyproject.toml")
 
+    update_winget(root, ver)
+    updated.append(WINGET)
     return {"version": ver, "channel": eff_channel, "assembly_version": asm_ver, "updated": updated}
 
 
@@ -191,10 +217,25 @@ def check_version_sync(root: Path = ROOT) -> dict:
         if f'version = "{pep_ver}"' not in pyproj_text:
             errors.append(f"pyproject.toml version != {pep_ver!r} (for {ver!r})")
 
+    try:
+        project = tomllib.loads((root / "packaging/vwa-mcp/pyproject.toml").read_text(encoding="utf-8"))
+        registry = json.loads((root / "server.json").read_text(encoding="utf-8"))
+        tree = ast.parse((root / "src/vwa/mcp/server.py").read_text(encoding="utf-8"))
+        info = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "SERVER_INFO" for t in node.targets))
+        versions = (project["project"]["version"], registry["version"], info["version"],
+                    next(p["version"] for p in registry["packages"] if p["identifier"] == "vwa-mcp"))
+        if not versions[0] or len(set(versions)) != 1:
+            errors.append(f"vwa-mcp version mismatch (project, registry, server, package): {versions}")
+    except (OSError, ValueError, SyntaxError, StopIteration, KeyError, TypeError) as exc:
+        errors.append(f"Cannot verify vwa-mcp version metadata: {exc!r}")
+
     return {"ok": not errors, "version": ver, "channel": ch, "errors": errors}
 
 
 def _find_qmllint(root: Path) -> str | None:
+    if explicit := os.environ.get("VWA_QMLLINT"):
+        return explicit if Path(explicit).is_file() else None
     names = ("qmllint.exe", "qmllint", "pyside6-qmllint.exe", "pyside6-qmllint")
     folders = []
     for variable in ("VWA_TEST_QT6_ROOT", "QTDIR", "QT_ROOT_DIR"):

@@ -87,7 +87,10 @@ class PackagingSafetyTests(unittest.TestCase):
         for dll, receipt in gate.NATIVE.items():
             data = b'synthetic native input'
             self.write(dll, data)
-            self.write_json(receipt, {'dll_sha256': sha256(data).hexdigest()})
+            source = f'src/native/{Path(dll).stem}.cpp'
+            self.write(source, data)
+            self.write_json(receipt, {'dll_sha256': sha256(data).hexdigest(),
+                                      'sources_sha256': {source: sha256(data).hexdigest()}})
             names.update((dll, receipt))
         sources = {name: name for name in names | set(gate.ROOT_NOTICES) | {MANIFEST, QWEN}}
         sources.update({'config.json': 'packaging/config.example.json', 'version.json': 'packaging/version.json'})
@@ -136,6 +139,14 @@ class PackagingSafetyTests(unittest.TestCase):
         self.assertTrue(strict['build_ready'])
         self.assertEqual(strict['gates']['inventories_sha256']['physical_hashes_checked'],
                          len(self.entries) + len(qt) + len(gate.NATIVE))
+
+    def test_native_receipts_reject_changed_sources(self):
+        for dll in gate.NATIVE:
+            with self.subTest(dll=dll):
+                name = f'src/native/{Path(dll).stem}.cpp'
+                self.write(name, b'changed')
+                self.assertIn('Native source SHA-256 mismatch', str(gate.audit()))
+                self.write(name, b'synthetic native input')
 
     def test_01_missing_tifa_or_kashi_weight(self):
         entries = self.entries

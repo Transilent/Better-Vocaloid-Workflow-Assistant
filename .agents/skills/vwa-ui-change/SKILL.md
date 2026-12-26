@@ -17,7 +17,7 @@ description: Safely edit Qt Quick QML views, UI icons, i18n strings, in-app docs
    - Run `.\VWA.ps1 sync-preview` before desktop testing (also syncs `docs/QuickStart.zh-CN.md`, `UserGuide.zh-CN.md`, `ROADMAP.md`, and `docs/images/manual/*.png`).
 7. **Verify**:
    ```powershell
-   .\VWA.ps1 run-test test_i18n test_wave3_qml_zero_warning_gate
+   .\VWA.ps1 run-test test_i18n test_qml_zero_warning_gate
    .\VWA.ps1 check
    ```
    - Before a release (not on every edit), refresh manual screenshots with `.\VWA.ps1 py -B tools/capture_manual_screenshots.py` and visually inspect changed screens.

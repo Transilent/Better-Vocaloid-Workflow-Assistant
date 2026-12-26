@@ -61,6 +61,18 @@ QT6_TESTS: frozenset[str] = frozenset({
     'test_workflow_handoff_wiring.py',
 })
 
+CI_QT6_TESTS = frozenset({
+    'test_qml_zero_warning_gate.py',
+    'test_perf_p0p1_startup_and_nav.py',
+    'test_qml_loader_and_dialog_matrix.py',
+    'test_delivery_preflight_presentation.py',
+    'test_feedback_v2_client.py',
+    'test_feedback_channel.py',
+    'test_ux_contradictions_p0_p2.py',
+    'test_setup_import_component_presentation.py',
+    'test_ui_slider_numeric_input.py',
+})
+
 # L1 integration tests that depend on external multi-GB runtime packages/binaries
 # omitted from the L0 --light sandbox. In --light / --ci-l0 mode these are reported
 # as SKIP (L1 requires: ...) instead of crashing with false reds.
@@ -304,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
         argv = [] if embedded else sys.argv[1:]
     parser = argparse.ArgumentParser(prog='run_tests.py', description=__doc__)
     parser.add_argument('--light', action='store_true', help='L0 light sandbox without multi-GB runtime payloads')
-    parser.add_argument('--ci-l0', action='store_true', help='Run all pure-Python L0 tests (skip Qt6-only and L1)')
+    ci = parser.add_mutually_exclusive_group()
+    ci.add_argument('--ci-qt6', action='store_true', help='Run the CI offscreen suite in light sandboxes')
+    ci.add_argument('--ci-l0', action='store_true', help='Run all pure-Python L0 tests (skip Qt6-only and L1)')
     parser.add_argument('--jobs', type=int, default=None, help='Parallel worker sandboxes')
     parser.add_argument('--tests', default='', help='Comma-separated test filenames to run')
     parser.add_argument('--list', action='store_true', help='Print discovered test classification as JSON and exit')
@@ -332,14 +346,16 @@ def main(argv: list[str] | None = None) -> int:
 
     env_sel = set(os.environ.get('BVWA_TEST_SELECTION', '').split(',')) - {''}
     cli_sel = set(args.tests.split(',')) - {''}
-    selected = cli_sel or env_sel
+    selected = CI_QT6_TESTS if args.ci_qt6 else cli_sel or env_sel
+    if args.ci_qt6 and not selected <= QT6_TESTS:
+        raise ValueError('CI offscreen tests must use qt6_bootstrap')
     names = buckets['all']
     if selected - set(names):
         raise ValueError('Unknown selected tests: ' + ', '.join(sorted(selected - set(names))))
 
     target_names = [name for name in names if not selected or name in selected]
-    ci_l0 = bool(args.ci_l0 or os.environ.get('BVWA_TEST_CI_L0', '0') == '1')
-    light_mode = bool(args.light or ci_l0 or os.environ.get('BVWA_TEST_LIGHT', '0') == '1')
+    ci_l0 = not args.ci_qt6 and bool(args.ci_l0 or os.environ.get('BVWA_TEST_CI_L0', '0') == '1')
+    light_mode = bool(args.ci_qt6 or args.light or ci_l0 or os.environ.get('BVWA_TEST_LIGHT', '0') == '1')
     fixture_resources, fixture_ffmpeg, fixture_inference = _detect_fixture_resources(ci_l0=ci_l0)
     jobs = max(1, int(args.jobs if args.jobs is not None else (os.environ.get('BVWA_TEST_JOBS', '1') or '1')))
     sandbox_root = Path(os.environ.get('BVWA_TEST_SANDBOX_ROOT', str(APP / 'work/test-sandboxes')))
@@ -363,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
                 runnable_names.append(name)
         target_names = runnable_names
 
-    mode_tag = ('CI L0' if ci_l0 else 'L0 light') + f', jobs={jobs}' if light_mode else f'full runtime, jobs={jobs}'
+    mode_tag = ('CI Qt6' if args.ci_qt6 else 'CI L0' if ci_l0 else 'L0 light') + f', jobs={jobs}' if light_mode else f'full runtime, jobs={jobs}'
     run_kwargs = dict(
         env=env,
         folder=folder,

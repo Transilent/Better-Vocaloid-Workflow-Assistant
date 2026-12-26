@@ -2,7 +2,7 @@ blank_issues_enabled: false
 contact_links:
   - name: "在线反馈通道（推荐 · 免 GitHub 账号 · 支持私密诊断包） / Online feedback portal"
     url: "https://vwa.transilent.dev/feedback?schema=1&source=github"
-    about: "无需登录 GitHub，支持直接上传脱敏 .zip 诊断包（附件私密留档不公开），正文自动同步至本仓库 Issues。"
+    about: "Feedback V2 offers in-app PoW submission and ticket tracking. Admins review privately and promote selected reports to GitHub."
   - name: "VWA 官网 / Official website"
     url: "https://vwa.transilent.dev"
     about: "最新版本下载、功能概览与在线反馈入口 / Downloads, overview and online feedback."

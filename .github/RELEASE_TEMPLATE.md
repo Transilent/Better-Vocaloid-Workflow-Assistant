@@ -1,29 +1,18 @@
-# VWA VERSION
+# VWA 4.x · VERSION
 
-A short description of the main benefits for users.
+## What's new
 
-## What’s new
+Summarize the user-visible changes and where to find them. Specify the channel and supported upgrade versions.
 
-- Describe the available functions and where to find them.
+## Installation and updates
 
-## Choose a package
+- **Setup** — Run `VWA-Setup-<version>-x64.exe` for guided installation or repair.
+- **Core** — Extract `VWA-Windows-x64-Core.zip` and add optional models as needed.
+- **Full** — Keep all `VWA-Windows-x64.zip.001` and subsequent parts together with `portable-metadata-full.json`. Use `Merge-PortableParts.ps1` and extract the merged archive.
+- **Existing installations** — Check for updates in VWA and restart when prompted. Compatible hotfixes use `VWA-Program-Update.zip` and may reuse earlier portable packages.
 
-- **Full package:** `VWA-Windows-x64.zip` for a new installation with all included lyric models. Its split metadata is `portable-metadata-full.json`.
-- **JPN package:** `VWA-Windows-x64-JPN.zip` for Japanese lyrics and note extraction without the Chinese Qwen weights. Its split metadata is `portable-metadata-jpn.json`. Add Chinese lyric recognition later from Models.
-- **Update package:** use the compatible update for an existing installation. Settings, tasks and installed models are retained.
+List only available downloads and link their checksums. Start portable installations with `VWA.exe`.
 
-## Start and update
+## Known limitations and support
 
-Extract the archive. Its top-level folder is `VWA`; keep the contents together and start **`VWA.exe`**. If the download is split, keep all parts with the matching `portable-metadata-full.json` or `portable-metadata-jpn.json` and use the supplied merge helper. Source code archives and update archives are not full installations.
-
-For an existing installation, use **Settings and updates** and restart to install. Released clients that still use legacy BVWA protocol aliases should follow the release notes and run **`VWA-Updater.exe`** when it is provided as the compatibility tool. Select the interface language under **Appearance**. Install optional models from **Models**.
-
-## Known limitations
-
-List only limitations that affect users, with a practical workaround.
-
-## 中文说明
-
-简述新增功能与操作入口。全量包为 `VWA-Windows-x64.zip`，其分卷清单为 `portable-metadata-full.json`；JPN 包为 `VWA-Windows-x64-JPN.zip`，其分卷清单为 `portable-metadata-jpn.json`。JPN 包不含中文 Qwen 权重，可稍后在模型与组件中下载。解压后的顶层文件夹为 `VWA`，启动 **`VWA.exe`**，界面语言在外观设置中选择。
-
-旧版 BVWA 客户端需要兼容路径时，按发行说明运行 **`VWA-Updater.exe`**。更新包不能作为完整安装包使用。
+List affected workflows and workarounds. Feedback V2 supports in-app PoW submission and local ticket tracking. The [web form](https://vwa.transilent.dev/feedback) is also available. Under Admin-first Plan A, maintainers may publish selected redacted summaries as GitHub Issues. Keep attachments, credentials and tracking links out of public issues.

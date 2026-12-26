@@ -14,7 +14,7 @@ from vwa.app.vwa_io import atomic_json
 from vwa.app.vwa_paths import resolve_layout_roots
 
 RECEIPT_REL = Path('cache') / 'migration-receipt.json'
-_LEGACY_MARKERS = ('config.json', 'user-presets', 'jobs', 'cache/accounts')
+_LEGACY_MARKERS = ('config.json', 'feedback-tickets.json', 'user-presets', 'jobs', 'cache/accounts')
 
 
 def is_legacy_flat_root(candidate: Path | str) -> bool:
@@ -139,7 +139,8 @@ def migrate_legacy_data(legacy_root: Path | str,
     if sessions_copied:
         migrated['tuning_session_files'] = sessions_copied
     state_copied = 0
-    for rel_state in ('cache/workspace.json', 'cache/appearance.json', 'cache/ui-state.json', 'cache/recent-items.json'):
+    for rel_state in ('cache/workspace.json', 'cache/appearance.json', 'cache/ui-state.json', 'cache/recent-items.json',
+                      'feedback-tickets.json'):
         src_state = src / rel_state
         dst_state = dst / rel_state
         if src_state.is_file() and not dst_state.exists():

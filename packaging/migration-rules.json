@@ -35,7 +35,8 @@
     "cache/workspace.json",
     "cache/appearance.json",
     "cache/ui-state.json",
-    "cache/recent-items.json"
+    "cache/recent-items.json",
+    "feedback-tickets.json"
   ],
   "config": {
     "file": "config.json",

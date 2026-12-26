@@ -211,6 +211,17 @@ def detached_import_smoke(sources, root):
             raise ValueError('Isolated import failed: ' + result.stderr[-1600:])
 
 
+def verify_native_sources(root, receipt):
+    pins = read_json(receipt).get('sources_sha256')
+    if not isinstance(pins, dict) or not pins:
+        raise ValueError(f'Missing sources_sha256 in {receipt.name}')
+    for name, expected in pins.items():
+        if not name.startswith('src/native/') or not isinstance(expected, str):
+            raise ValueError(f'Invalid native source pin: {name}')
+        if portable.digest(safe_path(root, name)) != expected.lower():
+            raise ValueError(f'Native source SHA-256 mismatch: {name} ({receipt.name})')
+
+
 def qt_receipt(receipt, files, version, root):
     lock = safe_path(root, 'packaging/requirements-quick.lock.txt').read_text(encoding='utf-8')
     pins = dict(re.findall(r'^([\w-]+)==[^ ]+ --hash=sha256:([a-f0-9]{64})$', lock, flags=re.M))
@@ -418,6 +429,9 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
                     generated_missing.append(name)
                 else:
                     raise ValueError(f'Input file missing: {name}')
+            for receipt in NATIVE.values():
+                if receipt in source_paths:
+                    verify_native_sources(root, source_paths[receipt])
             reserve = QT_PLAN_RESERVE + (GENERATED_PLAN_RESERVE if generated_missing else 0)
             budget = portable.variant_budget(variant)
             subtotal = sum(sizes.values())

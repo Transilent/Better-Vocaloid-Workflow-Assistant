@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from mirror_http_fixture import LoopbackServer
-from tools import release_gate, verify_qml_bindings
+from tools import release_gate, release_orchestrator as orchestrator, verify_qml_bindings
 from vwa.app import component_catalog, component_operations
 from vwa.preparation import download_sources
 
@@ -200,11 +201,15 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertFalse(hasattr(chorus_pitch_dsp, "_rubberband"))
         self.assertIn(chorus_pitch_dsp.resolve_pitch_engine("r3"), ("signalsmith", "vwa"))
 
-        # 2. Isolated copy sync_version_metadata updates all 6 files atomically
+        # 2. Isolated copy sync_version_metadata updates all seven version targets
         with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-", ignore_cleanup_errors=True) as tmp:
             fake = Path(tmp).resolve()
             (fake / "packaging" / "velopack-launcher").mkdir(parents=True)
             for rel in (
+                release_gate.WINGET,
+                "server.json",
+                "packaging/vwa-mcp/pyproject.toml",
+                "src/vwa/mcp/server.py",
                 "packaging/version.json",
                 "packaging/migration-rules.json",
                 "packaging/MigrationRules.cs",
@@ -212,14 +217,87 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
                 "packaging/velopack-launcher/VwaLauncher.csproj",
                 "pyproject.toml",
             ):
+                (fake / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / rel, fake / rel)
+            winget = fake / release_gate.WINGET
+            digest = winget.read_text().split("InstallerSha256: ")[1].splitlines()[0]
             res = release_gate.sync_version_metadata("4.0.0-beta.9", root=fake)
             self.assertEqual(res["version"], "4.0.0-beta.9")
             self.assertEqual(res["channel"], "beta")
-            self.assertEqual(len(res["updated"]), 6)
+            self.assertEqual(len(res["updated"]), 7)
+            self.assertIn("PackageVersion: 4.0.0-beta.9", winget.read_text())
+            self.assertIn("/v4.0.0-beta.9/VWA-Setup-4.0.0-beta.9-x64.exe", winget.read_text())
+            self.assertIn("InstallerSha256: " + digest, winget.read_text())
             self.assertIn('version = "4.0.0b9"', (fake / "pyproject.toml").read_text(encoding="utf-8"))
             vs = release_gate.check_version_sync(fake)
             self.assertTrue(vs["ok"], vs)
+            registry = fake / "server.json"
+            registry.write_text(json.dumps({**json.loads(registry.read_text()), "version": "0.0.0"}))
+            self.assertIn("vwa-mcp version mismatch", str(release_gate.check_version_sync(fake)["errors"]))
+
+    def test_release_preflight_and_channel_sync(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
+        args = ["--mode", "full", "--version", "4.5.0", "--maint-root", str(root),
+                "--release-dir", str(root), "--skip-ci-check"]
+        run = self.enterContext(patch.object(orchestrator, "_run"))
+        run.return_value.stdout = "a" * 40
+        with patch.object(release_gate, "run_preflight", return_value={"ok": True}):
+            orchestrator.main([*args, "--through", "preflight"])
+        self.assertIn("verify_packaging_safety.py", [Path(c.args[0][-1]).name for c in run.call_args_list])
+        channels = root / "channels.json"
+        orchestrator._write_json(channels, {"channels": {"stable": {"version": "4.5.0"}}})
+        plan = orchestrator.compute_stage_plan(version="4.5.0", mode="full", channel="stable", base_version=None)
+        for name in plan["stage2_metadata"]:
+            (root / "assets" / name).write_text("{}")
+        orchestrator.save_state(root, {"completed_stages": list(orchestrator.STAGES[:4]), "data": {}})
+        with patch.object(orchestrator.urllib.request, "urlopen") as request:
+            request.return_value.__enter__.return_value.read.return_value = b'{"Data":{"Files":[]}}'
+            with self.assertRaisesRegex(RuntimeError, "rev_meta"):
+                orchestrator.main([*args, "--through", "ms_stage2"])
+        self.assertNotIn("ms_stage2", orchestrator.load_state(root)["completed_stages"])
+        for rev in (None, "short", "x" * 40):
+            with self.assertRaisesRegex(RuntimeError, "rev_meta"):
+                orchestrator._require_pin(root, "stable", "4.5.0", rev)
+        orchestrator.save_state(root, {"completed_stages": list(orchestrator.STAGES[:6]),
+                                       "data": {"rev_meta": "a" * 40}})
+        run.reset_mock()
+        with patch.object(orchestrator, "_sync_ms_channels"):
+            orchestrator.main([*args, "--through", "sync_channels"])
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertEqual(command[1:4], ["release", "upload", "channels"])
+        self.assertIn("--clobber", command)
+        self.assertIn("a" * 40, channels.read_text())
+
+    def test_hotfix_inventory_and_winget_finalization(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
+        base = root / "base"
+        (base / "assets").mkdir(parents=True)
+        inventory = {"entries": [{"file": "src/old.py"}]}
+        summary = base / "program-update.json"
+        orchestrator._write_json(summary, inventory)
+        self.assertEqual(orchestrator._previous_inventory(base, root), summary)
+        orchestrator._write_json(summary, {"removed_count": 0})
+        with zipfile.ZipFile(base / "assets/VWA-Program-Update.zip", "w") as archive:
+            archive.writestr("update-inventory.json", json.dumps(inventory))
+        self.assertEqual(orchestrator._load_json(orchestrator._previous_inventory(base, root)), inventory)
+        winget = root / release_gate.WINGET
+        winget.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / release_gate.WINGET, winget)
+        orchestrator._write_json(root / "packaging/version.json", {"version": "4.5.0", "qt_version": "6.99"})
+        simulation = json.loads(orchestrator._simulation_version(root, "4.4.0", "stable"))
+        self.assertEqual(simulation["qt_version"], "6.99")
+        manifest = {"tag": "v4.5.0", "assets": [{"name": "VWA-Setup-4.5.0-x64.exe", "sha256": "ab" * 32}]}
+        orchestrator._write_json(root / "UPLOAD_MANIFEST.json", manifest)
+        orchestrator.save_state(root, {"completed_stages": list(orchestrator.STAGES[:-1]), "data": {}})
+        with patch.object(orchestrator, "ROOT", root):
+            orchestrator.main(["--mode", "full", "--version", "4.5.0", "--maint-root", str(root),
+                               "--release-dir", str(root), "--update-winget"])
+        self.assertIn("InstallerSha256: " + "AB" * 32, winget.read_text())
+        manifest["assets"][0]["sha256"] = "invalid"
+        orchestrator._write_json(root / "UPLOAD_MANIFEST.json", manifest)
+        with patch.object(orchestrator, "ROOT", root), self.assertRaises(ValueError):
+            orchestrator._finalize_winget(root, "4.5.0")
 
     def test_release_gate_verify_artifacts_and_live_http_mirror_check(self):
         with tempfile.TemporaryDirectory(prefix="vwa-stage3-rel-", ignore_cleanup_errors=True) as tmp:
@@ -496,7 +574,7 @@ class Tier2InfraTests(unittest.TestCase):
             clean, warnings = vwa_config.load_validated_config(root, persist_migration=True)
             assert clean["schema_version"] == vwa_config.CONFIG_SCHEMA_VERSION
             assert clean["theme"] == "system"
-            assert clean["download_workers"] == 4
+            assert clean["download_workers"] == vwa_config.CONFIG_DEFAULTS["download_workers"]
             assert clean["mdx_overlap"] == 0.5
             assert clean["check_for_updates"] is True
             assert clean["network_proxy_mode"] == "system"

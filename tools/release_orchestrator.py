@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,7 +132,7 @@ def _pin_channels_mirror_to_rev(
     rev_meta: str | None,
 ) -> bool:
     """Pin channels.json ModelScope mirror to rev_meta so clients never fetch stale release-assets.json."""
-    if not rev_meta or len(rev_meta) != 40 or not channels_path.is_file():
+    if not isinstance(rev_meta, str) or not re.fullmatch("[0-9a-fA-F]{40}", rev_meta) or not channels_path.is_file():
         return False
     ch_doc = _load_json(channels_path)
     ch_entry = (ch_doc.get("channels") or {}).get(channel)
@@ -149,6 +151,42 @@ def _pin_channels_mirror_to_rev(
     ch_entry["mirror_bases"] = existing
     _write_json(channels_path, ch_doc)
     return True
+
+
+def _require_pin(release_dir: Path, channel: str, version: str, rev_meta: str | None) -> None:
+    if not _pin_channels_mirror_to_rev(release_dir / "channels.json", channel=channel,
+                                       version=version, rev_meta=rev_meta):
+        raise RuntimeError(f"Cannot pin channels.json for {channel} {version}. "
+                           "Stage 2 requires a 40-hex rev_meta and matching channel metadata.")
+
+
+def _previous_inventory(base: Path, release_dir: Path) -> Path | None:
+    for name in ("program-update.json", "update-inventory.json"):
+        path = base / name
+        if path.is_file() and isinstance(_load_json(path).get("entries"), list):
+            return path
+    # program-update.json can be a checksum summary. The ZIP carries the actual entries.
+    archive = base / "assets/VWA-Program-Update.zip"
+    if archive.is_file():
+        with zipfile.ZipFile(archive) as zf:
+            inventory = json.loads(zf.read("update-inventory.json"))
+        if not isinstance(inventory.get("entries"), list):
+            raise ValueError(f"Missing inventory entries in {archive}")
+        path = release_dir / "previous-inventory.json"
+        _write_json(path, inventory)
+        return path
+    return None
+
+
+def _finalize_winget(release_dir: Path, version: str) -> None:
+    manifest = _load_json(release_dir / "UPLOAD_MANIFEST.json")
+    name = f"VWA-Setup-{version}-x64.exe"
+    matches = [row for row in manifest["assets"] if row["name"] == name]
+    if manifest["tag"] != f"v{version}" or len(matches) != 1 or not matches[0].get("sha256"):
+        raise ValueError(f"Expected one checksum for {name} in UPLOAD_MANIFEST.json")
+    if _load_json(ROOT / "packaging/version.json")["version"] != version:
+        raise ValueError("Winget release differs from the checkout version")
+    release_gate.update_winget(ROOT, version, matches[0]["sha256"])
 
 
 def load_state(release_dir: Path) -> dict:
@@ -219,6 +257,11 @@ def _discover_stage1_payloads(assets_dir: Path, plan: dict) -> list[str]:
     return [n for n in names if n != "VWA-Windows-x64.zip"]
 
 
+def _simulation_version(root: Path, version: str, channel: str) -> str:
+    return json.dumps({"version": version, "channel": channel, "desktop_frontend": "quick",
+                       "qt_version": _load_json(root / "packaging/version.json")["qt_version"]})
+
+
 def _verify_gate_a_inapp_hotfix(
     *,
     assets_dir: Path,
@@ -238,12 +281,7 @@ def _verify_gate_a_inapp_hotfix(
         sim = Path(tmp) / "sim-base"
         (sim / "dependencies").mkdir(parents=True, exist_ok=True)
         (sim / "version.json").write_text(
-            json.dumps({
-                "version": base_version,
-                "channel": "beta" if "-" in base_version else "stable",
-                "desktop_frontend": "quick",
-                "qt_version": "6.10.3",
-            }),
+            _simulation_version(root, base_version, "beta" if "-" in base_version else "stable"),
             encoding="utf-8",
         )
         shutil.copyfile(root / "dependencies" / "manifest.json", sim / "dependencies" / "manifest.json")
@@ -380,6 +418,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
             raise RuntimeError("Preflight gate failed:\n" + json.dumps(pf, ensure_ascii=False, indent=2))
         _run([sys.executable, "-B", str(ROOT / "tools" / "verify_invariants.py")])
         _run([sys.executable, "-B", str(ROOT / "tools" / "ci_hygiene_check.py")])
+        _run([sys.executable, "-B", str(ROOT / "tools" / "verify_packaging_safety.py")])
         head = _run([git_exe, "-C", str(ROOT), "rev-parse", "HEAD"], capture=True).stdout.strip()
         data["commit_sha"] = head
         if not args.skip_ci_check:
@@ -403,6 +442,8 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
             if prog_zip.exists():
                 prog_zip.unlink()
             prev_inv = args.previous_inventory
+            if prev_inv is None and args.mode == "hotfix":
+                prev_inv = _previous_inventory(base_release_dir, release_dir)
             prog_record = build_app_update.build(prog_zip, previous_inventory=prev_inv)
             _write_json(release_dir / "program-update.json", prog_record)
             data["program_update"] = prog_record
@@ -586,16 +627,10 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         api = f"https://www.modelscope.cn/api/v1/datasets/{MS_REPO}/repo/tree?Revision=master&Root=v{version}"
         with urllib.request.urlopen(urllib.request.Request(api, headers=UA), timeout=30) as resp:
             files = json.loads(resp.read().decode("utf-8"))["Data"]["Files"]
-        by_name = {f["Name"]: f["Revision"] for f in files}
+        by_name = {f["Name"]: f.get("Revision") for f in files}
         rev_meta = by_name.get("release-assets.json")
-        if rev_meta and len(rev_meta) == 40:
-            data["rev_meta"] = rev_meta
-            _pin_channels_mirror_to_rev(
-                release_dir / "channels.json",
-                channel=channel,
-                version=version,
-                rev_meta=rev_meta,
-            )
+        _require_pin(release_dir, channel, version, rev_meta)
+        data["rev_meta"] = rev_meta
         receipt = {
             "tag": f"v{version}",
             "mode": args.mode,
@@ -635,19 +670,11 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         receipt_path = release_dir / "MODELSCOPE-RECEIPT.json"
         if not rev_meta and receipt_path.is_file():
             rev_meta = _load_json(receipt_path).get("rev_meta")
-        _pin_channels_mirror_to_rev(
-            release_dir / "channels.json",
-            channel=channel,
-            version=version,
-            rev_meta=rev_meta,
-        )
+        _require_pin(release_dir, channel, version, rev_meta)
         _sync_ms_channels(release_dir / "channels.json", ms_packages, net_env,
                           f"Update channels.json {channel} to VWA v{version}")
-        ch_rel = json.loads(_run([gh_exe, "api", f"repos/{REPO}/releases/tags/channels"], env=net_env, capture=True).stdout)
-        for asset in ch_rel.get("assets", []):
-            if asset.get("name") == "channels.json":
-                _run([gh_exe, "api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{asset['id']}"], env=net_env)
-        _run([gh_exe, "release", "upload", "channels", str(release_dir / "channels.json"), "--repo", REPO], env=net_env)
+        _run([gh_exe, "release", "upload", "channels", str(release_dir / "channels.json"),
+              "--clobber", "--repo", REPO], env=net_env)
         mark("sync_channels")
 
     # 8. live_verify
@@ -658,7 +685,9 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
             with tempfile.TemporaryDirectory(prefix="vwa-live-", ignore_cleanup_errors=True) as tmp:
                 sim = Path(tmp) / "sim"
                 (sim / "dependencies").mkdir(parents=True)
-                (sim / "version.json").write_text(json.dumps({"version": base_version, "channel": channel, "desktop_frontend": "quick", "qt_version": "6.10.3"}), encoding="utf-8")
+                (sim / "version.json").write_text(
+                    _simulation_version(ROOT, base_version, channel), encoding="utf-8",
+                )
                 shutil.copyfile(ROOT / "dependencies" / "manifest.json", sim / "dependencies" / "manifest.json")
                 with patch.object(updater, "ROOT", sim):
                     res = updater.check_release(source="auto", channel=channel)
@@ -668,6 +697,8 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
 
     # 9. finalize
     if "finalize" not in done and STAGES.index("finalize") <= through_idx:
+        if args.update_winget:
+            _finalize_winget(release_dir, version)
         for tmp_dir in (".ms_stage_payload", ".ms_stage_meta", ".ms_stage_channels"):
             p = release_dir / tmp_dir
             if p.exists():
@@ -705,6 +736,7 @@ def main(argv: list[str] | None = None) -> int:
     cli.add_argument("--ms-packages", type=Path, default=None)
     cli.add_argument("--through", choices=STAGES, default=None, help="Stop cleanly after the named stage")
     cli.add_argument("--skip-ci-check", action="store_true")
+    cli.add_argument("--update-winget", action="store_true", help="Finalize the local Winget manifest from UPLOAD_MANIFEST.json")
     cli.add_argument("--dry-run", action="store_true")
     args = cli.parse_args(argv)
     result = run_orchestrator(args)

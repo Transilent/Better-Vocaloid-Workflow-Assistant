@@ -1,6 +1,6 @@
 # M6C 多语种歌声强制对齐金标评测
 
-2026-12-21 · [评测入口](../tools/benchmark_alignment_gold.py) · [评分与适配器](../src/vwa/analysis/alignment_benchmark.py) · [隔离测试](../tests/test_m6c_alignment_benchmark.py)
+2026-12-21 · [评测入口](../tools/benchmark_alignment_gold.py) · [评分与适配器](../src/vwa/analysis/alignment_benchmark.py) · [隔离测试](../tests/test_tuning_expression.py)
 
 ## 1. 技术选型与核查依据
 

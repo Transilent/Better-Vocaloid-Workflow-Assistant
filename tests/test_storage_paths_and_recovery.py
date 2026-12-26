@@ -211,7 +211,10 @@ print("SPLIT_OK")
 
             self.assertEqual(detect_legacy_install((base / "empty", legacy), data_root=data_root), legacy)
 
+            tickets = legacy / "feedback-tickets.json"
+            tickets.write_bytes(b'{"tickets":[{"ticket_id":"test"}]}')
             receipt = migrate_legacy_data(legacy, data_root)
+            self.assertEqual((data_root / tickets.name).read_bytes(), tickets.read_bytes())
             self.assertIsNotNone(receipt)
             self.assertFalse(receipt.get("skipped", False))
             self.assertTrue((data_root / RECEIPT_REL).is_file())
@@ -251,6 +254,7 @@ def _seed_old_install(root: Path, version: str = '2.1.0') -> None:
     }, ensure_ascii=False, indent=2), encoding='utf-8')
     (root / 'cache').mkdir(exist_ok=True)
     (root / 'cache/workspace.json').write_text(json.dumps({'theme': 'light', 'scale': 1.15}), encoding='utf-8')
+    (root / 'feedback-tickets.json').write_text('{"tickets":[{"ticket_id":"example"}]}', encoding='utf-8')
     (root / 'cache/recent-items.json').write_text(
         json.dumps([{'path': str(root / 'jobs/song_alpha/audio/lead.wav'), 'kind': 'audio'}]),
         encoding='utf-8',
@@ -361,6 +365,8 @@ class DataMigratorTests(unittest.TestCase):
 
             # State JSONs migrated & paths rewritten
             self.assertEqual(json.loads((new_dir / 'cache/workspace.json').read_text(encoding='utf-8'))['scale'], 1.15)
+            self.assertEqual(json.loads((new_dir / 'feedback-tickets.json').read_text(encoding='utf-8')),
+                             {'tickets': [{'ticket_id': 'example'}]})
             recent = json.loads((new_dir / 'cache/recent-items.json').read_text(encoding='utf-8'))
             self.assertEqual(Path(recent[0]['path']).resolve(), (new_dir / 'jobs/song_alpha/audio/lead.wav').resolve())
 
