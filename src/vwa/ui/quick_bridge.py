@@ -1330,8 +1330,14 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         missing = list(plan['missingIds'])
         if plan['ready']:
             core = ['ffmpeg']
-            if draft['target'] != 'separation':
+            if separator == 'builtin':
+                core.append('uvr_inst')
+            if data.injecting:
                 core.append('rmvpe')
+                if draft['project_formats']:
+                    core.append('export_engine')
+            elif draft['target'] != 'separation':
+                core.extend(('game', 'rmvpe'))
                 if draft['project_formats']:
                     core.append('export_engine')
                 if draft['recognize_lyrics']:
@@ -1339,8 +1345,18 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                     if draft['language'] == 'ja':
                         core.extend(('romaji_asr', 'kashi_g2p'))
             missing.extend(key for key in core if key in rows and rows[key]['status'] in ('missing', 'partial', 'damaged'))
+            missing = list(dict.fromkeys(missing))
+            if 'uvr_inst' in missing and 'builtin' in missing and rows.get('builtin', {}).get('status') == 'ready':
+                missing.remove('builtin')
         return {**plan, 'missingIds': missing, 'summary': ' · '.join(lines), 'missingComponents': [
-            {'id': key, 'title': tr(rows[key]['title']) if key in rows else key} for key in missing]}
+            {
+                'id': key,
+                'title': tr(rows[key]['title']) if key in rows else key,
+                'canInstall': bool(rows[key].get('can_install')) if key in rows else False,
+                'downloadBytes': int(rows[key].get('download_bytes') or 0) if key in rows else 0,
+            }
+            for key in missing
+        ]}
 
     @Property(str, notify=selectionChanged)
     def selectedId(self):

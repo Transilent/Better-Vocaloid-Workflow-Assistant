@@ -280,6 +280,77 @@ class UxContradictionGuardsTests(unittest.TestCase):
         self.assertIn('QTimer.singleShot(0, self, _apply)', dlv_src)
         self.assertNotIn('QTimer.singleShot(0, _apply)', dlv_src)
 
+    def test_pm043_preparation_qml_exposes_one_click_core_fix_and_guards_empty_missing(self):
+        prep_qml = (ROOT / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
+        self.assertIn('missingItems.length > 0 && (', prep_qml)
+        self.assertIn('controller.installMissingPreparationComponents()', prep_qml)
+        self.assertIn('objectName: "preparationFixComponents"', prep_qml)
+        self.assertIn('page.task.recovery_action === "components"', prep_qml)
+
+    @unittest.skipUnless(_HAS_PYSIDE6, 'PySide6 unavailable in --ci-l0')
+    def test_pm043_core_missing_components_preflight_and_batch_install(self):
+        from vwa.preparation.preparation_commands import PreparationDraft
+        from vwa.state.workspace_controller import WorkspaceController
+        from vwa.ui.quick_bridge import QuickBridge
+
+        state = WorkspaceController()
+        state.draft = PreparationDraft().edit('language', 'zh').edit('separator_model', 'dual')
+        rows = [
+            {'id': 'builtin', 'title': '内置快速分离（Karaoke 2）', 'status': 'ready', 'can_use': False, 'can_install': False, 'download_bytes': 0},
+            {'id': 'uvr_inst', 'title': '人声伴奏基础分离（UVR Inst HQ 3）', 'status': 'missing', 'can_use': False, 'can_install': True, 'download_bytes': 64_000_000},
+            {'id': 'game', 'title': '人声自动扒谱（GAME）', 'status': 'missing', 'can_use': False, 'can_install': True, 'download_bytes': 220_000_000},
+            {'id': 'rmvpe', 'title': '音高曲线提取（RMVPE）', 'status': 'ready', 'can_use': True, 'can_install': False, 'download_bytes': 0},
+            {'id': 'ffmpeg', 'title': 'FFmpeg', 'status': 'ready', 'can_use': True, 'can_install': False, 'download_bytes': 0},
+            {'id': 'tifa', 'title': 'TiFA', 'status': 'ready', 'can_use': True, 'can_install': False, 'download_bytes': 0},
+            {'id': 'chinese', 'title': 'Qwen3-ASR', 'status': 'ready', 'can_use': True, 'can_install': False, 'download_bytes': 0},
+            {'id': 'export_engine', 'title': 'LibreSVIP', 'status': 'ready', 'can_use': True, 'can_install': False, 'download_bytes': 0},
+        ]
+        state.set_catalog(state.runtime, rows)
+
+        opened = []
+        advanced = []
+        single_installed = []
+
+        class FakeBridge:
+            componentBusy = False
+            loading = False
+            _closed = False
+            _bundle_state = None
+
+            def __init__(self, app_state):
+                self.state = app_state
+
+            @property
+            def componentTaskPlan(self):
+                return QuickBridge.componentTaskPlan.fget(self)
+
+            def openStageTool(self, route, stage):
+                opened.append((route, stage))
+
+            def installPreparationComponent(self, cid):
+                single_installed.append(cid)
+
+            def _advance_bundle_queue(self):
+                advanced.append(list((self._bundle_state or {}).get('pending') or ()))
+
+        bridge = FakeBridge(state)
+        plan = bridge.componentTaskPlan
+        # Redundant ready 'builtin' must be suppressed when 'uvr_inst' is the actual missing file
+        self.assertEqual(plan['missingIds'], ['uvr_inst', 'game'])
+        self.assertTrue(all(item['canInstall'] for item in plan['missingComponents']))
+
+        QuickBridge.installMissingPreparationComponents(bridge)
+        self.assertEqual(opened, [('components', 'processing')])
+        self.assertEqual(advanced, [['uvr_inst', 'game']])
+
+        # Single missing installable component dispatches directly without batch bundle state
+        rows[1] = {**rows[1], 'status': 'ready', 'can_use': True, 'can_install': False}
+        rows[0] = {**rows[0], 'can_use': True}
+        state.set_catalog(state.runtime, rows)
+        bridge._bundle_state = None
+        QuickBridge.installMissingPreparationComponents(bridge)
+        self.assertEqual(single_installed, ['game'])
+
 
 if __name__ == '__main__':
     unittest.main()

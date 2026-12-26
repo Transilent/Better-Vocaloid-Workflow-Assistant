@@ -131,7 +131,8 @@ def missing_guidance(errors):
         parts.append('日语模型缺失（日语歌词识别 · Romaji ASR）。请恢复“日语歌词识别”对应的模型文件。')
     other = sorted(labels - {QWEN_TITLE, '日语歌词识别'})
     if other:
-        parts.append('同时缺少：' + '、'.join(other) + '。运行库与模型可在配套文件中恢复。')
+        prefix = '同时缺少：' if parts else '缺少：'
+        parts.append(prefix + '、'.join(other) + '。请前往「模型与组件」一键安装或修复缺失组件。')
     if not parts and errors and all(error.get('component') != 'dependency_file' for error in errors):
         parts.append('缺少所需组件，请打开模型与组件页检查并补装。')
     return ' '.join(parts) or '所需运行库或模型缺失。'

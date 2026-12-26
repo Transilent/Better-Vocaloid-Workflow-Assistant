@@ -218,6 +218,54 @@ class LocalJournal(unittest.TestCase):
         self.assertEqual(diag.failure_fields(raw='Error transferring resource - server replied: Bad Gateway')['code'], 'http')
         self.assertEqual(diag.failure_fields(raw='<urlopen error [WinError 10061] Connection refused>')['code'], 'network')
 
+    def test_missing_dependency_and_native_audio_classification_and_redaction(self):
+        from vwa.app import error_recovery
+        from vwa.mixdown.mixdown_native_output import NativeOutputError
+        from vwa.preparation import check_dependencies
+
+        single_msg = check_dependencies.missing_guidance([
+            {'component': 'dependency_file', 'file': 'dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx/encoder.onnx'},
+        ])
+        self.assertTrue(single_msg.startswith('缺少：MIDI 提取'), single_msg)
+        self.assertNotIn('同时缺少', single_msg)
+        self.assertIn('模型与组件', single_msg)
+
+        for sample in (
+            single_msg,
+            '同时缺少：MIDI 提取。运行库与模型可在配套文件中恢复。',
+        ):
+            explained = error_recovery.explain(sample)
+            self.assertEqual(explained['action'], 'components', sample)
+            self.assertEqual(explained['title'], '所需组件未就绪', sample)
+            self.assertEqual(diag.failure_fields(raw=sample)['code'], 'dependency', sample)
+
+        self.assertEqual(diag.failure_fields(NativeOutputError('WASAPI start failed'))['code'], 'device')
+
+        self.journal.event('started', id='aa11bb22cc33', kind='component', component='rmvpe', action='install')
+        self.journal.event('started', id='aa11bb22cc44', kind='component', component='game', action='install')
+        recorded_components = [row.get('component') for row in self.journal.history()[-2:]]
+        self.assertEqual(recorded_components, ['rmvpe', 'game'])
+
+        import zipfile
+        bundle = self.root / 'diag-redacted.zip'
+        fake_dep_report = {
+            'state': 'failed',
+            'checked_files': 10,
+            'qt6_ready': True,
+            'native_audio': {},
+            'errors': [
+                {'component': 'mdx_model', 'file': str(self.root / 'dependencies/models/UVR-MDX-NET-Inst_HQ_3.onnx'), 'reason': None},
+                {'component': 'mdx_metadata', 'file': r'C:\Users\AliceSecret\VWA\dependencies\models\mdx-model-data.json', 'reason': r'missing under C:\Users\AliceSecret\VWA'},
+            ],
+        }
+        diag.export_diagnostic_bundle(bundle, 'summary', root=self.root, dependency_check=lambda full=False: fake_dep_report)
+        with zipfile.ZipFile(bundle, 'r') as zf:
+            dep_json = zf.read('dependency-quick-check.json').decode('utf-8')
+        self.assertNotIn(str(self.root), dep_json)
+        self.assertNotIn('AliceSecret', dep_json)
+        self.assertIn('<VWA_ROOT>', dep_json)
+        self.assertIn('<USER_HOME>', dep_json)
+
 
 class IssuePackageTests(unittest.TestCase):
     def test_strict_projection_drops_free_form_values_and_identifiers(self):

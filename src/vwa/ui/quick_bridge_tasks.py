@@ -312,6 +312,35 @@ class QuickBridgeTasksMixin:
         }
         self._advance_bundle_queue()
 
+    @Slot()
+    def installMissingPreparationComponents(self):
+        if self.componentBusy or self.loading or self._closed:
+            return
+        plan = self.componentTaskPlan
+        if not plan.get('ready'):
+            plan = self.refreshPreparationPlan()
+        rows = {row['id']: row for row in self.state.rows}
+        queue = [
+            key for key in plan.get('missingIds', ())
+            if key in rows and rows[key].get('can_install')
+        ]
+        if not queue:
+            self.openStageTool('components', 'processing')
+            return
+        self.openStageTool('components', 'processing')
+        if len(queue) == 1:
+            self.installPreparationComponent(queue[0])
+            return
+        from vwa.app.i18n import tr
+        self._bundle_state = {
+            'id': 'preparation_missing',
+            'title': tr('当前准备所需组件'),
+            'pending': queue,
+            'step': 0,
+            'total': len(queue),
+        }
+        self._advance_bundle_queue()
+
     def _advance_bundle_queue(self):
         state = self._bundle_state or {}
         pending = list(state.get('pending') or ())

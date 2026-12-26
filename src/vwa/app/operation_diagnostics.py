@@ -79,7 +79,11 @@ _CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'asr_timeout', '
                     'http', 'checksum', 'range', 'disk_full', 'file_busy', 'permission',
                     'file_missing', 'file_exists', 'dependency', 'device', 'memory', 'child_exit',
                     'io', 'runtime', 'callback', 'qt', 'log_unavailable'))
-_COMPONENTS = ('roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'jizura_pv', 'chinese', 'expression', 'builtin')
+_COMPONENTS = (
+    'roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'jizura_pv',
+    'chinese', 'expression', 'builtin', 'uvr_inst', 'romaji_asr', 'kashi_g2p',
+    'tifa', 'game', 'rmvpe', 'ffmpeg', 'export_engine',
+)
 _SOURCES = ('auto', 'direct', 'mirror', 'modelscope', 'github-release', 'hf-mirror',
             'pypi-tuna', 'pypi-aliyun', 'pypi-ustc', 'pytorch-sjtu', 'gitproxy', 'gh-proxy', 'r2')
 _EVENT_TEXT = {
@@ -223,7 +227,9 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             code = 'file_exists'
         elif isinstance(error, FileNotFoundError):
             code = 'file_missing'
-        elif isinstance(error, ImportError) or 'dll load failed' in message or '组件未就绪' in message:
+        elif isinstance(error, ImportError) or any(word in message for word in (
+                'dll load failed', '组件未就绪', '同时缺少', '缺少：', '配套文件中恢复',
+                '运行库与模型', '模型缺失', '尚未安装', '模型与组件')):
             code = 'dependency'
         elif 'sha-256' in message or type(error).__name__ == 'ChecksumMismatch':
             code = 'checksum'
@@ -231,7 +237,8 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             code = 'range'
         elif isinstance(error, MemoryError) or 'out of memory' in message:
             code = 'memory'
-        elif any(word in message for word in ('887a0005', '887a0006', '887a0007', '887a0020', 'cuda error', 'directml 推理中断')):
+        elif type(error).__name__ == 'NativeOutputError' or any(
+                word in message for word in ('887a0005', '887a0006', '887a0007', '887a0020', 'cuda error', 'directml 推理中断')):
             code = 'device'
         elif is_asr_timeout(message):
             code = 'asr_timeout'
@@ -1060,7 +1067,11 @@ def export_diagnostic_bundle(
                     'native_audio': res.get('native_audio'),
                     'error_count': len(res.get('errors') or ()),
                     'errors_sample': [
-                        {'component': e.get('component'), 'file': e.get('file'), 'reason': e.get('reason')}
+                        {
+                            'component': e.get('component'),
+                            'file': redact_diagnostic_text(str(e.get('file')), root, extra_roots=(raw_root,)) if e.get('file') is not None else None,
+                            'reason': redact_diagnostic_text(str(e.get('reason')), root, extra_roots=(raw_root,)) if e.get('reason') is not None else None,
+                        }
                         for e in (res.get('errors') or ())[:20]
                     ],
                 }

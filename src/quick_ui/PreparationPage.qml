@@ -150,8 +150,10 @@ Rectangle {
             (missingSeparator && separatorComponentIds.includes(row.id))
             || lyricsComponentIds.includes(row.id)
             || (row.id === "expression" && (injecting || fullReference)))
-    readonly property bool canOfferQuickInstall: missingItems.every(row =>
-        separatorComponentIds.includes(row.id) || row.id === "chinese" || row.id === "expression")
+    readonly property bool canOfferQuickInstall: missingItems.length > 0 && (
+        missingItems.some(row => !!row.canInstall)
+        || missingItems.every(row =>
+            separatorComponentIds.includes(row.id) || row.id === "chinese" || row.id === "expression"))
     readonly property bool needsComponents: !done && !task.can_retry && (hasInput || queue.length > 0)
         && missingItems.length > 0
     readonly property string componentSummary: missingItems.map(row => row.title).join(" · ")
@@ -178,7 +180,7 @@ Rectangle {
         if (!componentPlan.ready && typeof controller.refreshPreparationPlan === "function")
             controller.refreshPreparationPlan()
         if (missingItems.length) {
-            if (canUseCoreOptions && canOfferQuickInstall) missingComponentDialog.open()
+            if (canOfferQuickInstall || canUseCoreOptions) missingComponentDialog.open()
             else reviewComponents()
         }
         else if (queue.length)
@@ -195,7 +197,7 @@ Rectangle {
             controller.refreshPreparationPlan()
         if (missingItems.length) {
             _pendingRedo = true
-            if (canUseCoreOptions && canOfferQuickInstall) missingComponentDialog.open()
+            if (canOfferQuickInstall || canUseCoreOptions) missingComponentDialog.open()
             else reviewComponents()
         } else {
             _pendingRedo = false
@@ -1714,6 +1716,20 @@ Rectangle {
                     onClicked: page.controller.openSettingsTab("hardware")
                 }
                 Action {
+                    objectName: "preparationFixComponents"
+                    visible: !page.busy && page.task.state === "failed" && page.task.recovery_action === "components"
+                    enabled: !page.locked
+                    primary: true
+                    leadingGlyph: "nav_components"
+                    text: page.canOfferQuickInstall ? page.t("一键安装缺失组件") : page.t("前往补齐组件")
+                    onClicked: {
+                        if (page.canOfferQuickInstall && typeof page.controller.installMissingPreparationComponents === "function")
+                            page.controller.installMissingPreparationComponents()
+                        else
+                            page.reviewComponents()
+                    }
+                }
+                Action {
                     objectName: "preparationFailureFeedback"
                     visible: !page.busy && page.task.state === "failed"
                     leadingGlyph: "feedback"
@@ -2224,10 +2240,10 @@ Rectangle {
         objectName: "preparationMissingComponentDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: 460
+        width: 480
         theme: dialogTheme
         modal: true
-        title: page.t("当前选项需要可选组件")
+        title: page.t("当前方案缺少所需组件")
         contentItem: ColumnLayout {
             spacing: 10
             Label {
@@ -2235,9 +2251,14 @@ Rectangle {
                 wrapMode: Text.Wrap
                 color: page.theme.text
                 font.pixelSize: 13
-                text: (page.missingSeparator ? page.t("• 当前所选分离引擎尚未安装（可切换为内置快速分离立即运行）。") + "\n" : "")
-                    + (page.missingChineseAsr ? page.t("• 中文自动歌词识别需要歌词识别组件（也可先关闭“写入歌词”直接扒谱生成工程）。") + "\n" : "")
-                    + (page.missingWorld ? page.t("• 导出虚拟歌手工程需要唱腔分析组件（点击下方一键安装即可）。") : "")
+                text: {
+                    const lines = page.missingItems.map(row => "• " + row.title)
+                    if (page.canUseCoreOptions)
+                        lines.push(page.t("可点击下方一键补齐全部缺失组件，或先切换为内置选项立即运行。"))
+                    else
+                        lines.push(page.t("点击下方「一键安装缺失组件」即可从魔搭自动补齐并继续准备。"))
+                    return lines.join("\n")
+                }
             }
             RowLayout {
                 Layout.fillWidth: true; spacing: 6
@@ -2247,21 +2268,26 @@ Rectangle {
                 }
                 Item { Layout.fillWidth: true }
                 Action {
-                    text: page.t("安装所需组件")
+                    objectName: "preparationInstallMissingComponents"
+                    visible: page.canOfferQuickInstall
+                    primary: !page.canUseCoreOptions
+                    text: page.missingItems.length > 1 ? page.t("一键安装缺失组件") : page.t("安装所需组件")
                     onClicked: {
-                        const bundleId = page.missingSeparator ? (page.engine.bundle_id || "") : ""
-                        const targetId = page.missingSeparator ? page.engine.id
-                            : (page.missingItems.length ? page.missingItems[0].id : "chinese")
+                        const bundleId = page.missingSeparator && page.missingItems.every(row =>
+                            page.separatorComponentIds.includes(row.id)) ? (page.engine.bundle_id || "") : ""
                         missingComponentDialog.close()
                         if (bundleId && typeof page.controller.installComponentBundle === "function")
                             page.controller.installComponentBundle(bundleId)
-                        else
-                            page.controller.installPreparationComponent(targetId)
+                        else if (typeof page.controller.installMissingPreparationComponents === "function")
+                            page.controller.installMissingPreparationComponents()
+                        else if (page.missingItems.length)
+                            page.controller.installPreparationComponent(page.missingItems[0].id)
                     }
                 }
                 Action {
                     objectName: "preparationContinueWithCore"
-                    primary: true
+                    visible: page.canUseCoreOptions
+                    primary: page.canUseCoreOptions
                     text: page.t("用内置选项立即开始")
                     onClicked: {
                         const isRedo = page._pendingRedo
