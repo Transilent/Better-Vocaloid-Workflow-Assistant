@@ -24,6 +24,6 @@ Installers:
     InstallerType: exe
     Scope: user
     InstallerUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.2.1/VWA-Setup-4.2.1-x64.exe
-    InstallerSha256: 794B55C5C636E1983E687EE9A11506DC3F7C23D44B4D1C82BAE0BDC683DABAC8
+    InstallerSha256: 31297198ACB349A61D0538945087AAB768B2D8776BA0CEB4299EA52E47916A50
 ManifestType: singleton
 ManifestVersion: 1.6.0
