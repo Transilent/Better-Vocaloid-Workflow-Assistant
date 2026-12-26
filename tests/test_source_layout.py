@@ -13,6 +13,7 @@ if str(APP) not in sys.path:
 
 from tools.build_portable import package_sources
 from tools.package_inventory import load_source_inventory, select_application_entries
+from tools.select_impacted_tests import impacted_tests
 from tools.update_apply import validate_file, validate_quick_program
 from tools.verify_source_layout import verify
 shell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -24,6 +25,10 @@ for entry in portable:
         validate_file({'file': name, 'bytes': 0, 'sha256': '0' * 64})
 
 canonical_count = verify(APP)
+qml_guards = {'test_governance_guards.py', 'test_wave3_qml_zero_warning_gate.py',
+              'test_qml_loader_and_dialog_matrix.py'}
+assert qml_guards | {'test_workspace_routes.py'} <= set(impacted_tests(APP, ['src/quick_ui/core/ArtifactDrawer.qml']))
+assert qml_guards | {'test_chorus_workbench.py'} <= set(impacted_tests(APP, ['src/quick_ui/ChorusTimeline.qml']))
 source_map = package_sources()
 _, rows = load_source_inventory(APP)
 candidate, _, _ = select_application_entries(rows)

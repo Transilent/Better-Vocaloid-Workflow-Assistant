@@ -1,4 +1,5 @@
 """Run with --installed to smoke-test the console script from a clean venv."""
+import ast
 import importlib.util
 import json
 import os
@@ -149,7 +150,106 @@ class Smoke(unittest.TestCase):
             importlib.import_module(name)
 
 
+class WindowsImports(ast.NodeVisitor):
+    """Inspect code executed on import, including class bodies and function defaults."""
+
+    def __init__(self):
+        self.aliases = {}
+        self.errors = []
+
+    def check(self, node, name):
+        if name.split('.')[0] in {'winreg', 'msvcrt', 'winsound', 'nt'} or name in {
+            'os.startfile', 'ctypes.windll', 'ctypes.WinDLL'
+        }:
+            self.errors.append((node.lineno, name))
+
+    def visit_Import(self, node):
+        for alias in node.names:
+            self.check(node, alias.name)
+            if alias.asname:
+                self.aliases[alias.asname] = alias.name
+
+    def visit_ImportFrom(self, node):
+        if not node.level:
+            for alias in node.names:
+                self.check(node, f'{node.module}.{alias.name}')
+
+    def visit_Attribute(self, node):
+        if isinstance(node.value, ast.Name):
+            name = node.value.id
+            self.check(node, f'{self.aliases.get(name, name)}.{node.attr}')
+        self.generic_visit(node)
+
+    def visit_If(self, node):
+        test = node.test
+        if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], (ast.Eq, ast.NotEq)):
+            pair = {ast.unparse(test.left), ast.unparse(test.comparators[0])}
+            if pair in ({"os.name", "'nt'"}, {"sys.platform", "'win32'"}):
+                for stmt in node.orelse if isinstance(test.ops[0], ast.Eq) else node.body:
+                    self.visit(stmt)
+                return
+        self.generic_visit(node)
+
+    def visit_Try(self, node):
+        def catches_import_error(handler):
+            types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            return any(isinstance(t, ast.Name) and t.id == 'ImportError' for t in types)
+
+        if any(catches_import_error(handler) for handler in node.handlers):
+            for stmt in (*node.handlers, *node.orelse, *node.finalbody):
+                self.visit(stmt)
+        else:
+            self.generic_visit(node)
+
+    def visit_FunctionDef(self, node):
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        self.visit(node.args)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Lambda(self, node):
+        self.visit(node.args)
+
+
 class Package(unittest.TestCase):
+    def test_windows_import_guard_branches(self):
+        guard = WindowsImports()
+        guard.visit(ast.parse("""
+import ctypes as api
+if os.name == 'nt':
+    import winreg
+else:
+    import winsound
+if sys.platform != 'win32':
+    api.windll.kernel32
+else:
+    import msvcrt
+try:
+    import nt
+except ImportError:
+    from os import startfile
+class Example:
+    library = api.WinDLL('example')
+    def deferred(self):
+        import winreg
+"""))
+        self.assertEqual([name for _, name in guard.errors],
+                         ['winsound', 'ctypes.windll', 'os.startfile', 'ctypes.WinDLL'])
+
+    def test_staged_windows_imports(self):
+        from tools import build_vwa_mcp_wheel as builder
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            builder.stage(root)
+            files = sorted(root.rglob('*.py'))
+            self.assertTrue(files)
+            for path in files:
+                with self.subTest(module=path.relative_to(root)):
+                    guard = WindowsImports()
+                    guard.visit(ast.parse(path.read_bytes(), filename=str(path)))
+                    self.assertEqual(guard.errors, [])
+
     def test_metadata(self):
         registry = json.loads((ROOT / 'server.json').read_text(encoding='utf-8'))
         folder = ROOT / 'packaging/vwa-mcp'

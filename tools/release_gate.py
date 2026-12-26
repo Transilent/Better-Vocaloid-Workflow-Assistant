@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -194,39 +195,115 @@ def check_version_sync(root: Path = ROOT) -> dict:
 
 
 def _find_qmllint(root: Path) -> str | None:
-    executable = shutil.which("qmllint.exe") or shutil.which("qmllint")
-    if not executable:
-        # PySide6 wheels and the Qt SDK commonly keep tools outside PATH.
-        candidates = [
-            root / "runtime/qt6/PySide6/qmllint.exe",
-            Path(sys.executable).parent / "Lib/site-packages/PySide6/qmllint.exe",
-        ]
-        for variable in ("VWA_TEST_QT6_ROOT", "QTDIR", "QT_ROOT_DIR"):
-            if os.environ.get(variable):
-                folder = Path(os.environ[variable])
-                candidates.extend((folder / "bin/qmllint.exe", folder / "PySide6/qmllint.exe"))
-        executable = next((str(path) for path in candidates if path.is_file()), None)
-    return executable
+    names = ("qmllint.exe", "qmllint", "pyside6-qmllint.exe", "pyside6-qmllint")
+    folders = []
+    for variable in ("VWA_TEST_QT6_ROOT", "QTDIR", "QT_ROOT_DIR"):
+        if os.environ.get(variable):
+            base = Path(os.environ[variable])
+            folders.extend((base / "PySide6", base / "bin", base / "Scripts", base))
+    spec = importlib.util.find_spec("PySide6")
+    if spec and spec.origin:
+        folders.append(Path(spec.origin).parent)
+    python = Path(sys.executable).parent
+    folders.extend((root / "runtime/qt6/PySide6", python, python / "Scripts",
+                    python / "Lib/site-packages/PySide6", Path(sys.prefix) / "Lib/site-packages/PySide6"))
+    for folder in folders:
+        for name in names:
+            if (folder / name).is_file():
+                return str((folder / name).resolve())
+    return next((path for name in names if (path := shutil.which(name))), None)
 
 
-def run_qml_lint(root: Path = ROOT) -> dict:
+def _qml_lint_types(directory: Path):
+    # Python registers these visual types at startup. Expose their Item base to
+    # the static importer without shipping placeholder components in the app.
+    modules = {
+        "Vwa.AudioGraphs": {
+            "ChorusWaveformItem": "ink viewport source",
+            "ChorusGainWaveformItem": "ink viewport source",
+            "ChorusGainCurveItem": "ink viewport source strokeInk",
+            "MixdownWaveformItem": "ink viewport segment",
+            "MixdownSpectrumItem": "ink viewport spectrum minFreq maxFreq floorDb beforeInk afterInk fillAlpha lineWidth",
+            "PitchTimeGridItem": "ink viewport style",
+            "EqResponseItem": "ink viewport points",
+        },
+        "Vwa.Tuning": {
+            "TuningScorePaintItem": "scene paintColors",
+            "TuningCurvePaintItem": "layers curveSource curveChannel curveRevision layerStyle projection",
+        },
+    }
+    for module, types in modules.items():
+        folder = directory.joinpath(*module.split("."))
+        folder.mkdir(parents=True)
+        lines = [f"module {module}"]
+        for name, properties in types.items():
+            lines.append(f"{name} 1.0 {name}.qml")
+            body = "\n".join(f"    property var {key}" for key in properties.split())
+            (folder / f"{name}.qml").write_text(f"import QtQuick\nItem {{\n{body}\n}}\n", encoding="utf-8")
+        (folder / "qmldir").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _dynamic_qml_warning(path: Path, warning: dict) -> bool:
+    if warning["type"] != "warning":
+        return False
+    if warning["id"] == "missing-property":
+        # Never suppress unknown binding targets ("Could not find property").
+        message = warning["message"]
+        return (message.startswith("Member ") and message.endswith(('on type "QObject"', 'on type "QQuickItem"'))) or message in {
+            'Member "theme" not found on type "QQuickMenu"',
+            'Member "toFixed" not found on type "QJSPrimitiveValue"',
+            'Member "availableWidth" not found on type "T.TextField"',
+            'Member "availableHeight" not found on type "T.TextField"',
+        }
+    if path.name != "TuningPage.qml":
+        return False
+    # Qt infers Loader.item as QObject and loses the Action source parameter.
+    line = path.read_text(encoding="utf-8").splitlines()[warning["line"] - 1].strip()
+    return (warning["id"], line) in {
+        ("incompatible-type", "readonly property Item roll: timelineLoader.item || emptyRoll"),
+        ("incompatible-type", "readonly property Item arrangement: arrangementLoader.item"),
+        ("signal-handler-parameters", "onTriggered: source => {"),
+    }
+
+
+def run_qml_lint(root: Path = ROOT, *, require_qml_lint: bool = False) -> dict:
     """Run the optional developer Qt linter without requiring it in portable runtimes."""
     executable = _find_qmllint(root)
     if not executable:
-        return {"ok": True, "skipped": True, "reason": "qmllint not installed"}
+        return {"ok": not require_qml_lint, "skipped": True, "reason": "qmllint not installed"}
     qml_root = root / "src/quick_ui"
     files = sorted(qml_root.rglob("*.qml"))
+    if not files:
+        return {"ok": False, "error": "No QML files found"}
     try:
-        # Per-file calls stay below Windows' command-line length limit.
         diagnostics = []
-        for path in files:
-            proc = subprocess.run(
-                [executable, "-I", str(qml_root), str(path)],
-                cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-            )
-            if proc.returncode:
-                diagnostics.append({"file": path.relative_to(root).as_posix(), "exit_code": proc.returncode,
-                                    "output": (proc.stdout + proc.stderr).strip()})
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            _qml_lint_types(Path(tmp))
+            # Dynamic bridge members are covered by verify_qml_bindings and the offscreen suite.
+            command = [executable, "--ignore-settings", "--json", "-", "--unqualified", "disable",
+                       "--Quick.layout-positioning", "info",
+                       "-I", tmp, "-I", str(qml_root)]
+            # Batch below the Windows command-line limit while sharing the import cache.
+            for start in range(0, len(files), 64):
+                batch = files[start:start + 64]
+                proc = subprocess.run(
+                    [*command, *map(str, batch)], cwd=str(root), capture_output=True,
+                    text=True, encoding="utf-8", errors="replace", timeout=120,
+                )
+                try:
+                    reports = json.loads(proc.stdout)["files"]
+                except (ValueError, KeyError, TypeError):
+                    reports = []
+                # Syntax errors return -1 (unsigned on Windows) with a structured report.
+                if len(reports) != len(batch) or proc.returncode not in (0, 1, -1, 0xFFFFFFFF):
+                    diagnostics.append({"exit_code": proc.returncode, "output": (proc.stdout + proc.stderr).strip()})
+                    continue
+                for report in reports:
+                    path = Path(report["filename"])
+                    for warning in report["warnings"]:
+                        if warning["type"] == "info" or _dynamic_qml_warning(path, warning):
+                            continue
+                        diagnostics.append({"file": str(path), "line": warning.get("line"), "output": warning["message"]})
         return {"ok": not diagnostics, "executable": executable, "files": len(files), "diagnostics": diagnostics}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"ok": False, "executable": executable, "error": str(exc)}
@@ -270,7 +347,7 @@ def check_release_docs_parity(root: Path = ROOT) -> dict:
 
 
 def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_launcher_build: bool = False,
-                  check_qml_lint: bool = False) -> dict:
+                  check_qml_lint: bool = False, require_qml_lint: bool = False) -> dict:
     gates: dict[str, dict] = {}
     ok = True
 
@@ -343,8 +420,8 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
     except (OSError, ValueError) as exc:
         ok = False
         gates["qml_bindings"] = {"ok": False, "error": str(exc)}
-    if check_qml_lint:
-        gates["qml_lint"] = run_qml_lint(root)
+    if check_qml_lint or require_qml_lint:
+        gates["qml_lint"] = run_qml_lint(root, require_qml_lint=require_qml_lint)
         ok = ok and gates["qml_lint"]["ok"]
 
     # 5. Unified component catalog & mirror coverage
@@ -503,12 +580,13 @@ def verify_release_artifacts(
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("preflight", "sync-version", "verify-release"), required=True)
+    parser.add_argument("--mode", choices=("preflight", "sync-version", "verify-release", "qml-lint"), required=True)
     parser.add_argument("--version", default="")
     parser.add_argument("--channel", choices=("stable", "beta"), default=None)
     parser.add_argument("--strict-mirrors", action="store_true")
     parser.add_argument("--check-launcher-build", action="store_true")
     parser.add_argument("--check-qml-lint", action="store_true")
+    parser.add_argument("--require-qml-lint", action="store_true")
     parser.add_argument("--release-dir", type=Path, default=None)
     parser.add_argument("--expect-delta", action="store_true")
     parser.add_argument("--mirror-base", default=None)
@@ -522,9 +600,14 @@ def main(argv=None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
+    if args.mode == "qml-lint":
+        res = run_qml_lint(require_qml_lint=args.require_qml_lint)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["ok"] else 1
+
     if args.mode == "preflight":
         res = run_preflight(strict_mirrors=args.strict_mirrors, check_launcher_build=args.check_launcher_build,
-                            check_qml_lint=args.check_qml_lint)
+                            check_qml_lint=args.check_qml_lint, require_qml_lint=args.require_qml_lint)
         if args.quiet and res["ok"]:
             ver = (res["gates"].get("version_sync") or {}).get("version", "?")
             print(f"PASS release_gate preflight (version={ver}, gates={len(res['gates'])})")

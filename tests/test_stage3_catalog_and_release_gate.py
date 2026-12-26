@@ -74,6 +74,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
 
     def test_qml_lint_is_optional_and_reports_unavailable(self):
         with patch.object(release_gate, "_find_qmllint", return_value=None):
+            self.assertFalse(release_gate.run_qml_lint(ROOT, require_qml_lint=True)["ok"])
             self.assertEqual(release_gate.run_qml_lint(ROOT),
                              {"ok": True, "skipped": True, "reason": "qmllint not installed"})
             result = release_gate.run_preflight(root=ROOT, check_qml_lint=True)
@@ -101,7 +102,10 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["files"], 1)
                 self.assertEqual(result["diagnostics"][0]["output"], failed.stderr)
-                self.assertEqual(run.call_args.args[0], [str(tool), "-I", str(qml), str(qml / "Test.qml")])
+                command = run.call_args.args[0]
+                self.assertEqual(command[0], str(tool))
+                self.assertIn("--ignore-settings", command)
+                self.assertEqual(command[-3:], ["-I", str(qml), str(qml / "Test.qml")])
 
     def test_unified_catalog_covers_all_known_components_and_audits_mirrors(self):
         cat = component_catalog.load_catalog(ROOT)

@@ -114,17 +114,26 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
         elif rel.startswith('src/') and rel.endswith('.py'):
             seed_modules.add(Path(rel).stem)
         elif rel.startswith('src/quick_ui/') and rel.endswith('.qml'):
+            direct_tests.update(('test_governance_guards.py', 'test_wave3_qml_zero_warning_gate.py',
+                                 'test_qml_loader_and_dialog_matrix.py'))
             name = Path(rel).stem.lower()
             if 'chorus' in name:
                 seed_modules.add('quick_chorus')
                 direct_tests.add('test_chorus_workbench.py')
             elif 'tuning' in name or 'workshop' in name:
                 seed_modules.update({'quick_tuning', 'quick_style_board'})
+                direct_tests.add('test_tuning_lyric_panel.py')
             elif 'mixdown' in name:
                 seed_modules.add('quick_mixdown')
                 direct_tests.add('test_v400_beta1_ux_regressions.py')
             else:
                 direct_tests.add('test_workspace_routes.py')
+                if 'delivery' in name:
+                    direct_tests.update(('test_delivery_history_presentation.py', 'test_delivery_preflight_presentation.py'))
+                elif 'settings' in name:
+                    direct_tests.add('test_ui_experience_regressions.py')
+                elif 'diagnostic' in name:
+                    direct_tests.update(('test_operation_diagnostics.py', 'test_feedback_channel.py'))
         elif rel.startswith('assets/i18n/'):
             direct_tests.add('test_i18n.py')
         elif rel.startswith('packaging/'):
