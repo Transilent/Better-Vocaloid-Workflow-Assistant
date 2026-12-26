@@ -17,37 +17,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 HAS_PYSIDE6 = importlib.util.find_spec('PySide6') is not None
 
 
-def _synth_vocal_phrase(rate, segments, *, total_sec=5.0, offset_s=0.0, gain=0.25, noise_gain=0.0):
-    """Synthesize a clean multi-harmonic vocal-like signal with controllable pitch/timing/loudness/breathiness."""
-    n = int(round(total_sec * rate))
-    out = np.zeros(n, dtype=np.float32)
-    rng = np.random.default_rng(42)
-    for start, end, midi, amp_scale in segments:
-        s = max(0, int(round((start + offset_s) * rate)))
-        e = min(n, int(round((end + offset_s) * rate)))
-        if e <= s + 16:
-            continue
-        t = np.arange(e - s, dtype=np.float64) / rate
-        freq = 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
-        wave = (
-            np.sin(2.0 * np.pi * freq * t)
-            + 0.45 * np.sin(2.0 * np.pi * 2.0 * freq * t)
-            + 0.20 * np.sin(2.0 * np.pi * 3.0 * freq * t)
-        )
-        # Smooth 15ms fade edges.
-        fade = min(len(t) // 4, int(round(0.015 * rate)))
-        if fade > 1:
-            ramp = np.linspace(0.0, 1.0, fade)
-            wave[:fade] *= ramp
-            wave[-fade:] *= ramp[::-1]
-        if noise_gain > 0.0:
-            # High-frequency breathy hiss (first-difference emphasizes >3.5 kHz).
-            raw = rng.standard_normal(len(t) + 2)
-            hf = np.diff(raw, n=2)
-            hf = hf / (np.std(hf) + 1e-8)
-            wave = wave + noise_gain * hf
-        out[s:e] += (gain * amp_scale * wave).astype(np.float32)
-    return np.clip(out, -0.95, 0.95)
+from tests.factories import synth_vocal_phrase as _synth_vocal_phrase
 
 
 class VocalRenderDiffTests(unittest.TestCase):
@@ -136,7 +106,7 @@ class VocalRenderDiffTests(unittest.TestCase):
         from PySide6.QtCore import QObject, QUrl, qInstallMessageHandler
         from PySide6.QtGui import QGuiApplication
         from PySide6.QtTest import QTest
-        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from tests.factories import sample_svp_dict as _sample_svp_dict
         from vwa.state.project_state import update_project
         from vwa.ui.quick_app import create_workspace
 

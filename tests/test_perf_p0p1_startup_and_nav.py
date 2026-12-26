@@ -139,7 +139,7 @@ class NavigationTests(unittest.TestCase):
                 wait(lambda: board.boardLibrary == snapshot['entries'])
                 refresh.assert_called()
             item('tuningCloseInlineDistill').clicked.emit()
-            from test_wave4_3_piano_roll_ux import _sample_svp_dict
+            from tests.factories import sample_svp_dict as _sample_svp_dict
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 path = Path(tmp) / 'perf.svp'
                 path.write_text(json.dumps(_sample_svp_dict()), 'utf8')

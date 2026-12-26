@@ -13,66 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT), str(ROOT / 'tests')]
 
 
-def _pinyin_svp_dict():
-    step = 705600000 // 2
-    phrases = [
-        ('wo', 'lian', 'ai', 'de'),
-        ('suo', 'yi', 'shen', 'shou'),
-        ('yu', 'luo', 'zheng', 'ye'),
-    ]
-    notes = []
-    cursor = 705600000  # 0.5s
-    for pi, syls in enumerate(phrases):
-        for si, sy in enumerate(syls):
-            notes.append({
-                'onset': cursor,
-                'duration': int(step * 0.85),
-                'pitch': 62 + si * 2 + (pi % 2),
-                'lyrics': sy,
-                'phonemes': '',
-                'attributes': {},
-            })
-            cursor += step
-        cursor += 705600000 * 2  # 1.0s gap
-    return {
-        'version': 150,
-        'time': {
-            'meter': [{'index': 0, 'numerator': 4, 'denominator': 4}],
-            'tempo': [{'position': 0, 'bpm': 120.0}],
-        },
-        'library': [],
-        'tracks': [{
-            'name': 'Lead',
-            'dispColor': 'ff7db235',
-            'dispOrder': 0,
-            'renderEnabled': False,
-            'mixer': {'gainDecibel': 0.0, 'pan': 0.0, 'mute': False, 'solo': False, 'display': True},
-            'mainGroup': {
-                'name': 'main',
-                'uuid': '00000000-0000-0000-0000-000000000001',
-                'parameters': {
-                    'pitchDelta': {'mode': 'cubic', 'points': []},
-                    'vibratoEnv': {'mode': 'cubic', 'points': []},
-                    'loudness': {'mode': 'cubic', 'points': []},
-                    'tension': {'mode': 'cubic', 'points': []},
-                    'breathiness': {'mode': 'cubic', 'points': []},
-                    'voicing': {'mode': 'cubic', 'points': []},
-                    'gender': {'mode': 'cubic', 'points': []},
-                },
-                'notes': notes,
-            },
-            'mainRef': {
-                'groupID': '00000000-0000-0000-0000-000000000001',
-                'blickOffset': 0,
-                'pitchOffset': 0,
-                'isInstrumental': False,
-                'database': {'name': '', 'language': '', 'phoneset': ''},
-                'dictionary': '',
-                'voice': {},
-            },
-            'groups': [],
-        }],
-    }
+from tests.factories import pinyin_svp_dict as _pinyin_svp_dict
 
 
 class WhiteBoxMcpTests(unittest.TestCase):
@@ -138,7 +79,7 @@ class WhiteBoxMcpTests(unittest.TestCase):
             self.assertEqual(score.read_bytes(), raw_bytes)
 
     def test_distill_arrange_inject_and_render_diff_end_to_end(self):
-        from test_phase_c1_vocal_render_diff import _synth_vocal_phrase
+        from tests.factories import synth_vocal_phrase as _synth_vocal_phrase
         from vwa.analysis.vocal_render_diff import _estimate_f0_autocorr
         from vwa.mcp import server
         from vwa.state import song_whitebox_ops as wb

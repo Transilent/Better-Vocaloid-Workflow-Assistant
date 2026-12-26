@@ -130,10 +130,10 @@ class InteropTests(unittest.TestCase):
 
     @unittest.skipUnless(QGuiApplication, 'Qt runtime unavailable')
     def test_copy_paste_undo(self):
-        from test_wave4_3_piano_roll_ux import TuningPianoRollEditingTests
+        from tests.qt_harness import make_tuning
 
         app = QGuiApplication.instance() or QGuiApplication([])
-        parent, lane, tuning = TuningPianoRollEditingTests()._make_tuning(self.root)
+        parent, lane, tuning = make_tuning(self.root)
         try:
             initial = list(tuning.project.notes)
             self.assertTrue(tuning.copyNotesAsCommonNote())

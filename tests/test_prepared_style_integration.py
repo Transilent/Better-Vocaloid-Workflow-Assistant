@@ -15,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(Path(__file__).resolve().parent)]
 
-from test_style_authoring import prepared_reference
+from tests.factories import prepared_reference
 from vwa.analysis import vocal_analyzer
 from vwa.app.common import atomic_json
 from vwa.formats import project_exports
@@ -151,7 +151,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
     def test_pages_save_jump_mix_and_apply(self):
         from PySide6.QtCore import QObject, QMetaObject, QtMsgType, QUrl, qInstallMessageHandler
         from PySide6.QtTest import QTest
-        from test_delivery_history_presentation import visual_items
+        from tests.qt_harness import visual_items
         from vwa.app.operation_diagnostics import journal_for
         from vwa.ui.quick_app import create_workspace
         from vwa.ui.quick_tuning import QuickTuning

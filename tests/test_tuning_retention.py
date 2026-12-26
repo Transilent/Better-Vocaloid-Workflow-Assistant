@@ -1,6 +1,5 @@
 """Focused retention invariants: exact identity, one-to-one matching, authored curves."""
 import copy
-import hashlib
 import json
 import os
 import sys
@@ -18,8 +17,9 @@ from vwa.tuning.tuning_engine import process_project
 
 Q = 705600000
 DRIFT = Q // 5
-TEST_TMP = Path(os.environ.get('BVWA_RETENTION_TMP', tempfile.gettempdir()))
-TEST_TMP.mkdir(parents=True, exist_ok=True)
+
+
+from tests.factories import digest_file as digest
 
 
 def note(onset=0, duration=Q, pitch=60, lyric='a', attributes=None):
@@ -78,10 +78,6 @@ def project(lead_notes=None, parameters=None, pitch_delta=None):
             },
         ],
     }
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 class TuningRetentionTests(unittest.TestCase):
@@ -226,6 +222,8 @@ class TuningRetentionTests(unittest.TestCase):
         def read_project(path):
             return json.loads(Path(path).read_text(encoding='utf-8'))
 
+        TEST_TMP = Path(os.environ.get('BVWA_RETENTION_TMP', tempfile.gettempdir()))
+        TEST_TMP.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='legacy-wrapper-', dir=TEST_TMP, ignore_cleanup_errors=True) as temp:
             target_path, source_path = Path(temp) / 'target.svp', Path(temp) / 'source.svp'
             target_path.write_text(json.dumps(target, ensure_ascii=False), encoding='utf-8')

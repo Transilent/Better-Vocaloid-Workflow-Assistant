@@ -124,7 +124,7 @@ class AuditionTests(unittest.TestCase):
         self.assertEqual(cell['downstream_stability']['onset_count_delta'], 0)
 
     def test_quick(self):
-        from tests.test_v400_beta1_ux_regressions import _has_qt6
+        from tests.qt_harness import has_qt6 as _has_qt6
         if not _has_qt6():
             self.skipTest('Qt runtime unavailable')
         from PySide6.QtCore import qInstallMessageHandler

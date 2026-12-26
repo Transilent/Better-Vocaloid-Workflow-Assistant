@@ -21,48 +21,7 @@ from vwa.formats.vpr_adapter import BRE, CONTROLLERS, DYN, PBS, PIT, _curve
 from vwa.formats.vsqx_adapter import Layout, merge_sequence, read
 
 
-def write_fixture(path, version, *, with_audio=False):
-    tick, duration, key, lyric, phoneme, name, part, bank, controller, value = (
-        ('posTick', 'durTick', 'noteNum', 'lyric', 'phnms', 'trackName', 'musicalPart', 'vBS', 'mCtrl', 'attr')
-        if version == 3 else ('t', 'dur', 'n', 'y', 'p', 'name', 'vsPart', 'bs', 'cc', 'v'))
-    measure, numer, denom, bpm = ('posMes', 'nume', 'denomi', 'bpm') if version == 3 else ('m', 'nu', 'de', 'v')
-    dyn, pit, pbs, other = ('DYN', 'PIT', 'PBS', 'BRE') if version == 3 else ('D', 'P', 'S', 'B')
-    style = 'noteStyle' if version == 3 else 'nStyle'
-
-    def note(start, length, pitch, words, phones, lock=0):
-        return (f'<note><{tick}>{start}</{tick}><{duration}>{length}</{duration}>'
-                f'<{key}>{pitch}</{key}><{lyric}><![CDATA[{words}]]></{lyric}>'
-                f'<{phoneme} lock="{lock}"><![CDATA[{phones}]]></{phoneme}>'
-                f'<{style}><{value} id="vibLen">0</{value}></{style}></note>')
-
-    def control(at, identity, amount):
-        return (f'<{controller}><{tick}>{at}</{tick}>'
-                f'<{value} id="{identity}">{amount}</{value}></{controller}>')
-
-    def track(index, title, notes, controls=''):
-        return (f'<vsTrack><{name}>{title}</{name}><{part}><{tick}>3120</{tick}><playTime>2840</playTime>'
-                f'<singer><{tick}>0</{tick}><{bank}>0</{bank}></singer>'
-                f'{controls}{notes}<future:part index="{index}"/></{part}></vsTrack>')
-
-    editable = track(0, 'Lead', note(120, 780, 60, 'ま', 'm a') + note(1700, 480, 63, 'そ', 's o', lock=1))
-    controls = ''.join(control(at, identity, amount) for at, identity, amount in
-                       ((0, pbs, 2), (0, dyn, 64), (47, pit, 22), (190, other, 31),
-                        (248, pit, -157), (460, pbs, 5), (772, pit, 48)))
-    controlled = track(1, 'Harmony', note(120, 780, 67, 'ら', '4 a') + note(1320, 600, 65, 'る', '4 M'), controls)
-    audio = (f'<stTrack><wavPart><{tick}>2880</{tick}><playTime>1800</playTime>'
-             '<filePath><![CDATA[伴奏.wav]]></filePath></wavPart></stTrack>') if with_audio else ''
-    xml = (f'<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
-           f'<vsq{version} xmlns="http://www.yamaha.co.jp/vocaloid/schema/vsq{version}/" xmlns:future="urn:fixture">'
-           '<!--fixture annotation--><vVoiceTable><future:bank>keep</future:bank></vVoiceTable>'
-           '<mixer><future:effect k="x"/></mixer>'
-           f'<masterTrack><resolution>960</resolution><preMeasure>1</preMeasure>'
-           f'<timeSig><{measure}>0</{measure}><{numer}>3</{numer}><{denom}>4</{denom}></timeSig>'
-           f'<timeSig><{measure}>2</{measure}><{numer}>7</{numer}><{denom}>8</{denom}></timeSig>'
-           f'<tempo><{tick}>0</{tick}><{bpm}>12000</{bpm}></tempo>'
-           f'<tempo><{tick}>3840</{tick}><{bpm}>9600</{bpm}></tempo></masterTrack>'
-           f'{editable}{controlled}{audio}</vsq{version}>\n')
-    path.write_bytes(xml.encode('utf-8-sig'))
-    return path
+from tests.factories import write_vsqx_fixture as write_fixture
 
 
 def native_track(project, index):

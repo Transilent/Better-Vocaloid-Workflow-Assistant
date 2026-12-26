@@ -14,6 +14,9 @@ from vwa.tuning.timeline_scene import (
 from vwa.tuning.tuning_timeline import ProjectNotes
 
 
+from tests.factories import viewport
+
+
 def project_notes(rows):
     tracks = [{'track_id': name, 'track_index': index, 'name': name, 'vocal': True,
                'note_count_parsed': sum(n[1] == name for n in rows), 'eligible_for_style': True}
@@ -23,13 +26,6 @@ def project_notes(rows):
               'start_seconds': start, 'end_seconds': end, 'pitch': pitch, 'lyric': identity}
              for index, (identity, track, start, end, pitch) in enumerate(rows)]
     return ProjectNotes({'sha256': 'test'}, {'source_sha256': 'test', 'tracks': tracks, 'notes': notes})
-
-
-def viewport(**changes):
-    return dict(activeTrack='lead', visibleStart=0., visibleSpan=10., plotLeft=60., plotRight=1060.,
-                plotTop=44., plotBottom=244., pitchRowHeight=20., pitchOffset=63., scale=1.,
-                rulerHeight=25., regionRowHeight=19., regionRowCount=1, regionBandHeight=17.,
-                font='test', accent='#123456', **changes)
 
 
 class TimelineSceneTests(unittest.TestCase):

@@ -25,7 +25,10 @@ from vwa.tuning.tuning_expression_helpers import retain_project
 
 Q = 705600000
 TEST_TEMP = APP / 'work/acceptance/test-temp'
-TEST_TEMP.mkdir(parents=True, exist_ok=True)
+
+
+def setUpModule():
+    TEST_TEMP.mkdir(parents=True, exist_ok=True)
 
 
 def note(onset=0, duration=Q, pitch=60, lyric='a', attributes=None):

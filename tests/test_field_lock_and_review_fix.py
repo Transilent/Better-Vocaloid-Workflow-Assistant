@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from tests.test_p0_structural_note_edits import fixture
+from tests.factories import structural_note_fixture as fixture
 from vwa.formats.edit_bindings import extract_editable_score
 from vwa.tuning import tuning_workflow as workflow
 from vwa.tuning.edit_plan import EditOperation, EditPlan

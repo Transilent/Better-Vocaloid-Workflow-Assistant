@@ -7,7 +7,6 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 if str(APP / 'src') not in sys.path:
     sys.path.insert(0, str(APP / 'src'))
-assert os.environ.get('BVWA_TESTING') == '1'
 
 from vwa.app import component_bundles as bundles
 from vwa.app import component_operations as ops
@@ -30,6 +29,10 @@ def _row(cid, status='missing', *, download=100, installed=0, required=200,
 
 
 class ComponentBundlesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        assert os.environ.get('BVWA_TESTING') == '1'
+
     def test_all_bundle_members_exist_in_component_catalog(self):
         known = set(ops.COMPONENT_IDS)
         for spec in bundles.BUNDLES:

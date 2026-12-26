@@ -18,7 +18,7 @@ for candidate in (os.environ.get('VWA_TEST_QT6_ROOT'), ROOT / 'runtime/qt6',
         sys.path.append(str(candidate))
 os.environ.update(QT_QPA_PLATFORM='offscreen', BVWA_TESTING='1', VWA_TESTING='1')
 
-from tests.test_p0_structural_note_edits import fixture
+from tests.factories import structural_note_fixture as fixture
 from vwa.tuning import tuning_workflow as workflow
 from vwa.tuning.tuning_pitch_layer import rebind_reference_pitch
 from vwa.tuning.tuning_timeline import ProjectNotes

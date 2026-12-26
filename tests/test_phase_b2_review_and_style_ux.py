@@ -53,7 +53,7 @@ class PhraseWorkspaceTests(unittest.TestCase):
             self.assertFalse(preview.last_slice_info['path'].exists())
 
     def test_crossfade_and_reference(self):
-        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from tests.factories import sample_svp_dict as _sample_svp_dict
         from vwa.tuning.style_helpers import _range_gate
         from vwa.tuning.tuning_engine import process_project
         from vwa.tuning.style_presets import region_settings
@@ -94,7 +94,7 @@ class PhraseWorkspaceTests(unittest.TestCase):
     def test_workspace(self):
         from PySide6.QtCore import QObject, qInstallMessageHandler
         from PySide6.QtTest import QTest
-        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from tests.factories import sample_svp_dict as _sample_svp_dict
         from vwa.preparation.lyrics_sources import save_reference_lyrics
         from vwa.state.project_state import load_confirmed_phrases, update_project
         from vwa.ui.quick_app import create_workspace

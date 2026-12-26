@@ -16,13 +16,7 @@ from vwa.ui.quick_app import create_workspace
 from vwa.ui.quick_history import _same_title_locations
 
 
-def visual_items(item, name):
-    if item is None:
-        return
-    if item.objectName() == name:
-        yield item
-    for child in item.childItems():
-        yield from visual_items(child, name)
+from tests.qt_harness import visual_items
 
 
 class DeliveryHistoryPresentationTests(unittest.TestCase):

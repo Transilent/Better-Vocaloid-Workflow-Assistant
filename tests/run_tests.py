@@ -23,6 +23,8 @@ from runner_contract import classify_output, run_bounded_process
 # Explicit classification metadata only. Every tests/test_*.py file is discovered
 # automatically from disk; unregistered files default to pure-Python L0 shared.
 EXCLUDED_TESTS: frozenset[str] = frozenset()
+# Both helpers can be imported by L0. Qt bindings must stay lazy in the harness.
+SHARED_TEST_MODULES = ('factories.py', 'qt_harness.py')
 
 # Qt 6 tests enter through tests/qt6_bootstrap.py against the verified Qt runtime.
 QT6_TESTS: frozenset[str] = frozenset({
@@ -104,7 +106,7 @@ L1_OPTIONAL_TESTS: frozenset[str] = frozenset(L1_RUNTIME_REQUIREMENTS)
 
 
 def discover_tests(tests_dir: Path = TESTS_DIR) -> tuple[str, ...]:
-    """Discover all runnable test_*.py files from the tests directory."""
+    """Discover test modules only. Shared factories and the Qt harness run via their consumers."""
     return tuple(
         sorted(
             p.name

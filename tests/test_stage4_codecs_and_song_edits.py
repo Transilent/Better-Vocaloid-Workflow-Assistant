@@ -120,7 +120,7 @@ class Stage4(unittest.TestCase):
             self.assertFalse(edit(data, "vsqx", channel=channel, anchors=[[1, 8192]]).ok)
 
     def test_xml(self):
-        from tests.test_vsqx_tuning import write_fixture
+        from tests.factories import write_vsqx_fixture as write_fixture
         from vwa.formats.vsqx_adapter import Layout, read
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             for version in (3, 4):

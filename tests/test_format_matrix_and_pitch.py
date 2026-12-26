@@ -6,7 +6,8 @@ import tempfile
 import unittest
 
 APP = Path(__file__).resolve().parents[1]
-(APP / 'work').mkdir(parents=True, exist_ok=True)
+
+
 if str(APP / 'src') not in sys.path:
     sys.path.insert(0, str(APP / 'src'))
 
@@ -17,6 +18,10 @@ from vwa.tuning.tuning_native import at_path
 from vwa.tuning.tuning_native_pitch import _collect, sample_conversion_pitch
 
 _BLICK_PER_TICK = 1470000
+
+
+def setUpModule():
+    (APP / 'work').mkdir(parents=True, exist_ok=True)
 
 
 def _has_export_runtime() -> bool:

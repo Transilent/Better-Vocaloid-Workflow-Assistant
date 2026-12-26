@@ -34,29 +34,7 @@ from vwa.chorus import chorus_model_worker as cmw
 from vwa.app import vwa_io
 
 
-def _write_vocal_wav(path: Path, rate: int = 44100, *, freq_a: float = 264.6, freq_b: float = 297.0,
-                     delay: float = 0.0, duration: float = 2.6) -> None:
-    """Synthesize a clean two-note voiced vocal clip with gentle envelopes."""
-    import numpy as np
-    import soundfile as sf
-
-    n = round(duration * rate)
-    t = np.arange(n, dtype=np.float64) / rate - delay
-    pcm = np.zeros(n, dtype=np.float64)
-    for start, end, freq in ((0.35, 1.10, freq_a), (1.30, 2.05, freq_b)):
-        mask = (t >= start) & (t < end)
-        if not np.any(mask):
-            continue
-        local = t[mask] - start
-        span = end - start
-        env = np.minimum(1.0, local / 0.04) * np.minimum(1.0, (span - local) / 0.05)
-        wave = (
-            np.sin(2.0 * np.pi * freq * local)
-            + 0.30 * np.sin(2.0 * np.pi * 2.0 * freq * local)
-            + 0.10 * np.sin(2.0 * np.pi * 3.0 * freq * local)
-        )
-        pcm[mask] = 0.30 * env * wave
-    sf.write(path, pcm.astype(np.float32), rate, subtype='FLOAT')
+from tests.factories import write_vocal_wav as _write_vocal_wav
 
 
 def _write_backing_wav(path: Path, rate: int = 44100, duration: float = 2.6) -> None:

@@ -17,54 +17,8 @@ for p in (str(SRC), str(APP)):
         sys.path.insert(0, p)
 
 
-def _sample_svp_dict():
-    quarter = 705_600_000
-    notes = [
-        {'onset': quarter * 0, 'duration': quarter, 'lyrics': '你', 'pitch': 60, 'phonemes': '', 'attributes': {}},
-        {'onset': quarter * 1, 'duration': quarter, 'lyrics': '好', 'pitch': 62, 'phonemes': '', 'attributes': {}},
-        {'onset': quarter * 2, 'duration': quarter, 'lyrics': '世', 'pitch': 64, 'phonemes': '', 'attributes': {}},
-        {'onset': quarter * 3, 'duration': quarter, 'lyrics': '界', 'pitch': 67, 'phonemes': '', 'attributes': {}},
-    ]
-    return {
-        'version': 152,
-        'time': {
-            'meter': [{'index': 0, 'numerator': 4, 'denominator': 4}],
-            'tempo': [{'position': 0, 'bpm': 120.0}],
-        },
-        'library': [],
-        'tracks': [{
-            'name': 'Lead',
-            'dispColor': 'ff58b4ff',
-            'dispOrder': 0,
-            'renderEnabled': True,
-            'mixer': {'gainDecibel': 0.0, 'pan': 0.0, 'mute': False, 'solo': False, 'display': True},
-            'mainGroup': {
-                'name': 'main',
-                'uuid': '00000000-0000-0000-0000-000000000001',
-                'parameters': {
-                    'pitchDelta': {'mode': 'cubic', 'points': []},
-                    'vibratoEnv': {'mode': 'cubic', 'points': []},
-                    'loudness': {'mode': 'cubic', 'points': []},
-                    'tension': {'mode': 'cubic', 'points': []},
-                    'breathiness': {'mode': 'cubic', 'points': []},
-                    'voicing': {'mode': 'cubic', 'points': []},
-                    'gender': {'mode': 'cubic', 'points': []},
-                },
-                'notes': notes,
-            },
-            'mainRef': {
-                'groupID': '00000000-0000-0000-0000-000000000001',
-                'blickAbsoluteBegin': 0,
-                'blickAbsoluteEnd': -1,
-                'blickOffset': 0,
-                'pitchOffset': 0,
-                'isInstrumental': False,
-                'database': {'name': '', 'language': 'mandarin', 'phoneset': 'xsampa'},
-                'audio': {'filename': '', 'duration': 0},
-            },
-            'groups': [],
-        }],
-    }
+from tests.factories import sample_svp_dict as _sample_svp_dict
+from tests.qt_harness import make_tuning
 
 
 class DeferredFileDialogTests(unittest.TestCase):
@@ -160,32 +114,11 @@ class TuningPianoRollEditingTests(unittest.TestCase):
 
         cls.app = QGuiApplication.instance() or QGuiApplication(['test_wave4_3'])
 
-    def _make_tuning(self, root: Path):
-        from PySide6.QtCore import QObject
-        from vwa.ui.quick_piano_tone import PianoTonePreview
-        from vwa.ui.quick_tuning import QuickTuning
-        from vwa.ui.quick_work import WorkerLane
-        from vwa.tuning.tuning_timeline import ProjectNotes
-
-        svp_path = root / 'song.svp'
-        svp_path.write_text(json.dumps(_sample_svp_dict(), ensure_ascii=False), encoding='utf-8')
-        parent = QObject()
-        parent.piano_tone = PianoTonePreview(hardware_playback=False)
-        lane = WorkerLane(parent, 'test-tuning-ux')
-        tuning = QuickTuning(parent, lane, root=root)
-        project = ProjectNotes.load(svp_path)
-        tuning.project = project
-        tuning._mode = 'single'
-        tuning._active = next(iter(project.tracks))
-        tuning._selected = [tuning._active]
-        tuning._left, tuning._span = project.minimum, max(4.0, project.maximum - project.minimum)
-        tuning._update_notes(schedule_curves=False, notify_pitch=False)
-        return parent, lane, tuning
 
     def test_marquee_delete_split_merge_insert_left_resize_and_brush(self):
         with tempfile.TemporaryDirectory(prefix='vwa-wave43-', ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
-            parent, lane, tuning = self._make_tuning(root)
+            parent, lane, tuning = make_tuning(root)
             try:
                 ordered = sorted(tuning.project.notes.values(), key=lambda r: r['start'])
                 self.assertEqual(len(ordered), 4)
@@ -300,9 +233,9 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         from vwa.ui.quick_tuning_canvas import TuningScorePaintItem
 
         with tempfile.TemporaryDirectory(prefix='vwa-scene-', ignore_cleanup_errors=True) as temp:
-            parent, lane, tuning = self._make_tuning(Path(temp))
+            parent, lane, tuning = make_tuning(Path(temp))
             try:
-                from test_timeline_scene import viewport
+                from tests.factories import viewport
 
                 view = {**viewport(), 'activeTrack': tuning._active}
                 item = TuningScorePaintItem()
@@ -340,7 +273,7 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         from PySide6.QtTest import QTest
         from vwa.ui.quick_tuning_canvas import register_tuning_painters
         from vwa.ui.quick_app import apply_ui_font
-        from test_delivery_history_presentation import visual_items
+        from tests.qt_harness import visual_items
 
         register_tuning_painters()
         QQuickStyle.setStyle('Basic')
@@ -349,7 +282,7 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         previous_handler = qInstallMessageHandler(lambda kind, context, message: warnings.append(message))
         try:
             with tempfile.TemporaryDirectory(prefix='vwa-roll-pointer-', ignore_cleanup_errors=True) as temp:
-                parent, lane, tuning = self._make_tuning(Path(temp))
+                parent, lane, tuning = make_tuning(Path(temp))
                 tuning.setSnapEnabled(False)
                 engine = QQmlEngine()
                 engine.addImportPath(str(SRC / 'quick_ui'))

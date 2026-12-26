@@ -18,45 +18,8 @@ from vwa.tuning.tuning_workflow import create_session, export_verified_copy, rea
 from vwa.formats.ustx_tuning import Layout, encode, process_project, read
 
 
-def project():
-    def note(position, tone, lyric):
-        return {'position': position, 'duration': 480, 'tone': tone, 'lyric': lyric,
-                'pitch': {'data': [{'x': -40.0, 'y': 0.0}, {'x': 22.0, 'y': -4.5}], 'snap_first': True},
-                'vibrato': {'length': 56, 'period': 175, 'depth': 21},
-                'phoneme_overrides': [{'index': 0, 'phoneme': 'no', 'offset': 12}],
-                'phoneme_expressions': [{'index': 0, 'abbr': 'vol', 'value': 82}]}
-
-    return {
-        'ustx_version': '0.10', 'resolution': 480,
-        'tempos': [{'position': 0, 'bpm': 120}, {'position': 1200, 'bpm': 60}],
-        'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4},
-                            {'bar_position': 1, 'beat_per_bar': 3, 'beat_unit': 4}],
-        'tracks': [
-            {'track_name': 'Lead', 'singer': 'A', 'phonemizer': 'P', 'mute': False,
-             'renderer_settings': {'renderer': 'CLASSIC', 'resampler': 'builtin'}},
-            {'track_name': 'Harmony', 'singer': 'B', 'phonemizer': 'Q', 'mute': True},
-            {'track_name': 'Backing', 'volume': -2},
-        ],
-        'voice_parts': [
-            {'track_no': 0, 'position': 480, 'duration': 1920, 'notes': [note(120, 60, 'no'), note(960, 62, '012')],
-             'curves': [
-                 {'abbr': 'pitd', 'xs': [-12, 109, 987, 1379], 'ys': [9, -14, 47, 2], 'future_meta': 'off'},
-                 {'abbr': 'dyn', 'xs': [0, 42, 1235], 'ys': [-6, 4, 13]},
-                 {'abbr': 'velc', 'xs': [0, 480], 'ys': [100, 108]},
-             ]},
-            {'track_no': 0, 'position': 3100, 'duration': 960, 'notes': [note(0, 64, '春')]},
-            {'track_no': 1, 'position': 480, 'duration': 960, 'notes': [note(120, 67, 'no')]},
-        ],
-        'wave_parts': [{'track_no': 2, 'position': 36, 'relative_path': 'media/backing.wav',
-                        'file_duration_ms': 7000, 'skip_ms': 35.0, 'trim_ms': 55.0}],
-        'custom': {'voice_color_alias': 'yes'},
-    }
-
-
-def write_source(directory, data):
-    source = Path(directory) / 'source.ustx'
-    source.write_bytes(encode(data, b'\xef\xbb\xbf').replace(b"lyric: '012'", b"lyric: 012"))
-    return source
+from tests.factories import ustx_project as project
+from tests.factories import write_ustx_source as write_source
 
 
 def sample(curve, x):

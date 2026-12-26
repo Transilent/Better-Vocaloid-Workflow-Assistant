@@ -11,7 +11,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from test_delivery_history_presentation import visual_items
+from tests.qt_harness import visual_items
 from vwa.tuning.tuning_timeline import split_batch_lyrics
 from vwa.ui.quick_app import create_workspace
 

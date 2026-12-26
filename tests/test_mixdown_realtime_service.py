@@ -26,15 +26,8 @@ from vwa.mixdown.mixdown_realtime_service import (  # noqa: E402
 )
 
 
-def wait_until(predicate, *, timeout=3.0, message="condition was not reached"):
-    deadline = time.monotonic() + timeout
-    last = None
-    while time.monotonic() < deadline:
-        last = predicate()
-        if last:
-            return last
-        time.sleep(0.005)
-    raise AssertionError("%s; last=%r" % (message, last))
+from tests.factories import wait_until
+from tests.factories import wait_state
 
 
 def wait_event(events, predicate, *, timeout=3.0):
@@ -43,28 +36,6 @@ def wait_event(events, predicate, *, timeout=3.0):
         timeout=timeout,
         message="event was not emitted",
     )
-
-
-def latest_state(events, generation):
-    states = [
-        item for item in list(events)
-        if item.get("type") == "live_state"
-        and item.get("request_id") == generation
-    ]
-    return states[-1] if states else None
-
-
-def wait_state(events, generation, predicate, *, timeout=3.0):
-    return wait_until(
-        lambda: (
-            latest_state(events, generation)
-            if latest_state(events, generation)
-            and predicate(latest_state(events, generation)["snapshot"])
-            else None
-        ),
-        timeout=timeout,
-        message="live state did not satisfy the predicate",
-    )["snapshot"]
 
 
 class FakeGraph:

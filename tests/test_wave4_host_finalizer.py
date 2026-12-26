@@ -102,7 +102,7 @@ def _minimal_ustx(singer: str = '', wav_ref: str = '') -> str:
 
 class WaveFourHostFinalizerTests(unittest.TestCase):
     def setUp(self):
-        from test_phase_c2_whitebox_mcp import _pinyin_svp_dict
+        from tests.factories import pinyin_svp_dict as _pinyin_svp_dict
         from vwa.mcp import server
         from vwa.state.project_state import update_project
 

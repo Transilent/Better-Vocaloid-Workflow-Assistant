@@ -11,8 +11,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'src' if (ROOT / 'src').is_dir() else ROOT
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+TESTS_DIR = ROOT / 'tests'
+for directory in (SRC, TESTS_DIR):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
 
 # Ratchet ceiling for circular imports across application modules.
 # Both direct 2-way pairs AND multi-hop Tarjan SCCs are locked at 0.
@@ -340,28 +342,8 @@ def test_no_unsafe_yaml_load():
 
 
 def test_ci_workflow_guardrails_intact():
-    """Ensure .github/workflows/ci.yml retains least-privilege permissions and core L0/security checks."""
-    ci_path = ROOT / '.github/workflows/ci.yml'
-    assert ci_path.is_file(), 'Missing .github/workflows/ci.yml'
-    text = ci_path.read_text(encoding='utf-8')
-    required_snippets = (
-        'contents: read',
-        'windows-latest',
-        'Prepare-Source.ps1',
-        'tools/ci_hygiene_check.py',
-        'tools/verify_invariants.py',
-        'tools/verify_packaging_safety.py',
-        'tools/release_gate.py --mode preflight --strict-mirrors',
-        'qt6-offscreen:',
-        'tools/release_gate.py --mode qml-lint --require-qml-lint',
-        'tests/test_qml_loader_and_dialog_matrix.py',
-        'ruff check src tools tests',
-        'tests/run_tests.py --ci-l0',
-        'cmake -S src/native',
-        'ctest --test-dir',
-    )
-    missing = [item for item in required_snippets if item not in text]
-    assert not missing, f'Required CI guardrails removed from .github/workflows/ci.yml: {missing}'
+    from runner_contract import assert_ci_workflow_guardrails
+    assert_ci_workflow_guardrails(ROOT)
 
 
 def test_no_nested_native_file_dialog_chains():
@@ -595,15 +577,19 @@ def _walk_unguarded_qt_imports(
 
 def test_ci_l0_tests_have_no_top_level_qt_imports():
     """Prevent pure-Python CI --ci-l0 tests from executing unguarded PySide6 or Qt UI imports."""
-    tests_dir = ROOT / 'tests'
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
     import run_tests
 
     qt_ui_mods = _qt_importing_ui_modules()
     offenders = []
-    for name in run_tests.classify_tests(tests_dir)['l0_shared']:
-        path = tests_dir / name
+    for name in run_tests.SHARED_TEST_MODULES:
+        tree = _tree(TESTS_DIR / name)
+        # Factories must be Qt-free even inside functions. The harness loads bindings on demand.
+        nodes = ast.walk(tree) if name == 'factories.py' else tree.body
+        for node in nodes:
+            if label := _is_qt_import_node(node, qt_ui_mods):
+                offenders.append(f'{name}:{node.lineno} ({label})')
+    for name in run_tests.classify_tests(TESTS_DIR)['l0_shared']:
+        path = TESTS_DIR / name
         if not any(_is_qt_import_node(node, qt_ui_mods) for node in _imports(path)):
             continue
         tree = _tree(path)

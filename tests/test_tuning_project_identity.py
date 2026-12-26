@@ -1,6 +1,5 @@
 """Acceptance tests for exact SVP candidate-origin sidecars."""
 
-import hashlib
 import json
 import os
 import sys
@@ -13,14 +12,18 @@ from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 TEST_TEMP = APP / "work/acceptance/test-temp"
-TEST_TEMP.mkdir(parents=True, exist_ok=True)
+
+
 sys.path.insert(0, str(APP / "src"))
 
 from vwa.tuning import tuning_project_identity as identity
 
 
-def sha(raw):
-    return hashlib.sha256(raw).hexdigest()
+from tests.factories import sha256_bytes as sha
+
+
+def setUpModule():
+    TEST_TEMP.mkdir(parents=True, exist_ok=True)
 
 
 def write_project(root, name="candidate.svp"):

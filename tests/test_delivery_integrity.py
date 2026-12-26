@@ -214,7 +214,8 @@ def test_portable_parts_stay_in_release_folder():
         assert not list(release.glob('.bvwa-merge-*.tmp'))
 
 
-test_catalog_binding_and_archive_fail_closed()
-test_launcher_metadata_is_rendered_from_version_json()
-test_portable_parts_stay_in_release_folder()
-print('PASS: runtime catalog, launcher metadata and portable part path integrity')
+if __name__ == '__main__':
+    test_catalog_binding_and_archive_fail_closed()
+    test_launcher_metadata_is_rendered_from_version_json()
+    test_portable_parts_stay_in_release_folder()
+    print('PASS: runtime catalog, launcher metadata and portable part path integrity')

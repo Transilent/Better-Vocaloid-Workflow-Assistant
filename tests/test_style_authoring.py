@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -18,51 +17,7 @@ from vwa.tuning.preset_documents import STYLE_STRUCTURE_CONTRACT, decode_documen
 from vwa.tuning.style_patch import REFERENCE_MEASUREMENT, read_style_sources, reference_measurement
 
 
-def prepared_reference(root, *, wet=False):
-    rate, duration = 16000, 9.5
-    time = np.arange(round(rate * duration)) / rate
-    grid = np.arange(round(duration * 100)) / 100.
-    midi = np.full(len(grid), np.nan)
-    frames = np.column_stack((grid, np.zeros((len(grid), 6))))
-    frames[:, 4:6] = [-100., -1.]
-    waveform = np.zeros(len(time))
-    notes = []
-    q = vocal_expression.SV_QUARTER
-    for phrase in range(2):
-        for index, key in enumerate((60, 62, 62, 59)):
-            start = .1 + 5 * phrase + index * 1.02
-            local = time - start
-            inside = (local >= 0.) & (local < .98)
-            phase = local[inside] / .98
-            f0 = 440 * 2 ** ((key - 69) / 12)
-            waveform[inside] = (.035 + .16 * np.sin(np.pi * phase)) * np.sin(2 * np.pi * f0 * time[inside])
-            local = grid - start
-            indices = np.flatnonzero((local >= 0.) & (local < .98))
-            phase = local[indices] / .98
-            bend = .65 if index == 3 else -.65
-            onset = bend * np.exp(-((phase - .052) / .041) ** 2)
-            release = -.55 * np.exp(-((phase - .925) / .070) ** 2)
-            vibrato = .21 * np.sin(2 * np.pi * 5.2 * local[indices]) * (phase > .38) * (phase < .89)
-            midi[indices] = key + onset + release + vibrato
-            gesture = np.exp(-((phase - .14) / .12) ** 2) + .8 * np.exp(-((phase - .84) / .12) ** 2)
-            frames[indices, 1] = (index - 1) * 1.15 + 5.5 * gesture
-            frames[indices, 2] = -52 + index * 2 + 17 * gesture
-            sustained = np.exp(-((phase - .52) / .26) ** 2)
-            frames[indices, 3] = .985 - .31 * gesture - index * (.02 + .065 * sustained)
-            frames[indices, 4:7] = np.column_stack((-18 + np.sin(np.pi * phase) * 6, midi[indices], np.ones(len(indices))))
-            notes.append({'onset': round(start * 2 * q), 'duration': round(.98 * 2 * q), 'pitch': key,
-                          'lyrics': 'la', 'attributes': {'dF0Vbr': 0}})
-    project = {'version': 125, 'time': {'tempo': [{'position': 0, 'bpm': 120.}], 'meter': []}, 'library': [],
-               'tracks': [{'name': 'Lead', 'mainRef': {'blickOffset': 0, 'isInstrumental': False},
-                           'mainGroup': {'uuid': 'lead', 'name': 'Lead', 'notes': notes, 'parameters': {}}}]}
-    audio = root / 'lead.wav'
-    if wet:
-        side = .045 * np.sin(2 * np.pi * 523 * time)
-        waveform = np.column_stack((waveform + side, waveform - side))
-    sf.write(audio, waveform, rate)
-    source = root / 'reference.svp'
-    source.write_bytes(json.dumps(project).encode() + b'\x00')
-    return source, audio, project, vocal_analyzer.PitchResult(.01, midi, np.isfinite(midi)), frames
+from tests.factories import prepared_reference
 
 
 class PreparedStyleTests(unittest.TestCase):

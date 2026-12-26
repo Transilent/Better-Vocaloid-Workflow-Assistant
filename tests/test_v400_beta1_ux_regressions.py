@@ -39,19 +39,7 @@ from vwa.formats.project_io import PROJECT_FORMATS
 from vwa.preparation import preparation_commands as prep_cmd
 
 
-def _has_qt6() -> bool:
-    for candidate in (
-        os.environ.get('VWA_TEST_QT6_ROOT', ''),
-        r'C:\vwa\workspace\preview\vwa\runtime\qt6',
-        str(APP / 'runtime/qt6'),
-    ):
-        if candidate and Path(candidate).is_dir() and candidate not in sys.path:
-            sys.path.insert(0, candidate)
-    try:
-        import PySide6  # noqa: F401
-        return True
-    except ImportError:
-        return False
+from tests.qt_harness import has_qt6 as _has_qt6
 
 
 def _find_golden_wav() -> Path | None:
@@ -249,7 +237,7 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
         import json
         from PySide6.QtCore import QObject, QPointF, QUrl, Qt
         from PySide6.QtTest import QTest
-        from test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from tests.factories import sample_svp_dict as _sample_svp_dict
         from vwa.ui.quick_app import create_workspace
 
         engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
@@ -390,8 +378,9 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
     def test_reference_segment_click_and_format_capabilities(self):
         from PySide6.QtCore import QPointF, QUrl, Qt
         from PySide6.QtTest import QTest
-        from tests.test_ace_tuning import uf_score
-        from tests.test_ustx_tuning import project, write_source
+        from tests.factories import uf_score
+        from tests.factories import ustx_project as project
+        from tests.factories import write_ustx_source as write_source
         from vwa.ui.quick_app import create_workspace
 
         engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
@@ -497,8 +486,11 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
         import json
         from PySide6.QtCore import QPointF, Qt, QUrl, qInstallMessageHandler
         from PySide6.QtTest import QTest
-        from tests.test_ace_tuning import ace_score, wrap_ace
-        from tests.test_tuning_workflow import project, write_job, write_svp
+        from tests.factories import ace_score
+        from tests.factories import wrap_ace
+        from tests.factories import make_svp_project as project
+        from tests.factories import write_job
+        from tests.factories import write_svp
         from vwa.app import component_operations
         from vwa.app.common import file_hash
         from vwa.tuning import tuning_workflow

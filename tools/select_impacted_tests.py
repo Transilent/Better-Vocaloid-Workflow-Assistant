@@ -29,6 +29,8 @@ def _imports_of(path: Path) -> set[str]:
                     found.update(alias.name for alias in node.names)
                 else:
                     found.add(parts[-1])
+            elif node.module in ('tests.factories', 'tests.qt_harness'):
+                found.add(node.module)
             elif parts[0] == 'tools':
                 if len(parts) == 1:
                     found.update('tools.' + alias.name for alias in node.names)
@@ -81,9 +83,13 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
     src_modules = {path.stem for path in files}
     tool_files = [path for path in (repo / 'tools').glob('*.py') if path.is_file() and path.stem != '__init__']
     tool_modules = {'tools.' + path.stem for path in tool_files}
-    all_modules = src_modules | tool_modules
+    shared = {'tests.factories', 'tests.qt_harness'}
+    all_modules = src_modules | tool_modules | shared
 
     rev_graph: dict[str, set[str]] = defaultdict(set)
+    for module in shared:
+        for imp in _imports_of(repo / (module.replace('.', '/') + '.py')) & all_modules:
+            rev_graph[imp].add(module)
     for py in files:
         for imp in _imports_of(py):
             if imp in src_modules and imp != py.stem:
@@ -109,6 +115,8 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
             continue
         if rel.startswith('tests/') and Path(rel).name in known:
             direct_tests.add(Path(rel).name)
+        elif rel in ('tests/factories.py', 'tests/qt_harness.py'):
+            seed_modules.add('tests.' + Path(rel).stem)
         elif rel in ('tests/run_tests.py', 'tests/isolation.py', 'tests/runner_contract.py', 'tests/conftest.py'):
             direct_tests.update(('test_runner_contract.py', 'test_test_isolation.py'))
         elif rel.startswith('src/') and rel.endswith('.py'):

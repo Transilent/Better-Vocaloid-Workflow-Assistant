@@ -11,7 +11,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'tests')]
 
-import test_wave4_3_piano_roll_ux as wave43
+from tests.factories import sample_svp_dict
+from tests.qt_harness import make_tuning
 from vwa.tuning.curve_follow import Interval, follow_native_group, follow_points
 from vwa.tuning.tuning_score_edits import plan_merge_notes
 from vwa.tuning.tuning_timeline import ProjectNotes
@@ -84,7 +85,7 @@ class EditingIntegrationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.source = self.root / 'song.svp'
-        self.raw = wave43._sample_svp_dict()
+        self.raw = sample_svp_dict()
         # Non-grid boundaries and a free gap before each note.
         for i, note in enumerate(self.raw['tracks'][0]['mainGroup']['notes']):
             note['onset'] = (i * 2 + 1) * Q // 2
@@ -175,7 +176,7 @@ class QuickCurveFollowTests(unittest.TestCase):
 
     def test_ghost_commit_undo_redo_and_gap_insert(self):
         with tempfile.TemporaryDirectory(prefix='vwa-quick-follow-', ignore_cleanup_errors=True) as temp:
-            parent, lane, tuning = wave43.TuningPianoRollEditingTests._make_tuning(self, Path(temp))
+            parent, lane, tuning = make_tuning(Path(temp))
             self.parent = parent
             self.addCleanup(tuning.close)
             self.addCleanup(lane.close)

@@ -127,7 +127,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result['items'][0]['suggested_action']['pitch'], 64)
 
     def test_injection(self):
-        from tests.test_wave4_3_piano_roll_ux import _sample_svp_dict
+        from tests.factories import sample_svp_dict as _sample_svp_dict
         path, output = self.root/'a.svp', self.root/'b.svp'
         project = _sample_svp_dict()
         project['version'] = 203
@@ -155,7 +155,7 @@ class CoreTests(unittest.TestCase):
 
     def test_native_codecs(self):
         from zipfile import ZipFile
-        from tests.test_p0_structural_note_edits import fixture
+        from tests.factories import structural_note_fixture as fixture
         for fmt in ('ustx', 'acep', 'vpr', 'vprx', 'vsqx'):
             with self.subTest(fmt=fmt):
                 kind = {'vprx': 'vpr', 'vsqx': 'vsqx4'}.get(fmt, fmt)
@@ -179,11 +179,12 @@ class CoreTests(unittest.TestCase):
             from PySide6.QtGui import QGuiApplication
         except ImportError:
             self.skipTest('Qt runtime unavailable')
-        from tests.test_wave4_3_piano_roll_ux import TuningPianoRollEditingTests, _sample_svp_dict
+        from tests.qt_harness import make_tuning
+        from tests.factories import sample_svp_dict as _sample_svp_dict
         from vwa.tuning.score_edit_engine import ScoreEditEngine
         from vwa.tuning.tuning_timeline import ProjectNotes
         app = QGuiApplication.instance() or QGuiApplication([])
-        parent, lane, tuning = TuningPianoRollEditingTests()._make_tuning(self.root)
+        parent, lane, tuning = make_tuning(self.root)
         try:
             path = self.root/'native.svp'
             path.write_text(json.dumps(dict(_sample_svp_dict(), version=203)), encoding='utf8')

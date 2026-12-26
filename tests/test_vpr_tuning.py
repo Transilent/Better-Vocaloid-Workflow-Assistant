@@ -10,8 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-import wave
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+from zipfile import ZipFile
 import numpy as np
 
 APP = Path(__file__).resolve().parents[1]
@@ -22,67 +21,11 @@ from vwa.tuning import tuning_workflow as workflow
 from vwa.formats.vpr_adapter import BRE, DYN, PBS, PIT, SEQUENCE, Layout, process_project, read, score_phoneme
 
 
-AUDIO = 'Project/Audio/demo.wav'
-EXTRA = 'Project/Additional/source.bin'
-
-
-def note(pos, duration, pitch, lyric):
-    return {'pos': pos, 'duration': duration, 'number': pitch, 'lyric': lyric, 'phoneme': 'a',
-            'isProtected': True, 'exp': {'accent': 70}, 'vibrato': {
-                'type': 1, 'duration': duration // 2, 'depths': [{'pos': 0, 'value': 35}],
-                'rates': [{'pos': 0, 'value': 30}]}}
-
-
-def project():
-    return {
-        'version': {'major': 6, 'minor': 5, 'revision': 1}, 'vender': 'Fixture',
-        'masterTrack': {'tempo': {'global': {'isEnabled': False, 'value': 19000},
-                                 'events': [{'pos': 0, 'value': 12000}, {'pos': 1200, 'value': 6000}]},
-                        'timeSig': {'events': [{'bar': 0, 'numer': 4, 'denom': 4},
-                                               {'bar': 1, 'numer': 3, 'denom': 4}]}},
-        'voices': [{'compID': 'fixture-vocaloid', 'name': 'Fixture voice'}],
-        'tracks': [
-            {'type': 1, 'name': 'Audio', 'parts': [{'pos': 0, 'wav': {'name': 'demo.wav', 'originalName': 'inst.wav'}}]},
-            {'type': 0, 'name': 'Lead', 'audioEffects': [{'id': 'existing'}], 'parts': [
-                {'pos': 480, 'duration': 1920, 'voice': {'compID': 'fixture-vocaloid'},
-                 'notes': [note(120, 480, 60, '青'), note(960, 480, 63, '空')],
-                 'controllers': [
-                     {'name': DYN, 'events': [{'pos': 0, 'value': 67}, {'pos': 240, 'value': 62},
-                                              {'pos': 600, 'value': 74}], 'isFolded': True},
-                     {'name': PIT, 'events': [{'pos': 80, 'value': 29}, {'pos': 430, 'value': -88},
-                                              {'pos': 780, 'value': 36}]},
-                     {'name': PBS, 'events': [{'pos': 0, 'value': 2}, {'pos': 360, 'value': 5}]},
-                     {'name': 'brightness', 'events': [{'pos': 360, 'value': 74}]},
-                 ]},
-                {'pos': 3200, 'duration': 480, 'voice': {'compID': 'fixture-vocaloid'},
-                 'notes': [note(0, 360, 65, '春')], 'controllers': None},
-            ]},
-            {'type': 2, 'name': 'AI', 'parts': [
-                {'pos': 480, 'duration': 1920, 'aiVoice': {'compID': 'fixture-ai', 'langIDs': [0]},
-                 'notes': [{**note(120, 480, 67, '青'), 'aiExp': {'pitchFine': 13},
-                            'isAiVibratoEnabled': True,
-                            'directPitches': [{'pos': 0, 'value': 'ZeroPitch'}, {'pos': 190, 'value': 35}]}]},
-            ]},
-        ],
-        'unknownFutureFields': {'comment': '保留'},
-    }
-
-
-def write_source(path, data):
-    with io.BytesIO() as sound:
-        with wave.open(sound, 'wb') as wav:
-            wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-            wav.writeframes(b'\0\0' * 800)
-        audio = sound.getvalue()
-    with ZipFile(path, 'w', compression=ZIP_DEFLATED) as z:
-        z.comment = b'fixture archive metadata'
-        z.writestr(SEQUENCE, json.dumps(data, ensure_ascii=False).encode('utf-8-sig'))
-        info = ZipInfo(AUDIO, date_time=(2024, 6, 12, 10, 0, 0))
-        info.compress_type = ZIP_STORED
-        info.comment = b'embedded audio unchanged'
-        z.writestr(info, audio)
-        z.writestr(EXTRA, bytes(range(256)) * 12)
-    return path
+from tests.factories import AUDIO
+from tests.factories import EXTRA
+from tests.factories import vpr_note as note
+from tests.factories import vpr_project as project
+from tests.factories import write_vpr_source as write_source
 
 
 def editable_score():

@@ -7,7 +7,6 @@ default user library, load Qt, or invoke any preset application path.
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import subprocess
 import sys
@@ -34,8 +33,7 @@ from vwa.tuning.preset_documents import (
 )
 
 
-def digest(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
+from tests.factories import sha256_bytes as digest
 
 
 def sparse_json(document: dict) -> bytes:

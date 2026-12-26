@@ -175,3 +175,28 @@ def classify_output(exit_code, output):
             'skipped': unittest_skipped,
         },
     }
+
+
+def assert_ci_workflow_guardrails(root):
+    """Ensure .github/workflows/ci.yml retains least-privilege permissions and core L0/security checks."""
+    ci_path = root / '.github/workflows/ci.yml'
+    assert ci_path.is_file(), 'Missing .github/workflows/ci.yml'
+    text = ci_path.read_text(encoding='utf-8')
+    required_snippets = (
+        'contents: read',
+        'windows-latest',
+        'Prepare-Source.ps1',
+        'tools/ci_hygiene_check.py',
+        'tools/verify_invariants.py',
+        'tools/verify_packaging_safety.py',
+        'tools/release_gate.py --mode preflight --strict-mirrors',
+        'qt6-offscreen:',
+        'tools/release_gate.py --mode qml-lint --require-qml-lint',
+        'tests/test_qml_loader_and_dialog_matrix.py',
+        'ruff check src tools tests',
+        'tests/run_tests.py --ci-l0',
+        'cmake -S src/native',
+        'ctest --test-dir',
+    )
+    missing = [item for item in required_snippets if item not in text]
+    assert not missing, f'Required CI guardrails removed from .github/workflows/ci.yml: {missing}'

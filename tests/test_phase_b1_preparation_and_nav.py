@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
-from tests.test_p0_structural_note_edits import fixture
+from tests.factories import structural_note_fixture as fixture
 from vwa.preparation import lyrics_sources, pipeline, preparation_commands as commands
 from vwa.state import project_state, task_actions_service, task_contract
 

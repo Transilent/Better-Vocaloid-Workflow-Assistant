@@ -12,89 +12,24 @@ import unittest
 import wave
 
 import numpy as np
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
 from vwa.analysis.pitch_accuracy import save_pitch
 from vwa.app.common import atomic_json, file_hash
-from vwa.formats.vpr_adapter import SEQUENCE
 from vwa.tuning import tuning_workflow as workflow, vocal_timbre
-from vwa.tuning.tuning_clock import SV_QUARTER
 from vwa.tuning.tuning_score_edits import normalize_edits, plan_merge_notes
 from vwa.tuning.tuning_timeline import ProjectNotes, draft_projection, normalize_timeline_draft
 
 
 FORMATS = ('svp', 'ustx', 'acep', 'vpr', 'vsqx3', 'vsqx4')
-NOTES = ((0, 480, 72), (480, 480, 60), (1440, 480, 64))
-BLICK = SV_QUARTER // 480
 INSERT_ID = 'ins_0123456789ab'
 
 
-def fixture(path, format, notes=NOTES, *, protected=False, linked=False):
-    if format == 'svp':
-        native = [dict(onset=a * BLICK, duration=b * BLICK, pitch=c, lyrics='a', phonemes='', attributes={})
-                  for a, b, c in notes]
-        if protected:
-            native[0]['phonemes'] = 'a'
-        data = {'version': '1.0.0', 'time': {'tempo': [{'position': 0, 'bpm': 120}]},
-                'tracks': [{'name': 'Fixtures', 'mainRef': {'isInstrumental': False},
-                            'mainGroup': {'notes': native, 'parameters': {}}, 'groups': []}]}
-    elif format == 'ustx':
-        native = [dict(position=a, duration=b, tone=c, lyric='a') for a, b, c in notes]
-        if protected:
-            native[0]['pitch'] = {'data': [{'x': 0, 'y': 30, 'shape': 'io'}]}
-        data = {'ustx_version': '0.6', 'tempos': [{'position': 0, 'bpm': 120}],
-                'tracks': [{'track_name': 'Fixtures'}], 'wave_parts': [], 'expressions': {},
-                'voice_parts': [dict(track_no=0, position=0, duration=2400, notes=native, curves=[])]}
-        path.write_text(yaml.safe_dump(data), encoding='utf-8')
-        return path
-    elif format == 'acep':
-        native = [dict(pos=a, dur=b, pitch=c, lyric='a') for a, b, c in notes]
-        if protected:
-            native[0]['pronunciation'] = 'a'
-        data = {'version': 9, 'beatsPerBar': 4, 'tempos': [{'position': 0, 'bpm': 120}],
-                'tracks': [{'type': 'sing', 'name': 'Fixtures', 'patterns': [
-                    dict(uuid='clip', pos=0, dur=2400, clipPos=0, clipDur=2400, notes=native, parameters={})]}]}
-    elif format == 'vpr':
-        native = [dict(pos=a, duration=b, number=c, lyric='a', phoneme='a', velocity=64,
-                       isProtected=protected and a == 0) for a, b, c in notes]
-        if linked:
-            native[0].update(lyric='man', phoneme='m { n')
-            native[1].update(lyric='-', phoneme='- n')
-        model = {'version': {'major': 6, 'minor': 0, 'revision': 0},
-                 'masterTrack': {'tempo': {'events': [{'pos': 0, 'value': 12000}]}},
-                 'tracks': [{'type': 0, 'name': 'Fixtures', 'parts': [
-                     dict(pos=0, duration=2400, voice={'langID': int(linked)}, notes=native, controllers=[])]}]}
-        with ZipFile(path, 'w') as archive:
-            archive.writestr(SEQUENCE, json.dumps(model))
-            archive.writestr('Project/Additional/opaque.bin', b'preserve archive member')
-        return path
-    else:
-        version = int(format[-1])
-        part, tick, duration, tone, volume, lyric, phone, style, bank, bpm, name, controller, value = (
-            ('musicalPart', 'posTick', 'durTick', 'noteNum', 'velocity', 'lyric', 'phnms',
-             'noteStyle', 'vBS', 'bpm', 'trackName', 'mCtrl', 'attr') if version == 3
-            else ('vsPart', 't', 'dur', 'n', 'v', 'y', 'p', 'nStyle', 'bs', 'v', 'name', 'cc', 'v'))
-        nodes = []
-        for index, (at, length, pitch) in enumerate(notes):
-            lock = int(protected and index == 0)
-            nodes.append(f'<note f:id="original-{index}"><{tick}>{at}</{tick}><{duration}>{length}</{duration}>'
-                         f'<{tone}>{pitch}</{tone}><{volume}>64</{volume}><{lyric}>a</{lyric}>'
-                         f'<{phone} lock="{lock}">a</{phone}><{style}/><f:note keep="{index}"/></note>')
-        static = (f'<{controller}><{tick}>0</{tick}><{value} id="{"PBS" if version == 3 else "S"}">'
-                  f'2</{value}></{controller}>')
-        content = '<f:sibling/><!--ordered metadata-->'.join(nodes)
-        path.write_text(f'<vsq{version} xmlns="http://www.yamaha.co.jp/vocaloid/schema/vsq{version}/" '
-                        f'xmlns:f="urn:fixture"><masterTrack><resolution>480</resolution><preMeasure>0</preMeasure>'
-                        f'<tempo><{tick}>0</{tick}><{bpm}>12000</{bpm}></tempo></masterTrack>'
-                        f'<vsTrack><{name}>Fixtures</{name}><{part}><{tick}>0</{tick}><playTime>2400</playTime>'
-                        f'<singer><{tick}>0</{tick}><{bank}>0</{bank}></singer>{static}{content}'
-                        f'<f:tail/></{part}></vsTrack></vsq{version}>', encoding='utf-8')
-        return path
-    path.write_text(json.dumps(data), encoding='utf-8')
-    return path
+from tests.factories import NOTES
+from tests.factories import BLICK
+from tests.factories import structural_note_fixture as fixture
 
 
 def insert(at=960, pitch=60, *, scale=1):

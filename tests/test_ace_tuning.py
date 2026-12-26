@@ -3,7 +3,6 @@ from base64 import b64decode, b64encode
 from bisect import bisect_right
 from copy import deepcopy
 import json
-import os
 from pathlib import Path
 import struct
 import sys
@@ -22,88 +21,10 @@ from vwa.tuning.tuning_timeline import ProjectNotes
 from vwa.tuning import tuning_workflow as workflow
 
 
-def codecs():
-    path = os.environ.get('VWA_EXPORT_RUNTIME') or str(APP / 'dependencies/export')
-    sys.path.insert(0, path)
-    try:
-        from backports import zstd
-        import cbor2
-        return zstd, cbor2
-    finally:
-        sys.path.remove(path)
-
-
-def ace_score():
-    def note(pos, duration, key, lyric, **attrs):
-        return dict(pos=pos, dur=duration, pitch=key, lyric=lyric, pronunciation='mei', **attrs)
-
-    def clip(i, pos, notes, **attrs):
-        return dict(uuid=i, pos=pos, dur=1200, clipPos=0, clipDur=1200, timeUnit='tick',
-                    notes=notes, parameters={}, **attrs)
-
-    lead = clip('lead-1', 480, [note(0, 480, 60, '窗'), note(480, 480, 65, '边'),
-        note(990, 210, 63, '光', vibrato={'amplitude':.18,'frequency':5.5})])
-    lead['parameters'] = {
-        'pitchDelta':[{'type':'data','offset':-20,'values':[0.14]*32+[None]*6+[0.23]*180}],
-        'breathiness':[{'type':'data','offset':40,'values':[.98]*40}],
-        'realEnergy':[{'type':'data','offset':60,'values':[1.2]*18}],
-        'futureLane':{'anchors':[1,2,3]},
-    }
-    anchor = clip('lead-2', 1920, [note(12,900,60,'留')])
-    anchor['parameters']['pitchDelta'] = [{'type':'anchor','points':[12,60,900,61]}]
-    trimmed = clip('lead-3',3840,[note(0,480,60,'裁')])
-    trimmed['clipPos'] = 240
-    hidden = clip('lead-4',5400,[note(0,720,60,'藏')],enabled=False)
-    hidden['uuid'] = 'lead-shared'
-    cloned = clip('lead-shared',6600,[note(0,480,62,'共')])
-    overlap = clip('overlap',6720,[note(0,720,64,'叠')])
-    bass = clip('harmony-1',720,[note(0,480,55,'和'),note(528,480,57,'声')])
-    return {
-        'version':9,'versionRevision':0,
-        'tempos':[{'position':0,'bpm':120}, {'position':720,'bpm':90},{'position':2400,'bpm':150}],
-        'timeSignatures':[{'barPos':0,'numerator':4,'denominator':4},{'barPos':2,'numerator':3,'denominator':4}],
-        'tracks':[
-            {'type':'sing','name':'主唱','patterns':[lead,anchor,trimmed,hidden,cloned,overlap],
-             'singers':[{'singer':{'singerId':123},'randomSeed':77}],'future-track':{'blend':.48}},
-            {'type':'audio','name':'伴奏','patterns':[{'path':'Samples/原伴奏.wav', 'timeUnit':'sec',
-                                                   'pos':0.123, 'gain':-4,'unknownExtra':'keep'}]},
-            {'type':'sing','name':'和声','patterns':[bass]},
-            {'type':'instrument','name':'弦乐','patterns':[{'notes':[{'futureNote':True}]}]},
-        ],
-        'videoTracks':[{'path':'Samples/画面.mp4'}], 'vendor-extra':{'keep':[True,1,2.1,'值']},
-    }
-
-
-def wrap_ace(score, *, binary=False):
-    zstd, cbor = codecs()
-    if binary:
-        contents = cbor.dumps(score)
-        zipped = zstd.compress(contents)
-        # This header models the bundled reader's unencrypted payload layout.
-        prefix = struct.pack('<5sBHQQQH',b'ACEP2',1,0,192,len(zipped),len(contents),138)
-        return prefix + bytes(138) + b'\x01' + bytes(19) + zipped
-    payload = json.dumps(score, ensure_ascii=False, allow_nan=False).encode('utf-8')
-    return json.dumps({'version':1000,'compressMethod':'zstd','content':b64encode(zstd.compress(payload)).decode(),
-                       'salt':'','debugInfo':{'build':'fixture'},'unknownEnvelopeField':[42,None]}).encode('utf-8-sig')
-
-
-def uf_score(*, relative=False, empty=False):
-    pitch = ({'isAbsolute':False,'ticks':[0,70,310,480,600,1000], 'values':[0,.22,0,.3,0,0]}
-             if relative else {'isAbsolute':True,'ticks':[0,0,70,310,479,480,480,720,960,1250,1340],
-             'values':[0,60,60.25,59.93,0,0,64,63.9,None,67.25,None]})
-    if empty:
-        pitch = None
-    return {'formatVersion':1,'project':{
-        'measurePrefix':2,'name':'exchange','tempos':[{'tickPosition':0,'bpm':120},{'tickPosition':500,'bpm':90}],
-        'timeSignatures':[{'measurePosition':0,'numerator':4,'denominator':4},
-                          {'measurePosition':1,'numerator':7,'denominator':8}],
-        'tracks':[
-            {'name':'主唱','notes':[dict(tickOn=0,tickOff=480,key=60,lyric='春',phoneme='chun'),
-                                  dict(tickOn=480,tickOff=1000,key=64,lyric='江',phoneme=None),
-                                  dict(tickOn=1200,tickOff=1680,key=67,lyric='水')],
-             'pitch':pitch,'unknown':{'mustStay':True}},
-            {'name':'和声','notes':[dict(tickOn=120,tickOff=1050,key=50,lyric='伴')],'pitch':None},
-        ],'unknown':{'mustStay':True}}, 'extension':{'schema':'keep'}}
+from tests.factories import ace_codecs as codecs
+from tests.factories import ace_score
+from tests.factories import wrap_ace
+from tests.factories import uf_score
 
 
 def editable_ace_score():

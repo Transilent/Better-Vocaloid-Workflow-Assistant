@@ -1,5 +1,6 @@
 """Delivery persistence and known-loss confirmation through the Quick workspace."""
 from contextlib import ExitStack
+import gc
 import os
 from pathlib import Path
 import subprocess
@@ -12,7 +13,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from test_delivery_history_presentation import visual_items
+from tests.qt_harness import visual_items
 from vwa.formats.project_convert_service import known_conversion_losses
 from vwa.state.project_state import read_project, update_project
 from vwa.ui.quick_app import create_workspace
@@ -28,18 +29,23 @@ class DeliveryAndConversionTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.job = Path(temp.name).resolve() / 'song'
         self.job.mkdir()
-        self.start_window()
+        self.engine = self.window = self.bridge = self.modes = None
 
     def start_window(self):
-        self.engine, self.window, self.bridge, _ = create_workspace(
+        self.engine, self.window, self.bridge, self.modes = create_workspace(
             self.app, root=Path.cwd(), show=True, viewport=(1040, 680), scale=125)
 
     def close_window(self):
+        if self.engine is None:
+            return
+        self.window.hide()
+        self.modes.close()
         self.bridge.close()
-        self.window.close()
         self.engine.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        self.app.processEvents()
+        QTest.qWait(60)
+        self.window = self.engine = self.bridge = self.modes = None
+        gc.collect()
 
     def tearDown(self):
         self.close_window()
@@ -66,6 +72,8 @@ class DeliveryAndConversionTests(unittest.TestCase):
             QTest.qWait(settle_ms)
 
     def load_delivery(self):
+        if self.engine is None:
+            self.start_window()
         self.bridge.songs._job = self.job
         self.bridge.songs._project = read_project(self.job)
         self.bridge.songs.changed.emit()
@@ -155,6 +163,8 @@ class DeliveryAndConversionTests(unittest.TestCase):
         self.assertEqual(len(known_conversion_losses(info, 'srt', {'split_tracks': True})), 1)
 
     def test_converter_review_blocks_until_confirmed_and_has_loss_free_fast_path(self):
+        if self.engine is None:
+            self.start_window()
         self.bridge.navigate('project_convert', skip_song_apply=True)
         panel = self.bridge.converter
         source = self.file('song.svp')

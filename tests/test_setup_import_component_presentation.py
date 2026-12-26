@@ -10,7 +10,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
-from test_delivery_history_presentation import visual_items
+from tests.qt_harness import visual_items
 from vwa.app import component_operations as operations
 from vwa.state.project_state import update_project
 from vwa.ui.quick_app import create_workspace

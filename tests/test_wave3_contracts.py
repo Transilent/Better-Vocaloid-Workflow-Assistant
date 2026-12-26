@@ -225,7 +225,7 @@ class MixdownContracts(unittest.TestCase):
     def test_realtime_service_keeps_native_null_ring_fed_during_eq_drag(self):
         if not self.native.is_file():
             self.skipTest('Native null audio output DLL is required for the realtime device contract')
-        from test_mixdown_realtime_service import wait_state
+        from tests.factories import wait_state
         from vwa.mixdown.mixdown_native_output import NativeOutput
         from vwa.mixdown.mixdown_realtime_service import _RealtimeWorkerServer
         from vwa.mixdown.mixdown_realtime_session import RealtimeAuditionSession

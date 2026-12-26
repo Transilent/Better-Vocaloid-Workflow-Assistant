@@ -20,63 +20,16 @@ from vwa.tuning.tuning_workflow import (create_session, inspect_project, job_pro
                              register_result, run_session)
 
 
-Q = 705600000
 TEST_TEMP = APP / 'work/acceptance/test-temp'
-TEST_TEMP.mkdir(parents=True, exist_ok=True)
 
 
-def note(onset, duration, pitch, lyric):
-    return {'onset': onset, 'duration': duration, 'pitch': pitch, 'lyrics': lyric,
-            'attributes': {'retakes': [2, 1], 'paramTension': .1}}
+from tests.factories import make_svp_project as project
+from tests.factories import write_svp
+from tests.factories import write_job
 
 
-def project(media='media/accompaniment.wav'):
-    return {
-        'version': '1.0.0',
-        'uuid': 'session-fixture',
-        'library': [{'name': 'keep', 'private': 7}],
-        'renderConfig': {'setting': 'keep'},
-        'time': {
-            'meter': [{'index': 0, 'numerator': 4, 'denominator': 4}],
-            'tempo': [{'position': 0, 'bpm': 120}],
-        },
-        'tracks': [{
-            'name': 'Lead Vocal',
-            'mainRef': {'blickOffset': Q // 3, 'pitchOffset': 0, 'isInstrumental': False,
-                        'database': {'name': 'Test Bank'}, 'voice': {'preset': 'keep'}},
-            'mainGroup': {'uuid': 'lead-group', 'notes': [note(0, 2 * Q, 60, 'a'), note(2 * Q, Q, 64, 'b')],
-                          'parameters': {
-                              'loudness': {'mode': 'linear', 'points': [0, -2., 3 * Q, 1.]},
-                              'tension': {'mode': 'linear', 'points': [0, 0., Q, .1]},
-                              'pitchDelta': {'mode': 'linear', 'points': [0, 1., Q, 2.]},
-                              'unknownVendor': {'mode': 'cosine', 'points': [0, 4., Q, 5.], 'tag': 'keep'},
-                          }},
-            'retakes': {'keep': True}, 'groups': [],
-        }, {
-            'name': 'Instrumental',
-            'mainRef': {'isInstrumental': True, 'audio': {'filename': media, 'gain': 1.0}},
-            'mainGroup': {'notes': [], 'parameters': {}},
-        }],
-    }
-
-
-def write_svp(path, data=None, *, nul=True):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(data or project(), ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    if nul:
-        payload += b'\x00'
-    path.write_bytes(payload)
-    return path
-
-
-def write_job(root, model=None):
-    root = Path(root)
-    (root / 'exports').mkdir(parents=True, exist_ok=True)
-    (root / 'audio').mkdir(parents=True, exist_ok=True)
-    (root / 'request.json').write_text(json.dumps({'language': 'zh'}), encoding='utf-8')
-    baseline = write_svp(root / 'exports/voices.svp', model or project())
-    return baseline
+def setUpModule():
+    TEST_TEMP.mkdir(parents=True, exist_ok=True)
 
 
 def make_media(root):

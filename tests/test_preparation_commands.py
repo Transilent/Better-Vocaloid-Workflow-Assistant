@@ -23,116 +23,118 @@ def make_audio(path):
     return path
 
 
-with tempfile.TemporaryDirectory(dir=APP, prefix='prep-draft-', ignore_cleanup_errors=True) as folder:
-    root = Path(folder)
-    from vwa.preparation.preparation_queue import PrepQueueStore
 
-    queue = PrepQueueStore(root)
-    ids = [queue.enqueue(make_audio(root / f'queue-{i}.wav'))['id'] for i in range(3)]
-    assert queue.move(ids[0], 1)
-    assert [row['id'] for row in queue.list_items()] == [ids[1], ids[0], ids[2]]
-    assert queue.move(ids[2], -1)
-    assert [row['id'] for row in queue.list_items()] == [ids[1], ids[2], ids[0]]
-    assert queue.remove(ids[2])
-    assert queue.clear() == 2 and not queue.list_items()
-    controller = WorkspaceController()
-    controller.set_music(str(make_audio(root / '本地源.wav')))
-    for name, value in (
-        ('output_directory', str(root / 'results')), ('target', 'separation'),
-        ('voice_mode', 'import'), ('lyrics', '这一行会保存'), ('lyrics_lookup', '12345'),
-        ('advanced_expanded', True), ('project_formats', ['svp']),
-    ):
-        controller.set_preparation_field(name, value)
-    try:
-        create_from_draft(controller.draft)
-    except ValueError as exc:
-        assert '人声干声 WAV' in str(exc), exc
-    else:
-        raise AssertionError('An import without a lead stem was accepted')
-    assert not (root / 'results').exists()
+def test_draft_and_cancellation():
+    with tempfile.TemporaryDirectory(dir=APP, prefix='prep-draft-', ignore_cleanup_errors=True) as folder:
+        root = Path(folder)
+        from vwa.preparation.preparation_queue import PrepQueueStore
 
-    for voice in ('lead', 'backing', 'instrumental'):
-        controller.set_draft(controller.draft.set_stem(voice, str(make_audio(root / f'{voice}.wav'))))
-    frozen = controller.draft
-    exposed = frozen.view
-    exposed['imported_stems'].clear()
-    exposed['project_formats'].clear()
-    controller.navigate('updates')
-    controller.set_preparation_field('lyrics', '另一行')
-    controller.navigate('results')
-    controller.navigate('processing')
-    assert controller.draft.view['advanced_expanded'] and controller.draft.view['lyrics_lookup'] == '12345'
-    job = create_from_draft(frozen)
-    request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
-    assert job.parent == root / 'results'
-    assert request['source_title'] == '本地源' and request['lyrics'] == '这一行会保存'
-    assert set(request['imported_stems']) == {'lead', 'backing', 'instrumental'}
-    assert request['prepare_only'] and workflow.validate_graph(request['workflow_graph']) == 'separation'
-    assert not request['project_formats'] and request['export_preferences']['project_formats'] == ['svp']
-
-    from vwa.preparation import preparation_commands as commands
-
-    for engine in ('roformer', 'roformer_onnx'):
-        single = frozen.edit('voice_mode', 'single').edit('separator_model', engine)
-        with patch.object(commands, 'selected_component_issues', return_value=[]):
-            arguments = commands._job_arguments(single)
-        assert arguments['voice_mode'] == 'single'
-        assert arguments['single_separator'] == engine
-        assert arguments['separation_flow'] == 'cascade'
-
-    lead_only = WorkspaceController()
-    lead_only.set_preparation_field('output_directory', str(root / 'lead-only'))
-    lead_only.set_preparation_field('voice_mode', 'import')
-    lead_only.set_preparation_field('recognize_lyrics', False)
-    lead_only.set_draft(lead_only.draft.set_stem('lead', str(root / 'lead.wav')))
-    with patch('vwa.analysis.expression_component.status', return_value={'ready': False}):
-        # pitch_only / notes_only exports do not require WORLD; full_reference does.
-        create_from_draft(lead_only.draft)
+        queue = PrepQueueStore(root)
+        ids = [queue.enqueue(make_audio(root / f'queue-{i}.wav'))['id'] for i in range(3)]
+        assert queue.move(ids[0], 1)
+        assert [row['id'] for row in queue.list_items()] == [ids[1], ids[0], ids[2]]
+        assert queue.move(ids[2], -1)
+        assert [row['id'] for row in queue.list_items()] == [ids[1], ids[2], ids[0]]
+        assert queue.remove(ids[2])
+        assert queue.clear() == 2 and not queue.list_items()
+        controller = WorkspaceController()
+        controller.set_music(str(make_audio(root / '本地源.wav')))
+        for name, value in (
+            ('output_directory', str(root / 'results')), ('target', 'separation'),
+            ('voice_mode', 'import'), ('lyrics', '这一行会保存'), ('lyrics_lookup', '12345'),
+            ('advanced_expanded', True), ('project_formats', ['svp']),
+        ):
+            controller.set_preparation_field(name, value)
         try:
-            create_from_draft(lead_only.draft.edit('expression_tier', 'full_reference'))
+            create_from_draft(controller.draft)
         except ValueError as exc:
-            assert 'WORLD' in str(exc)
+            assert '人声干声 WAV' in str(exc), exc
         else:
-            raise AssertionError('Missing WORLD was accepted for a full_reference project export')
-    with patch('vwa.analysis.expression_component.status', return_value={'ready': True}):
-        lead_job = create_from_draft(lead_only.draft)
-        full = lead_only.draft.edit('expression_tier', 'full_reference').edit('dynamics_strength', .8)
-        full = full.edit('project_formats', ['ustx', 'acep'])
-        full_job = create_from_draft(full)
-    full_request = json.loads((full_job / 'request.json').read_bytes())
-    assert full_request['prepare_only'] and full_request['expression_tier'] == 'full_reference'
-    assert full_request['export_pitch'] and full_request['dynamics_strength'] == .8
-    assert all(full_request[key] for key in workflow.REFERENCE_FLAGS)
-    assert full_request['project_formats'] == ['ustx', 'acep']
-    lead_request = json.loads((lead_job / 'request.json').read_text(encoding='utf-8'))
-    assert set(lead_request['imported_stems']) == {'lead'}
-    assert lead_request['source_title'] == 'lead' and lead_request['voice_mode'] == 'single'
+            raise AssertionError('An import without a lead stem was accepted')
+        assert not (root / 'results').exists()
 
-    from vwa.preparation.preparation_commands import default_separator_model
-    with patch('vwa.preparation.preparation_commands.workspace_state', return_value={}):
-        defaults = restore_draft_settings(lead_only.draft)
-        assert defaults.separator_model == default_separator_model() and defaults.view['project_formats'] == ['svp']
-    legacy_ui = {'quick_preparation': {'version': 1, 'options': {'export_pitch': False, 'target': 'midi'}}}
-    with patch('vwa.preparation.preparation_commands.workspace_state', return_value=legacy_ui):
-        migrated = restore_draft_settings(lead_only.draft)
-        assert migrated.view['expression_tier'] == 'pitch_only' and migrated.view['export_pitch'] is True
-    explicit_notes = {'quick_preparation': {'version': 1, 'options': {'expression_tier': 'notes_only', 'export_pitch': False, 'target': 'midi'}}}
-    with patch('vwa.preparation.preparation_commands.workspace_state', return_value=explicit_notes):
-        kept = restore_draft_settings(lead_only.draft)
-        assert kept.view['expression_tier'] == 'notes_only' and kept.view['export_pitch'] is False
+        for voice in ('lead', 'backing', 'instrumental'):
+            controller.set_draft(controller.draft.set_stem(voice, str(make_audio(root / f'{voice}.wav'))))
+        frozen = controller.draft
+        exposed = frozen.view
+        exposed['imported_stems'].clear()
+        exposed['project_formats'].clear()
+        controller.navigate('updates')
+        controller.set_preparation_field('lyrics', '另一行')
+        controller.navigate('results')
+        controller.navigate('processing')
+        assert controller.draft.view['advanced_expanded'] and controller.draft.view['lyrics_lookup'] == '12345'
+        job = create_from_draft(frozen)
+        request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
+        assert job.parent == root / 'results'
+        assert request['source_title'] == '本地源' and request['lyrics'] == '这一行会保存'
+        assert set(request['imported_stems']) == {'lead', 'backing', 'instrumental'}
+        assert request['prepare_only'] and workflow.validate_graph(request['workflow_graph']) == 'separation'
+        assert not request['project_formats'] and request['export_preferences']['project_formats'] == ['svp']
 
-    token_a, token_b = 'a' * 32, 'b' * 32
-    (job / f'.cancel-{token_a}.flag').touch()
-    with patch.dict(os.environ, {'VWA_RUN_CANCEL_TOKEN': token_b}):
-        assert not common.cancellation_requested(job)
-        (job / 'cancel.flag').touch()
-        assert common.cancellation_requested(job)
-        (job / 'cancel.flag').unlink()
-    with patch.dict(os.environ, {'VWA_RUN_CANCEL_TOKEN': token_a}):
-        assert common.cancellation_requested(job)
+        from vwa.preparation import preparation_commands as commands
 
-assert not any(name == 'PyQt5' or name == 'PySide6' for name in sys.modules)
-print('PASS: shared draft preserves source/stems/preferences, rejects invalid jobs, isolates cancellation')
+        for engine in ('roformer', 'roformer_onnx'):
+            single = frozen.edit('voice_mode', 'single').edit('separator_model', engine)
+            with patch.object(commands, 'selected_component_issues', return_value=[]):
+                arguments = commands._job_arguments(single)
+            assert arguments['voice_mode'] == 'single'
+            assert arguments['single_separator'] == engine
+            assert arguments['separation_flow'] == 'cascade'
+
+        lead_only = WorkspaceController()
+        lead_only.set_preparation_field('output_directory', str(root / 'lead-only'))
+        lead_only.set_preparation_field('voice_mode', 'import')
+        lead_only.set_preparation_field('recognize_lyrics', False)
+        lead_only.set_draft(lead_only.draft.set_stem('lead', str(root / 'lead.wav')))
+        with patch('vwa.analysis.expression_component.status', return_value={'ready': False}):
+            # pitch_only / notes_only exports do not require WORLD; full_reference does.
+            create_from_draft(lead_only.draft)
+            try:
+                create_from_draft(lead_only.draft.edit('expression_tier', 'full_reference'))
+            except ValueError as exc:
+                assert 'WORLD' in str(exc)
+            else:
+                raise AssertionError('Missing WORLD was accepted for a full_reference project export')
+        with patch('vwa.analysis.expression_component.status', return_value={'ready': True}):
+            lead_job = create_from_draft(lead_only.draft)
+            full = lead_only.draft.edit('expression_tier', 'full_reference').edit('dynamics_strength', .8)
+            full = full.edit('project_formats', ['ustx', 'acep'])
+            full_job = create_from_draft(full)
+        full_request = json.loads((full_job / 'request.json').read_bytes())
+        assert full_request['prepare_only'] and full_request['expression_tier'] == 'full_reference'
+        assert full_request['export_pitch'] and full_request['dynamics_strength'] == .8
+        assert all(full_request[key] for key in workflow.REFERENCE_FLAGS)
+        assert full_request['project_formats'] == ['ustx', 'acep']
+        lead_request = json.loads((lead_job / 'request.json').read_text(encoding='utf-8'))
+        assert set(lead_request['imported_stems']) == {'lead'}
+        assert lead_request['source_title'] == 'lead' and lead_request['voice_mode'] == 'single'
+
+        from vwa.preparation.preparation_commands import default_separator_model
+        with patch('vwa.preparation.preparation_commands.workspace_state', return_value={}):
+            defaults = restore_draft_settings(lead_only.draft)
+            assert defaults.separator_model == default_separator_model() and defaults.view['project_formats'] == ['svp']
+        legacy_ui = {'quick_preparation': {'version': 1, 'options': {'export_pitch': False, 'target': 'midi'}}}
+        with patch('vwa.preparation.preparation_commands.workspace_state', return_value=legacy_ui):
+            migrated = restore_draft_settings(lead_only.draft)
+            assert migrated.view['expression_tier'] == 'pitch_only' and migrated.view['export_pitch'] is True
+        explicit_notes = {'quick_preparation': {'version': 1, 'options': {'expression_tier': 'notes_only', 'export_pitch': False, 'target': 'midi'}}}
+        with patch('vwa.preparation.preparation_commands.workspace_state', return_value=explicit_notes):
+            kept = restore_draft_settings(lead_only.draft)
+            assert kept.view['expression_tier'] == 'notes_only' and kept.view['export_pitch'] is False
+
+        token_a, token_b = 'a' * 32, 'b' * 32
+        (job / f'.cancel-{token_a}.flag').touch()
+        with patch.dict(os.environ, {'VWA_RUN_CANCEL_TOKEN': token_b}):
+            assert not common.cancellation_requested(job)
+            (job / 'cancel.flag').touch()
+            assert common.cancellation_requested(job)
+            (job / 'cancel.flag').unlink()
+        with patch.dict(os.environ, {'VWA_RUN_CANCEL_TOKEN': token_a}):
+            assert common.cancellation_requested(job)
+
+    assert not any(name == 'PyQt5' or name == 'PySide6' for name in sys.modules)
+    print('PASS: shared draft preserves source/stems/preferences, rejects invalid jobs, isolates cancellation')
 
 
 def test_local_preparation_recommendation():
@@ -293,6 +295,7 @@ def test_recommendation_cards_language_matching():
 
 
 if __name__ == '__main__':
+    test_draft_and_cancellation()
     test_local_preparation_recommendation()
     test_recommendation_cards_language_matching()
     print('PASS: recommendation matrix & 3-card language auto-matching')

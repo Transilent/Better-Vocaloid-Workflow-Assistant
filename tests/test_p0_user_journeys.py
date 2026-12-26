@@ -26,7 +26,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
 
-from tests.test_p0_structural_note_edits import fixture
+from tests.factories import structural_note_fixture as fixture
 from vwa.analysis.pitch_accuracy import save_pitch
 from vwa.app.common import file_hash
 from vwa.tuning.tuning_timeline import ProjectNotes

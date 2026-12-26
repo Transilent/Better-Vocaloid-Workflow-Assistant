@@ -40,7 +40,7 @@ class StdioContracts(unittest.TestCase):
         return data
 
     def score(self):
-        from test_phase_c2_whitebox_mcp import _pinyin_svp_dict
+        from tests.factories import pinyin_svp_dict as _pinyin_svp_dict
         path = self.job / '中文 空格.svp'
         path.write_text(json.dumps(_pinyin_svp_dict()), encoding='utf-8')
         return path

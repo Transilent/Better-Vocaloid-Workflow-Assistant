@@ -22,6 +22,9 @@ from vwa.tuning.tuning_execution import make_document, plan_application, validat
 from vwa.tuning.tuning_workflow import create_session, inspect_project, register_result, run_session
 
 
+from tests.factories import write_svp
+
+
 class LongPathTemporaryDirectory(tempfile.TemporaryDirectory):
     def cleanup(self):
         # Cleanup must address long immutable filenames as well as the root.
@@ -31,7 +34,10 @@ class LongPathTemporaryDirectory(tempfile.TemporaryDirectory):
 
 Q = 705600000
 TEST_TEMP = APP / 'work/acceptance/test-temp'
-TEST_TEMP.mkdir(parents=True, exist_ok=True)
+
+
+def setUpModule():
+    TEST_TEMP.mkdir(parents=True, exist_ok=True)
 
 
 def note(onset, duration, pitch, lyric):
@@ -101,13 +107,6 @@ def mini_project(*, lead_parameters=None, database=None, voice=None, media=None,
         },
         'tracks': tracks,
     }
-
-
-def write_svp(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8') + b'\x00')
-    return path
 
 
 def write_wav(path, *, samples=160, rate=16000):

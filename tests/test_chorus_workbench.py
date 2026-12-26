@@ -1,12 +1,11 @@
 """The new chorus project keeps timing, each voice target and export independent."""
+import unittest
 from dataclasses import replace
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(APP / 'src'))
 
 import mido
 import numpy as np
@@ -731,89 +730,6 @@ def check_cas_cache_and_impact_selector(root):
     print('PASS: CAS cache, impacted selector, AuditionPCM EOF fade and merge adjacency')
 
 
-def main():
-    with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        root = Path(folder)
-        guide_path, target_path, score_path = (root / name for name in ('guide.wav', 'take.wav', 'score.mid'))
-        write_audio(guide_path, 16000)
-        dry_take = write_audio(target_path, 24000, .12)
-        write_score(score_path)
-        guide = Recording.read(guide_path, 'guide')
-        take = Recording.read(target_path)
-        score = Score.read(score_path)
-        assert [(lane.name, lane.notes[0].pitch) for lane in score.lanes] == [('Lead', 57), ('Harmony', 58)]
-        take = replace(take, part='上和声', score_lane=score.lanes[1].id)
-        project = replace(ChorusProject.fresh('Fixture').add((guide, take)), score=score)
-        assert project.rate == 16000 and project.reference(take) == guide
-        check = lambda: None
-        update = lambda *_: None
-        features = {track.id: feature_track(track, check) for track in project.tracks}
-        midi = np.full(300, np.nan, dtype='float32')
-        midi[49:191] = 57.6
-        phrases, rows = proposals(project, [take], (0., 3.), 'both', 1., .60, features,
-                                 {take.id: (midi, .01)}, check, update)
-        timing = [row for row in rows if row.kind == 'timing' and row.can_apply]
-        tuning = [row for row in rows if row.kind == 'pitch' and row.can_apply]
-        assert phrases and timing and tuning
-        assert any(abs(row.value + .12) <= .02 for row in timing), timing
-        assert tuning[0].from_score and abs(tuning[0].value - 40.) < 1e-3, tuning
-        separated = np.full(300, np.nan, dtype=np.float32)
-        separated[15:25] = 56.63
-        separated[80:112] = 57.65
-        _, stable = proposals(replace(project, score=None), [take], (0., 3.), 'pitch', 1., .60, features,
-                              {take.id: (separated, .01)}, check, update, pitch_strength=.5)
-        assert len(stable) == 1 and abs(stable[0].value - 17.5) < .001, stable
-        committed = apply_suggestions(project, timing + tuning)
-        assert len(committed.edits) == len(timing + tuning)
-        active = committed.edits_for(take.id, 'pitch')[0]
-        center = (active.start + active.end) / 2
-        trimmed = committed.replace_region(take.id, 'pitch', center - .01, center + .01, ())
-        assert len(trimmed.edits_for(take.id, 'pitch')) == 2
-        assert trimmed.edits_for(take.id, 'timing') == committed.edits_for(take.id, 'timing')
-        manual = Edit(take.id, 'timing', .3, 2.3, -.12)
-        aligned = replace(project, edits=(manual,))
-        dry = render_track(project, take, 'original')[:, 0]
-        after = render_track(aligned, take, 'timing')[:, 0]
-        np.testing.assert_allclose(dry, soxr.resample(dry_take, 24000, 16000), atol=1e-6)
-        np.testing.assert_array_equal(dry[:4500], after[:4500])
-        np.testing.assert_array_equal(after[8000:11000], dry[9920:12920])
-        saved = root / 'project.vwachorus'
-        aligned.save(saved)
-        assert ChorusProject.open(saved) == aligned
-        destination, receipt = export_stems(aligned, root, 'timing', (.3, 2.1), check, update, include_mix=True)
-        result, rate = sf.read(destination / receipt['tracks'][0]['file'], dtype='float32')
-        assert rate == 16000 and receipt['origin_frame'] == 4800 and receipt['frames'] == 28800
-        np.testing.assert_array_equal(result, after[4800:33600])
-        combined, mix_rate = sf.read(destination / receipt['vocal_mix']['file'], dtype='float32')
-        assert mix_rate == rate and combined.shape == (28800, 2)
-        np.testing.assert_array_equal(combined, np.repeat(result[:, None], 2, axis=1))
-        isolated, report = export_delivery(aligned, root, 'timing', (.3, 2.1), root, check, update, include_mix=True)
-        assert isolated != destination and report['frames'] == receipt['frames']
-        np.testing.assert_array_equal(sf.read(isolated / report['vocal_mix']['file'],dtype='float32')[0],combined)
-        assert not list(root.glob('.vwa-delivery-*'))
-        assert Recording.read(target_path).sha == take.sha
-        print('PASS: tempo-aware independent voice target, known offset, region undo, mixed-rate render and stem exactness')
-        check_precision(root, project, guide, take)
-        check_ambiguous_phone_alignment(guide, take)
-        check_syllable_gain(root)
-        check_mapped_phrase_level(root)
-        check_note_evidence_and_candidates(take)
-        check_translation_first(root)
-        check_ensemble(root, guide, take)
-        clock = np.arange(16000) / 16000
-        dry = (.10 * np.sin(2 * np.pi * 240 * clock)).astype('float32')[:, None]
-        artifact = dry + (.029 * np.exp(-((clock - .5) / .008) ** 2)).astype('float32')[:, None]
-        untouched = artifact.copy()
-        preserve_low_transients(dry, artifact, 16000)
-        assert np.max(np.abs(artifact[7900:8100] - dry[7900:8100])) < .012
-        np.testing.assert_array_equal(artifact[:6500], untouched[:6500])
-        np.testing.assert_array_equal(artifact[9500:], untouched[9500:])
-        check_native_pitch_transitions(root)
-        check_natural_pitch_and_score_matching(root)
-        check_cas_cache_and_impact_selector(root)
-        check_continuous_time_warp_and_valley_knots(root)
-
-
 def check_continuous_time_warp_and_valley_knots(root):
     """Multi-knot timing edits stay phase-continuous without seam dips and snap toward valleys."""
     rate = 44100
@@ -1136,5 +1052,110 @@ def check_continuous_time_warp_and_valley_knots(root):
     print('PASS: P0/P1/V2.3 vocal DSP, wrong-key review advisor, opposing S-curve, loudness balance & MIDI timing')
 
 
+class ChorusWorkbenchTests(unittest.TestCase):
+    def test_syllable_gain(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            check_syllable_gain(Path(folder))
+
+    def test_mapped_phrase_level(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            check_mapped_phrase_level(Path(folder))
+
+    def test_translation_first(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            check_translation_first(Path(folder))
+
+    def test_native_pitch_transitions(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            check_native_pitch_transitions(Path(folder))
+
+    def test_natural_pitch_and_score_matching(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            check_natural_pitch_and_score_matching(Path(folder))
+
+    def test_cas_cache_and_impact_selector(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            check_cas_cache_and_impact_selector(Path(folder))
+
+    def test_continuous_time_warp_and_valley_knots(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            check_continuous_time_warp_and_valley_knots(Path(folder))
+
+    def test_score_alignment_edits_and_rendering(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            root = Path(folder)
+            guide_path, target_path, score_path = (root / name for name in ('guide.wav', 'take.wav', 'score.mid'))
+            write_audio(guide_path, 16000)
+            dry_take = write_audio(target_path, 24000, .12)
+            write_score(score_path)
+            guide = Recording.read(guide_path, 'guide')
+            take = Recording.read(target_path)
+            score = Score.read(score_path)
+            assert [(lane.name, lane.notes[0].pitch) for lane in score.lanes] == [('Lead', 57), ('Harmony', 58)]
+            take = replace(take, part='上和声', score_lane=score.lanes[1].id)
+            project = replace(ChorusProject.fresh('Fixture').add((guide, take)), score=score)
+            assert project.rate == 16000 and project.reference(take) == guide
+            check = lambda: None
+            update = lambda *_: None
+            features = {track.id: feature_track(track, check) for track in project.tracks}
+            midi = np.full(300, np.nan, dtype='float32')
+            midi[49:191] = 57.6
+            phrases, rows = proposals(project, [take], (0., 3.), 'both', 1., .60, features,
+                                     {take.id: (midi, .01)}, check, update)
+            timing = [row for row in rows if row.kind == 'timing' and row.can_apply]
+            tuning = [row for row in rows if row.kind == 'pitch' and row.can_apply]
+            assert phrases and timing and tuning
+            assert any(abs(row.value + .12) <= .02 for row in timing), timing
+            assert tuning[0].from_score and abs(tuning[0].value - 40.) < 1e-3, tuning
+            separated = np.full(300, np.nan, dtype=np.float32)
+            separated[15:25] = 56.63
+            separated[80:112] = 57.65
+            _, stable = proposals(replace(project, score=None), [take], (0., 3.), 'pitch', 1., .60, features,
+                                  {take.id: (separated, .01)}, check, update, pitch_strength=.5)
+            assert len(stable) == 1 and abs(stable[0].value - 17.5) < .001, stable
+            committed = apply_suggestions(project, timing + tuning)
+            assert len(committed.edits) == len(timing + tuning)
+            active = committed.edits_for(take.id, 'pitch')[0]
+            center = (active.start + active.end) / 2
+            trimmed = committed.replace_region(take.id, 'pitch', center - .01, center + .01, ())
+            assert len(trimmed.edits_for(take.id, 'pitch')) == 2
+            assert trimmed.edits_for(take.id, 'timing') == committed.edits_for(take.id, 'timing')
+            manual = Edit(take.id, 'timing', .3, 2.3, -.12)
+            aligned = replace(project, edits=(manual,))
+            dry = render_track(project, take, 'original')[:, 0]
+            after = render_track(aligned, take, 'timing')[:, 0]
+            np.testing.assert_allclose(dry, soxr.resample(dry_take, 24000, 16000), atol=1e-6)
+            np.testing.assert_array_equal(dry[:4500], after[:4500])
+            np.testing.assert_array_equal(after[8000:11000], dry[9920:12920])
+            saved = root / 'project.vwachorus'
+            aligned.save(saved)
+            assert ChorusProject.open(saved) == aligned
+            destination, receipt = export_stems(aligned, root, 'timing', (.3, 2.1), check, update, include_mix=True)
+            result, rate = sf.read(destination / receipt['tracks'][0]['file'], dtype='float32')
+            assert rate == 16000 and receipt['origin_frame'] == 4800 and receipt['frames'] == 28800
+            np.testing.assert_array_equal(result, after[4800:33600])
+            combined, mix_rate = sf.read(destination / receipt['vocal_mix']['file'], dtype='float32')
+            assert mix_rate == rate and combined.shape == (28800, 2)
+            np.testing.assert_array_equal(combined, np.repeat(result[:, None], 2, axis=1))
+            isolated, report = export_delivery(aligned, root, 'timing', (.3, 2.1), root, check, update, include_mix=True)
+            assert isolated != destination and report['frames'] == receipt['frames']
+            np.testing.assert_array_equal(sf.read(isolated / report['vocal_mix']['file'],dtype='float32')[0],combined)
+            assert not list(root.glob('.vwa-delivery-*'))
+            assert Recording.read(target_path).sha == take.sha
+            print('PASS: tempo-aware independent voice target, known offset, region undo, mixed-rate render and stem exactness')
+            check_precision(root, project, guide, take)
+            check_ambiguous_phone_alignment(guide, take)
+            check_note_evidence_and_candidates(take)
+            check_ensemble(root, guide, take)
+            clock = np.arange(16000) / 16000
+            dry = (.10 * np.sin(2 * np.pi * 240 * clock)).astype('float32')[:, None]
+            artifact = dry + (.029 * np.exp(-((clock - .5) / .008) ** 2)).astype('float32')[:, None]
+            untouched = artifact.copy()
+            preserve_low_transients(dry, artifact, 16000)
+            assert np.max(np.abs(artifact[7900:8100] - dry[7900:8100])) < .012
+            np.testing.assert_array_equal(artifact[:6500], untouched[:6500])
+            np.testing.assert_array_equal(artifact[9500:], untouched[9500:])
+
+
 if __name__ == '__main__':
-    main()
+    unittest.main()

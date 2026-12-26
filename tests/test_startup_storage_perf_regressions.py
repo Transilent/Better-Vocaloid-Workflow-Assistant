@@ -31,10 +31,7 @@ from vwa.ui.quick_window_modes import WindowModes
 from vwa.ui.win_taskbar import TaskbarProgress
 
 
-def visual_items(item):
-    yield item
-    for child in item.childItems():
-        yield from visual_items(child)
+from tests.qt_harness import visual_items
 
 
 class StorageTests(unittest.TestCase):

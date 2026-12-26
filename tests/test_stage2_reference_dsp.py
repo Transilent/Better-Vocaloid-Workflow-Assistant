@@ -1,12 +1,11 @@
 """Stage 2 synthetic DSP and reuse of pre-existing WORLD feature caches."""
+import unittest
 import json
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'src'))
 
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
@@ -187,22 +186,34 @@ def check_world_and_legacy_cache(folder):
             np.testing.assert_array_equal(stored['frames'], old_frames)
 
 
-check_intonation()
-check_falsetto()
-check_phoneme_timing()
-with TemporaryDirectory(dir=ROOT / 'work', prefix='reference-dsp-', ignore_cleanup_errors=True) as directory:
-    folder = Path(directory)
-    midi = folder / 'midi/lead'
-    midi.mkdir(parents=True)
-    (folder / 'audio').mkdir()
-    assert load_job_phonemes(folder, 'lead') is None
-    legacy = [{'start': .42, 'end': .5, 'phone': 's'}]
-    (midi / 'lead.quality.json').write_text(json.dumps({'unvoiced_phonemes': legacy}), encoding='utf-8')
-    assert load_job_phonemes(folder / 'audio/lead.wav', 'lead') == [{**legacy[0], 'kind': 'unvoiced_consonant'}]
-    aligned = [{'start': .50, 'end': .90, 'phone': 'a', 'kind': 'vowel'}]
-    (folder / 'midi/report.json').write_text(json.dumps({'voices': {'lead': {'aligned_phonemes': aligned}}}),
-                                          encoding='utf-8')
-    assert load_job_phonemes(folder, 'lead') == aligned and load_job_phonemes(folder, 'backing') is None
-    check_breath(folder)
-    check_world_and_legacy_cache(folder)
-print('PASS: Stage 2 Reference DSP intonation, falsetto, optional extractors, and cache reuse')
+class Stage2ReferenceDspTests(unittest.TestCase):
+    def test_intonation(self):
+        check_intonation()
+
+    def test_falsetto(self):
+        check_falsetto()
+
+    def test_phoneme_timing(self):
+        check_phoneme_timing()
+
+    def test_job_phonemes_breath_and_world_cache(self):
+        with TemporaryDirectory(dir=ROOT / 'work', prefix='reference-dsp-', ignore_cleanup_errors=True) as directory:
+            folder = Path(directory)
+            midi = folder / 'midi/lead'
+            midi.mkdir(parents=True)
+            (folder / 'audio').mkdir()
+            assert load_job_phonemes(folder, 'lead') is None
+            legacy = [{'start': .42, 'end': .5, 'phone': 's'}]
+            (midi / 'lead.quality.json').write_text(json.dumps({'unvoiced_phonemes': legacy}), encoding='utf-8')
+            assert load_job_phonemes(folder / 'audio/lead.wav', 'lead') == [{**legacy[0], 'kind': 'unvoiced_consonant'}]
+            aligned = [{'start': .50, 'end': .90, 'phone': 'a', 'kind': 'vowel'}]
+            (folder / 'midi/report.json').write_text(json.dumps({'voices': {'lead': {'aligned_phonemes': aligned}}}),
+                                                  encoding='utf-8')
+            assert load_job_phonemes(folder, 'lead') == aligned and load_job_phonemes(folder, 'backing') is None
+            check_breath(folder)
+            check_world_and_legacy_cache(folder)
+        print('PASS: Stage 2 Reference DSP intonation, falsetto, optional extractors, and cache reuse')
+
+
+if __name__ == '__main__':
+    unittest.main()

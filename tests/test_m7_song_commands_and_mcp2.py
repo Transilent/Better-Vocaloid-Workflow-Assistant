@@ -14,7 +14,9 @@ sys.path[:0] = [str(APP / 'src'), str(APP)]
 import numpy as np
 import soundfile as sf
 
-from tests.test_tuning_workflow import project, write_svp, Q
+from tests.factories import make_svp_project as project
+from tests.factories import write_svp
+from tests.factories import Q
 from vwa.delivery.contact_sheet import build_contact_sheet
 from vwa.formats.ustx_adapter import encode
 from vwa.mcp import server
@@ -165,7 +167,8 @@ class SongTests(unittest.TestCase):
         self.assertEqual(result['capability_negotiation']['format'], 'ustx')
 
     def test_vpr_controllers(self):
-        from tests.test_vpr_tuning import project as vocaloid_project, write_source
+        from tests.factories import vpr_project as vocaloid_project
+        from tests.factories import write_vpr_source as write_source
         data = vocaloid_project()
         data['tracks'] = data['tracks'][:2]
         write_source(self.exports / 'song.vpr', data)

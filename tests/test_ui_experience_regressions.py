@@ -19,9 +19,8 @@ os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QObject, QPointF, Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
 
 from vwa.ui.quick_app import create_workspace
@@ -34,44 +33,8 @@ APP = Path(__file__).resolve().parents[1]
 SRC = APP / 'src'
 
 
-def _visual_walk(root, name=None):
-    stack = [root]
-    seen = set()
-    while stack:
-        node = stack.pop()
-        if node is None or id(node) in seen:
-            continue
-        seen.add(id(node))
-        try:
-            if name is None or node.objectName() == name:
-                yield node
-        except (AttributeError, TypeError):
-            pass
-        try:
-            stack.extend(node.childItems())
-        except (AttributeError, TypeError):
-            pass
-
-
-def find_item(window, name):
-    """Find a QML item including Repeater delegates (not QObject children)."""
-    if not hasattr(window, 'contentItem'):
-        for node in _visual_walk(window, name):
-            return node
-        return window.findChild(QObject, name) if hasattr(window, 'findChild') else None
-    found = window.findChild(QObject, name)
-    if found is not None:
-        return found
-    # Touching the QQuickItem child set makes lazy Repeater delegates queryable in
-    # PySide; without this pass the sidebar's nav buttons are not yet materialized.
-    window.findChildren(QQuickItem)
-    # Repeater delegates (sidebar nav items) live in the visual item tree, not the
-    # QObject child tree. The sidebar is a direct QObject child; walk its subtree.
-    sidebar = window.findChild(QObject, 'shellSidebar')
-    if sidebar is not None:
-        for node in _visual_walk(sidebar, name):
-            return node
-    return None
+from tests.qt_harness import _visual_walk
+from tests.qt_harness import find_item
 
 
 def _texts(root):

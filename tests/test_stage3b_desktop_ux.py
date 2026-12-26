@@ -12,9 +12,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtTest import QTest
-from test_wave4_3_piano_roll_ux import _sample_svp_dict
-from test_ui_experience_regressions import find_item
+from tests.factories import sample_svp_dict as _sample_svp_dict
+from tests.qt_harness import find_item, wait_until
 from vwa.app.i18n import set_language
 from vwa.state.mcp_setup_helper import CLIENTS, check_mcp_readiness, config_snippet
 from vwa.state.negotiation_summary import negotiation_summary
@@ -35,10 +34,7 @@ class DesktopTests(unittest.TestCase):
         self.root = Path(folder.name)
 
     def wait(self, check):
-        end = time.monotonic() + 12
-        while not check() and time.monotonic() < end:
-            QTest.qWait(10)
-        self.assertTrue(check())
+        wait_until(check, 12, 'desktop state')
 
     def test_receipt(self):
         for bad in (None, 3, [], {'projects': [None, {'features': 7}]}):

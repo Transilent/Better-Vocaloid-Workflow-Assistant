@@ -20,7 +20,13 @@ from vwa.tuning.tuning_workflow import create_session, register_result, run_sess
 
 Q = 705600000
 TEST_TEMP = APP / 'work/acceptance/test-temp'
-TEST_TEMP.mkdir(parents=True, exist_ok=True)
+
+
+from tests.factories import write_svp as write_svp_file
+
+
+def setUpModule():
+    TEST_TEMP.mkdir(parents=True, exist_ok=True)
 
 
 def tuning_project(media='media/accompaniment.wav'):
@@ -39,10 +45,7 @@ def tuning_project(media='media/accompaniment.wav'):
 
 
 def write_svp(path, data=None):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(json.dumps(data or tuning_project(), ensure_ascii=False, separators=(',', ':')).encode('utf-8') + b'\0')
-    return path
+    return write_svp_file(path, data or tuning_project())
 
 
 def tuning_session(root):
