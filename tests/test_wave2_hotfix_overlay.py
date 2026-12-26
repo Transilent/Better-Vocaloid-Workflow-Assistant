@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +63,42 @@ def _make_fake_program_zip(path: Path, *, version: str, runtime_sha: str, files:
 
 
 class Wave2HotfixOverlayTests(unittest.TestCase):
+    def test_modelscope_channels_upload_both_paths_from_root(self):
+        manifest = b'{"channels": {}}\r\n'
+
+        def inspect_upload(args, *, env):
+            stage_index = args.index(release_orchestrator.MS_REPO) + 1
+            self.assertEqual(args[stage_index + 1], "--repo-type")
+            stage = Path(args[stage_index])
+            files = {p.relative_to(stage).as_posix(): p.read_bytes()
+                     for p in stage.rglob("*") if p.is_file()}
+            self.assertEqual(files, {"channels.json": manifest, "channels/channels.json": manifest})
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            source = Path(tmp) / "channels.json"
+            source.write_bytes(manifest)
+            with patch.object(release_orchestrator, "_run", side_effect=inspect_upload) as run:
+                release_orchestrator._sync_ms_channels(source, "packages", {}, "sync")
+                run.assert_called_once()
+
+    def test_live_channels_reject_drift_at_each_endpoint(self):
+        base = "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/"
+        urls = {base + "channels.json", base + "channels/channels.json",
+                f"https://github.com/{release_orchestrator.REPO}/releases/download/channels/channels.json"}
+        for stale in [None, *urls]:
+            def fetch(request, timeout):
+                self.assertIn(request.full_url, urls)
+                return io.BytesIO(b"old" if request.full_url == stale else b"new")
+
+            with self.subTest(stale=stale), patch("urllib.request.urlopen", side_effect=fetch) as get:
+                if stale:
+                    with self.assertRaises(RuntimeError) as error:
+                        release_orchestrator._verify_live_channels(b"new")
+                    self.assertIn(stale, str(error.exception))
+                else:
+                    release_orchestrator._verify_live_channels(b"new")
+                    self.assertEqual(get.call_count, 3)
+
     def test_derive_overlay_and_stamp_mirrors_preserves_base_mirror_bases(self):
         rev_401 = "a" * 40
         rev_402 = "b" * 40

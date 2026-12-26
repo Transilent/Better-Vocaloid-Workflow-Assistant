@@ -35,7 +35,33 @@ STAGES = (
 
 REPO = "Transilent/Better-Vocaloid-Workflow-Assistant"
 MS_REPO = "Transilent/vwa-release-mirror"
+MS_CHANNEL_PATHS = ("channels/channels.json", "channels.json")
 UA = {"User-Agent": "VWA-Release-Orchestrator/4.x"}
+
+
+def _sync_ms_channels(source: Path, ms_packages: str, net_env: dict[str, str], message: str) -> None:
+    # Upload both paths in one batch from a fresh directory, relative to the dataset root.
+    manifest = source.read_bytes()
+    with tempfile.TemporaryDirectory(prefix="vwa-channels-", ignore_cleanup_errors=True) as tmp:
+        for relative in MS_CHANNEL_PATHS:
+            target = Path(tmp) / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(manifest)
+        _run([
+            sys.executable, "-B", str(ROOT / "tools" / "modelscope_direct_cli.py"),
+            ms_packages, "auto", "auto", "upload", MS_REPO, tmp,
+            "--repo-type", "dataset", "--commit-message", message,
+        ], env=net_env)
+
+
+def _verify_live_channels(expected: bytes) -> None:
+    base = f"https://www.modelscope.cn/datasets/{MS_REPO}/resolve/master"
+    urls = [f"{base}/{path}" for path in MS_CHANNEL_PATHS]
+    urls.append(f"https://github.com/{REPO}/releases/download/channels/channels.json")
+    for url in urls:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as response:
+            if response.read(len(expected) + 1) != expected:
+                raise RuntimeError(f"Live channels.json differs from release manifest at {url}")
 
 
 def _clean_proxy_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -615,16 +641,8 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
             version=version,
             rev_meta=rev_meta,
         )
-        ch_stage = release_dir / ".ms_stage_channels"
-        if ch_stage.exists():
-            shutil.rmtree(ch_stage)
-        ch_stage.mkdir(parents=True)
-        shutil.copyfile(release_dir / "channels.json", ch_stage / "channels.json")
-        _run([
-            sys.executable, "-B", str(ROOT / "tools" / "modelscope_direct_cli.py"),
-            ms_packages, "auto", "auto", "upload", MS_REPO, str(ch_stage), "channels",
-            "--repo-type", "dataset", "--commit-message", f"Update channels.json {channel} to VWA v{version}",
-        ], env=net_env)
+        _sync_ms_channels(release_dir / "channels.json", ms_packages, net_env,
+                          f"Update channels.json {channel} to VWA v{version}")
         ch_rel = json.loads(_run([gh_exe, "api", f"repos/{REPO}/releases/tags/channels"], env=net_env, capture=True).stdout)
         for asset in ch_rel.get("assets", []):
             if asset.get("name") == "channels.json":
@@ -634,10 +652,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
 
     # 8. live_verify
     if "live_verify" not in done and STAGES.index("live_verify") <= through_idx:
-        ms_ch = urllib.request.urlopen(urllib.request.Request(f"https://www.modelscope.cn/datasets/{MS_REPO}/resolve/master/channels/channels.json", headers=UA), timeout=30).read()
-        gh_ch = urllib.request.urlopen(urllib.request.Request(f"https://github.com/{REPO}/releases/download/channels/channels.json", headers=UA), timeout=30).read()
-        if ms_ch != gh_ch:
-            raise RuntimeError("Live dual channels.json mismatch between ModelScope and GitHub")
+        _verify_live_channels((release_dir / "channels.json").read_bytes())
         if not args.full_package_required and base_version:
             from vwa.app import updater
             with tempfile.TemporaryDirectory(prefix="vwa-live-", ignore_cleanup_errors=True) as tmp:
