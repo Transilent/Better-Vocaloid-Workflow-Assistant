@@ -107,7 +107,7 @@
       "severity": "must",
       "rule": "Canonical Qwen3-ASR offline weight filenames MUST match components/runtime-features.json (qwen3_asr_encoder_backend.fp16.onnx, qwen3_asr_encoder_frontend.fp16.onnx, qwen3_asr_llm.f16.gguf). Never guess filenames.",
       "anchor": "components/runtime-features.json",
-      "guard": "tests/test_wave_a_ga_blockers.py::WaveAGABlockersTests.test_feature_components_tracks_and_installs_qwen_runtime_files"
+      "guard": "tests/test_release_gate_and_catalog.py::WaveAGABlockersTests.test_feature_components_tracks_and_installs_qwen_runtime_files"
     },
     {
       "id": "installer.dotnet48_zero_dependency",
@@ -139,7 +139,7 @@
       "severity": "must",
       "rule": "Never call model.shutdown() on cached GAME singletons in game_api._GAME_MODEL_CACHE after a voice finishes; doing so destroys the shared encoder and crashes dual-voice backing transcription on CPU with KeyError('encoder').",
       "anchor": "src/vwa/analysis/transcription_quality.py",
-      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_dual_voice_cpu_game_singleton_cache_never_shuts_down_and_recovers_stale"
+      "guard": "tests/test_separation_pipeline.py::Wave3HardwareMatrixAndCpuResilienceTests.test_dual_voice_cpu_game_singleton_cache_never_shuts_down_and_recovers_stale"
     },
     {
       "id": "ui.cross_vendor_gpu_truth",
@@ -147,7 +147,7 @@
       "severity": "must",
       "rule": "Hardware accelerator pills and descriptions MUST reflect NVIDIA CUDA/DirectML, AMD/Intel WebGPU/DirectML, and CPU accurately via describe_shell_accelerator() and refresh on both settingsChanged and componentCardsChanged.",
       "anchor": "src/vwa/app/gpu_backend.py",
-      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_five_gpu_hardware_profiles_matrix"
+      "guard": "tests/test_separation_pipeline.py::Wave3HardwareMatrixAndCpuResilienceTests.test_five_gpu_hardware_profiles_matrix"
     },
     {
       "id": "preparation.retry_cpu_preserves_separation",
@@ -155,7 +155,7 @@
       "severity": "must",
       "rule": "When a preparation job fails after separation has already completed, retry_with_cpu() MUST switch only midi_device to 'cpu' and preserve completed separation/dereverb stems rather than re-running separation on CPU.",
       "anchor": "src/vwa/app/error_recovery.py",
-      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_retry_with_cpu_state_machine_across_separation_modes"
+      "guard": "tests/test_separation_pipeline.py::Wave3HardwareMatrixAndCpuResilienceTests.test_retry_with_cpu_state_machine_across_separation_modes"
     },
     {
       "id": "release.packaged_docs_and_hotfix_contract",
@@ -165,8 +165,8 @@
       "anchor": "tools/release_gate.py",
       "guard": [
         "tools/release_gate.py::check_release_docs_parity",
-        "tests/test_wave2_hotfix_overlay.py::Wave2HotfixOverlayTests.test_orchestrator_hotfix_and_full_stage_plans",
-        "tests/test_wave2_hotfix_overlay.py::Wave2HotfixOverlayTests.test_pin_channels_mirror_to_rev_updates_only_matching_channel_and_version"
+        "tests/test_updater_velopack_and_hotfix.py::Wave2HotfixOverlayTests.test_orchestrator_hotfix_and_full_stage_plans",
+        "tests/test_updater_velopack_and_hotfix.py::Wave2HotfixOverlayTests.test_pin_channels_mirror_to_rev_updates_only_matching_channel_and_version"
       ]
     },
     {
@@ -175,7 +175,7 @@
       "severity": "must",
       "rule": "export_diagnostic_bundle() MUST attach strictly redacted last-failed-job status.json and failure-trace.txt (full tracebacks without song titles or lyric text) so one-round user support resolves crashes without chasing raw logs.",
       "anchor": "src/vwa/app/operation_diagnostics.py",
-      "guard": "tests/test_wave3_hardware_and_cpu_resilience.py::Wave3HardwareMatrixAndCpuResilienceTests.test_diagnostic_bundle_attaches_redacted_last_failed_job_trace"
+      "guard": "tests/test_separation_pipeline.py::Wave3HardwareMatrixAndCpuResilienceTests.test_diagnostic_bundle_attaches_redacted_last_failed_job_trace"
     },
     {
       "id": "architecture.chorus_reuse_via_shared_analysis_layer",
@@ -193,7 +193,7 @@
       "anchor": "tests/test_architecture_guards.py",
       "guard": [
         "tests/test_architecture_guards.py::test_wave3c_controller_facade_line_bounds",
-        "tests/test_phase_c2_whitebox_mcp.py::WhiteBoxMcpTests.test_mcp_hard_guardrails"
+        "tests/test_mcp_whitebox_workflows.py::WhiteBoxMcpTests.test_mcp_hard_guardrails"
       ]
     },
     {
@@ -202,7 +202,7 @@
       "severity": "must",
       "rule": "Explicit locks MUST be enforced at field granularity via explicit_lock_violated(): isProtected (VOCALOID phoneme lock) locks only lyric/pronunciation/phonemes and timingProtected locks only timing/structural ops—neither may block pitch-only edits. Review card canFix and applyReviewFix MUST share _review_fix_block_reason() as single source of truth.",
       "anchor": "src/vwa/tuning/edit_policy.py",
-      "guard": "tests/test_field_lock_and_review_fix.py::FieldLockSemanticsTests.test_explicit_lock_matrix"
+      "guard": "tests/test_tuning_review_and_diff.py::FieldLockSemanticsTests.test_explicit_lock_matrix"
     },
     {
       "id": "tuning.export_explicit_feedback_and_atomic_replace",

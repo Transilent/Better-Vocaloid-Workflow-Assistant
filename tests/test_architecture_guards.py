@@ -5,6 +5,7 @@ import ast
 from functools import cache
 from itertools import chain
 import gc
+import json
 from pathlib import Path
 import re
 import sys
@@ -87,6 +88,11 @@ def test_core_domains_do_not_import_chorus():
                 if any(name == 'vwa.chorus' or name.startswith('vwa.chorus.') for name in names):
                     offenders.append(f'{path.relative_to(SRC)}:{node.lineno}')
     assert not offenders, offenders
+
+
+def assert_no_qt_loaded():
+    loaded = [name for name in sys.modules if name.split('.')[0] in QT_MODULES]
+    assert not loaded, loaded
 
 
 def test_no_qt_in_domain_modules():
@@ -407,22 +413,83 @@ def test_no_raw_os_replace_outside_vwa_io():
     assert not offenders, f'Use vwa.app.vwa_io.replace_file instead of bare os.replace(): {offenders}'
 
 
+def _module_bindings(tree):
+    names = set()
+
+    def bind(target):
+        if isinstance(target, ast.Name):
+            names.add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for item in target.elts:
+                bind(item)
+        elif isinstance(target, ast.Starred):
+            bind(target.value)
+
+    pending = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update(a.asname or a.name.split('.')[0] for a in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                bind(target)
+                if isinstance(target, ast.Name) and target.id == '__all__' and node.value:
+                    names.update(n.value for n in ast.walk(node.value) if isinstance(n, ast.Constant))
+        elif isinstance(node, (ast.If, ast.Try, ast.With, ast.ExceptHandler)):
+            for field in ('body', 'orelse', 'handlers', 'finalbody'):
+                pending.extend(getattr(node, field, ()))
+    return names
+
+
+def test_all_tests_import_existing_vwa_symbols():
+    """Check all tiers without importing optional dependencies or executing module code."""
+    exports = {}
+    missing = []
+    for path in TESTS_DIR.glob('test_*.py'):
+        for node in _nodes(path)[ast.ImportFrom]:
+            module = node.module or ''
+            if node.level or not (module == 'vwa' or module.startswith('vwa.')):
+                continue
+            base = SRC.joinpath(*module.split('.'))
+            if module not in exports:
+                source = base / '__init__.py' if base.is_dir() else base.with_suffix('.py')
+                exports[module] = _module_bindings(_tree(source)) if source.is_file() else None
+            names = exports[module]
+            for item in node.names:
+                name = item.name
+                if names is not None and (name in names or name == '*' or
+                                          (name.startswith('__') and name.endswith('__')) or
+                                          (base / (name + '.py')).is_file() or
+                                          (base / name / '__init__.py').is_file()):
+                    continue
+                missing.append(f'{path.name}:{node.lineno} {module}.{name}')
+    assert not missing, missing
+
+
 def test_no_pedalboard_import_in_src():
-    """Forbid importing GPL pedalboard anywhere in src/vwa/ (retired in Wave 4)."""
+    """Guard retired dependencies even in UI modules and dynamic imports."""
     offenders = []
-    for path in _iter_source_py():
+    for path in (SRC / 'vwa').rglob('*.py'):
         for node in chain(_imports(path), _nodes(path)[ast.Call]):
             if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.split('.')[0] == 'pedalboard':
-                        offenders.append(f'{path.name}:{node.lineno}')
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                if node.module.split('.')[0] == 'pedalboard':
-                    offenders.append(f'{path.name}:{node.lineno}')
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('import_module', 'find_spec'):
-                if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == 'pedalboard':
-                    offenders.append(f'{path.name}:{node.lineno}')
-    assert not offenders, f'GPL pedalboard is retired and forbidden in src/: {offenders}'
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or '']
+            elif (getattr(node.func, 'id', getattr(node.func, 'attr', '')) in
+                  ('import_module', 'find_spec', '__import__') and node.args
+                  and isinstance(node.args[0], ast.Constant)):
+                names = [str(node.args[0].value)]
+            else:
+                continue
+            for name in names:
+                if name.split('.')[0] in ('pedalboard', 'PyQt5'):
+                    offenders.append(f'{path.name}:{node.lineno} {name}')
+    assert not offenders, offenders
+    catalog = json.loads((ROOT / 'components/catalog.json').read_text(encoding='utf-8-sig'))
+    assert 'pedalboard' not in catalog['components']
 
 
 def test_project_format_ssot_consistency():
@@ -454,7 +521,6 @@ def test_project_format_ssot_consistency():
 
 def test_preset_schema_in_sync():
     """Keep packaging/preset.schema.json synchronized with preset_documents.schema_document()."""
-    import json
     from vwa.tuning import preset_documents
 
     schema_path = ROOT / 'packaging' / 'preset.schema.json'
@@ -588,7 +654,7 @@ def test_ci_l0_tests_have_no_top_level_qt_imports():
         for node in nodes:
             if label := _is_qt_import_node(node, qt_ui_mods):
                 offenders.append(f'{name}:{node.lineno} ({label})')
-    for name in run_tests.classify_tests(TESTS_DIR)['l0_shared']:
+    for name in (*run_tests.classify_tests(TESTS_DIR)['l0_shared'], *run_tests.CI_L0_HYBRID_TESTS):
         path = TESTS_DIR / name
         if not any(_is_qt_import_node(node, qt_ui_mods) for node in _imports(path)):
             continue
@@ -700,6 +766,7 @@ def _run_guards():
     test_chorus_cache_never_inside_src()
     test_file_size_ratchet()
     test_no_bare_temporary_directory()
+    test_all_tests_import_existing_vwa_symbols()
     test_no_unguarded_open_url_from_local_file()
     test_no_unsafe_yaml_load()
     test_ci_workflow_guardrails_intact()

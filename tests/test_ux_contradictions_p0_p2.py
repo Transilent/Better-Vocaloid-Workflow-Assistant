@@ -1,7 +1,9 @@
 """Pure-Python & guarded-Qt regressions for P0-P2 UX contradictions and Batch 1B fixes (PM-029..PM-040)."""
 from __future__ import annotations
 
+import ast
 import importlib.util
+import re
 import json
 from pathlib import Path
 import sys
@@ -49,8 +51,13 @@ class UxContradictionGuardsTests(unittest.TestCase):
         self.assertIn('diagnosticLabel: isErrorNotice ? window.t("本机诊断") : ""', main_qml)
 
         # P0-6: Exit dialogs only set discardChorusOnExit when safeSaveAndClose() succeeds
-        self.assertIn('if (window.controller.safeSaveAndClose())', main_qml)
-        self.assertNotIn('window.discardChorusOnExit = true\n                        window.controller.safeSaveAndClose()', main_qml)
+        calls = re.findall(r'window\.controller\.safeSaveAndClose\s*\(\s*\)', main_qml)
+        guarded = re.findall(
+            r'if\s*\(\s*window\.controller\.safeSaveAndClose\s*\(\s*\)\s*\)\s*\{?\s*'
+            r'window\.discardChorusOnExit\s*=\s*true\b', main_qml)
+        self.assertTrue(calls)
+        self.assertEqual(len(calls), len(guarded))
+        self.assertNotRegex(main_qml, r'discardChorusOnExit\s*=\s*true\s*;?\s*window\.controller\.safeSaveAndClose')
 
         # P0-2 / P0-5 / P1-1: ResultsPage tracks workBusy, shows inline cleanup errors, and supports skip-blocked
         self.assertIn('controller.workBusy', results_qml)
@@ -68,9 +75,17 @@ class UxContradictionGuardsTests(unittest.TestCase):
 
     def test_start_task_mutation_clears_notice_and_safe_save_checks_ok(self):
         bridge_src = (ROOT / 'src/vwa/ui/quick_bridge.py').read_text(encoding='utf-8')
-        self.assertIn('if self._notice == message:\n                self._notice = \'\'', bridge_src)
-        self.assertIn('if not self._save_all_and_flush(notify=False):', bridge_src)
-        self.assertIn('@Slot(result=bool)\n    def safeSaveAndClose(self):', bridge_src)
+        methods = {n.name: n for n in ast.walk(ast.parse(bridge_src)) if isinstance(n, ast.FunctionDef)}
+        guards = [n for n in ast.walk(methods['_start_task_mutation'])
+                  if isinstance(n, ast.If) and ast.unparse(n.test) == 'self._notice == message']
+        self.assertTrue(guards)
+        for guard in guards:
+            self.assertIn("self._notice = ''", [ast.unparse(stmt) for stmt in guard.body])
+        close = methods['safeSaveAndClose']
+        self.assertEqual([arg.arg for arg in close.args.args], ['self'])
+        self.assertIn('Slot(result=bool)', [ast.unparse(d) for d in close.decorator_list])
+        self.assertIn('not self._save_all_and_flush(notify=False)',
+                      [ast.unparse(n.test) for n in ast.walk(close) if isinstance(n, ast.If)])
 
     def test_runtime_hard_locks_include_tuning_dirty_and_playback(self):
         from vwa.state.task_actions_service import task_reference_groups

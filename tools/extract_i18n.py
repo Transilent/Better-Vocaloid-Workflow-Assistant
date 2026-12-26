@@ -189,6 +189,7 @@ def file_to_domain(rel: str) -> str:
         "src/vwa/app/runtime_devices.py",
         "src/vwa/app/vwa_config.py",
         "src/vwa/app/support_info.py",
+        "src/vwa/app/feedback_client.py",
         "src/vwa/app/operation_diagnostics.py",
     ):
         return "settings"
@@ -235,7 +236,7 @@ def extract_python_strings(src_dir: Path) -> dict[str, set[str]]:
                 continue
             func = node.func
             is_tr = (
-                (isinstance(func, ast.Name) and func.id in ("tr", "vwaTr"))
+                (isinstance(func, ast.Name) and func.id in ("tr", "vwaTr", "_mark_tr"))
                 or (isinstance(func, ast.Attribute) and func.attr in ("tr", "vwaTr"))
             )
             if not is_tr:

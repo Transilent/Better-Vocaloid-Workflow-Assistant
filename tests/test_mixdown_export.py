@@ -5,11 +5,11 @@ import unittest
 import copy
 import os
 from pathlib import Path
-import sys
 import tempfile
 from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
+from test_architecture_guards import assert_no_qt_loaded
 
 from vwa.mixdown import mixdown_export as export
 from vwa.mixdown import mixdown_runtime as runtime
@@ -63,7 +63,7 @@ def report_for(request, payload=b'encoded-wav'):
 
 class MixdownExportTests(unittest.TestCase):
     def test_frozen_request_and_export_transaction(self):
-        assert not any(name.startswith('PyQt5') for name in sys.modules)
+        assert_no_qt_loaded()
 
         work = APP / 'work'
         work.mkdir(parents=True, exist_ok=True)

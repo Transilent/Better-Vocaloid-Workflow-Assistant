@@ -77,9 +77,13 @@ jobs:
           python -B -c "from PySide6 import QtGui, QtQuick, QtQml, QtTest"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($test in @(
-            'tests/test_wave3_qml_zero_warning_gate.py',
+            'tests/test_qml_zero_warning_gate.py',
             'tests/test_perf_p0p1_startup_and_nav.py',
             'tests/test_qml_loader_and_dialog_matrix.py',
+            'tests/test_feedback_v2_client.py',
+            'tests/test_feedback_channel.py',
+            'tests/test_ux_contradictions_p0_p2.py',
+            'tests/test_setup_import_component_presentation.py',
             'tests/test_ui_slider_numeric_input.py'
           )) {
             python -B -u $test -v

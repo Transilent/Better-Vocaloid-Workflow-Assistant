@@ -26,37 +26,39 @@ EXCLUDED_TESTS: frozenset[str] = frozenset()
 # Both helpers can be imported by L0. Qt bindings must stay lazy in the harness.
 SHARED_TEST_MODULES = ('factories.py', 'qt_harness.py')
 
+# Hybrid Qt6 tests retain pure-Python coverage in L0 and exercise Qt in full runs.
+CI_L0_HYBRID_TESTS: frozenset[str] = frozenset({
+    'test_amd_gpu_foundation.py',
+    'test_feedback_channel.py',
+    'test_feedback_v2_client.py',
+    'test_perf_p0p1_startup_and_nav.py',
+    'test_qml_zero_warning_gate.py',
+    'test_ui_navigation_and_controls.py',
+    'test_ux_contradictions_p0_p2.py',
+})
+
 # Qt 6 tests enter through tests/qt6_bootstrap.py against the verified Qt runtime.
 QT6_TESTS: frozenset[str] = frozenset({
-    'test_amd_gpu_foundation.py',
+    *CI_L0_HYBRID_TESTS,
     'test_chorus_user_journeys.py',
     'test_core_timeline_canvas.py',
     'test_delivery_history_presentation.py',
     'test_delivery_preflight_presentation.py',
-    'test_note_editing_overhaul.py',
-    'test_p0_review_ui.py',
-    'test_p0_user_journeys.py',
     'test_prepared_style_integration.py',
     'test_process_recovery.py',
     'test_qml_loader_and_dialog_matrix.py',
     'test_setup_import_component_presentation.py',
-    'test_stage3b_desktop_ux.py',
     'test_startup_storage_perf_regressions.py',
     'test_tuning_lyric_panel.py',
     'test_ui_experience_regressions.py',
+    'test_ui_gpu_and_workers.py',
+    'test_ui_piano_roll_and_review.py',
+    'test_ui_prep_and_results.py',
+    'test_ui_shell_and_lifecycle.py',
     'test_ui_slider_numeric_input.py',
-    'test_v400_beta1_ux_regressions.py',
-    'test_wave2_persistence_and_paths.py',
-    'test_wave2_shutdown_and_jobs.py',
-    'test_wave2_window_and_modals.py',
-    'test_wave4_1_fluency_isolation.py',
-    'test_wave4_2_gpu_and_worker.py',
-    'test_wave4_3_piano_roll_ux.py',
+    'test_ui_user_journeys.py',
     'test_workflow_handoff_wiring.py',
 })
-
-# Hybrid Qt6 tests whose pure-Python suite self-skips Qt6 cases when PySide6 is absent.
-CI_L0_HYBRID_TESTS: frozenset[str] = frozenset({'test_amd_gpu_foundation.py'})
 
 # L1 integration tests that depend on external multi-GB runtime packages/binaries
 # omitted from the L0 --light sandbox. In --light / --ci-l0 mode these are reported
@@ -100,7 +102,7 @@ L1_RUNTIME_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     # backports.zstd codec for ACEP/UFData
     'test_ace_tuning.py': ('backports_zstd',),
     # Native chorus pitch DLL + requests HTTP pool
-    'test_phase2a_backend_modernization.py': ('requests', 'chorus_native_dll'),
+    'test_backend_runtime_integration.py': ('requests', 'chorus_native_dll'),
 }
 L1_OPTIONAL_TESTS: frozenset[str] = frozenset(L1_RUNTIME_REQUIREMENTS)
 

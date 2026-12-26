@@ -8,6 +8,7 @@ from unittest.mock import patch
 import wave
 
 APP = Path(__file__).resolve().parents[1]
+from test_architecture_guards import assert_no_qt_loaded
 sys.path.insert(0, str(APP))
 
 from vwa.app import common
@@ -133,7 +134,7 @@ def test_draft_and_cancellation():
         with patch.dict(os.environ, {'VWA_RUN_CANCEL_TOKEN': token_a}):
             assert common.cancellation_requested(job)
 
-    assert not any(name == 'PyQt5' or name == 'PySide6' for name in sys.modules)
+    assert_no_qt_loaded()
     print('PASS: shared draft preserves source/stems/preferences, rejects invalid jobs, isolates cancellation')
 
 

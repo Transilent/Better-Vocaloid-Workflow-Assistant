@@ -8,6 +8,7 @@ history groups and deferred size scans) and Issue C's bridge filtering side.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 import tempfile
 import threading
@@ -150,9 +151,12 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertNotIn('navMotionCapsule', main)
         self.assertIn('sourceItem: sidebarNavContent', main)
         self.assertIn('live: sidebar.navGlassLive', main)
-        self.assertIn('z: 5\n            onLoaded:', main)
+        loader = re.search(r'Loader\s*\{[^{}]*\bid\s*:\s*sidebarNavGlassLoader\b[^{}]*', main)
+        self.assertIsNotNone(loader)
+        self.assertRegex(loader.group(), r'\bz\s*:\s*5\b')
+        self.assertRegex(loader.group(), r'\bonLoaded\s*:')
         self.assertNotIn('navGlassPill.visible', main)
-        self.assertNotIn('z: 2\n\n            ColumnLayout', main)
+        self.assertNotRegex(main, r'\bz\s*:\s*2\s*;?\s*ColumnLayout\b')
         # First-frame / content-change warmup: live two frames, then one cached capture.
         self.assertIn('property int navGlassWarmupFrames: 0', main)
         self.assertIn('live: sidebar.navGlassLive', main)

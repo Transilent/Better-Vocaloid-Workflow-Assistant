@@ -30,12 +30,12 @@ class SourceLayoutTests(unittest.TestCase):
                 validate_file({'file': name, 'bytes': 0, 'sha256': '0' * 64})
 
         canonical_count = verify(APP)
-        qml_guards = {'test_governance_guards.py', 'test_wave3_qml_zero_warning_gate.py',
+        qml_guards = {'test_governance_guards.py', 'test_qml_zero_warning_gate.py',
                       'test_qml_loader_and_dialog_matrix.py'}
-        assert qml_guards | {'test_workspace_routes.py'} <= set(impacted_tests(APP, ['src/quick_ui/core/ArtifactDrawer.qml']))
+        assert qml_guards | {'test_workspace_navigation.py'} <= set(impacted_tests(APP, ['src/quick_ui/core/ArtifactDrawer.qml']))
         assert qml_guards | {'test_chorus_workbench.py'} <= set(impacted_tests(APP, ['src/quick_ui/ChorusTimeline.qml']))
         assert 'test_tuning_workflow.py' in impacted_tests(APP, ['tests/factories.py'])
-        assert 'test_stage3b_desktop_ux.py' in impacted_tests(APP, ['tests/qt_harness.py'])
+        assert 'test_ui_user_journeys.py' in impacted_tests(APP, ['tests/qt_harness.py'])
         source_map = package_sources()
         _, rows = load_source_inventory(APP)
         candidate, _, _ = select_application_entries(rows)

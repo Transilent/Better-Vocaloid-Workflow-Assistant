@@ -1,5 +1,6 @@
 """Exercise the English preparation and editor-export boundaries with fixed acoustic predictions."""
 
+from functools import partial
 import unittest
 import os
 import json
@@ -30,7 +31,7 @@ class PreparationEnglishTests(unittest.TestCase):
         from inference.API import asr_api, game_api
         from inference.pipeline import auto_lyric_hybrid as hybrid, lyric_alignment
 
-        from vwa.preparation.artifact_cache import inference_inputs
+        from vwa.app.common import inference_inputs
         from vwa.app.dependency_profiles import task_features
         from vwa.preparation.lyrics_sources import from_file
         from vwa.preparation.pipeline import create_job
@@ -88,7 +89,7 @@ class PreparationEnglishTests(unittest.TestCase):
             assert document['payload']['options']['project_formats'] == ['svp']
             assert 'lyrics' not in document['payload']['options']
             with (patch('vwa.app.feature_components.status', return_value={'ready': False}),
-                  patch('vwa.preparation.preparation_commands.ROOT', root)):
+                  patch('vwa.app.vwa_paths.resolve_component_path', side_effect=root.joinpath)):
                 assert 'Qwen3-ASR' in selected_component_issues(draft)[0]
                 assert not selected_component_issues(draft.edit('recognize_lyrics', False))
                 assert any('日语读音模型' in issue for issue in selected_component_issues(draft.edit('language', 'ja')))
@@ -96,11 +97,13 @@ class PreparationEnglishTests(unittest.TestCase):
             tifa_marker.parent.mkdir(parents=True)
             tifa_marker.touch()
             with (patch('vwa.app.feature_components.status', return_value={'ready': True}),
-                  patch('vwa.preparation.preparation_commands.ROOT', root)):
+                  patch('vwa.app.vwa_paths.resolve_component_path', side_effect=root.joinpath)):
                 assert not selected_component_issues(draft)
                 job = create_from_draft(draft.edit('export_pitch', False))
             request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
             request['tools']['vocal2midi'] = str(V2)
+            if ffmpeg := os.environ.get('VWA_TEST_FFMPEG'):
+                request['tools']['ffmpeg'] = ffmpeg
             atomic_json(job / 'request.json', request)
             assert request['midi_backend'] == 'v2' and request['alignment_engine'] == 'tifa'
             assert request['project_formats'] == ['svp'] and request['lyrics'] == cleaned
@@ -147,7 +150,7 @@ class PreparationEnglishTests(unittest.TestCase):
                 assert Path(cfg.kashi_g2p_model_path) == V2 / 'models/kashi-g2p-onnx'
                 raise StopIteration
 
-            with (patch('vwa.formats.midi_bridge.configure', side_effect=lambda path: configure(path, pitch_only=True)),
+            with (patch('vwa.formats.midi_bridge.configure', side_effect=partial(configure, pitch_only=True)),
                   patch('vwa.analysis.transcription_quality.install'),
                   patch.object(backend_pipeline, 'run_auto_lyric_job', side_effect=check_tifa_config) as run_tifa):
                 try:
@@ -178,7 +181,7 @@ class PreparationEnglishTests(unittest.TestCase):
                 # The second chunk has text but no acoustic alignment.
                 return {'chunk_0': (None, 1., words)}, {}
 
-            with (patch('vwa.formats.midi_bridge.configure', side_effect=lambda path: configure(path, pitch_only=True)),
+            with (patch('vwa.formats.midi_bridge.configure', side_effect=partial(configure, pitch_only=True)),
                   patch.object(backend_pipeline, '_validate_model_paths'),
                   patch.object(hybrid, '_extract_pitch_curve', return_value=None),
                   patch.object(hybrid, '_slice_chunks', return_value=chunks),
@@ -204,6 +207,8 @@ class PreparationEnglishTests(unittest.TestCase):
                 save_preparation_status(job, {'state': 'done', 'steps': {'midi': {'state': 'done'}}})
                 assert progress_view(job)['lyric_notices'] == [{'voice': 'vocals', 'state': 'partial', 'chunks': 1}]
                 assert [cue.text for cue in midi_cues(midi, reference_lines=["Don't melody"], language='en')] == ["don't melody"]
+                # The default is SVP only. Exercise all three editor exports explicitly.
+                request = dict(request, project_formats=['svp', 'ustx', 'vsqx'])
                 projects = export_projects(job, request)
                 project = read_ustx(job / 'exports/voices.ustx')
                 notes = project['voice_parts'][0]['notes']

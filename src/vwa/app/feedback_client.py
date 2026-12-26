@@ -40,19 +40,26 @@ ALLOWED_ACTION_HINTS = frozenset((
     'open_audio_settings',
     'open_diagnostics',
 ))
+
+
+def _mark_tr(source: str) -> str:
+    """Mark a source key for extraction. The UI translates it in the current language."""
+    return source
+
+
 STATUS_LABELS = {
-    'open': '已收到',
-    'in_progress': '排查中',
-    'need_info': '待补充信息',
-    'resolved': '已解决',
-    'wontfix': '非问题 / 已引导',
+    'open': _mark_tr('已收到'),
+    'in_progress': _mark_tr('排查中'),
+    'need_info': _mark_tr('待补充信息'),
+    'resolved': _mark_tr('已解决'),
+    'wontfix': _mark_tr('非问题 / 已引导'),
 }
 ACTION_HINT_LABELS = {
-    'check_update': '前往检查更新',
-    'open_components': '前往模型与组件修复',
-    'open_storage': '前往下载与存储设置',
-    'open_audio_settings': '检查音频输出设置',
-    'open_diagnostics': '打开本机诊断',
+    'check_update': _mark_tr('前往检查更新'),
+    'open_components': _mark_tr('前往模型与组件修复'),
+    'open_storage': _mark_tr('前往下载与存储设置'),
+    'open_audio_settings': _mark_tr('检查音频输出设置'),
+    'open_diagnostics': _mark_tr('打开本机诊断'),
 }
 _SEMVER_RE = re.compile(r'^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
 _FALLBACK_ERROR_CODES = frozenset((
@@ -301,7 +308,7 @@ def submit_app_feedback(
     if category not in FEEDBACK_CATEGORIES:
         category = 'bug'
 
-    report('正在连接反馈服务…')
+    report(_mark_tr('正在连接反馈服务…'))
     challenge = request_challenge(api_base=api_base, timeout=min(15.0, timeout))
     limits = challenge.get('limits') if isinstance(challenge.get('limits'), dict) else {}
     max_bundle = int(limits.get('max_bundle_bytes') or MAX_ATTACHMENT_BYTES)
@@ -315,7 +322,7 @@ def submit_app_feedback(
         fname, mime, data = _load_attachment(screenshot_path, kind='screenshot', max_bytes=max_shot)
         files.append(('screenshot', fname, mime, data))
 
-    report('正在完成安全校验…')
+    report(_mark_tr('正在完成安全校验…'))
     nonce = solve_pow_challenge(
         str(challenge.get('salt') or ''),
         int(challenge.get('difficulty') or 18),
@@ -348,7 +355,7 @@ def submit_app_feedback(
         'contact': str(fields.get('contact') or '').strip()[:160],
     }
 
-    report('正在安全上传脱敏诊断包与反馈…')
+    report(_mark_tr('正在安全上传脱敏诊断包与反馈…'))
     body, content_type = build_multipart_body(form_fields, files)
     idem = str(idempotency_key or uuid.uuid4())
     url = api_base.rstrip('/') + '/api/vwa/feedback/app'

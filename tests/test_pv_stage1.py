@@ -73,8 +73,9 @@ class Stage1PvTests(unittest.TestCase):
                 Path(r'C:\vwa\work\fixtures\harness-e2e\convert_projects\real_lead.mid'),
                 Path(r'C:\vwa\work\fixtures\harness-e2e\ja_lead\gt\sources\0000.musicxml'),
             ]
+            native = pv_lyrics.NATIVE_INSPECT_FORMATS
             for fpath in fixture_candidates:
-                if fpath.is_file():
+                if fpath.is_file() and pv_lyrics.EXTENSION_TO_FORMAT[fpath.suffix] in native:
                     fcues = pv_lyrics.load_timed_cues(fpath)
                     self.assertGreater(len(fcues), 0, f'No cues extracted from {fpath.name}')
 
@@ -84,6 +85,10 @@ class Stage1PvTests(unittest.TestCase):
                 converters, Project, SingingTrack, _ = library()
             except FileNotFoundError:
                 return
+            for fpath in fixture_candidates:
+                if fpath.is_file() and pv_lyrics.EXTENSION_TO_FORMAT[fpath.suffix] not in native:
+                    fcues = pv_lyrics.load_timed_cues(fpath)
+                    self.assertGreater(len(fcues), 0, f'No cues extracted from {fpath.name}')
             from libresvip.model.base import Note, SongTempo, TimeSignature
             proj = Project(
                 song_tempo_list=[SongTempo(position=0, bpm=120.0)],

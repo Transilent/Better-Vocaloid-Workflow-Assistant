@@ -31,8 +31,14 @@ def run_fixture_job(job, **kwargs):
 
 class CacheIntegrityTests(unittest.TestCase):
     def test_cache_invalidation_and_damaged_audio_recovery(self):
+        tools = common.load_config(resolve_paths=False)
+        tools['python'] = sys.executable
+        if ffmpeg := os.environ.get('VWA_TEST_FFMPEG'):
+            tools['ffmpeg'] = ffmpeg
         (APP / 'jobs').mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=APP / 'jobs', prefix='cache-integrity-', ignore_cleanup_errors=True) as tmp:
+        with (patch.object(pipeline, 'load_config', return_value=tools),
+              patch.object(pipeline, 'remember_job'),
+              tempfile.TemporaryDirectory(dir=APP / 'jobs', prefix='cache-integrity-', ignore_cleanup_errors=True) as tmp):
             root = Path(tmp)
             source = root / 'input.wav'
             wave = np.full((44100 * 2, 2), .04, dtype='float32')
@@ -61,7 +67,7 @@ class CacheIntegrityTests(unittest.TestCase):
                 assert signature != common.midi_signature(job, dict(changed, **edit), 'lead'), edit
             # MIDI-only v2 still verifies f0. Its sidecar is checked and participates in
             # backing deduplication even when no editor curve is requested.
-            from vwa.preparation.artifact_cache import inference_inputs
+            from vwa.app.common import inference_inputs
             midi_only = dict(changed, project_formats=[], export_pitch=False)
             inputs=inference_inputs(job,midi_only,'lead')
             assert 'rmvpe_model' in inputs['models'] and 'pitch_adapter' in inputs

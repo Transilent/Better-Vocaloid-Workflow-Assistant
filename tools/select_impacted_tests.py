@@ -63,13 +63,13 @@ def registered_tests(repo: Path) -> list[str]:
 
 
 _TOOL_TEST_MAP: dict[str, tuple[str, ...]] = {
-    'tools/release_gate.py': ('test_stage3_catalog_and_release_gate.py', 'test_tier2_infra.py'),
-    'tools/sync_package_manifests.py': ('test_source_layout.py', 'test_stage3_catalog_and_release_gate.py', 'test_packaging_safety.py'),
-    'tools/verify_source_layout.py': ('test_source_layout.py', 'test_stage3_catalog_and_release_gate.py'),
-    'tools/verify_qml_bindings.py': ('test_governance_guards.py', 'test_stage3_catalog_and_release_gate.py'),
+    'tools/release_gate.py': ('test_release_gate_and_catalog.py',),
+    'tools/sync_package_manifests.py': ('test_source_layout.py', 'test_release_gate_and_catalog.py', 'test_packaging_safety.py'),
+    'tools/verify_source_layout.py': ('test_source_layout.py', 'test_release_gate_and_catalog.py'),
+    'tools/verify_qml_bindings.py': ('test_governance_guards.py', 'test_release_gate_and_catalog.py'),
     'tools/verify_invariants.py': ('test_governance_guards.py',),
     'tools/verify_packaging_safety.py': ('test_packaging_safety.py', 'test_portable_variants.py'),
-    'tools/extract_i18n.py': ('test_i18n.py', 'test_tier1_infra.py'),
+    'tools/extract_i18n.py': ('test_i18n.py', 'test_release_gate_and_catalog.py'),
     'tools/ci_hygiene_check.py': ('test_architecture_guards.py',),
     'tools/select_impacted_tests.py': ('test_source_layout.py',),
 }
@@ -122,7 +122,7 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
         elif rel.startswith('src/') and rel.endswith('.py'):
             seed_modules.add(Path(rel).stem)
         elif rel.startswith('src/quick_ui/') and rel.endswith('.qml'):
-            direct_tests.update(('test_governance_guards.py', 'test_wave3_qml_zero_warning_gate.py',
+            direct_tests.update(('test_governance_guards.py', 'test_qml_zero_warning_gate.py',
                                  'test_qml_loader_and_dialog_matrix.py'))
             name = Path(rel).stem.lower()
             if 'chorus' in name:
@@ -133,9 +133,9 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
                 direct_tests.add('test_tuning_lyric_panel.py')
             elif 'mixdown' in name:
                 seed_modules.add('quick_mixdown')
-                direct_tests.add('test_v400_beta1_ux_regressions.py')
+                direct_tests.add('test_ui_prep_and_results.py')
             else:
-                direct_tests.add('test_workspace_routes.py')
+                direct_tests.add('test_workspace_navigation.py')
                 if 'delivery' in name:
                     direct_tests.update(('test_delivery_history_presentation.py', 'test_delivery_preflight_presentation.py'))
                 elif 'settings' in name:
@@ -149,10 +149,10 @@ def impacted_tests(repo: Path, changed_paths: list[str]) -> list[str]:
                 'test_source_layout.py',
                 'test_packaging_safety.py',
                 'test_portable_variants.py',
-                'test_stage3_catalog_and_release_gate.py',
+                'test_release_gate_and_catalog.py',
             ))
             if rel.endswith('migration-rules.json'):
-                direct_tests.add('test_migration_rules.py')
+                direct_tests.add('test_storage_paths_and_recovery.py')
         elif rel.startswith('tools/'):
             if rel in _TOOL_TEST_MAP:
                 direct_tests.update(_TOOL_TEST_MAP[rel])
