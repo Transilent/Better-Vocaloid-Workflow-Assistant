@@ -137,6 +137,9 @@ class Wave2BCacheKeyTests(unittest.TestCase):
                 sig_backing = common.midi_signature(job, request, 'backing')
             _assert_no_py_path_hashing(hashed_paths)
 
+            changed = dict(request, auto_harmony_mode='dual_3rd')
+            self.assertEqual(common.midi_signature(job, changed, 'lead'), sig_lead)
+            self.assertEqual(common.midi_signature(job, changed, 'backing'), sig_backing)
             # Editing vocal2midi .py files must NOT poison midi_signature.
             app_py.write_text('# comment changed\nVERSION = 2\n', encoding='utf-8')
             inf_py.write_text('# refactored\nENGINE = 2\n', encoding='utf-8')
@@ -159,6 +162,46 @@ class Wave2BCacheKeyTests(unittest.TestCase):
             # User audio content changes MUST still invalidate midi_signature.
             (job / 'audio/lead.wav').write_bytes(b'lead-audio-2')
             self.assertNotEqual(common.midi_signature(job, request, 'lead'), sig_lead)
+
+    def test_harmony_redo_reuses_verified_inference(self):
+        from vwa.state.task_contract import requirements
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+            old, new = Path(temp) / 'previous', Path(temp) / 'new'
+            for job in (old, new):
+                (job / 'audio').mkdir(parents=True)
+                sf.write(job / 'audio/source.wav', np.zeros((4410, 2)), 44100)
+            stems = {}
+            for voice in ('lead', 'backing'):
+                path = old / f'audio/{voice}.wav'
+                sf.write(path, np.full((4410, 2), .01), 44100)
+                stems[voice] = str(path)
+            sf.write(old / 'audio/vocals.wav', np.full((4410, 2), .02), 44100)
+            common.atomic_json(old / 'separation-report.json', {})
+            request = dict(voice_mode='import', imported_stems=stems, tools={'vocal2midi': str(old)},
+                           language='zh', recognize_lyrics=False, project_formats=['svp'])
+            for voice in stems:
+                folder = old / 'midi' / voice
+                folder.mkdir(parents=True)
+                midi, score = folder / f'{voice}.mid', folder / f'{voice}.ustx'
+                midi.write_bytes(b'midi fixture')
+                score.write_bytes(b'project fixture')
+                common.atomic_json(folder / 'report.json', dict(
+                    midi_sha256=common.file_hash(midi), native_sha256={'ustx': common.file_hash(score)},
+                    input_signature=common.midi_signature(old, request, voice)))
+            for name in requirements('midi', request):
+                if not (old / name).exists():
+                    (old / name).write_bytes(b'merged fixture')
+            saved = artifact_cache.receipt(old, request, 'separation', requirements('separation', request))
+            prior = dict(separation=dict(state='done', receipt=saved), midi=dict(state='done'))
+            changed = dict(request, auto_harmony_mode='dual_3rd')
+            steps = {}
+            artifact_cache.reuse_harmony_inputs(old, new, request, changed, prior, steps)
+            self.assertEqual(set(steps), {'separation', 'midi'})
+            self.assertTrue(artifact_cache.valid_receipt(new, changed, 'separation',
+                                                        requirements('separation', changed), saved))
+            for voice in stems:
+                self.assertTrue(common.completed_voice(new, changed, voice))
 
     def test_artifact_stage_signature_ignores_py_files_and_tracks_version_bumps(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -214,6 +257,8 @@ class Wave2BCacheKeyTests(unittest.TestCase):
 
             _assert_no_py_path_hashing(hashed_paths)
 
+            changed = dict(req_dual, auto_harmony_mode='upper_3rd')
+            self.assertEqual(artifact_cache.stage_signature(job, changed, 'separation'), sig_dual)
             with patch.object(artifact_cache, 'ARTIFACT_CACHE_SCHEMA_VERSION', artifact_cache.ARTIFACT_CACHE_SCHEMA_VERSION + 1):
                 self.assertNotEqual(artifact_cache.stage_signature(job, req_dual, 'separation'), sig_dual)
             with patch.object(artifact_cache, 'MDX_ADAPTER_VERSION', artifact_cache.MDX_ADAPTER_VERSION + 1):

@@ -1,5 +1,7 @@
 """Transfer a performance to native curve lanes without rewriting any score notes."""
 from dataclasses import dataclass
+import json
+from shutil import copyfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -218,7 +220,8 @@ def _normalize_expression_options(raw):
 def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=None, *, voice_sources=None,
                                     target_format=None, strength=.6, expression_options=None,
                                     expression_density='editable', reference_cues=None, raw_lyrics='',
-                                    pitch_provider=None, expression_analyzer=None, receipt_path=None):
+                                    pitch_provider=None, expression_analyzer=None, receipt_path=None,
+                                    auto_harmony_mode='none'):
     """Return a verified receipt. Offset maps score to audio, transpose corrects the vocal.
 
     A pitch provider takes a path and returns PitchResult or (MIDI array, step).
@@ -369,10 +372,38 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
                   'capability_negotiation': negotiate_expression(wanted, caps, written=written),
                   'pitch_written': 'pitch' in written, 'notes_preserved_exact': True, 'source_score_sha256': snapshot.sha256,
                   'output_score_sha256': checked.sha256, 'curve_operations': len(ops)}
-        if not publish_without_overwrite(pending, output):
-            raise FileExistsError(output)
-        atomic_json(receipt, report)
+        return _publish_injection(pending, output, receipt, report, auto_harmony_mode)
+
+
+def _publish_injection(pending, output, receipt, report, mode):
+    if mode != 'none':
+        from vwa.tuning.harmony_native import apply_auto_harmony
+        report.update(apply_auto_harmony(pending, mode))
+        report.update(injection_sha256=report['output_score_sha256'], output_score_sha256=file_hash(pending))
+    if not publish_without_overwrite(pending, output):
+        raise FileExistsError(output)
+    atomic_json(receipt, report)
     return report
+
+
+def reuse_injected_score(previous, job, request):
+    """Seed a harmony-only re-export with the verified pre-harmony injection."""
+    from vwa.state.task_contract import requirements
+
+    output, receipt = (previous / name for name in requirements('exports', request))
+    report = json.loads(receipt.read_bytes())
+    base = output
+    if request.get('auto_harmony_mode', 'none') != 'none':
+        base = previous / 'temp/injection' / output.name
+    if not base.is_file() or file_hash(base) != report.get('injection_sha256', report['output_score_sha256']):
+        return
+    folder = job / 'temp/injection'
+    folder.mkdir(parents=True, exist_ok=True)
+    copyfile(base, folder / output.name)
+    report = {key: value for key, value in report.items()
+              if key != 'auto_harmony_mode' and not key.startswith('harmony_')}
+    report['output_score_sha256'] = report.pop('injection_sha256', report['output_score_sha256'])
+    atomic_json(folder / receipt.name, report)
 
 
 def inject_prepared_vocals(job, request, *, cancel, progress):
@@ -389,7 +420,24 @@ def inject_prepared_vocals(job, request, *, cancel, progress):
     if spec['backing']:
         sources['backing'] = job / 'audio/backing.wav'
     cancel()
-    inject_reference_vocal_to_score(
-        source, output_path=output, receipt_path=receipt, voice_sources=sources,
-        strength=spec['strength'], expression_options=spec['options'], expression_density=spec['density'],
-        pitch_provider=lambda path: infer_pitch(path, cancel, progress))
+    mode = request.get('auto_harmony_mode', 'none')
+    folder = job / 'temp/injection'
+    base, metadata = folder / output.name, folder / receipt.name
+    if metadata.is_file():
+        report = json.loads(metadata.read_bytes())
+        if report['source_score_sha256'] != spec['source_sha256'] or file_hash(base) != report['output_score_sha256']:
+            raise ValueError('Cached injection changed')
+    else:
+        report = inject_reference_vocal_to_score(
+            source, output_path=base if mode != 'none' else output,
+            receipt_path=metadata if mode != 'none' else receipt, voice_sources=sources,
+            strength=spec['strength'], expression_options=spec['options'], expression_density=spec['density'],
+            pitch_provider=lambda path: infer_pitch(path, cancel, progress))
+        if mode == 'none':
+            return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent, ignore_cleanup_errors=True) as scratch:
+        pending = Path(scratch) / output.name
+        copyfile(base, pending)
+        cancel()
+        _publish_injection(pending, output, receipt, report, mode)

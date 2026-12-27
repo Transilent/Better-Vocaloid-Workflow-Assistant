@@ -23,6 +23,47 @@ class ProjectExportsTests(unittest.TestCase):
         os.environ['NUMBA_CACHE_DIR']=native_path(APP/'work/test-numba-cache')
         configure(Path(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2')), pitch_only=True)
 
+    def test_auto_harmony_exports(self):
+        from inference.API.ustx_api import save_ustx
+        from vwa.tuning.harmony_native import HOSTS
+        from vwa.formats.project_io import read_source
+
+        with tempfile.TemporaryDirectory(dir=APP/'work', ignore_cleanup_errors=True) as temp:
+            job = Path(temp)
+            for voice, pitch in (('lead', 60), ('backing', 67)):
+                folder = job / 'midi' / voice
+                folder.mkdir(parents=True)
+                notes = [SimpleNamespace(onset=.5, offset=1.4, pitch=pitch, lyric='你'),
+                         SimpleNamespace(onset=1.5, offset=2.4, pitch=pitch+2, lyric='好')]
+                save_ustx(notes, folder / (voice + '.ustx'), tempo=120)
+            request = dict(voice_mode='dual', language='zh', project_formats=[*HOSTS, 'mid'],
+                           audio_formats=[], export_pitch=False, include_instrumental=False)
+            baseline = {}
+            for mode, count in [('none', 0), ('upper_3rd', 1), ('dual_3rd', 2)]:
+                request['auto_harmony_mode'] = mode
+                report = export_job(job, request)
+                for item in report['projects']['outputs']:
+                    path = job / item['file']
+                    with self.subTest(mode=mode, suffix=path.suffix):
+                        if path.suffix == '.mid':
+                            self.assertNotIn('auto_harmony_mode', item)
+                            self.assertEqual(baseline.setdefault(path, path.read_bytes()), path.read_bytes())
+                            continue
+                        tracks = read_source(path).score.tracks
+                        self.assertEqual(len(tracks), 2 + count)
+                        original = [(t.name, [(n.pitch, n.lyric, n.start_tick, n.end_tick) for n in t.notes])
+                                    for t in tracks[:2]]
+                        self.assertEqual(baseline.setdefault(path, original), original)
+                        if count:
+                            names = ['Harmony - upper_3rd', 'Harmony - lower_3rd'][:count]
+                            self.assertEqual([t.name for t in tracks[2:]], names)
+                            self.assertEqual(item['auto_harmony_mode'], mode)
+                            self.assertEqual(item['harmony_tracks'], names)
+                            self.assertEqual(item['harmony_track_count'], count)
+                            self.assertTrue(all(t.notes for t in tracks[2:]))
+                            self.assertEqual(item['verified_notes'], sum(len(t.notes) for t in tracks))
+                self.assertTrue(outputs_intact(job, request))
+
     def test_native_formats_audio_and_parameters(self):
         from inference.API.ustx_api import save_ustx
         from inference.API.rmvpe_api import RmvpeResult

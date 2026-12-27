@@ -3,11 +3,12 @@ from bisect import bisect_right
 from copy import deepcopy
 from math import log10
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from vwa.app.common import file_hash
 from vwa.formats import project_io
-from vwa.tuning.harmony_generator import plan_harmony
+from vwa.tuning.harmony_generator import AUTO_HARMONY_MODES, plan_harmony
 from vwa.tuning.tuning_native_pitch import _collect, sample_conversion_pitch
 
 HOSTS = ('svp', 'ustx', 'acep', 'vpr', 'vprx', 'vsqx')
@@ -186,13 +187,46 @@ def _write_curves(data, fmt, part, channels):
         part['controllers'] = _controllers(channels)
 
 
+class NoEligibleHarmonyNotes(ValueError):
+    """The selected track contains no usable harmony notes."""
+
+
+def apply_auto_harmony(path, mode):
+    """Verify each addition before replacing a pending preparation output."""
+    from vwa.app.vwa_io import replace_file
+
+    if mode not in AUTO_HARMONY_MODES:
+        raise ValueError('Invalid automatic harmony mode')
+    if mode == 'none' or path.suffix[1:].lower() not in HOSTS:
+        return {}
+    modes = ('upper_3rd', 'lower_3rd') if mode == 'dual_3rd' else (mode,)
+    names = []
+    report = dict(auto_harmony_mode=mode, harmony_tracks=names, harmony_note_count=0)
+    current = path
+    with TemporaryDirectory(dir=path.parent, ignore_cleanup_errors=True) as folder:
+        for interval in modes:
+            candidate = Path(folder) / (interval + path.suffix)
+            try:
+                summary = write_harmony(project_io.read_source(current), candidate, track_index=0, mode=interval)
+            except NoEligibleHarmonyNotes:
+                report['harmony_warning'] = 'no_eligible_notes'
+                break
+            names.append(summary['track_name'])
+            report['harmony_note_count'] += summary['note_count']
+            current = candidate
+        if names:
+            replace_file(current, path)
+    report['harmony_track_count'] = len(names)
+    return report
+
+
 def append_harmony(snapshot, **options):
     fmt = snapshot.format
     if fmt not in HOSTS:
         raise ValueError('Unsupported harmony host')
     planned, summary = plan_harmony(snapshot.score, **options)
     if not planned:
-        raise ValueError('No eligible harmony notes')
+        raise NoEligibleHarmonyNotes('No eligible harmony notes')
     data = project_io.copy_project_data(snapshot.data)
     layout = snapshot.score.geometry[1]
     index = options.get('track_index', 0)

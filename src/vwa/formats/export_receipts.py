@@ -39,7 +39,7 @@ def project_expression_request(request):
 
 def clean_base_request(request):
     return {**request, **expression_options({'expression_tier': 'notes_only'}),
-            'retained_expression': None, 'expression_density': 'original'}
+            'retained_expression': None, 'expression_density': 'original', 'auto_harmony_mode': 'none'}
 
 
 def project_input(job, request):
@@ -112,6 +112,11 @@ def project_signatures(job, request):
             signatures['svp'], svp_version, density_mode,
             [EXPORT_RECEIPT_SCHEMA_VERSION, tuning_plan_version, expression_algorithm_version],
         ])
+    mode = request.get('auto_harmony_mode', 'none')
+    if mode != 'none':
+        from vwa.tuning.harmony_native import HOSTS
+        for fmt in signatures.keys() & set(HOSTS):
+            signatures[fmt] = fingerprint([signatures[fmt], 'auto_harmony', mode])
     return signatures
 
 

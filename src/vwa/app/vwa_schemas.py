@@ -7,7 +7,7 @@ are duplicated.
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 from vwa.app.runtime_deps import import_pydantic
 
@@ -96,6 +96,7 @@ def _build_models():
         midi_backend: str | None = None
         alignment_engine: str | None = None
         project_formats: Any = None
+        auto_harmony_mode: Literal["none", "upper_3rd", "lower_3rd", "dual_3rd", "octave_up", "octave_down"] = "none"
         svp_version: str = "sv1_compat"
         audio_formats: Any = None
         export_pitch: Any = None

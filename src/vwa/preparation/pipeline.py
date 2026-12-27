@@ -75,7 +75,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                source_provenance=None, local_audio_sha256=None, single_separator=None, expression_tier=None,
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
                reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True,
-               partition_policy=None, suppress_shared_notes=None, backing_reference=None, injection=None):
+               partition_policy=None, suppress_shared_notes=None, backing_reference=None, injection=None,
+               auto_harmony_mode='none'):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     if type(analysis_dereverb) is not bool:
@@ -106,6 +107,9 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     projects=list(project_formats or [])
     audios=list(['wav'] if audio_formats is None else audio_formats)
     validate_options(projects,audios)
+    from vwa.preparation.workflow import AUTO_HARMONY_MODES
+    if auto_harmony_mode not in AUTO_HARMONY_MODES:
+        raise ValueError('Invalid automatic harmony mode')
     if svp_version not in ('sv1_compat', 'sv2_native'):
         raise ValueError('SVP 导出版本无效。')
     for value in (project_export_enabled, audio_export_enabled):
@@ -268,6 +272,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         **({'suppress_shared_notes': suppress_shared_notes} if suppress_shared_notes is not None else {}),
         **({'reference_calibration':saved_path(reference_calibration)} if reference_calibration else {}),
         "midi_steps": int(midi_steps), "bpm": bpm, "backing_lyrics": clean_lyrics(backing_lyrics, language=language),
+        'auto_harmony_mode': auto_harmony_mode,
         'project_formats':projects,'svp_version':svp_version,'audio_formats':audios,'export_pitch':bool(export_pitch),
         'project_export_enabled':bool(projects),'audio_export_enabled':bool(audios),
         **({'export_preferences':export_preferences} if export_preferences is not None else {}),
@@ -398,6 +403,10 @@ def _reuse_download_locked(previous, **options):
         if stage == 'metadata':
             (job/'参考歌词.txt').write_text(new_request.get('lyrics',''),encoding='utf-8')
         copied['steps'][stage]['receipt'] = receipt(job,new_request,stage,requirements(stage, new_request, job=job))
+    if ('audio' in copied['steps']
+            and old.get('auto_harmony_mode', 'none') != new_request.get('auto_harmony_mode', 'none')):
+        from vwa.preparation.artifact_cache import reuse_harmony_inputs
+        reuse_harmony_inputs(previous, job, old, new_request, prior_steps, copied['steps'])
     if 'metadata' in copied['steps']:
         from vwa.delivery.cover_art import reuse_cached_cover
         reuse_cached_cover(previous, job)

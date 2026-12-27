@@ -1167,6 +1167,11 @@ def export_projects(job, request):
                 if not publish_without_overwrite(pending, path):
                     raise FileExistsError(path)
                 return commit_receipt(job, path, signature, receipts, verified_notes=actual, **details)
+            if request.get('auto_harmony_mode', 'none') != 'none':
+                from vwa.tuning.harmony_native import apply_auto_harmony
+                details.update(apply_auto_harmony(pending, request['auto_harmony_mode']))
+                actual += details.get('harmony_note_count', 0)
+                cancelled(job)
             preserved = preserve_changed_file(job,path,receipts.get(path.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
             pending.replace(path)
             item = commit_receipt(job, path, signature, receipts, verified_notes=actual, **details)

@@ -433,6 +433,16 @@
                 "include_instrumental": {
                   "type": "boolean"
                 },
+                "auto_harmony_mode": {
+                  "enum": [
+                    "none",
+                    "upper_3rd",
+                    "lower_3rd",
+                    "dual_3rd",
+                    "octave_up",
+                    "octave_down"
+                  ]
+                },
                 "expression_tier": {
                   "enum": [
                     "notes_only",

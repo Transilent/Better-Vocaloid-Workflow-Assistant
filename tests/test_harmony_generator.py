@@ -20,6 +20,16 @@ class HarmonyTests(unittest.TestCase):
                                             [(0, 480, 60), (480, 480, 67), (960, 40, 64), (1440, 480, 67)])
         self.score = project_io.read_source(self.path).score
 
+    def test_auto_harmony_skips_short_notes(self):
+        from vwa.tuning.harmony_native import apply_auto_harmony
+
+        path = structural_note_fixture(self.root/'short.svp', 'svp', [(0, 40, 60)])
+        original = path.read_bytes()
+        report = apply_auto_harmony(path, 'dual_3rd')
+        self.assertEqual(report['harmony_warning'], 'no_eligible_notes')
+        self.assertEqual(report['harmony_track_count'], 0)
+        self.assertEqual(path.read_bytes(), original)
+
     def test_modes_scope_and_timing(self):
         for mode, pitch in zip(MODES, (64, 57, 69, 52, 72, 48, 60)):
             rows, stats = plan_harmony(self.score, key='C major', mode=mode)

@@ -25,6 +25,7 @@ _CHOICES = {
     'partition_policy': workflow.PARTITION_POLICIES,
     'expression_tier': workflow.EXPRESSION_TIERS,
     'svp_version': workflow.SVP_VERSIONS,
+    'auto_harmony_mode': workflow.AUTO_HARMONY_MODES,
     'input_mode': ('local', 'bilibili'),
     'voice_mode': ('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
     'separator_model': ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
@@ -53,7 +54,7 @@ _PERSIST_OPTION_KEYS = (
     'partition_policy', 'suppress_shared_notes',
     'language', 'recognize_lyrics', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
-    'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version',
+    'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version', 'auto_harmony_mode',
     'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch', 'analysis_dereverb',
     'include_instrumental', 'subtitles_mode', 'expression_tier', 'dynamics_strength',
     *workflow.REFERENCE_FLAGS, *workflow.REFERENCE_DETAIL_DEFAULTS,
@@ -132,6 +133,7 @@ def apply_preset(draft, payload):
     if not isinstance(graph, dict):
         raise ValueError('准备预设工作流格式无效。')
     preset_options = deepcopy(payload['options'])
+    preset_options.setdefault('auto_harmony_mode', 'none')
     values = {**draft.preferences(), **preset_options, **workflow.expression_options(preset_options)}
     if preset_options.get('voice_mode') == 'single' and 'single_separator' not in preset_options:
         values.pop('single_separator', None)

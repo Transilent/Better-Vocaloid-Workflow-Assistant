@@ -6,6 +6,7 @@ from vwa.analysis.diatonic import DIATONIC_SCALES, estimated_key
 
 MODES = dict(upper_3rd=2, lower_3rd=-2, upper_6th=5, lower_6th=-5,
              octave_up=7, octave_down=-7, chorus_double=0)
+AUTO_HARMONY_MODES = ('none', 'upper_3rd', 'lower_3rd', 'dual_3rd', 'octave_up', 'octave_down')
 NAMES = 'C C# D D# E F F# G G# A A# B'.split()
 
 

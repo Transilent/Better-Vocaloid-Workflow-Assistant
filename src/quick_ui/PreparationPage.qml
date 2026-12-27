@@ -938,6 +938,24 @@ Rectangle {
                         }
                     }
                     Setting {
+                        visible: (page.projectMode || page.injecting) && page.hasParamFormat
+                        title: page.t("自动附加和声轨")
+                        detail: page.t("为 SVP、USTX、ACEP、VPR/VPRX、VSQX 添加可编辑的白盒和声轨，保留主唱，无需重新分离。")
+                        action: Choice {
+                            objectName: "preparationAutoHarmony"
+                            fieldLabel: page.t("自动附加和声轨")
+                            enabled: !page.locked
+                            model: [{label: page.t("不附加"), value: "none"},
+                                    {label: page.t("上方三度"), value: "upper_3rd"},
+                                    {label: page.t("下方三度"), value: "lower_3rd"},
+                                    {label: page.t("上下三度双和声"), value: "dual_3rd"},
+                                    {label: page.t("高八度"), value: "octave_up"},
+                                    {label: page.t("低八度"), value: "octave_down"}]
+                            currentIndex: page.indexOf(model, page.draft.auto_harmony_mode || "none")
+                            onActivated: page.set("auto_harmony_mode", currentValue)
+                        }
+                    }
+                    Setting {
                         objectName: "preparationSvpVersionRow"
                         visible: page.projectMode && page.selectedFormats.includes("svp")
                         title: page.t("SynthV 工程版本")

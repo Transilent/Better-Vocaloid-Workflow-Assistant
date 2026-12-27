@@ -1,6 +1,7 @@
 """QuickBridge preparation workflow drafts, job roots, presets, lyrics, and execution controls."""
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 from PySide6.QtCore import QUrl, Slot, QTimer
@@ -720,7 +721,12 @@ class QuickBridgePreparationMixin:
             return
         job = self.state.preparation_task.get('job', '')
         draft = self.state.draft
-        if job and not draft.injecting and draft.voice_mode != 'import' and Path(job).is_dir():
+        previous = getattr(self, '_completed_preparation', None)
+        harmony_only = (previous and previous[0] == job
+                        and previous[1].fields['auto_harmony_mode'] != draft.fields['auto_harmony_mode']
+                        and replace(previous[1].edit('auto_harmony_mode', draft.fields['auto_harmony_mode']),
+                                    revision=draft.revision) == draft)
+        if job and (harmony_only or (not draft.injecting and draft.voice_mode != 'import')) and Path(job).is_dir():
             self._start_preparation(reprocess=job)
         else:
             self._start_preparation()
@@ -745,6 +751,7 @@ class QuickBridgePreparationMixin:
         out_dir = draft.view['output_directory'].strip()
         if not out_dir or (not Path(out_dir).exists() and not Path(out_dir).parent.exists()):
             draft = draft.edit('output_directory', str(output_directory()))
+        submitted = draft
         draft = preparation.configured_hardware(draft, load_config(False))
         started_revision = draft.revision
         key = uuid4().hex
@@ -799,6 +806,7 @@ class QuickBridgePreparationMixin:
             task.update(value)
             if task.get('state') == 'done':
                 task['completed_draft_revision'] = started_revision
+                self._completed_preparation = (task['job'], submitted) if not existing else None
             if task.get('state') == 'done' and task.get('injection_receipt', {}).get('available'):
                 self.songs.record_stage_output('preparation', {
                     'mode': 'inject', 'injection_receipt_path': 'injection_receipt.json',

@@ -43,7 +43,7 @@ def test_draft_and_cancellation():
         for name, value in (
             ('output_directory', str(root / 'results')), ('target', 'separation'),
             ('voice_mode', 'import'), ('lyrics', '这一行会保存'), ('lyrics_lookup', '12345'),
-            ('advanced_expanded', True), ('project_formats', ['svp']),
+            ('auto_harmony_mode', 'octave_down'), ('advanced_expanded', True), ('project_formats', ['svp']),
         ):
             controller.set_preparation_field(name, value)
         try:
@@ -67,6 +67,7 @@ def test_draft_and_cancellation():
         assert controller.draft.view['advanced_expanded'] and controller.draft.view['lyrics_lookup'] == '12345'
         job = create_from_draft(frozen)
         request = json.loads((job / 'request.json').read_text(encoding='utf-8'))
+        assert request['auto_harmony_mode'] == request['export_preferences']['auto_harmony_mode'] == 'octave_down'
         assert job.parent == root / 'results'
         assert request['source_title'] == '本地源' and request['lyrics'] == '这一行会保存'
         assert set(request['imported_stems']) == {'lead', 'backing', 'instrumental'}

@@ -210,7 +210,8 @@ class QuickPreparationSources(QObject):
         labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离质量',
                   'midi_device': '扒谱设备', 'separation_device': '分离设备', 'roformer_device': '分离设备',
                   'midi_steps': '扒谱精度', 'analysis_dereverb': '自动去混响',
-                  'expression_tier': '音高与参数', 'svp_version': 'SynthV 版本'}
+                  'expression_tier': '音高与参数', 'svp_version': 'SynthV 版本',
+                  'auto_harmony_mode': '自动附加和声轨'}
         values = {'dual': '内置轻量', 'duality': '高质三轨',
                   'duality_karaoke': '和声精修', 'roformer': '旧版 PyTorch', 'roformer_onnx': '经典两段 ONNX',
                   'auto': '自动加速', 'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU',

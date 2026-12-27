@@ -82,6 +82,8 @@ def stage_signature(job, request, key):
                 data['suppress_shared_notes'] = bool(request.get('suppress_shared_notes'))
     elif key == 'exports' and request.get('injection'):
         data['injection'] = request['injection']
+        if request.get('auto_harmony_mode', 'none') != 'none':
+            data['auto_harmony_mode'] = request['auto_harmony_mode']
         voice = 'vocals' if request['voice_mode'] == 'single' else 'lead'
         data['lead'] = file_hash(job / 'audio' / (voice + '.wav'))
         if request['injection']['backing']:
@@ -93,6 +95,54 @@ def stage_signature(job, request, key):
                         for voice in voices}
         data['adapter'] = SUBTITLES_ADAPTER_VERSION
     return fingerprint(data)
+
+
+def reuse_harmony_inputs(previous, job, old, request, prior, steps):
+    """Carry verified inputs into a new job when changing the harmony arrangement."""
+    from shutil import copy2
+    from vwa.app.common import completed_voice
+    from vwa.app.vwa_paths import relative_file_stat
+    from vwa.formats.project_io import voices_for
+    from vwa.state.task_contract import requirements
+
+    separation = prior.get('separation', {})
+    saved = separation.get('receipt')
+    files = requirements('separation', request)
+    if (separation.get('state') != 'done' or not saved or old.get('imported_stems') != request.get('imported_stems')
+            or not valid_receipt(previous, request, 'separation', files, saved)):
+        return
+    verified = set()
+
+    def copy_input(name):
+        path, info = relative_file_stat(previous, name, verified)
+        if info and path.is_file():
+            target = job / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            copy2(path, target)
+
+    for name in files:
+        copy_input(name)
+    steps['separation'] = dict(state='done', reused_from=str(previous), receipt=saved)
+    if request.get('injection'):
+        if (old.get('injection') == request['injection'] and prior.get('exports', {}).get('receipt')
+                and valid_receipt(previous, old, 'exports', requirements('exports', old), prior['exports']['receipt'])):
+            from vwa.preparation.score_vocal_injection import reuse_injected_score
+            reuse_injected_score(previous, job, old)
+        return
+    if prior.get('midi', {}).get('state') != 'done' or not request.get('project_formats'):
+        return
+    voices = voices_for(request)
+    if not all(completed_voice(previous, request, voice) for voice in voices):
+        return
+    inputs = set(requirements('midi', request))
+    for voice in voices:
+        inputs.add(f'temp/analysis/{voice}_dry.wav')
+        folder = 'midi' if voice == 'vocals' else f'midi/{voice}'
+        inputs.update(f'{folder}/{voice}.{suffix}' for suffix in ('mid', 'ustx', 'pitch.npz', 'quality.json'))
+        inputs.update((f'{folder}/report.json', f'{folder}/{voice}_alignment.json'))
+    for name in inputs:
+        copy_input(name)
+    steps['midi'] = dict(state='done', reused_from=str(previous))
 
 
 def audio_valid(job, key, files, scan=False):

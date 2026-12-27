@@ -19,6 +19,7 @@ from vwa.app.common import native_path
 from vwa.formats.conversion_registry import PROJECT_FORMATS
 from vwa.tuning.style_patch import FORMAT as STYLE_FORMAT, RECIPE_CAPABILITY, StylePatch, recipe_reference
 from vwa.preparation.preparation_languages import LANGUAGES
+from vwa.tuning.harmony_generator import AUTO_HARMONY_MODES
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, STYLE_CONTROL_NAMES, control_limits
 
 MAX_DOCUMENT_BYTES = 256 * 1024
@@ -66,7 +67,7 @@ PREPARATION_KEYS = (
     'midi_backend', 'alignment_engine', 'project_formats', 'audio_formats',
     'project_export_enabled', 'audio_export_enabled', 'export_pitch',
     'include_instrumental', 'separation_flow', 'reference_mode', 'subtitles_mode',
-    *_PREPARATION_EXPRESSION_KEYS,
+    'auto_harmony_mode', *_PREPARATION_EXPRESSION_KEYS,
 )
 
 
@@ -132,13 +133,14 @@ _PREPARATION_OPTIONS = _object({
     'audio_formats': _array(_enum('wav', 'flac', 'mp3', 'ogg'), 0, 4, unique=True),
     'project_export_enabled': _BOOL, 'audio_export_enabled': _BOOL,
     'export_pitch': _BOOL, 'include_instrumental': _BOOL,
+    'auto_harmony_mode': _enum(*AUTO_HARMONY_MODES),
     'expression_tier': _enum('notes_only', 'pitch_only', 'full_reference'),
     'dynamics_strength': _number(0, 1),
     **dict.fromkeys(_PREPARATION_REFERENCE_KEYS, _BOOL),
     **dict.fromkeys(REFERENCE_DETAIL_DEFAULTS, _BOOL),
     'separation_flow': _enum('cascade', 'independent'),
     'reference_mode': _enum('local', 'netease'), 'subtitles_mode': _enum('midi', 'netease'),
-}, (key for key in PREPARATION_KEYS if key not in (*_PREPARATION_EXPRESSION_KEYS, 'export_pitch')))
+}, (key for key in PREPARATION_KEYS if key not in (*_PREPARATION_EXPRESSION_KEYS, 'export_pitch', 'auto_harmony_mode')))
 _BAND = _object({'type': _enum('highpass', 'lowshelf', 'bell', 'highshelf'),
                  'freq_hz': _number(10, 20000), 'gain_db': _number(-24, 24),
                  'q': _number(.1, 18), 'enabled': _BOOL})

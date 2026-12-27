@@ -314,6 +314,7 @@ TOOLS = (
       'partition_policy': {'enum': ['raw', 'repair', 'limited', 'keep_unison', 'light_repair', 'strong_repair', 'preserve_unison']},
       'expression_tier': {'enum': ['notes_only', 'pitch_only', 'full_reference']},
       'project_formats': {'type': 'array', 'items': STRING},
+      'auto_harmony_mode': {'enum': ['none', 'upper_3rd', 'lower_3rd', 'dual_3rd', 'octave_up', 'octave_down']},
       'svp_version': {'enum': ['sv1_compat', 'sv2_native']}}, []),
     (convert_score_project, '将乐谱或虚拟歌手工程转换到另一种格式。',
      {**PROJECT, 'source': STRING, 'target_format': STRING, 'output_dir': STRING}, ['source', 'target_format']),

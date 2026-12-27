@@ -238,6 +238,7 @@ class PreparationTests(unittest.TestCase):
         original = source.read_bytes()
         draft = commands.PreparationDraft(voice_mode='import').set_stem('lead', str(audio))
         draft = draft.edit('preparation_mode', 'inject').edit('score_path', str(source))
+        draft = draft.edit('auto_harmony_mode', 'dual_3rd')
         pitch = np.r_[np.full(80, np.nan), np.repeat([63., 64., 65., 66.], 50) + .1]
 
         def run(job, **kwargs):
@@ -247,12 +248,18 @@ class PreparationTests(unittest.TestCase):
 
         with (patch.object(pipeline, 'validate_job_root', return_value=self.root),
               patch.object(pipeline, 'validate_dependencies'),
+              patch.object(pipeline, 'remember_job'),
               patch.object(pipeline, 'resolve_tools', return_value={'python': sys.executable, 'ffmpeg': sys.executable}),
               patch.object(pipeline, 'run_process', side_effect=lambda args, *_: shutil.copyfile(audio, args[-1])),
               patch.object(commands, 'run_process', side_effect=run),
               patch('vwa.preparation.score_vocal_injection.infer_pitch', return_value=(pitch, .01)) as infer,
               patch('vwa.tuning.vocal_expression.analyze', return_value={'points': [(0, 0), (1, 1), (3, 0)]})):
             result = task_actions_service.run_preparation(draft, None, False, Event(), lambda _: None)
+            changed = draft.edit('auto_harmony_mode', 'upper_3rd')
+            again = pipeline.reuse_download(Path(result['job']), **commands._job_arguments(changed))
+            pipeline.run(again)
+            self.assertEqual(json.loads((again / 'injection_receipt.json').read_bytes())['harmony_tracks'],
+                             ['Harmony - upper_3rd'])
         self.assertEqual(result['state'], 'done', result)
         self.assertEqual(infer.call_count, 1)
         job = Path(result['job'])
@@ -262,12 +269,30 @@ class PreparationTests(unittest.TestCase):
         group = json.loads(output.read_text(encoding='utf8').rstrip(chr(0)))['tracks'][0]['mainGroup']
         self.assertEqual(group['notes'], notes)
         self.assertTrue(group['parameters']['pitchDelta']['points'])
-        self.assertTrue(json.loads((job / 'injection_receipt.json').read_bytes())['notes_preserved_exact'])
+        from vwa.app.common import file_hash
+        from vwa.preparation.score_vocal_injection import inject_reference_vocal_to_score
+
+        receipt = json.loads((job / 'injection_receipt.json').read_bytes())
+        self.assertTrue(receipt['notes_preserved_exact'])
+        self.assertEqual(receipt['output_score_sha256'], file_hash(output))
+        self.assertEqual(receipt['auto_harmony_mode'], 'dual_3rd')
+        self.assertEqual(receipt['harmony_tracks'], ['Harmony - upper_3rd', 'Harmony - lower_3rd'])
+        single = self.root / 'single.svp'
+        with patch('vwa.tuning.vocal_expression.analyze', return_value={'points': [(0, 0), (1, 1), (3, 0)]}):
+            report = inject_reference_vocal_to_score(
+                source, audio, single, pitch_provider=lambda _: (pitch, .01), auto_harmony_mode='upper_3rd',
+                expression_options={'export_pitch': True, 'reference_dynamics': True})
+        self.assertEqual(report['harmony_track_count'], 1)
+        self.assertEqual(source.read_bytes(), original)
+        for path, count in [(single, 1), (output, 2)]:
+            tracks = json.loads(path.read_text(encoding='utf8').rstrip(chr(0)))['tracks']
+            self.assertEqual(tracks[0]['mainGroup'], group)
+            self.assertEqual([t['name'] for t in tracks[1:]], receipt['harmony_tracks'][:count])
         self.assertTrue(result['injection_receipt']['pitch_written'])
         self.assertEqual(result['injection_receipt']['direct'], ['loudness'])
         self.assertEqual(project_state.read_project(job)['preparation']['projects'], ['exports/voices.svp'])
         self.assertEqual(task_contract.handoff(job, verify=True), 'awaiting_tuning')
-        self.assertEqual([d for d in self.root.iterdir() if d.is_dir()], [job])
+        self.assertEqual({d for d in self.root.iterdir() if d.is_dir()}, {job, again})
 
     def test_lyrics_round_trip(self):
         raw = '你好，世界。！？；、\nHello,.!?'
@@ -321,6 +346,9 @@ class PreparationTests(unittest.TestCase):
         try:
             engine, window, controller, _ = create_workspace(app, root=ROOT, viewport=(1440, 900), scale=100)
             try:
+                prevent_save = patch.object(controller._preparation_writes, 'schedule')
+                prevent_save.start()
+                self.addCleanup(prevent_save.stop)
                 controller.navigate('processing', skip_song_apply=True)
                 for _ in range(100):
                     QTest.qWait(50)
@@ -337,11 +365,26 @@ class PreparationTests(unittest.TestCase):
                     QTest.qWait(120)
                     self.assertEqual(controller.preparation[field], 'One，two！\n三。')
                     self.assertEqual(page.findChild(QObject, name).property('text'), 'One，two！\n三。')
+                controller.setPreparationField('target', 'midi')
+                controller.setPreparationField('project_formats', ['mid'])
+                QTest.qWait(50)
+                harmony = page.findChild(QObject, 'preparationAutoHarmony')
+                self.assertFalse(harmony.property('visible'))
+                controller.setPreparationField('project_formats', ['svp'])
+                for _ in range(100):
+                    QTest.qWait(50)
+                    if harmony.property('visible'):
+                        break
+                self.assertTrue(harmony.property('visible'), messages)
+                controller.setPreparationField('auto_harmony_mode', 'upper_3rd')
+                QTest.qWait(50)
+                self.assertEqual(harmony.property('currentIndex'), 1)
                 mode = page.findChild(QObject, 'preparationMode')
                 self.assertEqual(mode.property('currentIndex'), 0)
                 mode.activated.emit(1)
                 QTest.qWait(150)
                 self.assertTrue(page.property('injecting'))
+                self.assertFalse(harmony.property('visible'))
                 self.assertFalse(page.findChild(QObject, 'preparationLyricSettings').property('visible'))
                 controller.chooseInjectionScore(QUrl.fromLocalFile(str(self.score('vprx'))))
                 pitch_control = page.findChild(QObject, 'preparationInjectionPitch')
@@ -352,6 +395,14 @@ class PreparationTests(unittest.TestCase):
                 self.assertTrue(page.property('hasParamFormat'), messages)
                 self.assertEqual(controller.preparation['injection_controls'], ['dynamics'])
                 self.assertTrue(pitch_control.property('visible'), messages)
+                self.assertTrue(harmony.property('visible'), messages)
+                from PySide6.QtCore import Qt
+                harmony.forceActiveFocus()
+                QTest.keyClick(window, Qt.Key_Down)
+                QTest.keyClick(window, Qt.Key_Down)
+                QTest.qWait(100)
+                self.assertEqual(harmony.property('currentIndex'), 3)
+                self.assertEqual(controller.preparation['auto_harmony_mode'], 'dual_3rd')
                 controller.state.preparation_task.update(state='done', job=str(self.root),
                     injection_receipt={'available': True, 'direct': ['loudness'], 'phrases': 2})
                 controller.preparationTaskChanged.emit()

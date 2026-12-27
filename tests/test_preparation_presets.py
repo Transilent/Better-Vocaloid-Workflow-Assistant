@@ -105,6 +105,19 @@ class PreparationPresetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             draft.edit('dynamics_strength', float('nan'))
 
+    def test_auto_harmony_preferences(self):
+        draft = self.draft()
+        self.assertEqual(draft.view['auto_harmony_mode'], 'none')
+        with self.assertRaises(ValueError):
+            draft.edit('auto_harmony_mode', 'upper_6th')
+        for mode in ('upper_3rd', 'lower_3rd', 'dual_3rd', 'octave_up', 'octave_down'):
+            selected = draft.edit('auto_harmony_mode', mode)
+            payload = preparation.make_preset_document(selected, 'Harmony')['payload']
+            self.assertEqual(preparation.apply_preset(draft, payload).view['auto_harmony_mode'], mode)
+            self.assertEqual(request_options(selected.preferences())['auto_harmony_mode'], mode)
+            payload['options'].pop('auto_harmony_mode')
+            self.assertEqual(preparation.apply_preset(selected, payload).view['auto_harmony_mode'], 'none')
+
     def local_entries(self):
         return [row for row in self.library.snapshot()['entries'] if not row['builtin']]
 
