@@ -116,6 +116,25 @@ QtObject {
     readonly property color glassShadowSoft: dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0.10, 0.13, 0.24, 0.05)
     readonly property color glassAccentGlow: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.24) : Qt.rgba(0.39, 0.27, 0.83, 0.16)
 
+    // Layer 1 Calm Content Surface Tokens (Matte Studio Slate — zero heavy bevel noise)
+    readonly property color surfaceRecessed: dark
+        ? Qt.rgba(0.055, 0.065, 0.095, glassEnabled ? 0.58 : 0.90)
+        : Qt.rgba(0.08, 0.11, 0.22, glassEnabled ? 0.04 : 0.055)
+    readonly property color surfaceCard: glassEnabled
+        ? (dark ? Qt.rgba(0.115, 0.132, 0.178, richGlass ? 0.72 : 0.80)
+                : Qt.rgba(1.0, 1.0, 1.0, richGlass ? 0.84 : 0.92))
+        : bgSurface
+    readonly property color surfaceElevated: glassEnabled
+        ? (dark ? Qt.rgba(0.145, 0.168, 0.226, richGlass ? 0.80 : 0.88)
+                : Qt.rgba(1.0, 1.0, 1.0, richGlass ? 0.92 : 0.96))
+        : bgRaised
+    readonly property color surfaceBorder: dark
+        ? Qt.rgba(1, 1, 1, glassEnabled ? 0.08 : 0.10)
+        : Qt.rgba(0.10, 0.13, 0.25, glassEnabled ? 0.09 : 0.12)
+    readonly property color surfaceBorderSubtle: dark
+        ? Qt.rgba(1, 1, 1, glassEnabled ? 0.052 : 0.07)
+        : Qt.rgba(0.10, 0.13, 0.25, glassEnabled ? 0.06 : 0.08)
+
     // Unified Liquid Glass Optical Tokens (shared light direction & refraction profile)
     readonly property point glassLightDir: Qt.point(-0.52, -0.85)
     readonly property real glassLensHeight: richGlass ? 8.2 : 6.6
@@ -124,6 +143,11 @@ QtObject {
     readonly property real glassRimStrength: dark
         ? (richGlass ? 0.54 : 0.42)
         : (richGlass ? 0.90 : 0.78)
+    readonly property real glassSurfaceVibrancy: dark
+        ? (richGlass ? 1.45 : 1.35)
+        : (richGlass ? 1.18 : 1.10)
+    readonly property real glassSurfaceLensHeight: richGlass ? 14.0 : 10.5
+    readonly property real glassSurfaceLensAmplitude: richGlass ? 6.5 : 4.2
 
     // Semantic & DAW Track Palette
     readonly property color success: dark ? "#4fd195" : "#15804f"

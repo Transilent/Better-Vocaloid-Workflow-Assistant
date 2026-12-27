@@ -650,6 +650,10 @@
       "source": "src/quick_ui/core/UiStatusIconAtom.qml"
     },
     {
+      "file": "src/quick_ui/core/UiSurface.qml",
+      "source": "src/quick_ui/core/UiSurface.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiTextArea.qml",
       "source": "src/quick_ui/core/UiTextArea.qml"
     },
@@ -672,6 +676,10 @@
     {
       "file": "src/quick_ui/core/liquid_glass_pill.frag.qsb",
       "source": "src/quick_ui/core/liquid_glass_pill.frag.qsb"
+    },
+    {
+      "file": "src/quick_ui/core/liquid_glass_surface.frag.qsb",
+      "source": "src/quick_ui/core/liquid_glass_surface.frag.qsb"
     },
     {
       "file": "src/vwa/__init__.py",
