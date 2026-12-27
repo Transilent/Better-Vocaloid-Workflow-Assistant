@@ -6,7 +6,7 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
@@ -128,6 +128,68 @@ class ReviewAndDiagnosticsTests(unittest.TestCase):
         mix.importPreparedSong()
         self.assertFalse(mix._state.has_media())
         self.assertEqual({f: f.read_bytes() for f in self.job.rglob('*') if f.is_file()}, before)
+
+    def test_core_starter_visibility_install_queue_and_dismissal(self):
+        bridge = self.bridge
+        messages = []
+        previous = qInstallMessageHandler(lambda kind, context, msg: messages.append(msg))
+        self.addCleanup(qInstallMessageHandler, previous)
+        ids = ('duality_kara2', 'game', 'rmvpe')
+        rows = [operations._row(cid, 'missing', detail='', download=100, required=200, can_install=True,
+                                health={'volume': {'free_bytes': 599}}) for cid in ids]
+
+        def update():
+            bridge.state.set_catalog(bridge.state.runtime, rows)
+            bridge.componentCardsChanged.emit()
+            QTest.qWait(60)
+
+        with patch.object(operations, 'catalog', return_value=rows), \
+                patch('vwa.ui.quick_bridge._component_result', return_value=('succeeded', '', None)) as worker:
+            self.route('processing')
+            for _ in range(60):
+                if not bridge.loading and not bridge._route_refresh_timer.isActive():
+                    break
+                QTest.qWait(50)
+            update()
+            card = self.item('coreStarterCard')
+            self.assertTrue(card.isVisible(), messages)
+            self.assertGreater(card.height(), 0)
+            for name in ('starter_zh', 'starter_ja', 'starter_minimal'):
+                self.assertTrue(self.item('coreStarterScenario_' + name).isVisible())
+            with patch.object(bridge, 'pushToast') as toast:
+                bridge.installComponentBundle('starter_minimal')
+                toast.assert_called_once()
+                self.assertEqual(toast.call_args.args[1], 'warning')
+            worker.assert_not_called()
+            for row in rows:
+                row['health']['volume']['free_bytes'] = 600
+            update()
+            button = self.item('coreStarterInstall_starter_minimal')
+            self.assertTrue(button.isEnabled())
+            button.clicked.emit()
+            self.assertEqual(bridge.activeBundleOperation['id'], 'starter_minimal')
+            self.assertTrue(self.item('coreStarterCancel').isVisible())
+            self.assertTrue(self.item('coreStarterCancel').isEnabled())
+            for _ in range(100):
+                QTest.qWait(30)
+                if not bridge.activeBundleOperation['active'] and not bridge.loading:
+                    break
+            self.assertEqual(tuple(call.args[0].component_id for call in worker.call_args_list), ids)
+            self.assertFalse(bridge.activeBundleOperation['active'])
+            for row in rows:
+                row['status'] = 'ready'
+            rows.append(operations._row('chinese', 'missing', detail='', can_install=True))
+            update()
+            self.assertFalse(card.isVisible())
+            self.assertEqual(card.height(), 0)
+            rows[1]['status'] = 'missing'
+            update()
+            self.assertTrue(card.isVisible())
+            self.item('coreStarterDismiss').clicked.emit()
+            update()
+            self.assertFalse(card.isVisible())
+            self.assertEqual(card.height(), 0)
+        self.assertFalse([msg for msg in messages if '.qml' in msg or 'QQml' in msg])
 
     def test_component_failure_button_copies_only_structured_fields(self):
         bridge = self.bridge

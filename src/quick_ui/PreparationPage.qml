@@ -134,6 +134,12 @@ Rectangle {
         sources.inspectVideo()
     }
     readonly property var componentPlan: controller.componentTaskPlan
+    readonly property var coreStarter: controller.coreStarterSetup
+    readonly property var activeBundle: controller.activeBundleOperation
+    readonly property bool isInstallingStarter: !!activeBundle.active && String(activeBundle.id || "").startsWith("starter_")
+    readonly property var starterOperation: isInstallingStarter
+        ? controller.activeOperations.find(row => row.kind === "component") || ({}) : ({})
+    property bool starterDismissed: false
     readonly property var missingItems: componentPlan.missingComponents || []
     readonly property bool missingWorld: (componentPlan.missingIds || []).includes("expression")
     readonly property var expressionTiers: ["notes_only", "pitch_only", "full_reference"]
@@ -306,6 +312,123 @@ Rectangle {
                 y: 18
                 spacing: 14
 
+                Item {
+                    Layout.fillWidth: true
+                    visible: !page.done && !page.busy && (page.coreStarter.needed || page.isInstallingStarter)
+                        && !page.starterDismissed
+                    implicitHeight: visible ? starterContent.implicitHeight + 24 : 0
+                    UiCard {
+                        objectName: "coreStarterCard"
+                        theme: page.theme
+                        width: parent.width
+                        height: parent.implicitHeight
+                        ColumnLayout {
+                            id: starterContent
+                            x: 12
+                            y: 12
+                            width: parent.width - 24
+                            spacing: 8
+                            RowLayout {
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Caption {
+                                        text: page.t("选择起步方案")
+                                        color: page.theme.text
+                                        font.bold: true
+                                        font.pixelSize: 15
+                                    }
+                                    Caption { text: page.t("只下载缺少的组件，稍后也可以单独安装。") }
+                                }
+                                Action {
+                                    quiet: true
+                                    text: page.t("查看全部组件")
+                                    onClicked: page.reviewComponents()
+                                }
+                                Action {
+                                    objectName: "coreStarterDismiss"
+                                    quiet: true
+                                    text: page.t("暂不提醒")
+                                    onClicked: page.starterDismissed = true
+                                }
+                            }
+                            RowLayout {
+                                visible: page.isInstallingStarter
+                                Caption {
+                                    color: page.theme.accent
+                                    text: page.isInstallingStarter
+                                        ? page.activeBundle.title + " (" + page.activeBundle.step + "/" + page.activeBundle.total
+                                            + ") · " + (page.starterOperation.detail || page.t("正在安装…")) : ""
+                                }
+                                Action {
+                                    objectName: "coreStarterCancel"
+                                    text: page.t("取消安装")
+                                    enabled: !!page.starterOperation.canCancel && !page.starterOperation.cancelling
+                                    onClicked: page.controller.cancelOperation()
+                                }
+                            }
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: page.width >= 960 ? 3 : 1
+                                columnSpacing: 8
+                                Repeater {
+                                    model: page.coreStarter.needed && !page.starterDismissed ? page.coreStarter.bundles : []
+                                    delegate: UiCard {
+                                        id: scenario
+                                        required property var modelData
+                                        readonly property var bundle: modelData
+                                        objectName: "coreStarterScenario_" + bundle.id
+                                        theme: page.theme
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.preferredWidth: 1
+                                        implicitHeight: scenarioContent.implicitHeight + 20
+                                        highlighted: page.activeBundle.id === bundle.id
+                                        ColumnLayout {
+                                            id: scenarioContent
+                                            anchors.fill: parent
+                                            anchors.margins: 10
+                                            RowLayout {
+                                                Caption {
+                                                    color: page.theme.text
+                                                    font.bold: true
+                                                    wrapMode: Text.Wrap
+                                                    text: page.t(scenario.bundle.title)
+                                                }
+                                                UiBadge { theme: page.theme; text: page.t(scenario.bundle.badge) }
+                                            }
+                                            Caption {
+                                                Layout.fillHeight: true
+                                                wrapMode: Text.Wrap
+                                                text: page.t(scenario.bundle.summary)
+                                            }
+                                            RowLayout {
+                                                Caption {
+                                                    color: scenario.bundle.low_space ? page.theme.error : page.theme.muted
+                                                    text: {
+                                                        const b = scenario.bundle
+                                                        if (b.status === "ready") return page.t("已就绪")
+                                                        if (b.low_space) return page.t("空间不足")
+                                                        if (!b.can_install || !b.download_bytes) return page.t(b.status_text)
+                                                        return page.t("下载 {0}").replace("{0}", Qt.locale().formattedDataSize(b.download_bytes, 1))
+                                                    }
+                                                }
+                                                Action {
+                                                    objectName: "coreStarterInstall_" + scenario.bundle.id
+                                                    primary: scenario.bundle.id === "starter_zh"
+                                                    text: page.t("一键安装")
+                                                    enabled: scenario.bundle.can_install && !scenario.bundle.low_space
+                                                        && !page.controller.componentBusy && !page.controller.loading && !page.activeBundle.active
+                                                    onClicked: page.controller.installComponentBundle(scenario.bundle.id)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 UiSegmentedControl {
                     objectName: "preparationMode"
                     theme: page.theme

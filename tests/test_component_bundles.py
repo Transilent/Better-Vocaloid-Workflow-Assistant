@@ -2,12 +2,15 @@
 import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 APP = Path(__file__).resolve().parents[1]
 if str(APP / 'src') not in sys.path:
     sys.path.insert(0, str(APP / 'src'))
 
+from tests.qt_harness import has_qt6
 from vwa.app import component_bundles as bundles
 from vwa.app import component_operations as ops
 
@@ -35,10 +38,58 @@ class ComponentBundlesTests(unittest.TestCase):
 
     def test_all_bundle_members_exist_in_component_catalog(self):
         known = set(ops.COMPONENT_IDS)
-        for spec in bundles.BUNDLES:
+        for spec in bundles.ALL_BUNDLE_BY_ID.values():
             self.assertTrue(spec.components)
             for cid in spec.components:
                 self.assertIn(cid, known, f'Bundle {spec.id} references unknown component {cid}')
+
+    def test_starter_visibility_requires_missing_foundations_and_installable_items(self):
+        self.assertFalse(bundles.needs_core_starter([]))
+        self.assertFalse(bundles.needs_core_starter([_row('game', can_install=False), _row('builtin')]))
+        for separator in ('duality_kara2', 'roformer_onnx', 'roformer', 'uvr_inst'):
+            for missing in (None, 'game', 'rmvpe', separator):
+                with self.subTest(separator=separator, missing=missing):
+                    rows = [_row(cid, 'missing' if cid == missing else 'ready')
+                            for cid in ('game', 'rmvpe', separator)]
+                    rows.append(_row('chinese'))
+                    self.assertEqual(bundles.needs_core_starter(rows), missing is not None)
+
+    def test_starter_delta_and_reserve_use_only_missing_components(self):
+        self.assertEqual(bundles.BUNDLE_IDS, ('hq_separation', 'harmony_refine', 'lang_zh_en_yue', 'lang_ja'))
+        self.assertEqual(bundles.STARTER_BUNDLE_IDS, ('starter_zh', 'starter_ja', 'starter_minimal'))
+        rows = [_row('duality_kara2'), _row('dereverb_foxjoy'), _row('game', 'ready'), _row('rmvpe'),
+                _row('tifa'), _row('chinese', installed=40, free=959), _row('romaji_asr'), _row('kashi_g2p')]
+        with patch.object(bundles, '_shared_webgpu_wheel_bytes', side_effect=AssertionError):
+            zh, ja, minimal = bundles.project_starter_bundles(rows)
+        self.assertEqual(zh['installable_ids'], ['duality_kara2', 'dereverb_foxjoy', 'rmvpe', 'tifa', 'chinese'])
+        self.assertEqual((zh['download_bytes'], zh['reserve_bytes'], zh['free_bytes']), (460, 960, 959))
+        self.assertTrue(zh['low_space'])
+        rows[5].update(health={'reserve_bytes': 200}, reserve_space=160, free_space=960)
+        adjusted = bundles.project_starter_bundles(rows, shared_wheel_bytes=27)[0]
+        self.assertEqual(adjusted['reserve_bytes'], 960)
+        self.assertFalse(adjusted['low_space'])
+        self.assertEqual(ja['download_bytes'], 600)
+        self.assertEqual(minimal['installable_ids'], ['duality_kara2', 'rmvpe'])
+        self.assertEqual(minimal['download_bytes'], 200)
+
+    @unittest.skipUnless(has_qt6(), 'PySide6 unavailable')
+    def test_minimal_starter_bridge_preflight_and_queue(self):
+        from vwa.ui.quick_bridge import QuickBridge
+
+        bridge = SimpleNamespace(componentBusy=False, loading=False, _closed=False, pushToast=Mock(),
+                                 _advance_bundle_queue=Mock(), _bundle_state={})
+        bridge.componentCards = [_row('duality_kara2', 'ready'), _row('game', free=399), _row('rmvpe')]
+        bridge.coreStarterSetup = QuickBridge.coreStarterSetup.fget(bridge)
+        QuickBridge.installComponentBundle(bridge, 'starter_minimal')
+        bridge.pushToast.assert_called_once()
+        bridge._advance_bundle_queue.assert_not_called()
+        self.assertFalse(bridge._bundle_state)
+        bridge.componentCards[1]['free_space'] = 400
+        bridge.coreStarterSetup = QuickBridge.coreStarterSetup.fget(bridge)
+        QuickBridge.installComponentBundle(bridge, 'starter_minimal')
+        bridge._advance_bundle_queue.assert_called_once()
+        self.assertEqual(bridge._bundle_state['pending'], ['game', 'rmvpe'])
+        self.assertEqual(bridge._bundle_state['total'], 2)
 
     def test_jpn_edition_projection_marks_ja_ready_and_deduplicates_webgpu_wheel(self):
         rows = [

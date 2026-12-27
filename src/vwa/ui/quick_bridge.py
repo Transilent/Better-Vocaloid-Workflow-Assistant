@@ -395,6 +395,12 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         from vwa.app.component_bundles import project_bundles
         return project_bundles(self.componentCards)
 
+    @Property('QVariantMap', notify=componentCardsChanged)
+    def coreStarterSetup(self):
+        from vwa.app.component_bundles import needs_core_starter, project_starter_bundles
+        rows = self.componentCards
+        return {'needed': needs_core_starter(rows), 'bundles': project_starter_bundles(rows)}
+
     @Property(int, notify=componentInspectionRequested)
     def componentInspectionRevision(self):
         return self._component_inspection_revision

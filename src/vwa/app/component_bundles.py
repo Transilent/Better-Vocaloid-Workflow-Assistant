@@ -69,6 +69,30 @@ BUNDLES: tuple[ComponentBundleSpec, ...] = (
 BUNDLE_BY_ID: dict[str, ComponentBundleSpec] = {spec.id: spec for spec in BUNDLES}
 BUNDLE_IDS: tuple[str, ...] = tuple(spec.id for spec in BUNDLES)
 
+STARTER_BUNDLES: tuple[ComponentBundleSpec, ...] = (
+    ComponentBundleSpec(
+        id='starter_zh', group='starter', group_label='起步方案',
+        title='中 / 英 / 粤全流程', badge='推荐',
+        summary='分离人声、去混响、自动扒谱并听写中文、英文或粤语歌词。',
+        components=('duality_kara2', 'dereverb_foxjoy', 'game', 'rmvpe', 'tifa', 'chinese'),
+    ),
+    ComponentBundleSpec(
+        id='starter_ja', group='starter', group_label='起步方案',
+        title='日语全流程', badge='日语',
+        summary='分离人声、去混响、自动扒谱并听写日语歌词，标注汉字读音。',
+        components=('duality_kara2', 'dereverb_foxjoy', 'game', 'rmvpe', 'tifa', 'romaji_asr', 'kashi_g2p'),
+    ),
+    ComponentBundleSpec(
+        id='starter_minimal', group='starter', group_label='起步方案',
+        title='轻量纯扒谱', badge='最轻量',
+        summary='仅分离人声和扒谱，不自动听词。适合自带歌词或已有工程注入。',
+        components=('duality_kara2', 'game', 'rmvpe'),
+    ),
+)
+STARTER_BUNDLE_BY_ID = {spec.id: spec for spec in STARTER_BUNDLES}
+STARTER_BUNDLE_IDS = tuple(STARTER_BUNDLE_BY_ID)
+ALL_BUNDLE_BY_ID = {**BUNDLE_BY_ID, **STARTER_BUNDLE_BY_ID}
+
 _STATUS_TEXT = {
     'ready': '已就绪',
     'partial': '部分就绪',
@@ -129,6 +153,8 @@ def project_bundle(
                 download_bytes += dl
                 res = _nonneg_int(row.get('reserve_space')) or _nonneg_int(row.get('required_bytes')) or dl
                 if cid == 'chinese':
+                    # Component cards already discount installed bytes in reserve_space.
+                    res = _nonneg_int((row.get('health') or {}).get('reserve_bytes')) or res
                     res = max(dl, res - _nonneg_int(row.get('installed_bytes')))
                 reserve_bytes += res
                 row_free = row.get('free_space')
@@ -206,6 +232,30 @@ def project_bundles(
     return [project_bundle(spec, by_id, shared_wheel_bytes=dedup) for spec in BUNDLES]
 
 
+def project_starter_bundles(
+    rows: Iterable[Mapping[str, Any]], shared_wheel_bytes: int | None = None,
+) -> list[dict[str, Any]]:
+    by_id = {str(row['id']): row for row in rows if isinstance(row, Mapping) and row.get('id')}
+    if not by_id:
+        return []
+    return [project_bundle(spec, by_id, shared_wheel_bytes=shared_wheel_bytes) for spec in STARTER_BUNDLES]
+
+
+def needs_core_starter(rows: Iterable[Mapping[str, Any]]) -> bool:
+    ready = set()
+    installable = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        if row.get('status') == 'ready':
+            ready.add(row.get('id'))
+        elif row.get('can_install'):
+            installable.add(row.get('id'))
+    if {'game', 'rmvpe'} <= ready and ready & {'duality_kara2', 'roformer_onnx', 'roformer', 'uvr_inst'}:
+        return False
+    return any(installable.intersection(spec.components) for spec in STARTER_BUNDLES)
+
+
 def bundle_for_missing(missing_ids: Iterable[str]) -> str:
     """Return a bundle ID when a missing set clearly maps to a multi-item bundle."""
     missing = set(missing_ids)
@@ -225,11 +275,17 @@ def bundle_for_missing(missing_ids: Iterable[str]) -> str:
 
 
 __all__ = [
+    'ALL_BUNDLE_BY_ID',
     'BUNDLES',
     'BUNDLE_BY_ID',
     'BUNDLE_IDS',
     'ComponentBundleSpec',
+    'STARTER_BUNDLES',
+    'STARTER_BUNDLE_BY_ID',
+    'STARTER_BUNDLE_IDS',
     'bundle_for_missing',
+    'needs_core_starter',
     'project_bundle',
     'project_bundles',
+    'project_starter_bundles',
 ]

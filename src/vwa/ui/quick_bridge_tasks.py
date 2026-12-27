@@ -293,7 +293,9 @@ class QuickBridgeTasksMixin:
     def installComponentBundle(self, bundle_id):
         if self.componentBusy or self.loading or self._closed:
             return
-        bundle = next((row for row in self.componentBundles if row['id'] == bundle_id), None)
+        from vwa.app.component_bundles import STARTER_BUNDLE_IDS
+        bundles = self.coreStarterSetup['bundles'] if bundle_id in STARTER_BUNDLE_IDS else self.componentBundles
+        bundle = next((row for row in bundles if row['id'] == bundle_id), None)
         if not bundle or not bundle.get('can_install'):
             return
         if bundle.get('low_space'):
