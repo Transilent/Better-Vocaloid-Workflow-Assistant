@@ -21,6 +21,8 @@ Popup {
     property string stageTitle: ""
     property Item anchorItem: null
     property var fileMenuRow: ({})
+    property double _closedAtMs: 0
+    property string _closedStage: ""
 
     signal closeOtherOverlays()
     signal openAllFilesRequested(string stageKey)
@@ -30,7 +32,7 @@ Popup {
     readonly property var stageTask: stageKey ? shell.operationFor(stageKey) : ({})
 
     parent: Overlay.overlay
-    width: 376
+    width: Math.min(376, Math.max(280, (parent ? parent.width : shell.width) - 16))
     padding: 12
     focus: true
     modal: false
@@ -42,6 +44,8 @@ Popup {
             close()
             return
         }
+        if (!visible && _closedStage === step.stage && Date.now() - _closedAtMs <= 140)
+            return
         closeOtherOverlays()
         stageKey = step.stage
         stageRoute = step.route
@@ -57,8 +61,22 @@ Popup {
         if (!host || !anchorItem) return
         const pt = anchorItem.mapToItem(host, 0, anchorItem.height + 10)
         const maxX = Math.max(8, host.width - width - 8)
+        const estH = Math.max(implicitHeight, 140)
+        const maxY = Math.max(48, host.height - Math.min(estH, host.height - 56) - 8)
         x = Math.max(8, Math.min(Math.round(pt.x), maxX))
-        y = Math.max(48, Math.round(pt.y))
+        y = Math.max(48, Math.min(Math.round(pt.y), maxY))
+    }
+
+    onClosed: {
+        _closedAtMs = Date.now()
+        _closedStage = stageKey
+    }
+    onImplicitHeightChanged: if (visible) Qt.callLater(reposition)
+    Connections {
+        target: popup.shell
+        function onWidthChanged() { if (popup.visible) Qt.callLater(popup.reposition) }
+        function onHeightChanged() { if (popup.visible) Qt.callLater(popup.reposition) }
+        function onCompactChanged() { if (popup.visible) Qt.callLater(popup.reposition) }
     }
 
     enter: Transition {
@@ -128,7 +146,10 @@ Popup {
             objectName: "stagePeekFilesScroll"
             visible: popup.stageFiles.length > 0
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(280, peekFilesCol.implicitHeight)
+            Layout.preferredHeight: Math.min(
+                Math.max(120, (popup.parent ? popup.parent.height : popup.shell.height) - 210),
+                Math.min(280, peekFilesCol.implicitHeight)
+            )
             clip: true
             contentWidth: width
             contentHeight: peekFilesCol.implicitHeight

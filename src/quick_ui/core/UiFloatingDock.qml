@@ -8,9 +8,10 @@ Control {
     property Item blurSource: null
     property real blurOffsetX: x
     property real blurOffsetY: y
-    anchors.horizontalCenter: parent.horizontalCenter
-    anchors.bottom: parent.bottom
-    anchors.bottomMargin: Math.round(16 * theme.scale)
+    property bool dockToParent: false
+    anchors.horizontalCenter: dockToParent && parent ? parent.horizontalCenter : undefined
+    anchors.bottom: dockToParent && parent ? parent.bottom : undefined
+    anchors.bottomMargin: dockToParent ? Math.round(16 * theme.scale) : 0
     padding: Math.round(8 * theme.scale)
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
     implicitHeight: implicitContentHeight + topPadding + bottomPadding
@@ -19,7 +20,7 @@ Control {
         tier: "glass"
         elevated: true
         radius: height / 2
-        blurSource: dock.blurSource
+        blurSource: dock.visible ? dock.blurSource : null
         blurOffsetX: dock.blurOffsetX
         blurOffsetY: dock.blurOffsetY
     }

@@ -188,9 +188,11 @@ class TestWorkerTempCleanupAndLocks(unittest.TestCase):
         captured = {}
 
         class _FakeOutput:
-            def __init__(self, dll, rate, ch, buf, period, backend, device_index=-1):
-                captured.update(dll=dll, rate=rate, ch=ch, buf=buf, period=period,
-                                backend=backend, device_index=device_index)
+            def __init__(self, dll, sample_rate=44100, channels=2, buffer_frames=2048,
+                         period_frames=0, backend='wasapi', device_index=-1, share_mode=None, **_kw):
+                captured.update(dll=dll, rate=sample_rate, ch=channels, buf=buffer_frames,
+                                period=period_frames, backend=backend, device_index=device_index,
+                                share_mode=share_mode)
 
         with patch.object(adr, 'resolve_device_index', return_value=3), \
              patch('vwa.mixdown.mixdown_native_output.NativeOutput', _FakeOutput):

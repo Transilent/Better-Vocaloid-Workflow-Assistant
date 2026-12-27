@@ -8,7 +8,6 @@ import "core"
 UiDialog {
     id: spotlightPopup
     objectName: "shellSpotlight"
-    property QtObject theme: VwaTheme
     required property var shell
     required property QtObject controller
     property Item backdropSource: VwaTheme.backdropSource

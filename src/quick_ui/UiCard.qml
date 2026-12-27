@@ -3,19 +3,17 @@ import VwaTheme
 import "core"
 
 // Layer 1 calm matte content card backed by the unified UiSurface primitive.
-// Keeps Rectangle root for drop-in border.color / color / radius compatibility.
-Rectangle {
+// Exposes drop-in color / border.color / radius compatibility without double-painting.
+Item {
     id: card
     property QtObject theme: VwaTheme
     property string tier: elevated ? "elevated" : "card"
     property bool elevated: false
     property bool highlighted: false
+    property real radius: theme.radiusLg !== undefined ? theme.radiusLg : Math.round(14 * theme.scale)
+    property color color: "transparent"
+    property color borderColor: "transparent"
     readonly property bool isGlass: theme.glassEnabled !== undefined ? theme.glassEnabled : false
-
-    radius: theme.radiusLg !== undefined ? theme.radiusLg : Math.round(14 * theme.scale)
-    color: "transparent"
-    border.width: 0
-    border.color: "transparent"
 
     UiSurface {
         z: -1
@@ -27,6 +25,6 @@ Rectangle {
         highlighted: card.highlighted
         showShadow: card.elevated
         tintColor: card.color
-        borderColor: card.border.color
+        borderColor: card.borderColor
     }
 }

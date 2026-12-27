@@ -1183,7 +1183,7 @@ Rectangle {
                                 visible: page.referencePanel
                                 theme: page.theme; Layout.fillWidth: true
                                 implicitHeight: referenceBody.implicitHeight + 20
-                                border.color: referenceDrop.containsDrag ? page.theme.accent : page.theme.glassBorderSubtle
+                                borderColor: referenceDrop.containsDrag ? page.theme.accent : page.theme.glassBorderSubtle
                                 ColumnLayout {
                                     id: referenceBody
                                     anchors.fill: parent; anchors.margins: 10

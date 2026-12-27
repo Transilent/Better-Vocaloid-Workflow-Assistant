@@ -58,12 +58,13 @@ Dialog {
 
     // Reserve space above the native footer so standardButtons and custom footers
     // retain Qt's accept/reject wiring and their own implicit sizes.
-    bottomPadding: padding + actionArea.implicitHeight
+    readonly property int actionGap: actionArea.implicitHeight > 0 ? Math.round(8 * theme.scale) : 0
+    bottomPadding: padding + actionGap + actionArea.implicitHeight
     readonly property ColumnLayout actionArea: ColumnLayout {
         parent: dialog.background
         x: dialog.leftPadding
         width: dialog.availableWidth
-        y: dialog.contentItem ? dialog.contentItem.y + dialog.contentItem.height : 0
+        y: dialog.contentItem ? dialog.contentItem.y + dialog.contentItem.height + dialog.actionGap : 0
         spacing: Math.round(8 * dialog.theme.scale)
         UiText {
             objectName: "dialogInlineError"

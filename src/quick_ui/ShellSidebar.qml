@@ -327,15 +327,25 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.leftMargin: 34
+                    anchors.leftMargin: 32
                     anchors.rightMargin: 28
-                    height: 19
+                    anchors.bottomMargin: 2
+                    height: 18
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     ToolTip.visible: containsMouse
                     ToolTip.delay: 350
                     ToolTip.text: sidebar.shell.withKey(sidebar.shell.t("打开本曲文件"), "artifacts")
                     onClicked: sidebar.songHubRequested(1)
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 6
+                        visible: songFilesHitArea.containsMouse || songFilesHitArea.pressed
+                        color: songFilesHitArea.pressed
+                            ? Qt.rgba(sidebar.theme.accent.r, sidebar.theme.accent.g, sidebar.theme.accent.b, 0.22)
+                            : Qt.rgba(sidebar.theme.accent.r, sidebar.theme.accent.g, sidebar.theme.accent.b, 0.12)
+                    }
                 }
             }
 

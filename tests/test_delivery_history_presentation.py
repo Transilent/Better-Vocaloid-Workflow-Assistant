@@ -1,8 +1,10 @@
 """Delivery summary and project disambiguation through the actual Quick workspace."""
 import os
+import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault('VWA_TESTING', '1')
 os.environ.setdefault('BVWA_TESTING', '1')
@@ -25,15 +27,30 @@ class DeliveryHistoryPresentationTests(unittest.TestCase):
         cls.app = QGuiApplication.instance() or QGuiApplication([])
 
     def setUp(self):
+        from vwa.app import vwa_paths
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._env_patch = patch.dict(
+            os.environ,
+            VWA_DATA_DIR=self._tmp.name,
+            VWA_JOBS_DIR=str(Path(self._tmp.name) / 'jobs'),
+        )
+        self._data_patch = patch.object(vwa_paths, 'DATA_ROOT', Path(self._tmp.name))
+        self._env_patch.start()
+        self._data_patch.start()
         self.engine, self.window, self.bridge, _ = create_workspace(
             self.app, root=Path.cwd(), show=True, viewport=(1040, 680), scale=125)
 
     def tearDown(self):
-        self.bridge.songs._job = None
-        self.bridge.close()
-        self.window.close()
-        self.engine.deleteLater()
-        self.app.processEvents()
+        try:
+            self.bridge.songs._job = None
+            self.bridge.close()
+            self.window.close()
+            self.engine.deleteLater()
+            self.app.processEvents()
+        finally:
+            self._data_patch.stop()
+            self._env_patch.stop()
+            self._tmp.cleanup()
 
     def page(self, route):
         # PageLoader is asynchronous now: wait for the cold target page instead of

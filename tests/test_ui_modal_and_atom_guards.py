@@ -64,6 +64,23 @@ class ModalGuards(unittest.TestCase):
         for core_qml in (QML / 'core').glob('*.qml'):
             self.assertNotIn('UiDialog', core_qml.read_text(encoding='utf-8'),
                              f'{core_qml.name} inside core/ must not depend on root UiDialog (Qt 6 async loader cycle risk)')
+        # Wave U0-U2 audit regression guards:
+        song_hub = (QML / 'SongHubPopover.qml').read_text(encoding='utf-8')
+        self.assertIn('Popup.CloseOnPressOutside', song_hub)
+        self.assertNotIn('CloseOnPressOutsideParent', song_hub)
+        stage_peek = (QML / 'StagePeekPopover.qml').read_text(encoding='utf-8')
+        self.assertIn('_closedAtMs', stage_peek)
+        self.assertIn('onCompactChanged', stage_peek)
+        exit_dialogs = (QML / 'ShellExitDialogs.qml').read_text(encoding='utf-8')
+        self.assertGreaterEqual(exit_dialogs.count('onRejected:'), 3)
+        floating_dock = (QML / 'core/UiFloatingDock.qml').read_text(encoding='utf-8')
+        self.assertIn('property bool dockToParent: false', floating_dock)
+        startup_cards = (QML / 'StartupCards.qml').read_text(encoding='utf-8')
+        self.assertGreaterEqual(startup_cards.count('pageScoped: false'), 2)
+        # Ensure dark-background text never uses dark warningInk (#1d1404) outside solid yellow fills.
+        for rel in ('PreparationPage.qml', 'ProjectConvertPage.qml', 'ResultsPage.qml'):
+            text = (QML / rel).read_text(encoding='utf-8')
+            self.assertNotRegex(text, r'color\s*:\s*[^;\n]*\bwarningInk\b', rel)
 
     @unittest.skipUnless(has_qt6(), 'Requires Qt 6')
     def test_shell_modal_lifecycle(self):

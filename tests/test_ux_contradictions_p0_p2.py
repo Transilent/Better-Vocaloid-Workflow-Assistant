@@ -36,7 +36,8 @@ class UxContradictionGuardsTests(unittest.TestCase):
 
     def test_qml_toast_overlay_and_modal_inline_error_contracts(self):
         toast_qml = (ROOT / 'src/quick_ui/UiToastStack.qml').read_text(encoding='utf-8')
-        main_qml = (ROOT / 'src/quick_ui/Main.qml').read_text(encoding='utf-8')
+        island_qml = (ROOT / 'src/quick_ui/ShellActivityIsland.qml').read_text(encoding='utf-8')
+        exit_dialogs_qml = (ROOT / 'src/quick_ui/ShellExitDialogs.qml').read_text(encoding='utf-8')
         results_qml = (ROOT / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
         recovery_qml = (ROOT / 'src/quick_ui/RecoveryBanner.qml').read_text(encoding='utf-8')
         prep_qml = (ROOT / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
@@ -46,18 +47,18 @@ class UxContradictionGuardsTests(unittest.TestCase):
         self.assertIn('parent: Overlay.overlay ? Overlay.overlay : null', toast_qml)
         self.assertIn('z: 10000', toast_qml)
 
-        # P0-4: Main.qml issueRow only shows diagnostics button for error notices
-        self.assertIn('isErrorNotice', main_qml)
-        self.assertIn('diagnosticLabel: isErrorNotice ? window.t("本机诊断") : ""', main_qml)
+        # P0-4: ShellActivityIsland issueRow only shows diagnostics button for error notices
+        self.assertIn('isErrorNotice', island_qml)
+        self.assertIn('diagnosticLabel: isErrorNotice ? island.shell.t("本机诊断") : ""', island_qml)
 
         # P0-6: Exit dialogs only set discardChorusOnExit when safeSaveAndClose() succeeds
-        calls = re.findall(r'window\.controller\.safeSaveAndClose\s*\(\s*\)', main_qml)
+        calls = re.findall(r'root\.controller\.safeSaveAndClose\s*\(\s*\)', exit_dialogs_qml)
         guarded = re.findall(
-            r'if\s*\(\s*window\.controller\.safeSaveAndClose\s*\(\s*\)\s*\)\s*\{?\s*'
-            r'window\.discardChorusOnExit\s*=\s*true\b', main_qml)
+            r'if\s*\(\s*root\.controller\.safeSaveAndClose\s*\(\s*\)\s*\)\s*\{?\s*'
+            r'root\.shell\.discardChorusOnExit\s*=\s*true\b', exit_dialogs_qml)
         self.assertTrue(calls)
         self.assertEqual(len(calls), len(guarded))
-        self.assertNotRegex(main_qml, r'discardChorusOnExit\s*=\s*true\s*;?\s*window\.controller\.safeSaveAndClose')
+        self.assertNotRegex(exit_dialogs_qml, r'discardChorusOnExit\s*=\s*true\s*;?\s*root\.controller\.safeSaveAndClose')
 
         # P0-2 / P0-5 / P1-1: ResultsPage tracks workBusy, shows inline cleanup errors, and supports skip-blocked
         self.assertIn('controller.workBusy', results_qml)

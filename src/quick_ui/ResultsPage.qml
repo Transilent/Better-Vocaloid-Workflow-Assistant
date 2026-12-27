@@ -938,7 +938,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: 7
                         text: cleanup.preflightError
-                        color: page.theme.warningInk
+                        color: page.theme.warning
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText

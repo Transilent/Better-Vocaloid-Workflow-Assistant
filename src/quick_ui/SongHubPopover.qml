@@ -32,7 +32,7 @@ Popup {
     focus: true
     modal: false
     dim: false
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     readonly property var stageOperations: shell.pipeline.map(step => ({
         stage: step.stage,
@@ -132,16 +132,20 @@ Popup {
         }
     }
 
+    onImplicitHeightChanged: if (visible) Qt.callLater(reposition)
     Connections {
         target: popup.shell
         function onWidthChanged() { if (popup.visible) popup.reposition() }
         function onHeightChanged() { if (popup.visible) popup.reposition() }
+        function onCompactChanged() { if (popup.visible) Qt.callLater(popup.reposition) }
     }
     Connections {
         target: popup.song
         function onChanged() {
-            if (popup.visible && popup.currentTab === 1 && popup.focusedStage)
-                Qt.callLater(popup.goToFocus)
+            if (popup.visible && popup.currentTab === 1) {
+                if (popup.focusedStage) Qt.callLater(popup.goToFocus)
+                Qt.callLater(popup.reposition)
+            }
         }
     }
 

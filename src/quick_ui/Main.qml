@@ -1132,9 +1132,22 @@ ApplicationWindow {
     }
     function confirmExit(prompt) {
         if (prompt.visible) return
+        songPopover.close()
+        stagePeekPopover.close()
+        spotlight.close()
+        const hadModalsBefore = VwaTheme.activeModalCount
         VwaTheme.closePageModalsRequested()
-        if (VwaTheme.hasActiveModal) pendingExitConfirmation = true
-        else prompt.open()
+        if (!VwaTheme.hasActiveModal) {
+            pendingExitConfirmation = false
+            prompt.open()
+        } else if (VwaTheme.activeModalCount < hadModalsBefore) {
+            // A page-scoped modal is finishing its exit transition; re-enter once cleared.
+            pendingExitConfirmation = true
+        } else {
+            // A shell-scoped dialog (e.g. Diagnostics/Feedback/SafeExit) is open; do not arm
+            // a surprise delayed close when the user later dismisses or cancels that dialog.
+            pendingExitConfirmation = false
+        }
     }
     onClosing: function(event) {
         if (window.closingAnimRunning) { event.accepted = false; return }

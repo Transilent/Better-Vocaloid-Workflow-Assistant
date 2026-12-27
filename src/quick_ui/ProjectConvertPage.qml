@@ -469,7 +469,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: !page.view.aceSent && page.view.pitchMode !== "keep"
                 text: page.t("已关闭保留音高。需要音高线时，请返回互转选项开启。")
-                color: page.theme.warningInk
+                color: page.theme.warning
                 wrapMode: Text.Wrap
             }
             UiTextField {
@@ -492,7 +492,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: !!page.view.aceReady && (tempo.checked || meter.checked)
                 text: page.t("更改速度或拍号可能影响已有音轨的同步。")
-                color: page.theme.warningInk
+                color: page.theme.warning
                 wrapMode: Text.Wrap
             }
             Label {

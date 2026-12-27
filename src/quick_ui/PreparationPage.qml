@@ -887,7 +887,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
                                     font.pixelSize: 12
-                                    color: page.selectedFormats.length > 0 ? page.theme.muted : page.theme.warningInk
+                                    color: page.selectedFormats.length > 0 ? page.theme.muted : page.theme.warning
                                     text: page.selectedFormats.length > 0
                                         ? page.t("已选 {0} 项（可多选）：{1}")
                                             .replace("{0}", page.selectedFormats.length)

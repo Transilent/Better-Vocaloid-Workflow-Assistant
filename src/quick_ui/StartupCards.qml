@@ -31,6 +31,7 @@ Item {
 
     UiDialog {
         id: guide
+        pageScoped: false
         objectName: "quickWelcomeGuide"
         theme: cards.theme
         width: Math.min(720, parent.width - 48)
@@ -38,6 +39,7 @@ Item {
         property bool choseScene: false
         onAboutToShow: choseScene = false
         onClosed: {
+            if (!guide._afterClosedAction) cards.openingManual = false
             cards.controller.finishQuickGuide(choseScene)
         }
         contentItem: ColumnLayout {
@@ -111,6 +113,7 @@ Item {
     }
     UiDialog {
         id: updateCard
+        pageScoped: false
         objectName: "quickUpdateReminder"
         theme: cards.theme
         width: Math.min(495, parent.width - 48)

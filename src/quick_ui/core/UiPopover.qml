@@ -17,9 +17,15 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     function openAt(anchor, dx, dy) {
+        if (!anchor || !parent) {
+            open()
+            return
+        }
         const point = anchor.mapToItem(parent, dx || 0, dy === undefined ? anchor.height : dy)
-        x = Math.max(margins, Math.min(point.x, parent.width - width - margins))
-        y = Math.max(margins, Math.min(point.y, parent.height - height - margins))
+        const w = Math.max(width, implicitWidth)
+        const h = Math.max(height, implicitHeight)
+        x = Math.max(margins, Math.min(point.x, parent.width - w - margins))
+        y = Math.max(margins, Math.min(point.y, parent.height - h - margins))
         open()
     }
 
@@ -27,7 +33,7 @@ Popup {
         theme: popover.theme
         tier: "glass"
         elevated: true
-        blurSource: popover.blurSource
+        blurSource: popover.visible ? popover.blurSource : null
         blurOffsetX: popover.blurOffsetX
         blurOffsetY: popover.blurOffsetY
     }

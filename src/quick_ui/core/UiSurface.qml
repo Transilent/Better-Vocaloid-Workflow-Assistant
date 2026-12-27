@@ -40,8 +40,18 @@ Item {
     readonly property color resolvedFillColor: {
         if (tintColor.a > 0)
             return tintColor
-        if (isGlassTier)
-            return isElevatedTone ? theme.glassElevated : theme.glassSurface
+        if (isGlassTier) {
+            // Path B has no Gaussian backdrop blur behind it: keep panels opaque enough
+            // so crisp underlying page text never bleeds through and degrades legibility.
+            if (theme.dark) {
+                return isElevatedTone
+                    ? Qt.rgba(0.105, 0.122, 0.168, theme.glassEnabled ? 0.94 : 1.0)
+                    : Qt.rgba(0.118, 0.136, 0.186, theme.glassEnabled ? 0.88 : 1.0)
+            }
+            return isElevatedTone
+                ? Qt.rgba(0.992, 0.994, 1.0, theme.glassEnabled ? 0.97 : 1.0)
+                : Qt.rgba(0.985, 0.988, 0.996, theme.glassEnabled ? 0.93 : 1.0)
+        }
         if (isRecessedTier)
             return theme.surfaceRecessed !== undefined ? theme.surfaceRecessed : theme.bgBase
         if (isElevatedTone)
@@ -162,7 +172,7 @@ Item {
         visible: !surface.useBackdropGlass
         radius: surface.radius
         color: surface.resolvedFillColor
-        border.width: surface.useFresnelBevel ? 0 : 1
+        border.width: (surface.useFresnelBevel && surface.borderColor.a === 0) ? 0 : 1
         border.color: surface.resolvedBorderColor
 
         // Subtle optical sheen reserved for L2 glass surfaces

@@ -54,7 +54,10 @@ Item {
                 UiButton {
                     theme: root.theme
                     text: root.controller.text("取消")
-                    onClicked: safeExit.close()
+                    onClicked: {
+                        root.shell.pendingExitConfirmation = false
+                        safeExit.close()
+                    }
                 }
                 UiButton {
                     objectName: "safeExitConfirmButton"
@@ -69,6 +72,7 @@ Item {
                 }
             }
         }
+        onRejected: root.shell.pendingExitConfirmation = false
     }
 
     UiDialog {
@@ -126,6 +130,7 @@ Item {
         }
         onRejected: {
             root.shell.closingAfterTask = false
+            root.shell.pendingExitConfirmation = false
             root.controller.cancelPendingExit()
         }
     }
@@ -189,11 +194,17 @@ Item {
                     text: root.controller.text("继续等待")
                     onClicked: {
                         root.shell.closingAfterTask = false
+                        root.shell.pendingExitConfirmation = false
                         root.controller.cancelPendingExit()
                         activeExit.close()
                     }
                 }
             }
+        }
+        onRejected: {
+            root.shell.closingAfterTask = false
+            root.shell.pendingExitConfirmation = false
+            root.controller.cancelPendingExit()
         }
         onOpened: keepRunning.forceActiveFocus()
     }
