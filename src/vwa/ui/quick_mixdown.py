@@ -662,6 +662,26 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             self._schedule_preview(0)
         self._recompute_and_emit()
 
+    def release_audio_output(self):
+        """Release any open resident audio output immediately without auto-resuming."""
+        if self._closed:
+            return
+        old = self._player
+        if old is None:
+            return
+        if self._preview is not None:
+            self._resume_position_ms = int(self._preview.position_ms)
+            self._resume_play_intent = False
+            try:
+                self._preview.release()
+            except Exception as exc:
+                _LOG.debug("preview release on audio config change ignored: %s", exc)
+        self._player = self._preview = None
+        self._retire_player_async(old)
+        self._create_player()
+        self._clear_hotspots()
+        self._recompute_and_emit()
+
     def _worker_changed(self):
         self._recompute_and_emit()
 

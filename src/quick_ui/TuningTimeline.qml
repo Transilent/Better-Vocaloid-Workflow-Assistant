@@ -899,8 +899,8 @@ CoreTimelineCanvas {
             spacing: 0
             Repeater {
                 model: [
-                    { name: "tuningPitchZoomOut", glyph: "-", tip: timeline.vwaTr("纵向缩小 (Alt+滚轮)"), action: "out" },
-                    { name: "tuningPitchZoomReset", glyph: "·", tip: timeline.vwaTr("重置纵向缩放 (双击琴键)"), action: "reset" },
+                    { name: "tuningPitchZoomOut", glyph: "\u2212", tip: timeline.vwaTr("纵向缩小 (Alt+滚轮)"), action: "out" },
+                    { name: "tuningPitchZoomReset", glyph: "\u2022", tip: timeline.vwaTr("重置纵向缩放 (双击琴键)"), action: "reset" },
                     { name: "tuningPitchZoomIn", glyph: "+", tip: timeline.vwaTr("纵向放大 (Alt+滚轮)"), action: "in" }
                 ]
                 Rectangle {
@@ -916,10 +916,11 @@ CoreTimelineCanvas {
                     Text {
                         anchors.centerIn: parent
                         text: modelData.glyph
-                        color: zoomBtnMouse.containsMouse ? timeline.theme.text : timeline.theme.muted
+                        color: timeline.theme.text
+                        opacity: zoomBtnMouse.containsMouse || zoomBtnMouse.pressed ? 1.0 : 0.78
                         font.family: timeline.theme.uiFont
-                        font.pixelSize: Math.max(10, Math.round(11 * timeline.scale))
-                        font.weight: Font.Medium
+                        font.pixelSize: Math.max(12, Math.round(13 * timeline.scale))
+                        font.weight: Font.DemiBold
                     }
                     MouseArea {
                         id: zoomBtnMouse

@@ -603,6 +603,9 @@ class QuickUxHub(QObject):
             return
         self._selected_audio_device = clean
         self.audioDevicesChanged.emit()
+        reset_audio = getattr(self._bridge, 'reset_audio_output_sessions', None)
+        if callable(reset_audio):
+            reset_audio()
         self._bridge.pushToast(tr('音频输出设备已更新'), 'success')
 
     @Property('QVariantList', notify=prepQueueChanged)

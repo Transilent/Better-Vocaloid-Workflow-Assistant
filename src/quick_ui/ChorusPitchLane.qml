@@ -144,8 +144,8 @@ CoreTimelineCanvas {
             spacing: 0
             Repeater {
                 model: [
-                    { name: "chorusPitchZoomOut", glyph: "-", tip: lane.t("纵向缩小 (Alt+滚轮)"), action: "out" },
-                    { name: "chorusPitchZoomReset", glyph: "·", tip: lane.t("重置纵向缩放 (双击琴键)"), action: "reset" },
+                    { name: "chorusPitchZoomOut", glyph: "\u2212", tip: lane.t("纵向缩小 (Alt+滚轮)"), action: "out" },
+                    { name: "chorusPitchZoomReset", glyph: "\u2022", tip: lane.t("重置纵向缩放 (双击琴键)"), action: "reset" },
                     { name: "chorusPitchZoomIn", glyph: "+", tip: lane.t("纵向放大 (Alt+滚轮)"), action: "in" }
                 ]
                 Rectangle {
@@ -161,10 +161,11 @@ CoreTimelineCanvas {
                     Text {
                         anchors.centerIn: parent
                         text: modelData.glyph
-                        color: chorusZoomMouse.containsMouse ? lane.theme.text : lane.theme.muted
+                        color: lane.theme.text
+                        opacity: chorusZoomMouse.containsMouse || chorusZoomMouse.pressed ? 1.0 : 0.78
                         font.family: lane.theme.uiFont
-                        font.pixelSize: Math.max(10, Math.round(11 * lane.theme.scale))
-                        font.weight: Font.Medium
+                        font.pixelSize: Math.max(12, Math.round(13 * lane.theme.scale))
+                        font.weight: Font.DemiBold
                     }
                     MouseArea {
                         id: chorusZoomMouse

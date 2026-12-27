@@ -404,7 +404,13 @@ static BOOL query_padding_locked(VwaOutput* output, uint64_t* padding)
     if (padding != NULL) {
         *padding = 0u;
     }
-    if (output->backend != VWA_OUTPUT_BACKEND_WASAPI || !output->device_initialized) {
+    /*
+     * Event-driven WASAPI exclusive streams forbid concurrent GetCurrentPadding
+     * queries from outside the audio callback; miniaudio itself skips it for
+     * exclusive mode to prevent driver-level access violations on stop/reset.
+     */
+    if (output->backend != VWA_OUTPUT_BACKEND_WASAPI || !output->device_initialized
+        || output->share_mode == VWA_OUTPUT_SHARE_EXCLUSIVE) {
         return FALSE;
     }
     client = (ma_IAudioClient*)output->device.wasapi.pAudioClientPlayback;
@@ -540,7 +546,12 @@ static BOOL acquire_audio_clock_locked(VwaOutput* output)
     void* service = NULL;
     HRESULT hr;
 
-    if (output->backend != VWA_OUTPUT_BACKEND_WASAPI || !output->device_initialized) {
+    /*
+     * Avoid holding extra COM service references on exclusive-mode IAudioClient
+     * streams; playback position tracks lock-free atomic media_frame directly.
+     */
+    if (output->backend != VWA_OUTPUT_BACKEND_WASAPI || !output->device_initialized
+        || output->share_mode == VWA_OUTPUT_SHARE_EXCLUSIVE) {
         return FALSE;
     }
     client = (ma_IAudioClient*)output->device.wasapi.pAudioClientPlayback;

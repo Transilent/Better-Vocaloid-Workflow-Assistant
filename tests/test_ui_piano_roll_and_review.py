@@ -510,6 +510,34 @@ class PianoTonePreviewTests(unittest.TestCase):
                 partial.mark_end.assert_not_called()
                 partial.set_playing.assert_not_called()
 
+    def test_audio_setting_changes_release_open_wasapi_sessions(self):
+        from vwa.ui.quick_bridge import QuickBridge
+        from vwa.ui.quick_support import QuickSupport
+
+        chorus = SimpleNamespace(_session=object(), _stop_session=Mock())
+        mixdown = SimpleNamespace(_player=object(), release_audio_output=Mock())
+        bridge = SimpleNamespace(
+            _chorus=chorus,
+            _mixdown=mixdown,
+            loaded_panel=lambda name: {'chorus': chorus, 'mixdown': mixdown}.get(name),
+        )
+        QuickBridge.reset_audio_output_sessions(bridge)
+        chorus._stop_session.assert_called_once_with()
+        mixdown.release_audio_output.assert_called_once_with()
+
+        reset_mock = Mock()
+        support = SimpleNamespace(
+            owner=SimpleNamespace(reset_audio_output_sessions=reset_mock),
+            state=SimpleNamespace(save=Mock(return_value=True)),
+            _appearance_writes=SimpleNamespace(schedule=Mock()),
+            settingsChanged=SimpleNamespace(emit=Mock()),
+            _active_operation_names=lambda: (),
+            _error=Mock(),
+        )
+        QuickSupport.setSetting(support, 'audio_exclusive_mode', True)
+        QuickSupport.setSetting(support, 'audio_buffer_profile', 'low')
+        self.assertEqual(reset_mock.call_count, 2)
+
     def test_equal_temperament_wav_synthesis_and_caching(self):
         from vwa.ui.quick_piano_tone import PianoTonePreview, midi_frequency_hz, synthesize_piano_wav
 

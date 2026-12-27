@@ -1182,6 +1182,10 @@ class QuickSupport(QObject):
                     self.state.silent_download_state = ''
                     self.startupChanged.emit()
                 self.settingsChanged.emit()
+                if name in ('audio_buffer_profile', 'audio_exclusive_mode'):
+                    reset_audio = getattr(self.owner, 'reset_audio_output_sessions', None)
+                    if callable(reset_audio):
+                        reset_audio()
                 if (name == 'update_channel'
                         and environment_value('VWA_TESTING') != '1'
                         and not self.discovery.kind

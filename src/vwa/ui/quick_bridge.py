@@ -328,6 +328,19 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def loaded_panel(self, name):
         return self.__dict__.get('_' + name)
 
+    def reset_audio_output_sessions(self):
+        """Release open WASAPI sessions so device/buffer/exclusive changes apply immediately."""
+        chorus = self.loaded_panel('chorus')
+        if chorus is not None and getattr(chorus, '_session', None) is not None:
+            stop = getattr(chorus, '_stop_session', None)
+            if callable(stop):
+                stop()
+        mixdown = self.loaded_panel('mixdown')
+        if mixdown is not None and getattr(mixdown, '_player', None) is not None:
+            release = getattr(mixdown, 'release_audio_output', None)
+            if callable(release):
+                release()
+
     @cached_property
     def _support(self):
         from vwa.preparation.download_sources import update_source_options
