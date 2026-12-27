@@ -110,14 +110,8 @@ def test_launcher_metadata_is_rendered_from_version_json():
         return
     with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='delivery-launcher-', ignore_cleanup_errors=True) as directory:
         scratch = Path(directory)
-        source = scratch / 'Launcher.generated.cs'
         executable = scratch / 'Launcher.version-test.exe'
-        source.write_text(rendered, encoding='utf-8')
-        subprocess.run([
-            str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
-            '/reference:System.Windows.Forms.dll', '/utf8output', '/codepage:65001',
-            '/out:' + str(executable), str(source),
-        ], check=True, capture_output=True, timeout=60)
+        launcher.build(output=executable)
         escaped = str(executable).replace("'", "''")
         query = ("$v=[Diagnostics.FileVersionInfo]::GetVersionInfo('%s');"
                  "Write-Output ($v.FileVersion + '|' + $v.ProductVersion)" % escaped)
