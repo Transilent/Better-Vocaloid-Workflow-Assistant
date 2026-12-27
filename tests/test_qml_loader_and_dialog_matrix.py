@@ -45,6 +45,33 @@ class LoaderMatrix(unittest.TestCase):
             bounds(loader)
             bounds(loader.property('item'))
 
+        def check_inspector(prefix, canvas, panel):
+            from PySide6.QtCore import Qt
+            from PySide6.QtTest import QTest
+
+            toggle = find(prefix + 'InspectorToggle')
+            def click_toggle():
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, bounds(toggle).center().toPoint())
+                pump(app, 250)
+
+            pump(app, 150)
+            if not toggle.property('selected'):
+                click_toggle()
+            separate(canvas, panel)
+            width = bounds(find(canvas)).width()
+            click_toggle()
+            self.assertFalse(find(panel).isVisible())
+            self.assertGreater(bounds(find(canvas)).width(), width)
+            click_toggle()
+            separate(canvas, panel)
+            self.assertAlmostEqual(bounds(find(canvas)).width(), width, delta=1)
+            click_toggle()
+            if prefix == 'chorus':
+                find('chorusPage').nextIssue()
+            else:
+                find('tuningDetails').clicked.emit()
+            wait(lambda: find(panel).isVisible(), panel)
+
         def check_loaders():
             for item in window.findChildren(QQuickItem):
                 if item.inherits('QQuickLoader'):
@@ -83,6 +110,7 @@ class LoaderMatrix(unittest.TestCase):
                         path.write_text(json.dumps(_sample_svp_dict()), encoding='utf-8')
                         controller.tuning.chooseProject(QUrl.fromLocalFile(str(path)))
                         wait(lambda: find('tuningTimelineCanvas') and not controller.tuning.worker.kind, 'score')
+                        check_inspector('tuning', 'tuningTimelineCanvas', 'tuningInspectorPanel')
                         find('tuningTabs').activated.emit(1)
                         wait(lambda: find('phraseSource') and find('phraseSource').isVisible(), 'arrangement')
                         pump(app, 100)
@@ -104,6 +132,10 @@ class LoaderMatrix(unittest.TestCase):
                         pump(app, 150)
                         bounds(find('chorusTimeline'))
                         separate('chorusRuler', 'chorusTrackViewport')
+                        check_inspector('chorus', 'chorusTimeline', 'chorusInspector')
+                        separate('chorusInspector', 'chorusTransport')
+                    elif route == 'audio_mixdown':
+                        separate('mixdownTrackDeck', 'mixdownFooter')
                     elif route == 'video_mixdown':
                         separate('deliveryVideoPanel', 'deliveryPublicationPanel')
                         separate('deliveryPvMode', 'deliveryAudioDrop')

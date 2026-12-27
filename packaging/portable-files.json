@@ -290,6 +290,14 @@
       "source": "src/launch.py"
     },
     {
+      "file": "src/quick_ui/ChorusCanvas.qml",
+      "source": "src/quick_ui/ChorusCanvas.qml"
+    },
+    {
+      "file": "src/quick_ui/ChorusInspectorPane.qml",
+      "source": "src/quick_ui/ChorusInspectorPane.qml"
+    },
+    {
       "file": "src/quick_ui/ChorusPage.qml",
       "source": "src/quick_ui/ChorusPage.qml"
     },
@@ -304,6 +312,14 @@
     {
       "file": "src/quick_ui/ChorusTimeline.qml",
       "source": "src/quick_ui/ChorusTimeline.qml"
+    },
+    {
+      "file": "src/quick_ui/ChorusToolbar.qml",
+      "source": "src/quick_ui/ChorusToolbar.qml"
+    },
+    {
+      "file": "src/quick_ui/ChorusTransportDock.qml",
+      "source": "src/quick_ui/ChorusTransportDock.qml"
     },
     {
       "file": "src/quick_ui/ChorusWaveform.js",
@@ -324,6 +340,10 @@
     {
       "file": "src/quick_ui/ComponentsPage.qml",
       "source": "src/quick_ui/ComponentsPage.qml"
+    },
+    {
+      "file": "src/quick_ui/DawControls.qml",
+      "source": "src/quick_ui/DawControls.qml"
     },
     {
       "file": "src/quick_ui/DeliveryControls.qml",
@@ -370,12 +390,28 @@
       "source": "src/quick_ui/MixdownEq.qml"
     },
     {
+      "file": "src/quick_ui/MixdownInspectorPane.qml",
+      "source": "src/quick_ui/MixdownInspectorPane.qml"
+    },
+    {
       "file": "src/quick_ui/MixdownMeter.qml",
       "source": "src/quick_ui/MixdownMeter.qml"
     },
     {
       "file": "src/quick_ui/MixdownPage.qml",
       "source": "src/quick_ui/MixdownPage.qml"
+    },
+    {
+      "file": "src/quick_ui/MixdownToolbar.qml",
+      "source": "src/quick_ui/MixdownToolbar.qml"
+    },
+    {
+      "file": "src/quick_ui/MixdownTrackDeck.qml",
+      "source": "src/quick_ui/MixdownTrackDeck.qml"
+    },
+    {
+      "file": "src/quick_ui/MixdownTransportDock.qml",
+      "source": "src/quick_ui/MixdownTransportDock.qml"
     },
     {
       "file": "src/quick_ui/NegotiationReceiptCard.qml",
@@ -546,6 +582,10 @@
       "source": "src/quick_ui/TuningArrangement.qml"
     },
     {
+      "file": "src/quick_ui/TuningCanvas.qml",
+      "source": "src/quick_ui/TuningCanvas.qml"
+    },
+    {
       "file": "src/quick_ui/TuningEmptyLauncher.qml",
       "source": "src/quick_ui/TuningEmptyLauncher.qml"
     },
@@ -556,6 +596,10 @@
     {
       "file": "src/quick_ui/TuningInlineDistillCard.qml",
       "source": "src/quick_ui/TuningInlineDistillCard.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningInspectorPane.qml",
+      "source": "src/quick_ui/TuningInspectorPane.qml"
     },
     {
       "file": "src/quick_ui/TuningLyricBatchDialog.qml",
@@ -588,6 +632,10 @@
     {
       "file": "src/quick_ui/TuningTimeline.qml",
       "source": "src/quick_ui/TuningTimeline.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningToolbar.qml",
+      "source": "src/quick_ui/TuningToolbar.qml"
     },
     {
       "file": "src/quick_ui/UiButton.qml",

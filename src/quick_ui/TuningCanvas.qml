@@ -1,0 +1,264 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "core"
+
+ColumnLayout {
+    required property Item page
+    property alias timeline: timelineLoader.item
+    property alias searchField: lyricSearch
+    property alias auditionBalance: balance.value
+    component Field: UiTextField { theme: page.theme; Layout.fillWidth: true }
+
+    visible: page.workspaceTab === 0 || (!page.hasProject && !page.distilling)
+    Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
+    Rectangle {
+        objectName: "tuningToolbar"
+        visible: page.hasProject
+        Layout.fillWidth: true
+        Layout.preferredHeight: topStripRow.implicitHeight + 8
+        color: page.theme.glassChrome
+        RowLayout {
+            id: topStripRow
+            anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; anchors.topMargin: 4; anchors.bottomMargin: 4
+            spacing: 8
+            TimelineViewportStrip {
+                objectName: "tuningViewportStrip"
+                Layout.fillWidth: true
+                theme: page.theme
+                leadingInset: Math.min(page.roll.plotLeft, 92)
+                trailingInset: 4
+                timelineStart: page.roll.origin
+                timelineDuration: page.hasProject ? page.roll.fullSpan : 0
+                viewportStart: page.roll.visibleStart
+                viewportSpan: page.roll.visibleSpan
+                onViewportRequested: (start, span) => page.controller.setViewport(start, span)
+                playheadPosition: page.playhead < 0 ? NaN : page.playhead
+                markers: [].concat(...page.phraseRows.map(p => [{start: p.start, end: p.end,
+                    kind: p.number === page.directory.activeIndex ? "active_phrase" : "phrase"}]
+                    .concat(p.issues.map(item => ({start: item.start, end: item.end, kind: "issue"})))))
+            }
+            DawControls.Tool {
+                objectName: "tuningCheckIssues"
+                leftPadding: 9; rightPadding: 9
+                leadingGlyph: "issues"
+                warning: page.hasProject && page.controller.issueCount > 0
+                quiet: !(page.hasProject && page.controller.issueCount > 0)
+                text: page.controller.issueCount > 0
+                    ? page.t("待核对 ({0})").replace("{0}", page.controller.issueCount) : page.t("核对")
+                helpText: page.t("查看音符与编辑问题，点击即可定位。")
+                selected: page.reviewOpen && page.inspectorOpen
+                enabled: page.hasProject && !page.view.busy
+                onClicked: page.toggleReview()
+            }
+            DawControls.Tool {
+                objectName: "tuningDetails"
+                leftPadding: 8; rightPadding: 8
+                quiet: !(page.detailsOpen && page.inspectorOpen && !page.reviewOpen)
+                selected: (page.detailsOpen && page.inspectorOpen && !page.reviewOpen)
+                text: page.t("详情")
+                helpText: page.t("查看当前音符属性、准备页风格档案与详细参数。")
+                enabled: page.hasProject
+                onClicked: page.toggleDetails()
+            }
+        }
+    }
+    UiDivider { visible: page.hasProject; theme: page.theme; Layout.fillWidth: true }
+    Item {
+        Layout.fillWidth: true; Layout.fillHeight: true
+        Loader {
+            id: timelineLoader
+            anchors.fill: parent
+            active: page.hasProject
+            // Delay compiling the score editor as well as constructing it.
+            Component.onCompleted: setSource(Qt.resolvedUrl("TuningTimeline.qml"), {
+                phrase: Qt.binding(() => page.currentPhrase),
+                pageActive: Qt.binding(() => page.pageActive),
+                editActions: {split: page.splitAction, merge: page.mergeAction, deleteNotes: page.deleteAction},
+                theme: page.theme, controller: page.controller,
+                view: Qt.binding(() => page.view),
+                tracks: Qt.binding(() => page.tracks),
+                notes: [], // ProjectNotes supplies the score directly.
+                regions: Qt.binding(() => page.controller.regions.filter(row => row.enabled)),
+                reviewMarkers: Qt.binding(() => page.controller.reviewMarkers),
+                reviewActiveId: Qt.binding(() => page.controller.reviewActiveId),
+                reviewTimelineEnd: Qt.binding(() => page.controller.reviewTimelineEnd),
+                showPlayhead: false, enableAudioTransport: false,
+                compact: Qt.binding(() => timelineLoader.width < 640),
+                inspectionTime: Number.NaN
+            })
+        }
+        TuningEmptyLauncher {
+            visible: !page.hasProject
+            anchors.fill: parent
+            controller: page.controller
+            theme: page.theme
+            projectFiles: page.projectFiles
+            dragging: projectDrop.containsDrag
+            onOpenProjectRequested: page.projectPicker.open()
+            onChooseProjectRequested: url => page.controller.chooseProject(url)
+            onNavigateRequested: route => page.studio.navigate(route)
+            onOpenLibraryRequested: page.openLibrary()
+        }
+        DropArea {
+            id: projectDrop
+            objectName: "tuningProjectDrop"
+            anchors.fill: parent
+            enabled: !page.hasProject && !page.view.busy
+            onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropProject(drag.urls)
+            onDropped: drop => {
+                if (drop.hasUrls && page.controller.canDropProject(drop.urls)) {
+                    drop.acceptProposedAction()
+                    page.controller.chooseProject(drop.urls[0])
+                }
+            }
+        }
+        Rectangle {
+            visible: page.searchOpen
+            anchors.right: parent.right; anchors.top: parent.top
+            anchors.margins: 12
+            width: 272; height: 42; radius: page.theme.radiusLg; z: 10
+            color: page.theme.glassEnabled ? page.theme.glassElevated : page.theme.bgSurface
+            border.color: page.theme.glassBorder
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                height: 1; color: page.theme.glassSpecular
+            }
+            RowLayout {
+                anchors.fill: parent; anchors.margins: 4
+                Field {
+                    id: lyricSearch
+                    objectName: "tuningLyricSearch"
+                    leadingGlyph: "search"
+                    placeholderText: page.t("输入歌词，回车查找下一处")
+                    text: page.view.query || ""
+                    onTextEdited: page.controller.setQuery(text)
+                    onAccepted: page.controller.stepLyricMatch(1)
+                    Keys.onEscapePressed: event => { page.closeSearch(); event.accepted = true }
+                }
+                DawControls.Tool { text: page.t("关闭搜词"); glyph: "close"; onClicked: page.closeSearch() }
+            }
+        }
+    }
+    Rectangle {
+        visible: page.hasProject && !page.reviewOpen && !!page.controller.reviewNotice
+        Layout.fillWidth: true
+        Layout.preferredHeight: noticeBarRow.implicitHeight + 10
+        color: page.theme.bgRaised
+        RowLayout {
+            id: noticeBarRow
+            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
+            UiIcon { glyph: "info_circle"; tint: page.theme.accent; implicitWidth: 14; implicitHeight: 14 }
+            DawControls.Small { Layout.fillWidth: true; color: page.theme.text; text: page.controller.reviewNotice; wrapMode: Text.Wrap }
+        }
+    }
+    Rectangle {
+        visible: page.hasProject && page.suggestions.length > 0 && !page.reviewOpen
+        Layout.fillWidth: true
+        Layout.preferredHeight: suggestion.implicitHeight + 10
+        color: page.theme.bgRaised
+        RowLayout {
+            id: suggestion
+            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 6
+            readonly property var finding: page.suggestions[0] || ({})
+            UiStatusDot { theme: page.theme; state: "warning" }
+            DawControls.Small { Layout.fillWidth: true; color: page.theme.text; text: suggestion.finding.reason || ""; wrapMode: Text.Wrap }
+            DawControls.Tool {
+                visible: !!suggestion.finding.canFix
+                text: suggestion.finding.fixLabel || ""
+                onClicked: page.controller.applyReviewFix(suggestion.finding.id)
+            }
+            DawControls.Tool {
+                visible: !!suggestion.finding.editLyric
+                text: page.t("修改歌词")
+                onClicked: page.roll.openLyric(page.controller.focusReviewItem(suggestion.finding.id) || page.controller.currentSelectionNote())
+            }
+            DawControls.Tool { text: page.t("忽略"); onClicked: page.controller.dismissReviewItem(suggestion.finding.id) }
+        }
+    }
+    UiDivider { visible: page.hasProject; theme: page.theme; Layout.fillWidth: true }
+    Rectangle {
+        visible: page.hasProject
+        Layout.fillWidth: true
+        Layout.preferredHeight: bottomControlFlow.implicitHeight + 12
+        color: page.theme.glassChrome
+        Flow {
+            id: bottomControlFlow
+            anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: 10; anchors.rightMargin: 10
+            spacing: 6
+            DawControls.Button {
+                objectName: "playPhrase"
+                primary: true
+                leadingGlyph: page.controller.reviewAudioPlayingId ? "pause" : "play"
+                text: page.controller.reviewAudioPlayingId ? page.t("停止") : page.t("播放")
+                helpText: page.t("播放或停止当前乐句 (Space)")
+                onClicked: page.playAction.trigger()
+            }
+            DawControls.Tool {
+                glyph: "loop"
+                selected: page.auditionLoop
+                helpText: page.t("循环播放当前乐句")
+                onClicked: { page.auditionLoop = !page.auditionLoop; page.controller.stopReviewAudio() }
+            }
+            UiSegmentedControl {
+                theme: page.theme
+                labels: [page.t("仅原唱"), page.t("原唱+轻钢琴"), page.t("仅钢琴")]
+                currentIndex: page.auditionMode
+                onActivated: i => {
+                    page.controller.stopReviewAudio()
+                    if (i !== 2 && !page.directory.hasReferenceAudio) {
+                        page.referencePicker.open()
+                        return
+                    }
+                    page.auditionMode = i
+                }
+            }
+            UiSlider {
+                id: balance
+                visible: page.auditionMode === 1 && page.directory.hasReferenceAudio
+                width: 88
+                compact: true; theme: page.theme
+                from: 0; to: 1; value: 0.25; stepSize: 0.01
+                valueText: Math.round(value * 100) + "%"
+            }
+            DawControls.Tool {
+                visible: page.auditionMode !== 2 && page.directory.hasReferenceAudio && page.controller.reviewMixAvailable
+                text: page.controller.reviewAudioMode === "dry" ? page.t("干声") : page.t("混音")
+                onClicked: page.controller.setReviewAudioMode(page.controller.reviewAudioMode === "dry" ? "mix" : "dry")
+            }
+            DawControls.Tool {
+                visible: !page.directory.hasReferenceAudio
+                leadingGlyph: "plus"
+                text: page.t("绑定原唱")
+                helpText: page.t("选择原唱音频以启用「原唱+轻钢琴」对照与原唱音高吸附")
+                onClicked: page.referencePicker.open()
+            }
+            DawControls.Small {
+                visible: page.roll.selectedNotes.length === 0 && bottomControlFlow.width >= 600
+                height: 28
+                verticalAlignment: Text.AlignVCenter
+                text: "  " + page.t("点选音符可编辑 · 双击空白补音符")
+                elide: Text.ElideRight
+            }
+            Row {
+                visible: page.roll.selectedNotes.length > 0
+                spacing: 4
+                DawControls.Tool { leadingGlyph: "trash"; text: page.t("删"); helpText: page.t("删除选中音符 (Del)"); enabled: page.deleteAction.enabled; onClicked: page.deleteAction.trigger() }
+                DawControls.Tool { leadingGlyph: "link"; text: page.t("合"); helpText: page.t("与下一音符合并 (M)"); enabled: page.mergeAction.enabled; onClicked: page.mergeAction.trigger() }
+                DawControls.Tool { text: page.t("切"); helpText: page.t("在光标处切开 (S)"); enabled: page.splitAction.enabled; onClicked: page.splitAction.trigger() }
+                DawControls.Tool { text: "-12"; helpText: page.t("降八度"); enabled: page.splitAction.enabled; onClicked: page.directory.action("-12") }
+                DawControls.Tool { text: "+12"; helpText: page.t("升八度"); enabled: page.splitAction.enabled; onClicked: page.directory.action("12") }
+                DawControls.Tool {
+                    leadingGlyph: "target"
+                    text: page.t("吸原唱")
+                    helpText: page.directory.hasReferenceAudio ? page.t("吸附到原唱调内音高 (A)") : page.t("请先绑定原唱音频")
+                    enabled: page.splitAction.enabled && page.directory.hasReferenceAudio
+                    onClicked: page.directory.action("snap")
+                }
+            }
+        }
+    }
+}

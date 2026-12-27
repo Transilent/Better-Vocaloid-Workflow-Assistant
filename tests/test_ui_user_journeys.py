@@ -213,6 +213,8 @@ class P0UserJourneyTests(unittest.TestCase):
                         self.wait_for(app, lambda: bridge.route == 'tuning' and tuning.reviewPanelOpen
                                       and tuning.project and tuning.project.score_editor
                                       and tuning.project.score_editor.format == 'ustx' and not tuning.worker.kind)
+                        # Child items can report visible before the async page finishes binding.
+                        self._find_visible(app, window, 'shellLoader_tuning')
                         check_btn_high = self._find_visible(app, window, 'tuningCheckIssues')
                         self.assertGreater(tuning.issueCount, 0)
                         self.assertTrue(bool(check_btn_high.property('warning')))

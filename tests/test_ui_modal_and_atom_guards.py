@@ -92,10 +92,23 @@ class ModalGuards(unittest.TestCase):
             ('Results', 500, 'MasterDetailScaffold'),
             ('Components', 450, 'MasterDetailScaffold'),
             ('Delivery', 500, 'MasterDetailScaffold'),
+            ('Tuning', 600, 'DawWorkspaceScaffold'),
+            ('Chorus', 550, 'DawWorkspaceScaffold'),
+            ('Mixdown', 500, 'DawWorkspaceScaffold'),
         ):
             source = (QML / f'{name}Page.qml').read_text(encoding='utf-8')
             self.assertIn(scaffold + ' {', source, name)
             self.assertLessEqual(len(source.splitlines()), limit, name)
+            if scaffold == 'DawWorkspaceScaffold':
+                for part in ('Toolbar', 'InspectorPane'):
+                    self.assertIn(f'{name}{part} {{', source)
+                    self.assertTrue((QML / f'{name}{part}.qml').is_file())
+                if name in ('Tuning', 'Chorus'):
+                    toolbar = (QML / f'{name}Toolbar.qml').read_text(encoding='utf-8')
+                    self.assertIn(f'objectName: "{name.lower()}InspectorToggle"', toolbar)
+                    self.assertIn('property alias inspectorOpen: daw.inspectorOpen', source)
+                if name in ('Chorus', 'Mixdown'):
+                    self.assertIn(f'dockContent: {name}TransportDock {{', source)
         for part in ('RecommendationDialog', 'MediaSourceSection', 'OutputParamsSection',
                      'LyricsSection', 'AdvancedSection', 'ActionDock'):
             self.assertTrue((QML / f'Preparation{part}.qml').is_file())

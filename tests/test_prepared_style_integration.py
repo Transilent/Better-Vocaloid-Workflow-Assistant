@@ -209,6 +209,7 @@ class PreparedStyleQuickTests(unittest.TestCase):
                         # PageLoader is asynchronous; wait for the processing page and
                         # its style hint to mount before asserting/clicking it.
                         self.wait(lambda: bridge.route == 'processing' and not bridge.workBusy
+                                  and item('shellLoader_processing', visible=True) is not None
                                   and item('preparationStyleHint', visible=True) is not None)
                         self.assertTrue(item('preparationStyleHint', visible=True))
                         self.assertEqual(bridge.preparationTask['styleProfile']['recipeId'], profile['recipe']['id'])

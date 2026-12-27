@@ -776,7 +776,7 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         self.assertIn('objectName: "mixdownEqSpectrum"', eq)
         self.assertNotIn('spectrumCanvas', eq)
         self.assertNotIn('function drawSpectrum', eq)
-        chorus = (SRC / 'quick_ui/ChorusPage.qml').read_text(encoding='utf-8')
+        chorus = (SRC / 'quick_ui/ChorusCanvas.qml').read_text(encoding='utf-8')
         self.assertIn('ChorusGainWaveformItem {', chorus)
         self.assertIn('ChorusGainCurveItem {', chorus)
         self.assertNotIn('for (let x = dynamics.timeInset', chorus)

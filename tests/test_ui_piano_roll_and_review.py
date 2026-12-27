@@ -670,7 +670,8 @@ class TuningPianoRollEditingTests(unittest.TestCase):
         tuning_page = (SRC / 'quick_ui/TuningPage.qml').read_text(encoding='utf-8')
         self.assertIn('readonly property bool shortcutReady:', tuning_page)
         self.assertIn('page.controller.deleteSelectedNotes()', tuning_page)
-        self.assertIn('tuningMultiNoteInspector', tuning_page)
+        inspector = (SRC / 'quick_ui/TuningInspectorPane.qml').read_text(encoding='utf-8')
+        self.assertIn('tuningMultiNoteInspector', inspector)
         self.assertIn('page.controller.toggleReferenceTransport(-1)', tuning_page)
 
         tuning_tl = (SRC / 'quick_ui/TuningTimeline.qml').read_text(encoding='utf-8')
@@ -682,7 +683,8 @@ class TuningPianoRollEditingTests(unittest.TestCase):
                          'function collectEdges(', 'function snapTime(', 'function scoreScene(', 'score.scene ='):
             self.assertNotIn(obsolete, tuning_tl)
         self.assertIn('controller.timeline.projectScene(score, viewportState, sceneInteraction)', tuning_tl)
-        self.assertNotIn('notes: page.controller.notes', tuning_page)
+        canvas = (SRC / 'quick_ui/TuningCanvas.qml').read_text(encoding='utf-8')
+        self.assertNotIn('notes: page.controller.notes', tuning_page + canvas)
 
         chorus_tl = (SRC / 'quick_ui/ChorusPitchLane.qml').read_text(encoding='utf-8')
         for token in ('chorusPianoGutter', 'chorusRulerMouse', 'playPianoNote',
