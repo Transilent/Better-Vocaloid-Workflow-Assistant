@@ -668,6 +668,16 @@ class Tier2InfraTests(unittest.TestCase):
             assert snap["config"]["schema_version"] == 4
             assert "python" not in snap["config"], "Local executable paths must not leak into snapshot"
 
+            # Release default config template must match dark-first invariant (ui.default_dark_theme_for_releases)
+            example_cfg = json.loads((ROOT / "packaging/config.example.json").read_text(encoding="utf-8"))
+            assert example_cfg.get("general", {}).get("theme") == "dark", (
+                "packaging/config.example.json must default general.theme to 'dark'"
+            )
+            orch_src = (ROOT / "tools/release_orchestrator.py").read_text(encoding="utf-8")
+            assert "build_windows_launcher.build(" in orch_src, (
+                "release_orchestrator build stage must rebuild VWA.exe before packing update archives"
+            )
+
             # --- 2. task_index SQLite3 sync + corruption self-heal ---
             sample_entries = {
                 str(root / "jobs/song-a"): {

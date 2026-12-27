@@ -21,7 +21,7 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools import build_app_update, build_update_catalog, release_gate
+from tools import build_app_update, build_update_catalog, build_windows_launcher, release_gate
 
 STAGES = (
     "preflight",
@@ -476,6 +476,9 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
 
     # 2. build
     if "build" not in done and STAGES.index("build") <= through_idx:
+        # Always rebuild VWA.exe from current version.json + Launcher.cs + SplashWindow.cs
+        # before packing VWA-Program-Update.zip or portable archives so releases never ship a stale binary.
+        build_windows_launcher.build(ROOT / "VWA.exe")
         prog_record = None
         if not args.full_package_required:
             prog_zip = assets_dir / "VWA-Program-Update.zip"

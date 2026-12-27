@@ -16,7 +16,7 @@
   "auto_restart_updates": true,
   "general": {
     "language": "zh_CN",
-    "theme": "system",
+    "theme": "dark",
     "material": "auto",
     "ui_scale": 1.0,
     "reduced_motion": false
