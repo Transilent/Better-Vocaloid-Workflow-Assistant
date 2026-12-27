@@ -554,7 +554,7 @@ class QuickTuningReviewMixin:
         return {
             **row,
             'note_id': note.get('id', ''),
-            'reason': tr(block_reason or row['reason']),
+            'reason': tr(row['reason'] or block_reason),
             'label': tr(row['label']),
             'tags': [tr(label) for label in row['tags']],
             'trackName': track.get('name') or tr('声部未匹配'),

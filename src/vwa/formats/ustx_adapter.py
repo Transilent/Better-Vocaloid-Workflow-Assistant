@@ -116,6 +116,95 @@ def encode(output, raw):
     return yaml.dump(output, Dumper=dumper, allow_unicode=True, sort_keys=False, width=100).encode(encoding)
 
 
+_MERGED_TRACK_COLORS = ('Blue', 'Purple', 'Pink', 'Green', 'Orange', 'Teal')
+
+
+def rename_default_track(path, title):
+    """Replace generic Track1 naming in a single-voice USTX with a clear voice title."""
+    target = Path(path)
+    label = str(title or '').strip()
+    if not label or not target.is_file():
+        return False
+    raw = target.read_bytes()
+    data = read_ustx_bytes(raw, require_version=False)
+    tracks = data.get('tracks')
+    if not isinstance(tracks, list) or len(tracks) != 1 or not isinstance(tracks[0], dict):
+        return False
+    current = str(tracks[0].get('track_name') or '').strip()
+    if current and current.casefold() != 'track1':
+        return False
+    tracks[0]['track_name'] = label
+    parts = data.get('voice_parts')
+    if isinstance(parts, list):
+        for part in parts:
+            if isinstance(part, dict) and str(part.get('name') or '').strip().casefold() in ('', 'track1', target.stem.casefold()):
+                part['name'] = label
+    target.write_bytes(encode(data, raw))
+    return True
+
+
+def merge_voice_ustx(sources, destination, *, job=None, expected_sha256=None):
+    """Merge per-voice USTX files into one multi-track USTX for built-in review/tuning."""
+    import copy
+    from vwa.app.common import file_hash, preserve_changed_file
+
+    loaded = []
+    for title, source in sources:
+        src_path = Path(source)
+        if not src_path.is_file():
+            continue
+        loaded.append((str(title or '').strip() or src_path.stem, src_path, read_ustx(src_path)))
+    if not loaded:
+        return None
+
+    base = copy.deepcopy(loaded[0][2])
+    base['name'] = Path(destination).stem
+    merged_tracks = []
+    merged_parts = []
+    for idx, (title, _src_path, doc) in enumerate(loaded):
+        src_tracks = _objects(doc, 'tracks')
+        src_parts = _objects(doc, 'voice_parts', default=[])
+        track_entry = copy.deepcopy(src_tracks[0]) if src_tracks else {
+            'phonemizer': 'OpenUtau.Core.DefaultPhonemizer',
+            'renderer_settings': {},
+            'mute': False,
+            'solo': False,
+            'volume': 0,
+            'pan': 0,
+            'track_expressions': [],
+            'voice_color_names': [''],
+        }
+        track_entry['track_name'] = title
+        track_entry['track_color'] = _MERGED_TRACK_COLORS[idx % len(_MERGED_TRACK_COLORS)]
+        merged_tracks.append(track_entry)
+        for part in src_parts:
+            cloned = copy.deepcopy(part)
+            cloned['track_no'] = idx
+            cloned['name'] = title
+            merged_parts.append(cloned)
+    base['tracks'] = merged_tracks
+    base['voice_parts'] = merged_parts
+    base['wave_parts'] = []
+    Layout(base)
+
+    dest = Path(destination)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    temporary = dest.with_name(dest.name + '.vwa-partial')
+    try:
+        temporary.write_bytes(encode(base, b''))
+        Layout(read_ustx(temporary))
+        digest = file_hash(temporary)
+        preserved = preserve_changed_file(job or dest.parent, dest, expected_sha256, digest)
+        temporary.replace(dest)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {
+        'sha256': digest,
+        'tracks': [{'index': i, 'name': title} for i, (title, _, _) in enumerate(loaded)],
+        'preserved_copy': preserved,
+    }
+
+
 def _tick(value):
     return type(value) is int and -2**30 < value < 2**30
 

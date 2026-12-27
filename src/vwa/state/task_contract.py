@@ -415,6 +415,10 @@ def index_stage(job, stage, files=(), *, receipt=None, replace=False):
             name == f'midi/{voice}/{voice}.mid' and (Path(job) / f'midi/{voice}/report.json').is_file()
             for voice in ('lead', 'backing')) and not (
                 name == 'midi/vocals.mid' and report.get('midi_sha256'))]
+        if report.get('merged_ustx_sha256') and (Path(job) / 'midi/voices.ustx').is_file():
+            expected['midi/voices.ustx'] = report['merged_ustx_sha256']
+            if 'midi/voices.ustx' not in files:
+                files.append('midi/voices.ustx')
     specs = [{'path': Path(job) / name, 'role': _role(name), 'expected': expected.get(name),
               'retention': 'source' if stage in ('download', 'audio') else 'result'} for name in files]
     # Optional original artwork is a real cover; a decoded video frame has its own role.

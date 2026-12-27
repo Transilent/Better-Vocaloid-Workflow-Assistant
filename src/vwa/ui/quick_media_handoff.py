@@ -88,8 +88,23 @@ def studio_targets(job, rows):
     projects = [row for row in verified if row['role'] == 'editor_project'
                 and Path(row['path']).suffix.casefold() in TUNING_SUFFIXES]
     if projects:
-        projects.sort(key=lambda row: row['producer'] != 'exports')
-        targets['tuning'] = [row['id'] for row in projects]
+        job_root = Path(job).resolve()
+        midi_dir = job_root / 'midi'
+
+        def _is_single_voice_intermediate(row):
+            path = Path(row['path']).resolve()
+            return row.get('producer') == 'midi' and path.parent.parent == midi_dir
+
+        def _is_merged_midi_project(row):
+            path = Path(row['path']).resolve()
+            return row.get('producer') == 'midi' and path.parent == midi_dir and path.stem.casefold() == 'voices'
+
+        preferred = [row for row in projects if not _is_single_voice_intermediate(row)]
+        selected_projects = preferred if preferred else projects
+        selected_projects.sort(key=lambda row: (
+            0 if row['producer'] == 'exports' else (1 if _is_merged_midi_project(row) else 2)
+        ))
+        targets['tuning'] = [row['id'] for row in selected_projects]
     stem_names = (*_VOCAL_STEMS, 'instrumental.wav')
     stems = {Path(row['path']).name.casefold(): row['id'] for row in verified
              if row['role'] == 'audio' and row['producer'] == 'separation'

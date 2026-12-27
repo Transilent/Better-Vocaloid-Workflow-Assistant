@@ -150,6 +150,9 @@ def job_projects(job):
     receipt=receipts.get(vsqx)
     if isinstance(receipt,dict) and receipt.get('active',True):
         add(job/vsqx,'VOCALOID VSQX 导出工程','baseline',receipt.get('sha256'),verified_only=True)
+    if not results and _isfile(job / 'midi/voices.ustx'):
+        midi_report = _read(job / 'midi/report.json') if _isfile(job / 'midi/report.json') else {}
+        add(job / 'midi/voices.ustx', '多轨校对底稿', 'baseline', midi_report.get('merged_ustx_sha256'))
     from vwa.state.task_contract import selected
     try:
         manual=selected(job,'project',verify=True)
@@ -175,8 +178,8 @@ def prepared_reference_handoff(job, source, indices=()):
     if not job:
         return {}
     job, source = Path(job).resolve(), Path(source).resolve()
-    clean_source = source.parent == job / 'exports/base'
-    if (source.parent not in (job / 'exports', job / 'exports/base')
+    clean_source = source.parent == job / 'exports/base' or source == (job / 'midi/voices.ustx').resolve()
+    if (source.parent not in (job / 'exports', job / 'exports/base', job / 'midi')
             or source.stem != 'voices' or source.suffix not in TUNING_SUFFIXES):
         return {}
     report = _object(job / 'exports/report.json') or {}

@@ -379,6 +379,11 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
         from vwa.formats.project_exports import remove_pitch_data
         if 'ustx' in formats:
             remove_pitch_data(pending/(voice+'.ustx'),'ustx')
+    if 'ustx' in formats:
+        from vwa.analysis.voice_roles import default_voice_title
+        from vwa.formats.ustx_adapter import rename_default_track
+        stem_labels = request.get('imported_stem_labels') if isinstance(request.get('imported_stem_labels'), dict) else {}
+        rename_default_track(pending / (voice + '.ustx'), default_voice_title(voice, labels=stem_labels))
     report = inspect_midi(pending / (voice + ".mid"), allow_empty=voice == "backing" or silent, language=language)
     print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'文件验证','done':1,'total':1}), flush=True)
     alignment = json.loads(alignment_file.read_text(encoding="utf-8")) if alignment_file.exists() else None

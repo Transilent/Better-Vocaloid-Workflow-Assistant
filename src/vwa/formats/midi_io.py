@@ -300,6 +300,54 @@ def inspect_midi(path, allow_empty=False, *, language=None):
             "review_hints": hints}
 
 
+def merge_voice_review_items(voices_reports, *, limit=60):
+    """Merge multi-voice review items with balanced per-voice quotas so noisy backing never starves lead."""
+    severity_rank = {'high': 0, 'medium': 1, 'low': 2}
+
+    def sort_key(item):
+        return (
+            item.get('tier') == 'secondary',
+            severity_rank.get(item.get('severity'), 1),
+            item['start'],
+        )
+
+    buckets = {}
+    for voice, details in (voices_reports or {}).items():
+        raw_items = details.get('review_items', details.get('review_hints', [])) if isinstance(details, dict) else []
+        buckets[voice] = sorted(({**note, 'voice': voice} for note in raw_items), key=sort_key)
+
+    total = sum(len(rows) for rows in buckets.values())
+    upstream_truncated = any(
+        isinstance(details, dict) and details.get('review_summary', {}).get('truncated', False)
+        for details in (voices_reports or {}).values()
+    )
+    if len(buckets) <= 1 or total <= limit:
+        merged = [item for rows in buckets.values() for item in rows]
+        merged.sort(key=sort_key)
+        return merged[:limit], total > limit or upstream_truncated
+
+    priority_order = [v for v in ('lead', 'vocals') if v in buckets] + [
+        v for v in buckets if v not in ('lead', 'vocals')
+    ]
+    cursors = {v: 0 for v in priority_order}
+    selected = []
+    while len(selected) < limit:
+        progressed = False
+        for voice in priority_order:
+            idx = cursors[voice]
+            rows = buckets[voice]
+            if idx < len(rows):
+                selected.append(rows[idx])
+                cursors[voice] = idx + 1
+                progressed = True
+                if len(selected) >= limit:
+                    break
+        if not progressed:
+            break
+    selected.sort(key=sort_key)
+    return selected, True
+
+
 def merge_voices(sources, destination, job=None, expected_sha256=None, *, bpm=None):
     import mido
 

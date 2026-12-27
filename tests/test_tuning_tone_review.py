@@ -95,8 +95,10 @@ class TuningToneReviewTests(unittest.TestCase):
                 note = tuning.project.notes[item['note_id']]
                 original = note.get('drawReason', '')
                 note['drawReason'] = 'locked'
-                self.assertFalse(tuning.reviewItems[0]['canFix'])
-                self.assertEqual(tuning.reviewItems[0]['fixBlockReason'], 'locked')
+                blocked_row = tuning.reviewItems[0]
+                self.assertFalse(blocked_row['canFix'])
+                self.assertEqual(blocked_row['fixBlockReason'], 'locked')
+                self.assertNotEqual(blocked_row['reason'], 'locked')
                 note['drawReason'] = original
                 self.assertTrue(tuning.applyReviewFix(item['id']))
                 self.assertEqual(len(tuning.project.pitch_strokes), 1)
@@ -119,6 +121,147 @@ class TuningToneReviewTests(unittest.TestCase):
                 window.hide()
                 engine.deleteLater()
                 QTest.qWait(100)
+
+
+class DualTrackMidiOnlyHandoffTests(unittest.TestCase):
+    def _write_single_ustx(self, path: Path, *, pitch: int, lyric: str, track_name: str = 'Track1'):
+        import yaml
+        doc = {
+            'name': path.stem,
+            'ustx_version': '0.7',
+            'resolution': 480,
+            'bpm': 120.0,
+            'beat_per_bar': 4,
+            'beat_unit': 4,
+            'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+            'tempos': [{'position': 0, 'bpm': 120.0}],
+            'tracks': [{
+                'phonemizer': 'OpenUtau.Core.DefaultPhonemizer',
+                'renderer_settings': {},
+                'track_name': track_name,
+                'track_color': 'Blue',
+                'mute': False,
+                'solo': False,
+                'volume': 0,
+                'pan': 0,
+                'track_expressions': [],
+                'voice_color_names': [''],
+            }],
+            'voice_parts': [{
+                'duration': 1920,
+                'name': path.stem,
+                'comment': '',
+                'track_no': 0,
+                'position': 0,
+                'notes': [{
+                    'position': 480,
+                    'duration': 480,
+                    'tone': pitch,
+                    'lyric': lyric,
+                    'pitch': {'data': [{'x': -40, 'y': 0, 'shape': 'io'}, {'x': 40, 'y': 0, 'shape': 'io'}], 'snap_first': True},
+                    'vibrato': {'length': 0, 'period': 175, 'depth': 25, 'in': 10, 'out': 10, 'shift': 0, 'drift': 0, 'vol_link': 0},
+                }],
+                'curves': [],
+            }],
+            'wave_parts': [],
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding='utf-8')
+
+    def test_rename_merge_studio_targets_and_balanced_review_items(self):
+        import json
+        from vwa.app.common import file_hash
+        from vwa.formats.midi_io import merge_voice_review_items
+        from vwa.formats.ustx_adapter import Layout, merge_voice_ustx, read_ustx, rename_default_track
+        from vwa.state import task_contract
+        from vwa.tuning.tuning_timeline import ProjectNotes
+        from vwa.tuning.tuning_workflow import job_projects, prepared_reference_handoff
+        from vwa.ui.quick_media_handoff import studio_targets
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            job = Path(tmp) / 'dual_midi_only'
+            (job / 'audio').mkdir(parents=True)
+            (job / 'exports').mkdir(parents=True)
+            (job / 'request.json').write_text(json.dumps({
+                'voice_mode': 'dual',
+                'project_formats': ['mid'],
+                'audio_formats': ['wav'],
+            }), encoding='utf-8')
+            for wav_name in ('vocals.wav', 'lead.wav', 'backing.wav', 'instrumental.wav'):
+                (job / 'audio' / wav_name).write_bytes(b'RIFF0000WAVEfmt ')
+
+            lead_ustx = job / 'midi/lead/lead.ustx'
+            backing_ustx = job / 'midi/backing/backing.ustx'
+            self._write_single_ustx(lead_ustx, pitch=60, lyric='hello')
+            self._write_single_ustx(backing_ustx, pitch=64, lyric='ooh')
+
+            # 1. Generic Track1 is renamed; custom names are preserved
+            self.assertTrue(rename_default_track(lead_ustx, '主唱'))
+            self.assertEqual(read_ustx(lead_ustx)['tracks'][0]['track_name'], '主唱')
+            self.assertFalse(rename_default_track(lead_ustx, '其他名字'))
+            self.assertTrue(rename_default_track(backing_ustx, '和声'))
+
+            # 2. Pure-Python USTX merge builds a valid 2-track midi/voices.ustx
+            merged = merge_voice_ustx(
+                [('主唱', lead_ustx), ('和声', backing_ustx)],
+                job / 'midi/voices.ustx',
+                job=job,
+            )
+            self.assertIsNotNone(merged)
+            voices_ustx = job / 'midi/voices.ustx'
+            doc = read_ustx(voices_ustx)
+            layout = Layout(doc)
+            self.assertEqual([t['track_name'] for t in doc['tracks']], ['主唱', '和声'])
+            self.assertEqual(len(layout.tracks), 2)
+            loaded = ProjectNotes.load(voices_ustx)
+            self.assertEqual(sorted(t['name'] for t in loaded.tracks.values()), ['主唱', '和声'])
+
+            # 3. Task contract + studio_targets pick midi/voices.ustx (NOT midi/lead/lead.ustx)
+            (job / 'midi/voices.mid').write_bytes(b'MThd')
+            (job / 'exports/voices.mid').write_bytes(b'MThd')
+            (job / 'midi/lead/report.json').write_text(json.dumps({
+                'native_sha256': {'ustx': file_hash(lead_ustx)},
+                'output_sha256': {'ustx': file_hash(lead_ustx)},
+            }), encoding='utf-8')
+            (job / 'midi/backing/report.json').write_text(json.dumps({
+                'native_sha256': {'ustx': file_hash(backing_ustx)},
+                'output_sha256': {'ustx': file_hash(backing_ustx)},
+            }), encoding='utf-8')
+            (job / 'midi/report.json').write_text(json.dumps({
+                'merged_sha256': file_hash(job / 'midi/voices.mid'),
+                'merged_ustx_sha256': merged['sha256'],
+            }), encoding='utf-8')
+
+            task_contract.index_voice(job, 'lead', replace=True)
+            task_contract.index_voice(job, 'backing', replace=True)
+            task_contract.index_stage(job, 'midi', ['midi/voices.mid', 'midi/report.json'], replace=True)
+            task_contract.index_export(job, {'file': 'exports/voices.mid', 'sha256': file_hash(job / 'exports/voices.mid')}, replace=True)
+
+            rows = task_contract.inspect(job)
+            targets = studio_targets(job, rows)
+            by_id = {row['id']: Path(row['path']).resolve() for row in rows}
+            tuning_paths = [by_id[item_id] for item_id in targets.get('tuning', ())]
+            self.assertEqual(tuning_paths, [voices_ustx.resolve()])
+            self.assertNotIn(lead_ustx.resolve(), tuning_paths)
+            self.assertNotIn(backing_ustx.resolve(), tuning_paths)
+
+            # 4. prepared_reference_handoff & job_projects both support midi/voices.ustx
+            handoff = prepared_reference_handoff(job, voices_ustx, (0, 1))
+            self.assertEqual(handoff['sources'][0]['voice'], 'lead')
+            self.assertEqual(handoff['sources'][1]['voice'], 'backing')
+            self.assertTrue(any(Path(p['path']).resolve() == voices_ustx.resolve() for p in job_projects(job)))
+
+            # 5. Balanced review item merging prevents noisy backing from starving lead
+            lead_items = [{'id': f'l{i}', 'start': 1.0 + i * 0.2, 'tier': 'high', 'severity': 'high'} for i in range(18)]
+            backing_items = [{'id': f'b{i}', 'start': 0.5 + i * 0.1, 'tier': 'high', 'severity': 'high'} for i in range(90)]
+            selected, truncated = merge_voice_review_items(
+                {'lead': {'review_items': lead_items}, 'backing': {'review_items': backing_items}},
+                limit=60,
+            )
+            self.assertTrue(truncated)
+            self.assertEqual(len(selected), 60)
+            self.assertEqual(sum(1 for item in selected if item['voice'] == 'lead'), 18)
+            self.assertEqual(sum(1 for item in selected if item['voice'] == 'backing'), 42)
 
 
 if __name__ == '__main__':

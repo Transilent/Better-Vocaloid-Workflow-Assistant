@@ -249,7 +249,7 @@ Rectangle {
             }
             Caption {
                 objectName: "tuningReviewCardError"
-                visible: !!(reviewCard.modelData.lastError || reviewCard.modelData.fixBlockReason)
+                visible: !!(reviewCard.modelData.lastError || (reviewCard.modelData.fixBlockReason && reviewCard.modelData.fixBlockReason !== reviewCard.modelData.reason))
                 Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
                 color: page.theme.error
                 text: reviewCard.modelData.lastError || reviewCard.modelData.fixBlockReason || ""

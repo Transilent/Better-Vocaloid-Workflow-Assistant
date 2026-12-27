@@ -1580,6 +1580,21 @@ def midi(job, request):
     report = merge_voices(merge_inputs, job / "midi/voices.mid",
                           job=job, expected_sha256=previous_merge.get('merged_sha256'),
                           bpm=effective_bpm({**request, 'tempo_analysis': separation.get('tempo_analysis')}))
+    ustx_inputs = [
+        (title, job / "midi" / voice / f"{voice}.ustx")
+        for (title, _), voice in zip(merge_inputs, voices)
+        if (job / "midi" / voice / f"{voice}.ustx").is_file()
+    ]
+    if len(ustx_inputs) == len(voices):
+        from vwa.formats.ustx_adapter import merge_voice_ustx
+        merged_ustx = merge_voice_ustx(
+            ustx_inputs,
+            job / "midi/voices.ustx",
+            job=job,
+            expected_sha256=previous_merge.get('merged_ustx_sha256'),
+        )
+        if merged_ustx:
+            report["merged_ustx_sha256"] = merged_ustx["sha256"]
     report.update({key: separation[key] for key in ('tempo_analysis', 'dry_vocal_health') if key in separation})
     report["voices"] = {voice: json.loads((job / "midi" / voice / "report.json").read_text(encoding="utf-8"))
                          for voice in voices}
@@ -1587,16 +1602,8 @@ def midi(job, request):
         report['backing_status'] = 'silent_skipped'
     report["voice_roles"] = voice_roles
     report["merged_sha256"] = file_hash(job / "midi/voices.mid")
-    from vwa.formats.midi_io import write_review_csv
-    items = []
-    for voice, details in report['voices'].items():
-        items.extend({**note, 'voice': voice} for note in details.get('review_items', details.get('review_hints', [])))
-    items.sort(key=lambda item: (item.get('tier') == 'secondary',
-                                 {'high': 0, 'medium': 1, 'low': 2}.get(item.get('severity'), 1),
-                                 item['start']))
-    truncated = len(items) > 60 or any(details.get('review_summary', {}).get('truncated', False)
-                                      for details in report['voices'].values())
-    items = items[:60]
+    from vwa.formats.midi_io import merge_voice_review_items, write_review_csv
+    items, truncated = merge_voice_review_items(report['voices'], limit=60)
     categories = {}
     for item in items:
         category = item.get('category', 'legacy')
@@ -1862,6 +1869,11 @@ def _run(job, until):
                     try:
                         merged_report = json.loads((job / "midi/report.json").read_text(encoding="utf-8"))
                         intact = merged_report.get("merged_sha256") == file_hash(job / "midi/voices.mid")
+                        if intact and merged_report.get("merged_ustx_sha256"):
+                            intact = (
+                                (job / "midi/voices.ustx").is_file()
+                                and merged_report["merged_ustx_sha256"] == file_hash(job / "midi/voices.ustx")
+                            )
                     except (OSError, ValueError):
                         intact = False
             if completed and intact:
