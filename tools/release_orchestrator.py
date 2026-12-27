@@ -257,6 +257,46 @@ def _discover_stage1_payloads(assets_dir: Path, plan: dict) -> list[str]:
     return [n for n in names if n != "VWA-Windows-x64.zip"]
 
 
+def _changelog_section(changelog: Path, version: str) -> str:
+    try:
+        text = changelog.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return ""
+    target = re.escape(version.removeprefix("v"))
+    heading = re.compile(rf"##[ \t]+(?:\[v?{target}\]|v?{target})(?=\s|$)")
+    body = []
+    found = False
+    for line in text.splitlines():
+        if found:
+            if re.match(r"^#{1,2}(?:\s|$)", line):
+                break
+            body.append(line)
+        elif heading.match(line):
+            found = True
+    return "\n".join(body).strip()
+
+
+def _release_notes_file(release_dir: Path, version: str, notes: str, notes_file: Path | None, data: dict) -> Path:
+    if notes_file is not None:
+        if not notes_file.is_file():
+            raise FileNotFoundError(notes_file)
+        return notes_file.resolve()
+    path = release_dir / "RELEASE_NOTES.md"
+    if path.is_file():
+        return path
+
+    sections = [f"## VWA v{version}", notes.strip() or _changelog_section(ROOT / "CHANGELOG.md", version)]
+    rev = data.get("rev_payload")
+    payloads = data.get("stage1_payloads")
+    # Metadata is uploaded later and does not exist at the payload revision.
+    if payloads and isinstance(rev, str) and re.fullmatch("[0-9a-fA-F]{40}", rev):
+        base = f"https://www.modelscope.cn/datasets/{MS_REPO}/resolve/{rev}/v{version}"
+        links = [f"- [{name}]({base}/{name})" for name in payloads]
+        sections.append("### ModelScope downloads\n\n" + "\n".join(links))
+    path.write_text("\n\n".join(filter(None, sections)) + "\n", encoding="utf-8")
+    return path
+
+
 def _simulation_version(root: Path, version: str, channel: str) -> str:
     return json.dumps({"version": version, "channel": channel, "desktop_frontend": "quick",
                        "qt_version": _load_json(root / "packaging/version.json")["qt_version"]})
@@ -644,9 +684,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
 
     # 6. gh_publish
     if "gh_publish" not in done and STAGES.index("gh_publish") <= through_idx:
-        notes_file = release_dir / "RELEASE_NOTES.md"
-        if not notes_file.is_file():
-            notes_file.write_text(f"## VWA v{version}\n\n{args.notes or ''}\n", encoding="utf-8")
+        notes_file = _release_notes_file(release_dir, version, args.notes, args.notes_file, data)
         manifest = _load_json(release_dir / "UPLOAD_MANIFEST.json")
         upload_names = [row["name"] for row in manifest["assets"]]
         _run([
@@ -731,6 +769,7 @@ def main(argv: list[str] | None = None) -> int:
     cli.add_argument("--full-package-required", action="store_true")
     cli.add_argument("--min-inplace-version", default="4.0.0")
     cli.add_argument("--notes", default="")
+    cli.add_argument("--notes-file", type=Path, help="Use an existing GitHub release notes file verbatim")
     cli.add_argument("--release-dir", type=Path, default=None)
     cli.add_argument("--maint-root", type=Path, default=Path(r"C:\vwa"))
     cli.add_argument("--ms-packages", type=Path, default=None)

@@ -16,3 +16,18 @@ updates:
       - "ci"
     commit-message:
       prefix: "ci(deps)"
+
+  - package-ecosystem: "nuget"
+    directory: "/packaging/velopack-launcher"
+    schedule:
+      interval: "monthly"
+      time: "03:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 3
+    groups:
+      launcher:
+        patterns:
+          - "*"
+    labels: ["dependencies", "ci"]
+    commit-message:
+      prefix: "ci(deps)"

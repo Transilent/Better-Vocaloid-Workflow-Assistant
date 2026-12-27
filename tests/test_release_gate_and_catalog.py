@@ -26,6 +26,64 @@ from vwa.app import component_catalog, component_operations
 from vwa.preparation import download_sources
 
 
+class ReleaseNotesTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
+        self.enterContext(patch.object(orchestrator, "ROOT", self.root))
+        self.changelog = self.root / "CHANGELOG.md"
+        self.notes = self.root / "RELEASE_NOTES.md"
+
+    def test_exact_version_section_preserves_nested_markdown(self):
+        for heading in ("[4.2.3]", "[v4.2.3]", "4.2.3", "v4.2.3"):
+            with self.subTest(heading=heading):
+                self.changelog.write_text(
+                    "## [Unreleased]\nDraft\n## 4.2.30\nOther\n## 4.2.3-beta\nPreview\n"
+                    f"## {heading} — 2026-12-27\n\n### Fixes\n\n- Café\n\n## 4.2.2\nOlder\n",
+                    encoding="utf-8-sig",
+                )
+                self.assertEqual(orchestrator._changelog_section(self.changelog, "4.2.3"), "### Fixes\n\n- Café")
+
+    def test_missing_changelog_or_unreleased_only(self):
+        self.assertEqual(orchestrator._changelog_section(self.changelog, "4.2.3"), "")
+        self.changelog.write_text("## [Unreleased]\nDraft\n", encoding="utf-8")
+        orchestrator._release_notes_file(self.root, "4.2.3", "", None, {})
+        self.assertEqual(self.notes.read_text(encoding="utf-8"), "## VWA v4.2.3\n")
+
+    def test_inline_notes_and_manual_files_take_precedence(self):
+        self.changelog.write_text("## 4.2.3\nChanges\n", encoding="utf-8")
+        data = {"rev_payload": "main", "stage1_payloads": ["setup.exe"]}
+        orchestrator._release_notes_file(self.root, "4.2.3", "Summary", None, data)
+        self.assertEqual(self.notes.read_text(encoding="utf-8"), "## VWA v4.2.3\n\nSummary\n")
+        self.notes.write_bytes(b"Manual")
+        orchestrator._release_notes_file(self.root, "4.2.3", "", None, {})
+        self.assertEqual(self.notes.read_bytes(), b"Manual")
+        with self.assertRaises(FileNotFoundError):
+            orchestrator._release_notes_file(self.root, "4.2.3", "", self.root / "missing.md", {})
+
+    def test_resumed_publish_uses_only_pinned_payloads_or_explicit_file(self):
+        self.changelog.write_text("## 4.2.3\nChanges\n", encoding="utf-8")
+        payloads = ["VWA-Setup-4.2.3-x64.exe", "VWA-Program-Update.zip"]
+        assets = [{"name": name} for name in [*payloads, "release-assets.json"]]
+        orchestrator._write_json(self.root / "UPLOAD_MANIFEST.json", {"assets": assets})
+        data = {"commit_sha": "c" * 40, "rev_payload": "a" * 40, "rev_meta": "b" * 40, "stage1_payloads": payloads}
+        custom = self.root / "custom.md"
+        custom.write_bytes(b"Custom")
+        for extra, expected in [([], self.notes), (["--notes-file", str(custom)], custom)]:
+            orchestrator.save_state(self.root, {"completed_stages": list(orchestrator.STAGES[:5]), "data": data})
+            with patch.object(orchestrator, "_run") as run:
+                run.return_value.stdout = json.dumps({"assets": assets})
+                orchestrator.main(["--mode", "full", "--version", "4.2.3", "--maint-root", str(self.root),
+                                   "--release-dir", str(self.root), "--through", "gh_publish", *extra])
+                command = run.call_args_list[0].args[0]
+                self.assertEqual(command[command.index("--notes-file") + 1], str(expected))
+        text = self.notes.read_text(encoding="utf-8")
+        self.assertIn("Changes", text)
+        for name in payloads:
+            self.assertIn(f"https://www.modelscope.cn/datasets/{orchestrator.MS_REPO}/resolve/{'a' * 40}/v4.2.3/{name}", text)
+        self.assertNotIn("release-assets.json", text)
+        self.assertEqual(custom.read_bytes(), b"Custom")
+
+
 class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
     def test_theme_tokens_check_nested_qml_and_ignore_comments_and_strings(self):
         with tempfile.TemporaryDirectory(prefix="vwa-qml-theme-", ignore_cleanup_errors=True) as tmp:

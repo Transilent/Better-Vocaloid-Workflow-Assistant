@@ -146,6 +146,12 @@ jobs:
           python -B tools/verify_packaging_safety.py
           python -B tools/release_gate.py --mode preflight --strict-mirrors
 
+      - name: Verify offline release plan
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw packaging/version.json | ConvertFrom-Json).version
+          python -B tools/release_orchestrator.py --version $version --mode full --maint-root . --dry-run
+
       - name: Run auto-discovered pure-Python L0 tests and architecture guards
         shell: pwsh
         run: |

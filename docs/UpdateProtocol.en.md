@@ -82,6 +82,10 @@ Choose GitHub directly, GitProxy, or automatic fallback. Check for updates, down
 ## Maintainer checks
 
 1. Keep `packaging/update-clients.json` and the released-client fixtures and hashes unchanged.
+   This registry records the 0.3.0, 0.4.0 and 0.4.1 snapshots of `src/updater.py` and
+   `tools/update_apply.py` with their historical root and tool allowlists. The 4.x updater
+   lives in `src/vwa/app/updater.py`. Its Velopack and hotfix tests live in
+   `tests/test_updater_velopack_and_hotfix.py` and do not load this registry.
 2. Preserve the first-hop allowlist as exactly `app.py`, `version.json`, and `tools/update_apply.py`; do not add new display modules to that hop.
 3. Publish canonical VWA packages through `portable_downloads.full` and `portable_downloads.jpn`. For split delivery, publish the matching full or JPN portable metadata and header without mixing variants.
 4. Keep top-level `release-assets.json` `archive` and `parts` compatible with the frozen BVWA-root `Install-Runtime` path. That projection is separate from canonical VWA package discovery.
