@@ -1227,13 +1227,13 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         return (load_review_report(job), {voice: resolve_review_audio_sources(job, voice)
                                           for voice in ('lead', 'backing', 'vocals')}) if job else ({}, {})
 
-    def _load(self, path, job='', artifact=None, workshop=None, open_review=False):
+    def _load(self, path, job='', artifact=None, workshop=None, open_review=False, after_load=None):
         from vwa.ui.quick_results import load_prepared_style
 
         if self.worker.kind:
             if self.worker.kind in ('tuning-loading', 'tuning-load'):
                 self.stopReviewAudio()
-                self._pending_load = (path, job, artifact, workshop, open_review)
+                self._pending_load = (path, job, artifact, workshop, open_review, after_load)
                 self.worker.cancel()
                 return True
             return False
@@ -1265,6 +1265,8 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             self._install_loaded(value, job=job, artifact=artifact, display_source=path,
                                  reload_session=None, handoff=handoff, style_profile=profile,
                                  review_data=review, open_review=open_review and self._pending_load is None)
+            if after_load and self._pending_load is None:
+                after_load()
             if workshop and getattr(self.parent(), 'route', '') == 'tuning':
                 self._show_prepared_workshop(job, profile)
 

@@ -887,3 +887,93 @@ class PhraseDirectory(QObject):
 
         owner._command('handoff', '正在导出虚拟歌手工程…', work, finish)
 
+    @Slot('QVariantMap', result='QVariantMap')
+    def previewHarmony(self, options):
+        from vwa.tuning.harmony_generator import preview_harmony
+        from vwa.tuning.harmony_native import HOSTS
+
+        project = self.tuning.project
+        if not project or project.snapshot.format not in HOSTS or not self.track:
+            return {}
+        clock = project.snapshot.score.geometry[1].clock
+        notes = [SimpleNamespace(id=n['id'], pitch=n['pitch'], start_sec=n['start'], end_sec=n['end'],
+                                 start_tick=clock.to_position(n['start']), end_tick=clock.to_position(n['end']))
+                 for n in self.notes()]
+        score = SimpleNamespace(tracks=[SimpleNamespace(notes=notes)], geometry=project.snapshot.score.geometry)
+        try:
+            return preview_harmony(score, phrases=[p.note_ids for p in self.items],
+                                   phrase_indices=sorted(self.selected), **options)
+        except (TypeError, ValueError):
+            return {}
+
+    @Slot('QVariantMap', result=bool)
+    def generateHarmony(self, options):
+        from uuid import uuid4
+        from vwa.app.vwa_io import publish_without_overwrite
+        from vwa.formats.project_io import read_source
+        from vwa.tuning.harmony_native import write_harmony
+        from vwa.tuning.tuning_workflow import export_current_project
+
+        owner = self.tuning
+        if not owner._can_edit_regions() or not owner._flush_draft() or not self.previewHarmony(options).get('note_count'):
+            return False
+        project, job, artifact = owner.project, owner.job, owner.artifact
+        source = Path(owner._display_source or project.snapshot.path)
+        path = source.with_name(f'{source.stem}-Harmony-{uuid4().hex[:8]}{source.suffix}')
+        index = project.tracks[self.track]['index']
+        positions = {n['id']: i for i, n in enumerate(self.notes())}
+        groups = [[positions[k] for k in p.note_ids if k in positions] for p in self.items]
+        selected = sorted(self.selected)
+        try:
+            export = owner._studio_options() if project.has_score_changes or owner._regions or owner._expression_gestures else None
+        except ValueError as error:
+            owner._error(error)
+            return False
+        amounts, gestures = dict(owner._studio_amounts), owner._expression_gestures
+
+        def work(stop, send):
+            staged = path.with_name(f'.vwa-{uuid4().hex}{path.suffix}')
+            base = path.with_name(f'.vwa-{uuid4().hex}{path.suffix}')
+            try:
+                snap = project.snapshot
+                if export:
+                    export_current_project(source, project.sha256, export, base, amounts,
+                                           expression_gestures=gestures, job=job, progress=send)
+                    snap = read_source(base)
+                notes = sorted(snap.score.tracks[index].notes, key=lambda n: n.start_tick)
+                if len(notes) != len(positions):
+                    raise ValueError('The edited note inventory changed during export.')
+                phrases = [[notes[i].id for i in group] for group in groups]
+                summary = write_harmony(snap, staged, track_index=index, phrases=phrases,
+                                        phrase_indices=selected, **options)
+                if stop.is_set():
+                    raise InterruptedError()
+                if not publish_without_overwrite(staged, path):
+                    raise FileExistsError(path)
+                return summary['track_index']
+            finally:
+                staged.unlink(missing_ok=True)
+                base.unlink(missing_ok=True)
+
+        def finish(number):
+            songs = getattr(owner.parent(), 'songs', None)
+
+            def record(active):
+                if songs and hasattr(songs, 'record_stage_output'):
+                    songs.record_stage_output('tuning', dict(active_project_path=str(active), last_export_path=str(path)),
+                                              job=job or None, source=str(source))
+
+            def undo():
+                owner._load(str(source), job, artifact, after_load=lambda: record(source))
+
+            def loaded():
+                owner.focusTrack(next(key for key, row in owner.project.tracks.items() if row['index'] == number))
+                owner._history.push_command(tr('生成和声轨'), undo,
+                                            lambda: owner._load(str(path), job), skip_initial_redo=True)
+                record(path)
+                owner.changed.emit()
+
+            owner.state = 'ready'
+            owner._load(str(path), job, after_load=loaded)
+
+        return owner._command('harmony', '生成和声轨', work, finish)

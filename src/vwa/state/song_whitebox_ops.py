@@ -16,6 +16,7 @@ import re
 from typing import Any
 from uuid import uuid4
 
+from vwa.analysis.diatonic import estimated_key as _estimated_key
 from vwa.analysis.phrase_segmenter import format_note_lyrics, segment_vocal_phrases
 from vwa.app.vwa_io import atomic_json, publish_without_overwrite
 from vwa.app.vwa_paths import DATA_ROOT
@@ -92,22 +93,6 @@ def _load_review_issues(job: Path) -> list[dict[str, Any]]:
                     seen.add(key)
                     items.append(row)
     return items
-
-
-def _estimated_key(notes):
-    from vwa.analysis.vocal_structure import DIATONIC_SCALES
-
-    weights = Counter()
-    for n in notes:
-        weights[n.pitch % 12] += max(0, n.end_sec - n.start_sec)
-    if not weights.total():
-        return dict(tonic=None, mode=None, scale_pcs=[], confidence=0)
-    # Relative major/minor share the same scale. Break ties by tonic and dominant duration.
-    coverage, _, root, mode, scale = max(
-        (sum(weights[pc] for pc in pcs), weights[r] + .5 * weights[(r + 7) % 12], r, mode, pcs)
-        for major, pcs in DIATONIC_SCALES for r, mode in ((major, 'major'), ((major + 9) % 12, 'minor')))
-    return dict(tonic='C C# D D# E F F# G G# A A# B'.split()[root], mode=mode, scale_pcs=sorted(scale),
-                confidence=round(coverage / weights.total() * min(1, len(weights) / 7), 3))
 
 
 def _audit_notes(notes, targets, scale, anomalies, operations, reference):
@@ -911,3 +896,48 @@ def diff_rendered_vocal(
         atomic_json(out, report)
         report_path = str(out)
     return {**report, 'report_path': report_path, 'song_revision': doc.get('song_revision', 0)}
+
+
+def generate_harmony_track(job, *, source=None, output=None, track_index=0, actor='agent',
+                           if_revision=None, command_id=None, note='', dry_run=False, mode='upper_3rd',
+                           key='auto', scope='all', phrase_indices=None, min_pitch=48, max_pitch=79,
+                           min_note_ms=90., pitch_damp=.65, loudness_db=-4., soften_backing=True,
+                           onset_shift_ms=12., release_trim_ms=20., _asset=Path):
+    """Append a backing track to a new checkpointed project copy."""
+    payload = _request(locals())
+    from vwa.tuning.harmony_generator import preview_harmony
+    from vwa.tuning.harmony_native import write_harmony
+
+    action = 'generate_harmony_track'
+    doc, replay = prepare_mutation(job, actor, command_id, if_revision, action=action, request_payload=payload)
+    if replay:
+        return replay
+    snap = _source(job, resolve_paths(job, doc), source, _asset)
+    phrases, _, _ = _build_phrases(Path(job), snap, track_index)
+    settings = dict(track_index=track_index, phrases=[p['note_ids'] for p in phrases], scope=scope,
+                    phrase_indices=phrase_indices, mode=mode, key=key, min_pitch=min_pitch, max_pitch=max_pitch,
+                    min_note_ms=min_note_ms, pitch_damp=pitch_damp, loudness_db=loudness_db,
+                    soften_backing=soften_backing, onset_shift_ms=onset_shift_ms, release_trim_ms=release_trim_ms)
+    if dry_run:
+        return dict(preview_harmony(snap.score, **settings), dry_run=True)
+    if not output and snap.path.parent.resolve().is_relative_to(Path(job).resolve()):
+        output = snap.path.with_name(f'harmony-{uuid4().hex[:12]}{snap.path.suffix}')
+    path, staged = _destination(job, 'exports', 'harmony', snap.path.suffix, output)
+    if (path.parent.resolve() != snap.path.parent.resolve()
+            and (snap.format == 'acep' or any(not m.embedded and m.reference and not Path(m.reference).is_absolute()
+                                              for m in snap.score.geometry[1].native.media))):
+        raise ValueError('Keep the harmony project beside its source to preserve audio references.')
+    try:
+        summary = write_harmony(snap, staged, **settings)
+
+        def apply(current):
+            current['tuning'].update(active_project_path=str(path))
+            if not publish_without_overwrite(staged, path):
+                raise FileExistsError(path)
+
+        return commit_song_mutation(
+            job, action=action, actor=actor, command_id=command_id, request_payload=payload, asset_paths=[path],
+            if_revision=doc.get('song_revision', 0), mutate_fn=apply, note=note or summary['track_name'],
+            summary_zh='已生成和声轨', result=dict(summary, file=str(path), format=snap.format))
+    finally:
+        staged.unlink(missing_ok=True)

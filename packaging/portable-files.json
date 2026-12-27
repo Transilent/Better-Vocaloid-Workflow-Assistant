@@ -422,6 +422,10 @@
       "source": "src/quick_ui/TuningEmptyLauncher.qml"
     },
     {
+      "file": "src/quick_ui/TuningHarmonyDialog.qml",
+      "source": "src/quick_ui/TuningHarmonyDialog.qml"
+    },
+    {
       "file": "src/quick_ui/TuningInlineDistillCard.qml",
       "source": "src/quick_ui/TuningInlineDistillCard.qml"
     },
@@ -684,6 +688,10 @@
     {
       "file": "src/vwa/analysis/audio_primitives.py",
       "source": "src/vwa/analysis/audio_primitives.py"
+    },
+    {
+      "file": "src/vwa/analysis/diatonic.py",
+      "source": "src/vwa/analysis/diatonic.py"
     },
     {
       "file": "src/vwa/analysis/expression_component.py",
@@ -1536,6 +1544,14 @@
     {
       "file": "src/vwa/tuning/expression_proposal.py",
       "source": "src/vwa/tuning/expression_proposal.py"
+    },
+    {
+      "file": "src/vwa/tuning/harmony_generator.py",
+      "source": "src/vwa/tuning/harmony_generator.py"
+    },
+    {
+      "file": "src/vwa/tuning/harmony_native.py",
+      "source": "src/vwa/tuning/harmony_native.py"
     },
     {
       "file": "src/vwa/tuning/lyric_alignment_diff.py",

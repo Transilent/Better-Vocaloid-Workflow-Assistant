@@ -4,6 +4,8 @@ import math
 
 import numpy as np
 
+from vwa.analysis.diatonic import DIATONIC_SCALES
+
 FRAME = .01
 MIN_NOTE_DURATION = .070
 MIN_SPLIT_MARGIN = .030
@@ -268,12 +270,6 @@ def segment_vocal_notes(midi, step, *, note_edits=(), min_duration=MIN_NOTE_DURA
                 )
                 notes = notes[:first_i] + [merged_note] + notes[last_i + 1:]
     return _refresh_links(notes)
-
-
-DIATONIC_SCALES = tuple(
-    (root, frozenset((root + degree) % 12 for degree in (0, 2, 4, 5, 7, 9, 11)))
-    for root in range(12)
-)
 
 
 def note_body_span(midi, step, note):

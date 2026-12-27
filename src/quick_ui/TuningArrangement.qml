@@ -31,6 +31,13 @@ Item {
     signal auditionRequested()
     signal renderDiffCloseRequested()
 
+    TuningHarmonyDialog {
+        id: harmony
+        controller: panel.controller
+        theme: panel.theme
+        selectedCount: panel.selectedCount
+    }
+
     function openDistillCard() {
         if (controller.styleBoard) controller.styleBoard.refreshBoardLibrary()
         distillOpen = true
@@ -161,6 +168,11 @@ Item {
                             leadingGlyph: panel.controller.reviewAudioPlayingId ? "pause" : "play"
                             text: panel.controller.reviewAudioPlayingId ? panel.t("停止试听") : panel.t("播本句 (Space)")
                             onClicked: panel.auditionRequested()
+                        }
+                        Button {
+                            objectName: "tuningOpenHarmonyButton"
+                            text: panel.t("生成和声轨…")
+                            onClicked: harmony.open()
                         }
                         UiStatusDot {
                             theme: panel.theme

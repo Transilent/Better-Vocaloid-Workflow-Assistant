@@ -17,7 +17,7 @@ MODULES = {
                'project_score_reader score_contract score_ir score_model svp_adapter svp_curve_codec ustx_adapter '
                'ustx_curve_codec ustx_tuning vocaloid_curve_codec vocaloid_english vocaloid_pitch vprx_adapter '
                'vpr_adapter vsqx_adapter xml_engine',
-    'tuning': 'curve_edit_engine curve_evaluator curve_fit curve_follow desktop_score edit_plan edit_policy '
+    'tuning': 'harmony_generator harmony_native curve_edit_engine curve_evaluator curve_fit curve_follow desktop_score edit_plan edit_policy '
               'expression_proposal lyric_alignment_diff note_edit_engine note_field_specs preset_documents '
               'score_edit_engine style_catalog style_helpers style_measurement style_patch style_pitch '
               'style_presets tuning_clock tuning_engine tuning_execution tuning_expression_helpers tuning_native '
@@ -28,7 +28,7 @@ MODULES = {
     'state': 'host_finalizer legacy_reader mcp_runtime_tier preset_sqlite_store preset_store project_state '
              'song_commands song_edit_contract song_edit_service song_ops_service song_whitebox_ops '
              'task_contract task_index task_store ui_state',
-    'analysis': 'audio_primitives expression_component phrase_segmenter pitch_accuracy score_matching '
+    'analysis': 'diatonic audio_primitives expression_component phrase_segmenter pitch_accuracy score_matching '
                 'transcription_quality vocal_analyzer vocal_structure voice_roles',
     'preparation': 'artifact_cache lyrics_sources preparation_languages separation_artifacts workflow workflow_graph',
 }

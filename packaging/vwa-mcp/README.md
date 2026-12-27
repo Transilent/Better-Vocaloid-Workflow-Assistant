@@ -56,7 +56,7 @@ and `artifact_changed` on resume. With `VWA_JOBS_DIR`, saved style cards use its
 Use the bundled Python from `VWA_DESKTOP_ROOT` and inspect `get_diagnostics` for effective
 roots, `world_ready`, `export_runtime_ready` and `writable_check`.
 
-Call `song_ops` with `project`, `action` and an `args` object. Discover the 25 actions with
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 26 actions with
 `describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
 Relative paths start at the song directory. Absolute inputs must stay in that directory or the
 exchange root. Use a fresh song-local `output` with the source extension.
@@ -64,13 +64,14 @@ exchange root. Use a fresh song-local `output` with the source extension.
 | Action | Keys in `args` |
 | --- | --- |
 | `inspect_phrases` | `source`, `track_index`, `voice`, `attach_reference_lyrics` (text, not a filename) |
+| `generate_harmony_track` | `source`, `output`, `track_index`, `mode`, `key`, `scope`, `phrase_indices`, `min_pitch`, `max_pitch`, `min_note_ms`, `pitch_damp`, `loudness_db`, `soften_backing`, `onset_shift_ms`, `release_trim_ms`, `dry_run` |
 | `arrange_phrase_styles` | `source`, `output`, `track_index`, `default_style`, `assignments`, `expression_density` |
 | `inject_reference_to_score` | `source`, `output`, `audio_path` or `voice_sources` (voice to path), `strength`, `expression_options`, `expression_density` |
 | `distill_style_card` | Required `name`, optional `source`, `reference_audio`, `track_index`, `phrase_indices`, `spans` (seconds), `tags`, `output_json`, `save_to_library` |
 | `diff_rendered_vocal` | Required `rendered_audio`, optional `reference_audio`, `source`, `track_index`, `global_offset_s`, `transpose_semitones`, `save_report` |
 | `finalize_host_project` | Optional `source`, `target_host`, `voicebank_name`, `backing_audio`, `package_dir`, `output`, `strip_silent_audio`, `strip_empty_vocal_tracks`, `max_pts_per_note`, `dry_run`, plus `actor`, `if_revision`, `command_id`, `note` |
 
-`arrange_phrase_styles`, `inject_reference_to_score` and `finalize_host_project` accept `actor`, `if_revision`, `command_id` and `note` for mutations.
+`generate_harmony_track`, `arrange_phrase_styles`, `inject_reference_to_score` and `finalize_host_project` accept `actor`, `if_revision`, `command_id` and `note` for mutations.
 Reuse the same ID and arguments for retries. On `revision_conflict`, read `get_journal` again.
 For dual display, supply matching Hanzi for a score with pinyin notes. Unmatched text can fall back to score lyrics.
 Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `source` (alias `mode`) to
@@ -78,3 +79,12 @@ Use zero-based `phrase_indices` or `phrase_index` in each assignment. Set `sourc
 Optional controls are `strength`, `pitch`, `pitch_amount`, `dynamics`, `adherence` and `transition_ms`.
 Density accepts `editable` (default), `dense` or `original`. Check the host mapping in `capability_negotiation`.
 `inject_reference_to_score`, `distill_style_card` and `diff_rendered_vocal` require the desktop server (`finalize_host_project` runs in `lightweight_score` for same-host validation/packaging; cross-host conversion requires `LibreSVIP`). Injection rejects confidence below 0.8 before publication.
+
+
+### Harmony tracks
+
+Use `song_ops` with action `generate_harmony_track` and arguments such as
+`{"source":"lead.svp","mode":"upper_3rd","key":"C major","scope":"phrases","phrase_indices":[0],"dry_run":true}`.
+Indices match `inspect_phrases`. Omit the scope for the whole track and the key for automatic detection.
+Set `dry_run` to false and supply `if_revision` and a unique `command_id` to activate a new project copy.
+Use `undo_last` to restore the prior song state.

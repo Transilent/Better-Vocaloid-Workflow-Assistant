@@ -137,6 +137,7 @@ def file_to_domain(rel: str) -> str:
         "src/quick_ui/TuningTimeline.qml",
         "src/quick_ui/TuningLyricBatchDialog.qml",
         "src/quick_ui/TuningArrangement.qml",
+        "src/quick_ui/TuningHarmonyDialog.qml",
         "src/quick_ui/TuningInlineDistillCard.qml",
         "src/quick_ui/TuningStyleReferences.qml",
         "src/quick_ui/TuningStylePreview.qml",

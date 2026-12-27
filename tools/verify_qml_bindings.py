@@ -36,6 +36,7 @@ PAGE_CONTROLLERS: dict[str, str] = {
     'TuningStyleReferences.qml': 'styleBoard',
     'TuningInlineDistillCard.qml': 'tuning',
     'TuningArrangement.qml': 'tuning',
+    'TuningHarmonyDialog.qml': 'tuning',
     'ChorusPage.qml': 'chorus',
     'ChorusPairLane.qml': 'chorus',
     'ChorusPitchLane.qml': 'chorus',

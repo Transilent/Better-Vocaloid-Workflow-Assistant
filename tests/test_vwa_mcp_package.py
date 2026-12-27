@@ -99,6 +99,9 @@ class Smoke(unittest.TestCase):
             self.assertTrue(heavy['isError'])
             self.assertEqual(heavy['structuredContent']['code'], 'RUNTIME_REQUIRED')
             # Phase C2 lightweight_score white-box actions: inspect_phrases + arrange_phrase_styles
+            _, harmony = rpc(init, song('generate_harmony_track', source='test.svp'))
+            self.assertFalse(harmony['isError'], harmony)
+            self.assertGreater(harmony['structuredContent']['note_count'], 0)
             _, phrases_res, arranged_res = rpc(
                 init,
                 song('inspect_phrases', source='test.svp', attach_reference_lyrics='你好。'),

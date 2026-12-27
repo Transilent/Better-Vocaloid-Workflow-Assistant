@@ -932,3 +932,69 @@ def relocate_media(data, original):
     if edit is not None:
         data.update(edit.payload())
     return changes
+
+
+def append_vocal_track(data, index, name, parts, pitch_damp):
+    """Splice a new track and mixer strip without serializing any existing nodes."""
+    from copy import deepcopy
+
+    root, version, runs, compact = _parsed(data)
+    edit = _XmlEdits(data, root, runs, compact, None)
+    names = _NAMES[version]
+    ns = _namespace(root)
+    tracks = _elements(root, 'vsTrack')
+    track = deepcopy(tracks[index])
+    number = 'vsTrackNo' if version == 3 else 'tNo'
+    track_no = max((_integer(t, number, i) for i, t in enumerate(tracks)), default=-1)+1
+
+    def field(parent, key, value):
+        node = _child(parent, key)
+        if node is None:
+            node = ET.Element(ns+key)
+            parent.insert(0, node)
+        node.text = str(value)
+
+    def append_after(last, node):
+        end = edit.spans[last][2]
+        edit.add(end, end, ET.tostring(node, encoding='utf-8'))
+
+    field(track, names['name'], name)
+    field(track, number, track_no)
+    for i, part in enumerate(_elements(track, names['part'])):
+        if i not in parts:
+            track.remove(part)
+            continue
+        source, rows = parts[i]
+        notes = _elements(part, 'note')
+        for node in list(part):
+            if node.tag in (ns+names['controller'], ns+_PACKED_TAG):
+                part.remove(node)
+        at = list(part).index(notes[0])
+        events = sorted((event['pos'], vocaloid.CONTROLLER_NAMES[channel['name']][version-2], event['value'])
+                        for channel in source['controllers'] for event in channel['events'])
+        for tick, identity, value in events:
+            node = ET.Element(ns+names['controller'])
+            field(node, names['tick'], tick)
+            ET.SubElement(node, ns+names['value'], id=identity).text = str(value)
+            part.insert(at, node)
+            at += 1
+        selected = {idx: note for (idx, _), note in zip(rows, source['notes'])}
+        for j, node in enumerate(notes):
+            if j not in selected:
+                part.remove(node)
+                continue
+            note = selected[j]
+            for key, native in (('tick', 'pos'), ('duration', 'duration'), ('pitch', 'number')):
+                field(node, names[key], note[native])
+            for attr in node.iter(ns+names['value']):
+                if attr.get('id') == 'vibLen' and (attr.text or '').isdigit():
+                    attr.text = str(round(int(attr.text)*pitch_damp))
+    append_after(tracks[-1], track)
+    mixer = _child(root, 'mixer')
+    if mixer is not None:
+        units = _elements(mixer, 'vsUnit')
+        if index < len(units):
+            unit = deepcopy(units[index])
+            field(unit, number, track_no)
+            append_after(units[-1], unit)
+    return edit.payload()
