@@ -1618,6 +1618,10 @@
       "source": "src/vwa/tuning/timeline_scene.py"
     },
     {
+      "file": "src/vwa/tuning/tone_rescue.py",
+      "source": "src/vwa/tuning/tone_rescue.py"
+    },
+    {
       "file": "src/vwa/tuning/tuning_clock.py",
       "source": "src/vwa/tuning/tuning_clock.py"
     },

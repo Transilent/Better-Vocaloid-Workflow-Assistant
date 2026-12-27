@@ -11,6 +11,7 @@ from vwa.formats.host_capabilities import inspect_project_capabilities, requeste
 from vwa.state.project_state import PREPARATION_SCORE_SUFFIXES, job_state_lock, read_project, resolve_paths
 from vwa.state.song_commands import commit_song_mutation, prepare_mutation, read_journal
 from vwa.tuning.tuning_clock import SV_QUARTER
+from vwa.tuning.tone_rescue import note_targets as _note_targets
 from vwa.tuning.tuning_pitch_math import simplify
 from vwa.tuning.note_field_specs import SPECS
 from .song_edit_service import SongEditService
@@ -209,12 +210,6 @@ def _track_curves(score, index, placements=None):
                         yield name, ((part.offset + step * x, y)
                                      for x, y in enumerate(span['values'], span.get('offset', 0))
                                      if type(y) in (int, float))
-
-
-def _note_targets(score, index, placements):
-    return {f'{index}:{part.key}:{n.binding.native_path[-1]}': n
-            for part, placement in zip(score.geometry[1].tracks[index].placements, placements)
-            for n in placement.notes}
 
 
 def _curve_stats(score, index, placements, note_count, start=-float('inf'), end=float('inf'), preview=False):

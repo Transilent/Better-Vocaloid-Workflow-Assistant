@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -478,6 +479,29 @@ def _channel_support(host_capabilities: Any, feature: str) -> tuple[bool, str]:
     return status in ('direct', 'approximated'), str(getattr(cap, 'target_channel', '') or feature)
 
 
+def _tone_tip(notes, diffs):
+    """Limit pronunciation lookup to pitch alerts with Chinese score lyrics."""
+    if not any(re.search(r'[一-鿿]|[a-zü][1-6]$', str(n.get('lyric', '')), re.I) for n in notes):
+        return ''
+    from vwa.analysis.tone_alignment import analyze_tone_alignment
+
+    try:
+        rows = [dict(n, id=str(i)) for i, n in enumerate(notes)]
+        report = analyze_tone_alignment(rows, language='auto')
+    except (ValueError, KeyError, TypeError, OSError, ImportError) as error:
+        _LOG.debug('Skipping optional render tone analysis: %s', error)
+        return ''
+    flagged = {n['start'] for n in diffs if n['flag'] == 'pitch'}
+    for issue in report['issues']:
+        if issue['category'] == 'checked_tone_too_long' or (flagged and round(issue['start'], 3) not in flagged):
+            continue
+        tone = issue['tone']
+        hint = issue.get('rescue_hint') or {2: '字头低起上挑', 5: '字头低起上挑', 4: '字头抬高后回落'}.get(
+            tone, '检查字头滑音与前字的衔接')
+        return f"「{issue['lyric']}」第 {tone} 声可能倒字，可试用曲线救字，{hint}。"
+    return ''
+
+
 def analyze_vocal_render_diff(
     reference_audio: str | Path,
     rendered_audio: str | Path,
@@ -748,6 +772,7 @@ def analyze_vocal_render_diff(
                 advice = f'这句整体略偏低（{pitch_bias:+.0f}¢，容易显得发虚/掉气）。建议在 {host} 里把音高线托高{semi_hint}，{words_hint}尤其稳住句尾别往下坠。'
             _, pitch_channel = _channel_support(host_capabilities, 'pitch')
             advice = f'{_channel_label(pitch_channel or "pitchDelta")} · {advice}'
+            advice += _tone_tip(spec['notes'], note_diffs)
             _add_issue('pitch', sev, f'音准{direction} {pitch_bias:+.0f}¢（均差 {pitch_mae:.0f}¢）',
                        pitch_bias, 'cents', 'pitch', advice)
         if abs(vibrato_diff) >= 14.0:

@@ -114,16 +114,19 @@ class Smoke(unittest.TestCase):
             self.assertFalse(arranged_res['isError'], arranged_res)
             self.assertTrue(Path(arranged_res['structuredContent']['file']).is_file())
             # Wave 3-4 lightweight_score actions: audit_score + audit_tone_alignment + finalize_host_project
-            _, audited, tone_audited, fin_dry, fin_ok, fin_xhost = rpc(
+            _, audited, tone_audited, rescue, fin_dry, fin_ok, fin_xhost = rpc(
                 init,
                 song('audit_score', source='test.svp'),
                 song('audit_tone_alignment', source='test.svp'),
+                song('rescue_tone_pitch', source='test.svp', dry_run=True),
                 song('finalize_host_project', source='test.svp', voicebank_name='Asterian', dry_run=True),
                 song('finalize_host_project', source='test.svp', voicebank_name='Asterian'),
                 song('finalize_host_project', source='test.svp', target_host='ustx', voicebank_name='DiffSinger'),
             )
             self.assertFalse(audited['isError'], audited)
             self.assertFalse(tone_audited['isError'], tone_audited)
+            self.assertFalse(rescue['isError'], rescue)
+            self.assertTrue(rescue['structuredContent']['dry_run'])
             self.assertFalse(fin_dry['isError'], fin_dry)
             self.assertTrue(fin_dry['structuredContent']['host_ready'], fin_dry)
             self.assertFalse(fin_ok['isError'], fin_ok)

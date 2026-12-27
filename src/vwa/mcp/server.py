@@ -226,7 +226,7 @@ def get_diagnostics(scope):
 
 
 EDIT_ACTIONS = ['edit_notes', 'edit_curves', 'batch', 'preview_edits']
-WHITEBOX_ACTIONS = ['generate_harmony_track', 'audit_score', 'audit_tone_alignment', 'inspect_phrases', 'arrange_phrase_styles', 'distill_style_card',
+WHITEBOX_ACTIONS = ['generate_harmony_track', 'audit_score', 'audit_tone_alignment', 'rescue_tone_pitch', 'inspect_phrases', 'arrange_phrase_styles', 'distill_style_card',
                     'inject_reference_to_score', 'diff_rendered_vocal', 'finalize_host_project']
 SONG_ACTIONS = [*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'describe_capabilities', 'inspect_song', 'inspect_tuning',
                 'compare_lyrics', 'apply_tuning', 'inspect_mixdown', 'diff_mixdown',
@@ -343,6 +343,7 @@ TOOLS = (
      {**PROJECT, 'action': {'enum': SONG_ACTIONS}, 'args': {**OBJECT, 'description': (
          'audit_score accepts source, track_index and reference_text. inspect_tuning supports compact and curve_summary_only. '
          'audit_tone_alignment also accepts language (auto, zh, yue), include_rescued and min_severity. '
+         'rescue_tone_pitch accepts note_ids or min_severity, intensity (light/standard/strong) and dry_run. '
          'inspect_phrases accepts attach_reference_lyrics as text. '
          'generate_harmony_track supports mode, key, scope (all or phrases), phrase_indices and dry_run. '
          'arrange_phrase_styles uses assignments [{phrase_indices, source, card}] (zero-based). '

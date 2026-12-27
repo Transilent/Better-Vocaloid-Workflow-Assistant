@@ -76,7 +76,7 @@ and `artifact_changed` on resume. With `VWA_JOBS_DIR`, saved style cards use its
 Use the bundled Python from `VWA_DESKTOP_ROOT` and inspect `get_diagnostics` for effective
 roots, `world_ready`, `export_runtime_ready` and `writable_check`.
 
-Call `song_ops` with `project`, `action` and an `args` object. Discover the 27 actions with
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 28 actions with
 `describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
 Relative paths start at the song directory. Absolute inputs must stay in that directory or the
 exchange root. Use a fresh song-local `output` with the source extension.
@@ -84,6 +84,7 @@ exchange root. Use a fresh song-local `output` with the source extension.
 | Action | Keys in `args` |
 | --- | --- |
 | `audit_tone_alignment` | `source`, `track_index`, `language` (`auto`/`zh`/`yue`), `reference_text`, `include_rescued`, `min_severity` (`medium`/`high`/`info`) |
+| `rescue_tone_pitch` | `source`, `output`, `track_index`, `language`, `reference_text`, `note_ids` (from audit) or `min_severity` (default `high`), `intensity` (`light`/`standard`/`strong`), `dry_run`, `if_revision`, `command_id`, `actor`, `note` |
 | `inspect_phrases` | `source`, `track_index`, `voice`, `attach_reference_lyrics` (text, not a filename) |
 | `generate_harmony_track` | `source`, `output`, `track_index`, `mode`, `key`, `scope`, `phrase_indices`, `min_pitch`, `max_pitch`, `min_note_ms`, `pitch_damp`, `loudness_db`, `soften_backing`, `onset_shift_ms`, `release_trim_ms`, `dry_run` |
 | `arrange_phrase_styles` | `source`, `output`, `track_index`, `default_style`, `assignments`, `expression_density` |
@@ -140,3 +141,13 @@ Follow this deterministic sequence for any song job:
 - Repository overview for LLMs: `llms.txt`
 - Full MCP action & argument reference (ZH): `docs/AgentMCP.zh-CN.md`
 - MCP config example: `packaging/agent-mcp.example.json`
+
+### Tone rescue
+
+Preview note IDs from `audit_tone_alignment` with `dry_run=true`. Keep the same
+track and language. A live edit creates a checkpointed native copy. Check
+`after_rescued_count` and audition the result. Use `undo_last` to roll back.
+
+Design decision (Build) — The approved scout found that 0243 and JyutFit score
+tone fit and ToneCraft generates lyrics. Fixed lyrics and melody need a separate,
+replaceable contour planner. Keep native encoding in ScoreEditEngine.

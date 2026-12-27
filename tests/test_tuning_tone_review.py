@@ -89,6 +89,24 @@ class TuningToneReviewTests(unittest.TestCase):
                 wait_until(lambda: tuning.reviewCategoryFilter == 'tone_clash', 2, 'tone filter', fatal=warnings)
                 self.assertEqual(len(tuning.reviewItems), 1)
 
+                item = tuning.reviewItems[0]
+                self.assertTrue(item['canFix'], item)
+                self.assertEqual(item['fixLabel'], '曲线救字')
+                note = tuning.project.notes[item['note_id']]
+                original = note.get('drawReason', '')
+                note['drawReason'] = 'locked'
+                self.assertFalse(tuning.reviewItems[0]['canFix'])
+                self.assertEqual(tuning.reviewItems[0]['fixBlockReason'], 'locked')
+                note['drawReason'] = original
+                self.assertTrue(tuning.applyReviewFix(item['id']))
+                self.assertEqual(len(tuning.project.pitch_strokes), 1)
+                self.assertEqual(len(tuning.project.pitch_strokes[0]['points']), 4)
+                self.assertEqual(tuning.reviewItems, [])
+                tuning.undo()
+                self.assertEqual(tuning.project.pitch_strokes, ())
+                self.assertEqual(tuning.reviewItems[0]['id'], item['id'])
+                QTest.qWait(50)
+
                 # Locate & dismiss
                 item_id = tuning.reviewItems[0]['id']
                 tuning.focusReviewItem(item_id)

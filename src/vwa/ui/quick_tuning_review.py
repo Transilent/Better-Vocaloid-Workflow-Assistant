@@ -22,7 +22,7 @@ _REVIEW_CATEGORIES = {
     'cantonese_tone_mild': ('tone_clash', '粤语轻度协音'),
     'checked_tone_too_long': ('tone_clash', '入声过长'),
 }
-_REVIEW_FIXES = frozenset(('set_pitch', 'delete_note', 'merge_next', 'split_note', 'insert_note'))
+_REVIEW_FIXES = frozenset(('rescue_tone_pitch', 'set_pitch', 'delete_note', 'merge_next', 'split_note', 'insert_note'))
 
 
 def _tone_review_reason(issue):
@@ -383,6 +383,10 @@ class QuickTuningReviewMixin:
                 item_id = f'tone:{tid}:{issue["note_id"]}:{cat}:{idx}'
                 if item_id in self._review_items:
                     continue
+                action = {}
+                if fmt in HOSTS and cat != 'checked_tone_too_long':
+                    action = dict(type='rescue_tone_pitch', tone=issue['tone'], language=detected,
+                                  delta_pitch=issue.get('delta_pitch', 0), intensity='standard')
                 self._review_items[item_id] = {
                     'id': item_id, 'phrase_id': '', 'start': float(issue['start']), 'end': float(issue['end']),
                     'pitch': int(issue['pitch']), 'voice': voice, 'trackId': tid,
@@ -390,7 +394,7 @@ class QuickTuningReviewMixin:
                     'tier': 'high' if sev == 'high' else 'secondary', 'severity': sev,
                     'note_id': issue['note_id'], 'partner': issue.get('prev_note_id', ''),
                     'lyric': str(issue.get('lyric') or ''), 'reason': _tone_review_reason(issue),
-                    'tags': [], 'action': {}, 'insert_id': '',
+                    'tags': [], 'action': action, 'insert_id': '',
                 }
 
     def _review_draft_resolutions(self):
@@ -422,6 +426,8 @@ class QuickTuningReviewMixin:
     @staticmethod
     def _review_fix_label(action, note_pitch):
         kind = action.get('type')
+        if kind == 'rescue_tone_pitch':
+            return tr('曲线救字')
         if kind == 'set_pitch':
             target = action.get('pitch')
             if type(target) is int and 0 <= target <= 127:
@@ -500,6 +506,10 @@ class QuickTuningReviewMixin:
         target = editor.targets.get(row['note_id'])
         if target is None:
             return note.get('pitchReason') or note.get('timingReason') or '此音符不能修改。'
+        if kind == 'rescue_tone_pitch':
+            layer = self.project.pitch_layer
+            return (note.get('pitchReason') or note.get('drawReason')
+                    or (layer.reason(row['note_id'], note) if layer else '此音符不能修改。'))
         if kind == 'set_pitch':
             if row['note_id'] in editor.locked_ids or 'pitch' in editor.field_locks.get(row['note_id'], ()):
                 return target.pitch_reason or target.timing_reason or '此音符已锁定，无法修改音高。'
@@ -956,7 +966,20 @@ class QuickTuningReviewMixin:
             if not row['trackId']:
                 raise ValueError('找不到对应的工程声部。')
             base = self._review_base()
-            project = self._review_project(base, normalize_edits(self._review_fix_edits(row, base)))
+            if row['action']['type'] == 'rescue_tone_pitch':
+                from vwa.analysis.tone_alignment import plan_tone_rescue_points
+
+                if reason := self._review_fix_block_reason(row):
+                    raise ValueError(reason)
+                identity, action = row['note_id'], row['action']
+                note = base.notes[identity]
+                points = plan_tone_rescue_points(note['end'] - note['start'], action['tone'], action['language'],
+                                                 intensity=action['intensity'], delta_pitch=action['delta_pitch'])
+                samples = [[note['start'] + t, cents] for t, cents in points]
+                strokes = base.pitch_layer.gesture(base.pitch_strokes, base.note_patches, identity, 'draw', samples)
+                project = base.with_edits(base.note_edits, strokes)
+            else:
+                project = self._review_project(base, normalize_edits(self._review_fix_edits(row, base)))
             self._commit_review_score(project, [item_id], item_id)
             return True
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:

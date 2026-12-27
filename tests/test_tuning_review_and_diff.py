@@ -223,6 +223,9 @@ class PhraseWorkspaceTests(unittest.TestCase):
     def setUpClass(cls):
         if HAS_PYSIDE6:
             from PySide6.QtGui import QGuiApplication
+            import gc
+            # Release the preceding workspace on the GUI thread before starting new workers.
+            gc.collect()
             cls._app = QGuiApplication.instance() or QGuiApplication([])
 
     @unittest.skipUnless(HAS_PYSIDE6, 'PySide6 not installed')

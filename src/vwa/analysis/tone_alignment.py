@@ -339,6 +339,30 @@ def _mandarin(prev, tone, delta, duration, following, *, raw_tone=None):
             return 'tone2_steep_drop', 'medium'
 
 
+RESCUE_INTENSITIES = ('light', 'standard', 'strong')
+
+
+def plan_tone_rescue_points(duration_s, tone, language='zh', *, intensity='standard', delta_pitch=0):
+    """Return note-relative seconds and cents. Keep the dip inside the sampled onset."""
+    if intensity not in RESCUE_INTENSITIES:
+        raise ValueError('Unknown rescue intensity.')
+    if not 0 < duration_s < float('inf'):
+        raise ValueError('Expected a positive finite duration.')
+    scale = (.65, 1., 1.35)[RESCUE_INTENSITIES.index(intensity)]
+    if tone == 2 or (language == 'yue' and tone == 5):
+        shape = [(0., -130), (.12, -115), (.32, -20), (.52, 0), (1., 0)]
+    elif language == 'zh' and tone == 3:
+        dip = min(.18, .08 / duration_s)
+        shape = [(0., -15), (dip, -120), (.50, 0), (1., 0)]
+    elif tone == 4:
+        shape = [(0., 80), (.14, 70), (.48, 5), (.90, -55), (1., -45)]
+    else:
+        return [(0., 0.), (duration_s, 0.)]
+    if duration_s < .10:
+        scale = min(scale, 80 / max(abs(y) for _, y in shape))
+    return [(x * duration_s, y * scale) for x, y in shape]
+
+
 def _rescued(stats, tone, language, *, delta_pitch=0):
     if not stats:
         return False

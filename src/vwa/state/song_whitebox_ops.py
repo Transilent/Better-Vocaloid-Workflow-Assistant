@@ -34,6 +34,7 @@ from vwa.state.song_ops_service import (
     _assets, _curve_stats, _destination, _note_targets, _request, _source, _track_curves,
 )
 from vwa.tuning import style_catalog
+from vwa.tuning.tone_rescue import score_notes_for_track as _score_notes_for_track
 from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning.style_patch import recipe_has_pitch
 from vwa.tuning.style_presets import region_settings
@@ -46,21 +47,6 @@ def _voice_for_track(score, track_index: int) -> str:
     if any(k in name for k in ('backing', 'harmony', '和声', 'コーラス')):
         return 'backing'
     return 'lead'
-
-
-def _score_notes_for_track(score, track_index: int) -> list[dict[str, Any]]:
-    track = score.tracks[track_index]
-    return [
-        {
-            'id': n.id or f'{track_index}:{idx}',
-            'trackId': str(track_index),
-            'start': float(n.start_sec),
-            'end': float(n.end_sec),
-            'pitch': int(n.pitch),
-            'lyric': str(n.lyric or ''),
-        }
-        for idx, n in enumerate(track.notes)
-    ]
 
 
 def _is_pinyin_dominant(notes: list[dict[str, Any]]) -> bool:
@@ -139,11 +125,33 @@ def _audit_notes(notes, targets, scale, anomalies, operations, reference):
         operations.extend(dict(op='update', note_id=k, patch={'lyric': v}) for k, v in edits.items())
 
 
+def _tone_language(job, doc, language, _asset):
+    from vwa.preparation.preparation_languages import load_preparation_request
+
+    if language == 'auto':
+        hint = str(doc.get('language') or '').strip().lower()
+        if not hint and _asset(Path(job) / 'request.json').is_file():
+            hint = str(load_preparation_request(job).get('language') or '').strip().lower()
+        return hint or language
+    return language
+
+
+def _tone_context(job, score, i, notes, reference, confirmed):
+    ref = None
+    if not reference and any(_LATIN_SYLLABLE_RE.fullmatch(n['lyric']) for n in notes):
+        ref = lyrics_sources.load_reference_lyrics(job, voice=_voice_for_track(score, i))
+        reference = ref.display_text if ref else None
+    phrases = segment_vocal_phrases(notes, track_id=str(i), confirmed_phrases=confirmed,
+                                     raw_text=reference or '', cues=ref.cues if ref else None)
+    groups = [tuple(n['id'] for n in notes if p.start <= n['start'] < p.end)
+              if p in confirmed else p.note_ids for p in phrases]
+    return reference, groups
+
+
 def audit_tone_alignment(job, *, source=None, track_index=None, language='auto', reference_text=None,
                          include_rescued=False, min_severity='medium', _asset=Path):
     """Read native contours and attached lyrics without creating a mutation."""
     from vwa.analysis.tone_alignment import analyze_tone_alignment
-    from vwa.preparation.preparation_languages import load_preparation_request
     from vwa.tuning.harmony_native import HOSTS
     from vwa.tuning.tuning_native_pitch import snapshot_tone_sampler
 
@@ -154,31 +162,19 @@ def audit_tone_alignment(job, *, source=None, track_index=None, language='auto',
         raise ValueError('Invalid track_index.')
     if min_severity not in ('medium', 'high', 'info'):
         raise ValueError('Invalid min_severity.')
-    if language == 'auto':
-        hint = str(doc.get('language') or '').strip().lower()
-        if not hint and _asset(Path(job) / 'request.json').is_file():
-            hint = str(load_preparation_request(job).get('language') or '').strip().lower()
-        if hint in ('zh', 'yue'):
-            language = hint
-        elif hint and hint != 'auto':
-            return dict(source=str(snap.path), format=snap.format, language=hint,
-                        status='unsupported_language', tracks=[], issues=[],
-                        issue_count=0, rescued_count=0, resolved_count=0, truncated=False)
+    hint = _tone_language(job, doc, language, _asset)
+    if language == 'auto' and hint not in ('zh', 'yue', 'auto'):
+        return dict(source=str(snap.path), format=snap.format, language=hint,
+                    status='unsupported_language', tracks=[], issues=[],
+                    issue_count=0, rescued_count=0, resolved_count=0, truncated=False)
+    language = hint
     indices = range(len(score.tracks)) if track_index is None else [track_index]
     confirmed = load_confirmed_phrases(job)
     lead = max(indices, key=lambda i: len(score.tracks[i].notes), default=None)
     tracks, issues = [], []
     for i in indices:
         notes = _score_notes_for_track(score, i)
-        reference = reference_text if i == lead else None
-        ref = None
-        if not reference and any(_LATIN_SYLLABLE_RE.fullmatch(n['lyric']) for n in notes):
-            ref = lyrics_sources.load_reference_lyrics(job, voice=_voice_for_track(score, i))
-            reference = ref.display_text if ref else None
-        phrases = segment_vocal_phrases(notes, track_id=str(i), confirmed_phrases=confirmed,
-                                         raw_text=reference or '', cues=ref.cues if ref else None)
-        groups = [tuple(n['id'] for n in notes if p.start <= n['start'] < p.end)
-                  if p in confirmed else p.note_ids for p in phrases]
+        reference, groups = _tone_context(job, score, i, notes, reference_text if i == lead else None, confirmed)
         sampler = snapshot_tone_sampler(snap, i) if snap.format in HOSTS else None
         result = analyze_tone_alignment(notes, phrases=groups, reference_text=reference, language=language,
                                         include_rescued=include_rescued, pitch_sampler=sampler)
@@ -956,6 +952,52 @@ def diff_rendered_vocal(
         atomic_json(out, report)
         report_path = str(out)
     return {**report, 'report_path': report_path, 'song_revision': doc.get('song_revision', 0)}
+
+
+def rescue_tone_pitch(job, *, source=None, output=None, track_index=0, language='auto', reference_text=None,
+                      note_ids=None, min_severity='high', intensity='standard', dry_run=False, actor='agent',
+                      if_revision=None, command_id=None, note='', _asset=Path):
+    """Publish a verified native copy and journal it as one undoable edit."""
+    payload = _request(locals())
+    from vwa.tuning.tone_rescue import rescue_tone_pitch_in_snapshot, write_tone_rescue
+
+    action = 'rescue_tone_pitch'
+    doc, replay = prepare_mutation(job, actor, command_id, if_revision, action=action, request_payload=payload)
+    if replay:
+        return replay
+    snap = _source(job, resolve_paths(job, doc), source, _asset)
+    if not 0 <= track_index < len(snap.score.tracks):
+        raise ValueError('Invalid track_index.')
+    notes = _score_notes_for_track(snap.score, track_index)
+    reference, groups = _tone_context(job, snap.score, track_index, notes, reference_text, load_confirmed_phrases(job))
+    settings = dict(track_index=track_index, language=_tone_language(job, doc, language, _asset),
+                    reference_text=reference, phrases=groups, note_ids=note_ids,
+                    min_severity=min_severity, intensity=intensity)
+    if dry_run:
+        return rescue_tone_pitch_in_snapshot(snap, dry_run=True, **settings)
+    if not output and snap.path.parent.resolve().is_relative_to(Path(job).resolve()):
+        output = snap.path.with_name(f'tone_rescue-{uuid4().hex[:12]}{snap.path.suffix}')
+    path, staged = _destination(job, 'exports', 'tone_rescue', snap.path.suffix, output)
+    if (path.parent.resolve() != snap.path.parent.resolve()
+            and (snap.format == 'acep' or any(not m.embedded and m.reference and not Path(m.reference).is_absolute()
+                                              for m in snap.score.geometry[1].native.media))):
+        raise ValueError('Keep the rescued project beside its source to preserve audio references.')
+    try:
+        summary = write_tone_rescue(snap, staged, **settings)
+        if not summary['operations_count']:
+            return summary
+
+        def apply(current):
+            current['tuning'].update(active_project_path=str(path))
+            if not publish_without_overwrite(staged, path):
+                raise FileExistsError(path)
+
+        return commit_song_mutation(
+            job, action=action, actor=actor, command_id=command_id, request_payload=payload, asset_paths=[path],
+            if_revision=doc.get('song_revision', 0), mutate_fn=apply, note=note,
+            summary_zh='已完成曲线救字', result=dict(summary, file=str(path), format=snap.format))
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def generate_harmony_track(job, *, source=None, output=None, track_index=0, actor='agent',
