@@ -424,6 +424,27 @@ def extract_wheel(archive, directory, check=None):
                     dst.write(block)
 
 
+_TRANSIENT_WINERRORS = frozenset({5, 32, 33})
+
+
+def _is_transient_windows_lock(exc: OSError) -> bool:
+    if os.name != 'nt':
+        return False
+    return isinstance(exc, PermissionError) or getattr(exc, 'winerror', None) in _TRANSIENT_WINERRORS
+
+
+def _replace_tree_with_retry(src: Path, dst: Path, *, attempts: int = 12, base_delay: float = 0.08) -> None:
+    """Rename a staged component directory with bounded retry for Windows AV / DLL handle teardown."""
+    for attempt in range(max(1, attempts)):
+        try:
+            src.replace(dst)
+            return
+        except OSError as exc:
+            if attempt + 1 >= attempts or not _is_transient_windows_lock(exc):
+                raise
+            time.sleep(min(0.4, base_delay * (1.5 ** attempt)))
+
+
 def remove_owned_tree(path, root):
     """Only remove this component's disposable stage/backup, rejecting reparse points."""
     path, root = Path(path), Path(root).resolve()
@@ -440,7 +461,14 @@ def remove_owned_tree(path, root):
             attributes = candidate.lstat()
             if is_link_reparse(attributes, candidate):
                 raise ValueError('Cleanup target contains a reparse point')
-    shutil.rmtree(walk_root)
+    for attempt in range(8):
+        try:
+            shutil.rmtree(walk_root)
+            return
+        except OSError as exc:
+            if attempt >= 7 or not _is_transient_windows_lock(exc):
+                raise
+            time.sleep(min(0.35, 0.06 * (1.5 ** attempt)))
 
 
 def recover_verified_previous(root, ready, *, runtime=None):
@@ -454,7 +482,7 @@ def recover_verified_previous(root, ready, *, runtime=None):
         if destination.exists() or not backup.exists() or not ready(backup):
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
-        backup.replace(destination)
+        _replace_tree_with_retry(backup, destination)
         recovered = True
     return recovered
 
@@ -477,11 +505,11 @@ def replace_verified_tree(stage, destination, backup, root, ready):
         if ready(destination):
             # The current tree itself is last-known-good, so it becomes the rollback copy.
             remove_owned_tree(backup, root)
-            destination.replace(backup)
+            _replace_tree_with_retry(destination, backup)
             restore_source = backup
         else:
             remove_owned_tree(quarantine, root)
-            destination.replace(quarantine)
+            _replace_tree_with_retry(destination, quarantine)
             if previous_ready:
                 restore_source = backup
             elif ready(quarantine):
@@ -491,7 +519,7 @@ def replace_verified_tree(stage, destination, backup, root, ready):
         restore_source = backup
 
     try:
-        stage.replace(destination)
+        _replace_tree_with_retry(stage, destination)
         if not ready(destination):
             raise ValueError('Installed component failed metadata verification')
     except BaseException:
@@ -499,7 +527,7 @@ def replace_verified_tree(stage, destination, backup, root, ready):
             if destination.exists():
                 remove_owned_tree(destination, root)
             if restore_source is not None and restore_source.exists():
-                restore_source.replace(destination)
+                _replace_tree_with_retry(restore_source, destination)
         except (OSError, ValueError):
             # Keep the verified backup available for recovery on the next launch.
             pass

@@ -409,6 +409,8 @@ class RealtimeAuditionSession:
                 state['target_queue_frames'] = self.target_queue_frames
             self._output.set_playing(False)
             self._output.seek(frame=initial_frame, epoch=epoch)
+            callback_count = None
+            callback_at = time.perf_counter()
             state.update(state='paused', epoch=epoch)
             last_publish_at = 0.0
             last_published_state = None
@@ -445,6 +447,8 @@ class RealtimeAuditionSession:
                     self._output.set_playing(False)
                     actual_playing = False
                     native = dict(self._output.snapshot())
+                    callback_count = int(native['callback_count']) if 'callback_count' in native else None
+                    callback_at = time.perf_counter()
                 if latest_volume is not None:
                     self._renderer.set_volume(latest_volume)
                 if latest_parameters:
@@ -490,6 +494,8 @@ class RealtimeAuditionSession:
                             'phase': 'prepared', 'clock_quality': state['clock_quality'],
                         }
                     native = dict(self._output.snapshot())
+                    callback_count = int(native['callback_count']) if 'callback_count' in native else None
+                    callback_at = time.perf_counter()
                 queued = int(native['queued_frames'])
                 state['max_queue_frames'] = max(state['max_queue_frames'], queued)
                 at_end = int(self._renderer.position_frame) >= int(self._renderer.duration_frames)

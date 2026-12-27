@@ -256,6 +256,41 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(core.failed)
         self.assertEqual([row for row in events if row[0] == 'errorOccurred'], [])
 
+    def test_error_preserves_last_error_info_for_diagnostics(self):
+        events = []
+        core = RealtimePreviewPlayerCore(
+            'fixture.dll', cache_dir='unused', service_factory=Service,
+            event_sink=lambda name, *args: events.append((name, args)))
+        self.addCleanup(core.close)
+
+        self.assertTrue(core.open({'gain': 1.0}, position_ms=0, autoplay=True))
+        gen = core.generation
+        core._service.events.put({
+            'type': 'error',
+            'request_id': gen,
+            'error_type': 'NativeOutputError',
+            'phase': 'prepare',
+            'message': 'ma_device_init(shared WASAPI) failed',
+        })
+        core.poll()
+        self.assertTrue(core.failed)
+        self.assertEqual(core.last_error_info.get('error_type'), 'NativeOutputError')
+        self.assertEqual(core.last_error_info.get('phase'), 'prepare')
+
+        # A subsequent clean open + live_ready clears stale error info.
+        self.assertTrue(core.open({'gain': 1.0}, position_ms=0, autoplay=False))
+        gen2 = core.generation
+        core._service.events.put({
+            'type': 'live_ready',
+            'request_id': gen2,
+            'sample_rate': 48000,
+            'duration_frames': 48000,
+            'position_frame': 0,
+        })
+        core.poll()
+        self.assertFalse(core.failed)
+        self.assertEqual(core.last_error_info, {})
+
 
 if __name__ == '__main__':
     unittest.main()

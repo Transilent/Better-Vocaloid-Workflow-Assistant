@@ -229,7 +229,8 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             code = 'file_missing'
         elif isinstance(error, ImportError) or any(word in message for word in (
                 'dll load failed', '组件未就绪', '同时缺少', '缺少：', '配套文件中恢复',
-                '运行库与模型', '模型缺失', '尚未安装', '模型与组件')):
+                '运行库与模型', '模型缺失', '尚未安装', '模型与组件',
+                '找不到应用配置的 ffmpeg', '无法启动 ffmpeg')):
             code = 'dependency'
         elif 'sha-256' in message or type(error).__name__ == 'ChecksumMismatch':
             code = 'checksum'
@@ -237,12 +238,19 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             code = 'range'
         elif isinstance(error, MemoryError) or 'out of memory' in message:
             code = 'memory'
-        elif type(error).__name__ == 'NativeOutputError' or any(
-                word in message for word in ('887a0005', '887a0006', '887a0007', '887a0020', 'cuda error', 'directml 推理中断')):
+        elif type(error).__name__ in ('NativeOutputError', 'NativeDeviceError') or any(
+                word in message for word in (
+                    '887a0005', '887a0006', '887a0007', '887a0020', 'cuda error', 'directml 推理中断',
+                    'wasapi', 'ma_device_init', 'ma_device_start', 'ma_device_stop',
+                    'audclnt_e_', 'native output', 'native device', 'callback stopped responding',
+                    '连续试听设备不可用')):
             code = 'device'
         elif is_asr_timeout(message):
             code = 'asr_timeout'
-        elif exit_code or '退出码' in message or '进程提前结束' in message:
+        elif (exit_code or type(error).__name__ in ('ServiceStartError', 'ServiceUnavailable')
+                or any(word in message for word in (
+                    '退出码', '进程提前结束', '常驻试听进程未就绪', '常驻试听服务已退出',
+                    '常驻试听进程连接已断开', '常驻试听进程未运行', '常驻试听进程正在关闭', 'returncode='))):
             code = 'child_exit'
         elif isinstance(cause, ConnectionError) or type(error).__name__ == 'URLError':
             code = 'network'
@@ -254,9 +262,12 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
                 'urlopen error', 'connection reset', 'connection refused',
                 'remote end closed', 'ssl: eof')):
             code = 'network'
-        elif isinstance(cause, TimeoutError):
+        elif isinstance(cause, TimeoutError) or any(word in message for word in (
+                '连续试听准备超时', '处理超时')):
             code = 'runtime'
-        elif isinstance(error, ValueError):
+        elif isinstance(error, ValueError) or any(word in message for word in (
+                '混音参数', '音频采样率', '仅支持单声道或双声道', '没有可用音频流',
+                '解码失败', '源文件在解码准备期间发生变化', '没有可解码的采样')):
             code = 'invalid_input'
         elif isinstance(error, OSError):
             code = 'io'

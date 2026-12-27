@@ -266,6 +266,43 @@ class LocalJournal(unittest.TestCase):
         self.assertIn('<VWA_ROOT>', dep_json)
         self.assertIn('<USER_HOME>', dep_json)
 
+    def test_mixdown_preview_and_output_dir_classification(self):
+        from vwa.app import error_recovery
+        from vwa.mixdown.mixdown_transport import ServiceStartError, ServiceUnavailable
+
+        explained = error_recovery.explain(ValueError('任务目录不能是磁盘根目录、系统目录或网络位置。'))
+        self.assertEqual(explained['action'], 'output_directory')
+        self.assertEqual(explained['title'], '输出目录不可用')
+
+        self.assertEqual(
+            diag.failure_fields(RuntimeError('ma_device_init(shared WASAPI) failed: (-200)'))['code'],
+            'device',
+        )
+        self.assertEqual(
+            diag.failure_fields(RuntimeError('WASAPI output callback stopped responding'))['code'],
+            'device',
+        )
+        self.assertEqual(
+            diag.failure_fields(ServiceStartError('常驻试听进程未就绪（returncode=None）'))['code'],
+            'child_exit',
+        )
+        self.assertEqual(
+            diag.failure_fields(ServiceUnavailable('常驻试听进程正在关闭'))['code'],
+            'child_exit',
+        )
+        self.assertEqual(
+            diag.failure_fields(RuntimeError('连续试听准备超时（45 秒），已自动取消'))['code'],
+            'runtime',
+        )
+        self.assertEqual(
+            diag.failure_fields(RuntimeError('找不到应用配置的 FFmpeg，请先检查 VWA 的运行时依赖。'))['code'],
+            'dependency',
+        )
+        self.assertEqual(
+            diag.failure_fields(RuntimeError('解码失败：test.wav。'))['code'],
+            'invalid_input',
+        )
+
 
 class IssuePackageTests(unittest.TestCase):
     def test_strict_projection_drops_free_form_values_and_identifiers(self):

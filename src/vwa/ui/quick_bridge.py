@@ -640,8 +640,11 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         if not self.hasActiveOperations and self._exit_when_idle and not self._closed:
             self.closeReady.emit()
 
-    def report_problem(self, kind, error, *, route=''):
-        self.journal.problem(kind, error, route=route)
+    def report_problem(self, kind, error, *, route='', code='', raw='', exit_code=None, phase='', stderr_tail=None):
+        self.journal.problem(
+            kind, error, route=route, code=code, raw=raw,
+            exit_code=exit_code, phase=phase, stderr_tail=stderr_tail,
+        )
         self.operationActivityChanged.emit()
 
     @Slot(str)

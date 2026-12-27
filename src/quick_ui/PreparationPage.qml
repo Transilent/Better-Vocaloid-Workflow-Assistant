@@ -1679,6 +1679,7 @@ Rectangle {
                         : page.done ? page.t("已完成")
                         : page.task.state === "paused" ? page.t("已安全暂停，已完成的中间步骤已保留，可随时继续。")
                         : page.task.state === "failed" ? (page.task.recovery_message
+                            || page.task.message
                             || page.t("准备未完成。可用 CPU 重试，或检查素材和模型。"))
                         : page.needsComponents ? page.t("当前方案缺少 {0}。").replace("{0}", page.componentSummary)
                         : page.injecting && !page.draft.score_path ? page.t("请先选择要注入原唱的工程。")
@@ -1855,6 +1856,15 @@ Rectangle {
                     implicitWidth: 34; implicitHeight: 34
                     text: page.t("去设置调整")
                     onClicked: page.controller.openSettingsTab("hardware")
+                }
+                Action {
+                    objectName: "preparationFixOutputDir"
+                    visible: !page.busy && page.task.state === "failed" && page.task.recovery_action === "output_directory"
+                    enabled: !page.locked
+                    primary: true
+                    leadingGlyph: "folder"
+                    text: page.t("更改输出目录…")
+                    onClicked: output.open()
                 }
                 Action {
                     objectName: "preparationFixComponents"

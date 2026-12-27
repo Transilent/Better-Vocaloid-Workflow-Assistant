@@ -584,6 +584,21 @@ class QuickMixdownControlsMixin:
             self.confirmPreset()
 
     @Slot()
+    def openAudioSettings(self):
+        parent = self.parent()
+        opener = getattr(parent, 'openSettingsTab', None)
+        if callable(opener):
+            opener('hardware')
+
+    @Slot()
+    def openDiagnostics(self):
+        parent = self.parent()
+        support = getattr(parent, 'support', None)
+        show = getattr(support, 'showDiagnostics', None)
+        if callable(show):
+            show()
+
+    @Slot()
     def openStudioPresetFolder(self):
         path = self._library.root
         try:

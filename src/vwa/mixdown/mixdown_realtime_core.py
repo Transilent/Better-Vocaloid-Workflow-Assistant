@@ -74,6 +74,7 @@ class RealtimePreviewPlayerCore:
         self.unavailable_reason = ''
         self.transitioning = False
         self.failed = False
+        self.last_error_info: dict = {}
         self.loading = False
         self._ready = False
         self._generation = None
@@ -197,18 +198,25 @@ class RealtimePreviewPlayerCore:
                         else:
                             getattr(self._service, kind)()
                 except Exception as error:
-                    self._messages.put(('error', generation, str(error)))
+                    self._messages.put(('error', generation, (str(error), {
+                        'error_type': type(error).__name__,
+                        'phase': 'prepare' if kind == 'open' else 'render',
+                    })))
         finally:
             try:
                 self._service.close(timeout=1.5)
             except Exception as error:
-                self._messages.put(('error', self._current_generation(), str(error)))
+                self._messages.put(('error', self._current_generation(), (str(error), {
+                    'error_type': type(error).__name__,
+                    'phase': 'finalize',
+                })))
             self._done.set()
 
     def open(self, request, *, position_ms=0, autoplay=False, key='after'):
         self._set_generation(uuid.uuid4().hex)
         self._ready = False
         self.failed = False
+        self.last_error_info = {}
         self.loading = True
         self._pending_seek = self._pending_parameters = None
         self._position = max(0, int(position_ms))
@@ -290,10 +298,11 @@ class RealtimePreviewPlayerCore:
             self._state = state
             self._emit('stateChanged', state)
 
-    def _fail(self, message):
+    def _fail(self, message, *, error_info=None):
         if self.failed:
             return
         self.failed = True
+        self.last_error_info = dict(error_info or {})
         self.loading = self._ready = self._intent = False
         self._pending_seek = self._pending_parameters = None
         # A rejected control request can leave the worker's previous graph
@@ -314,24 +323,42 @@ class RealtimePreviewPlayerCore:
             if current_gen is None or generation != current_gen:
                 continue
             if kind == 'error':
-                self._fail(data)
+                if isinstance(data, tuple) and len(data) == 2 and isinstance(data[1], dict):
+                    self._fail(data[0], error_info=data[1])
+                else:
+                    self._fail(data)
             else:
                 pending = self._pending_seek if kind == 'seek_sent' else self._pending_parameters
                 if pending and pending['token'] == data[0]:
                     pending['control_id'] = data[1]
         for event in self._service.poll(timeout=0, max_events=64):
             if event.get('type') in ('crashed', 'exited', 'fatal', 'protocol_error'):
-                self._fail(event.get('message') or event.get('stderr_tail') or '连续试听服务已退出')
+                self._fail(
+                    event.get('message') or event.get('stderr_tail') or '连续试听服务已退出',
+                    error_info={
+                        'error_type': str(event.get('error_type') or event.get('type') or ''),
+                        'exit_code': event.get('returncode'),
+                        'stderr_tail': event.get('stderr_tail'),
+                        'phase': str(event.get('phase') or 'render'),
+                    },
+                )
                 continue
             current_gen = self._current_generation()
             if current_gen is None or event.get('request_id') != current_gen or self.failed:
                 continue
             kind = event.get('type')
             if kind == 'error':
-                self._fail(event.get('message', '连续试听失败'))
+                self._fail(
+                    event.get('message', '连续试听失败'),
+                    error_info={
+                        'error_type': str(event.get('error_type') or ''),
+                        'phase': str(event.get('phase') or ''),
+                    },
+                )
             elif kind == 'live_ready':
                 self.loading = False
                 self._ready = True
+                self.last_error_info = {}
                 rate = int(event['sample_rate'])
                 self._duration = int(int(event['duration_frames']) * 1000 // rate) if rate > 0 else 0
                 # A source replacement may shorten the song while retaining an
@@ -357,7 +384,9 @@ class RealtimePreviewPlayerCore:
         self._snapshot = snapshot
         state = snapshot.get('state')
         if state == 'failed':
-            self._fail(snapshot.get('error') or '连续试听设备不可用')
+            err_text = str(snapshot.get('error') or '连续试听设备不可用')
+            err_type = err_text.split(':', 1)[0].strip() if ':' in err_text else 'SessionError'
+            self._fail(err_text, error_info={'error_type': err_type, 'phase': 'render'})
             return
         native = snapshot.get('native') or {}
         rate = int(snapshot.get('sample_rate') or native.get('sample_rate') or 0)

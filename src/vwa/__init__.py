@@ -31,6 +31,37 @@ def _env_get(env: Mapping[str, str], name: str) -> str:
     return (value or '').strip()
 
 
+def _is_unsafe_default_jobs_root(path: Path, env: Mapping[str, str]) -> bool:
+    """Return True if a candidate default jobs root would be rejected by validate_job_root."""
+    import ntpath
+
+    text = str(path)
+    if text.upper().startswith('\\\\?\\UNC\\'):
+        text = '\\\\' + text[8:]
+    elif text.startswith('\\\\?\\'):
+        text = text[4:]
+    normalized = ntpath.normpath(text).replace('/', '\\')
+    if normalized.startswith('\\\\'):
+        return True
+    drive, suffix = ntpath.splitdrive(normalized)
+    if (len(drive) == 2 and drive[1] == ':' and suffix == '\\') or text == '/':
+        return True
+    folded = normalized.casefold()
+    for key in ('SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'):
+        folder = (env.get(key) or '').strip()
+        if folder:
+            folder = ntpath.normpath(folder).casefold().rstrip('\\')
+            if folded == folder or folded.startswith(folder + '\\'):
+                return True
+    parts = [p for p in suffix.casefold().strip('\\').split('\\') if p]
+    if 'appdata' in parts or (drive and parts == ['users']):
+        return True
+    return bool(drive and parts and parts[0] in {
+        'windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin',
+        'system volume information', 'recovery', 'perflogs', 'msocache',
+    })
+
+
 def resolve_layout_roots(app_root: Path | str | None = None,
                          env: Mapping[str, str] | None = None) -> LayoutRoots:
     """Resolve immutable APP_ROOT vs persistent DATA_ROOT / COMPONENTS_ROOT / DEFAULT_JOBS_ROOT.
@@ -89,14 +120,25 @@ def resolve_layout_roots(app_root: Path | str | None = None,
 
     if explicit_jobs:
         default_jobs_root = Path(os.path.abspath(Path(explicit_jobs).expanduser()))
-    elif mode == 'velopack_portable':
-        default_jobs_root = base.parent / 'jobs'
-    elif mode == 'velopack_installed' or (mode == 'split' and any(part.casefold() == 'appdata' for part in data_root.parts)):
+    else:
         user_profile = _env_get(env_map, 'USERPROFILE')
         home = Path(os.path.abspath(user_profile)) if user_profile else Path.home()
-        default_jobs_root = home / 'Documents' / 'VWA' / 'jobs'
-    else:
-        default_jobs_root = data_root / 'jobs'
+        documents_jobs = home / 'Documents' / 'VWA' / 'jobs'
+        if mode == 'velopack_portable':
+            candidate_jobs = base.parent / 'jobs'
+        elif mode == 'velopack_installed':
+            candidate_jobs = documents_jobs
+        else:
+            candidate_jobs = data_root / 'jobs'
+        # Portable/flat installs extracted under Program Files, AppData, Temp
+        # (e.g. launching directly from an archive tool), or UNC paths must not
+        # pick a default jobs root that validate_job_root() immediately rejects.
+        if (candidate_jobs != documents_jobs
+                and _is_unsafe_default_jobs_root(candidate_jobs, env_map)
+                and not _is_unsafe_default_jobs_root(documents_jobs, env_map)):
+            default_jobs_root = documents_jobs
+        else:
+            default_jobs_root = candidate_jobs
 
     return LayoutRoots(
         mode=mode,

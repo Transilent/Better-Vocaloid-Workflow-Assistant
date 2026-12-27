@@ -852,6 +852,7 @@ class _RealtimeWorkerServer:
                     spec.generation,
                     type(error).__name__,
                     str(error) or type(error).__name__,
+                    phase="prepare",
                 )
 
     def _process_release(self, pending: _PendingControl) -> None:
@@ -941,19 +942,19 @@ class _RealtimeWorkerServer:
         sample_rate, channels = int(graph.sample_rate), int(graph.channels)
 
         def create_output() -> Any:
-            device_index = -1
-            try:
-                from vwa.mixdown.audio_device_recovery import resolve_device_index
-                device_index = resolve_device_index(dll_path=spec.dll_path)
-            except Exception:
-                device_index = -1
-            extra = {"device_index": device_index} if device_index >= 0 else {}
-            return native_output(spec.dll_path, sample_rate=sample_rate, channels=channels,
-                                 capacity_frames=16384, period_frames=512, mode="wasapi", **extra)
+            from vwa.mixdown.audio_device_recovery import open_wasapi_output
+            return open_wasapi_output(
+                spec.dll_path,
+                sample_rate=sample_rate,
+                channels=channels,
+                capacity_frames=16384,
+                period_frames=512,
+                output_cls=native_output,
+            )
 
         return create_output
 
-    def _fail_current(self, generation: str, error_type: str, message: str) -> None:
+    def _fail_current(self, generation: str, error_type: str, message: str, *, phase: str = "render") -> None:
         with self._condition:
             if self._desired_generation != generation:
                 return
@@ -962,21 +963,24 @@ class _RealtimeWorkerServer:
             self._close_resources(session, graph)
         except Exception as close_error:
             message = message + "; close failed: " + str(close_error)
-        self._emit_failure(generation, error_type, message)
+        self._emit_failure(generation, error_type, message, phase=phase)
 
-    def _emit_failure(self, generation: str, error_type: str, message: str) -> None:
+    def _emit_failure(self, generation: str, error_type: str, message: str, *, phase: str = "") -> None:
         with self._condition:
             if self._desired_generation != generation:
                 return
             self._accepting_controls = False
-        self.emit({
+        event = {
             "type": "error",
             "request_id": generation,
             "generation": generation,
             "error_type": error_type,
             "message": message,
             "auto_restart": False,
-        })
+        }
+        if phase:
+            event["phase"] = phase
+        self.emit(event)
 
     def _close_graph(self, graph: Any) -> None:
         if graph is None:

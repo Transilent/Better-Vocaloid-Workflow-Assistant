@@ -16,11 +16,15 @@ from vwa.app.vwa_paths import DATA_ROOT, resolve_component_path
 _RECOVERABLE_KEYWORDS = (
     'disconnected',
     'stopped unexpectedly',
+    'stopped responding',
     'device stopped',
     'device_stop',
     'wasapi playback device',
     'endpoint',
     'audclnt_e_device_invalidated',
+    'audclnt_e_device_in_use',
+    'audclnt_e_endpoint_create_failed',
+    'ma_device_init',
     'ma_device_start',
     'interrupted',
 )
@@ -114,6 +118,55 @@ def resolve_device_index(
     return -1
 
 
+def open_wasapi_output(
+    dll_path: str | Path,
+    sample_rate: int,
+    channels: int = 2,
+    capacity_frames: int = 16384,
+    period_frames: int = 512,
+    *,
+    root: Path = DATA_ROOT,
+    output_cls: Any = None,
+):
+    """Open shared WASAPI output with fallback to system default and a larger period."""
+    from vwa.mixdown.mixdown_native_output import NativeOutput, NativeOutputError
+
+    cls = NativeOutput if output_cls is None else output_cls
+    try:
+        device_index = resolve_device_index(dll_path=dll_path, root=root)
+    except Exception:
+        device_index = -1
+
+    safe_period = min(max(int(period_frames), 2048), max(int(period_frames), int(capacity_frames) // 4))
+    attempts: list[tuple[int, int]] = [(device_index, int(period_frames))]
+    if device_index >= 0:
+        attempts.append((-1, int(period_frames)))
+    if safe_period > int(period_frames):
+        attempts.append((-1, safe_period))
+
+    first_error: Exception | None = None
+    for idx, period in attempts:
+        kwargs: dict[str, Any] = {}
+        if idx >= 0:
+            kwargs['device_index'] = idx
+        try:
+            return cls(
+                dll_path,
+                sample_rate=sample_rate,
+                channels=channels,
+                capacity_frames=capacity_frames,
+                period_frames=period,
+                mode='wasapi',
+                **kwargs,
+            )
+        except NativeOutputError as exc:
+            if first_error is None:
+                first_error = exc
+            continue
+    assert first_error is not None
+    raise first_error
+
+
 def make_wasapi_output(
     dll_path: str | Path,
     sample_rate: int,
@@ -124,10 +177,11 @@ def make_wasapi_output(
     root: Path = DATA_ROOT,
 ):
     """Create a NativeOutput bound to the user's configured WASAPI device (or system default)."""
-    from vwa.mixdown.mixdown_native_output import NativeOutput
-
-    device_index = resolve_device_index(dll_path=dll_path, root=root)
-    return NativeOutput(
-        dll_path, sample_rate, channels, buffer_frames, period_frames, 'wasapi',
-        device_index=device_index,
+    return open_wasapi_output(
+        dll_path,
+        sample_rate=sample_rate,
+        channels=channels,
+        capacity_frames=buffer_frames,
+        period_frames=period_frames,
+        root=root,
     )

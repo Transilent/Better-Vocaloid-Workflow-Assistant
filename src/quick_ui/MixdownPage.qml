@@ -754,6 +754,51 @@ Rectangle {
                 }
             }
         }
+        Rectangle {
+            objectName: "mixdownErrorBanner"
+            visible: page.view.state === "error"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(40, mixdownErrorRow.implicitHeight + 12)
+            color: Qt.rgba(page.theme.error.r, page.theme.error.g, page.theme.error.b, 0.12)
+            RowLayout {
+                id: mixdownErrorRow
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 8
+                UiIcon { Layout.preferredWidth: 15; Layout.preferredHeight: 15; glyph: "issues"; tint: page.theme.error }
+                Label {
+                    Layout.fillWidth: true
+                    color: page.theme.error
+                    font.pixelSize: 12
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    text: page.t(page.view.message || "连续试听未能启动，请检查音频设备或重试。")
+                }
+                Tool {
+                    objectName: "mixdownErrorRetry"
+                    leadingGlyph: "refresh"
+                    text: page.t("重试播放")
+                    enabled: page.view.canPlay
+                    onClicked: page.controller.togglePlay()
+                }
+                Tool {
+                    objectName: "mixdownErrorAudioSettings"
+                    leadingGlyph: "sliders"
+                    text: page.t("音频设置")
+                    onClicked: page.controller.openAudioSettings()
+                }
+                Tool {
+                    objectName: "mixdownErrorFeedback"
+                    leadingGlyph: "feedback"
+                    text: page.t("诊断与反馈")
+                    onClicked: page.controller.openDiagnostics()
+                }
+            }
+            UiDivider { theme: page.theme; anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top }
+        }
         UiDivider { visible: !page.theme.glassEnabled; theme: page.theme; Layout.fillWidth: true }
         Item {
             objectName: "mixdownFooter"

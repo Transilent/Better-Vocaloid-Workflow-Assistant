@@ -53,6 +53,52 @@ class MixdownTests(unittest.TestCase):
         sent = json.loads(process.stdin.write.call_args.args[0])
         self.assertEqual(sent, {'cmd': 'play', 'protocol': transport.PROTOCOL_VERSION})
 
+    def test_failed_startup_force_stop_does_not_permanently_close_client(self):
+        client = transport.ResidentProcessClient()
+        proc = Mock()
+        proc.poll.return_value = 1
+        proc.stdin = proc.stdout = proc.stderr = None
+        client._process = proc
+        client._force_stop()
+        self.assertFalse(client._closing)
+        self.assertIsNone(client._process)
+        # Client must remain reusable for subsequent start() retries.
+        alive = Mock()
+        alive.poll.return_value = None
+        client._process = alive
+        client._ready = {'ready': True}
+        self.assertEqual(client.start(), {'ready': True})
+
+    def test_open_wasapi_output_falls_back_to_default_device_and_larger_period(self):
+        from unittest.mock import patch
+        from vwa.mixdown import audio_device_recovery as recovery
+        from vwa.mixdown.mixdown_native_output import NativeOutputError
+
+        self.assertTrue(recovery.is_recoverable_device_error('WASAPI output callback stopped responding'))
+        self.assertTrue(recovery.is_recoverable_device_error('ma_device_init(shared WASAPI) failed: Device busy (-300)'))
+
+        calls = []
+
+        class FakeOutput:
+            def __init__(self, dll_path, **kwargs):
+                calls.append(dict(kwargs))
+                if len(calls) < 3:
+                    raise NativeOutputError('ma_device_init(shared WASAPI) failed')
+
+        with patch.object(recovery, 'resolve_device_index', return_value=2):
+            out = recovery.open_wasapi_output(
+                'fake.dll', sample_rate=48000, channels=2,
+                capacity_frames=16384, period_frames=512, output_cls=FakeOutput,
+            )
+        self.assertIsInstance(out, FakeOutput)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0].get('device_index'), 2)
+        self.assertEqual(calls[0].get('period_frames'), 512)
+        self.assertNotIn('device_index', calls[1])
+        self.assertEqual(calls[1].get('period_frames'), 512)
+        self.assertNotIn('device_index', calls[2])
+        self.assertEqual(calls[2].get('period_frames'), 2048)
+
 
 if __name__ == '__main__':
     unittest.main()

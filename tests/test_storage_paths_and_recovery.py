@@ -234,6 +234,68 @@ print("SPLIT_OK")
             receipt2 = migrate_legacy_data(legacy, data_root)
             self.assertTrue(receipt2.get("skipped"))
 
+    def test_resolve_layout_roots_redirects_unsafe_default_jobs_root(self):
+        fake_profile = Path(r"C:\Users\Alice")
+        clean_env = {
+            "USERPROFILE": str(fake_profile),
+            "ProgramFiles": r"C:\Program Files",
+            "ProgramData": r"C:\ProgramData",
+            "SystemRoot": r"C:\Windows",
+        }
+        expected_docs = fake_profile / "Documents" / "VWA" / "jobs"
+        for unsafe_app in (
+            Path(r"C:\Program Files\VWA"),
+            Path(r"C:\Users\Alice\AppData\Local\Temp\Rar$DIa0\VWA"),
+            Path(r"C:\ProgramData\VWA"),
+        ):
+            layout = resolve_layout_roots(unsafe_app, env=clean_env)
+            self.assertEqual(layout.mode, "flat")
+            self.assertEqual(layout.default_jobs_root, expected_docs, unsafe_app)
+
+        # Velopack portable inside Program Files also redirects jobs out of system dirs (cross-platform).
+        with tempfile.TemporaryDirectory(prefix="vwa-unsafe-vp-", ignore_cleanup_errors=True) as tmp:
+            vp_root = Path(tmp).resolve()
+            vp_parent = vp_root / "VWA-Portable"
+            vp_app = vp_parent / "current"
+            vp_app.mkdir(parents=True, exist_ok=True)
+            (vp_parent / "Update.exe").write_bytes(b"stub")
+            (vp_parent / ".portable").write_text("", encoding="utf-8")
+            vp_layout = resolve_layout_roots(vp_app, env={**clean_env, "ProgramFiles": str(vp_root)})
+            self.assertEqual(vp_layout.mode, "velopack_portable")
+            self.assertEqual(vp_layout.default_jobs_root, expected_docs)
+
+    def test_replace_verified_tree_retries_transient_windows_permission_error(self):
+        from unittest.mock import patch
+        from vwa.app import optional_components
+
+        with tempfile.TemporaryDirectory(prefix="vwa-comp-swap-", ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp).resolve()
+            stage = root / "stage"
+            dest = root / "current"
+            backup = root / "previous"
+            stage.mkdir()
+            (stage / "ok.txt").write_text("ready", encoding="utf-8")
+
+            real_replace = Path.replace
+            calls = {"count": 0}
+
+            def flaky_replace(self_path, target):
+                if self_path == stage and calls["count"] < 2:
+                    calls["count"] += 1
+                    err = PermissionError(13, "Access is denied")
+                    err.winerror = 5
+                    raise err
+                return real_replace(self_path, target)
+
+            with patch.object(Path, "replace", flaky_replace), \
+                 patch.object(optional_components.time, "sleep", lambda _s: None), \
+                 patch.object(optional_components.os, "name", "nt"):
+                optional_components.replace_verified_tree(
+                    stage, dest, backup, root, lambda d: (d / "ok.txt").is_file(),
+                )
+            self.assertEqual(calls["count"], 2)
+            self.assertTrue((dest / "ok.txt").is_file())
+
 
 APP = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = APP / 'tools/build_setup.ps1'

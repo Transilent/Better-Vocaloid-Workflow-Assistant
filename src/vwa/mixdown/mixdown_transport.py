@@ -105,6 +105,7 @@ class ResidentProcessClient:
         self._reader_done = threading.Event()
         self._ready: dict[str, Any] | None = None
         self._closing = False
+        self._aborted_process: subprocess.Popen[str] | None = None
         self._start_count = 0
         self._request_counter = 0
 
@@ -289,7 +290,9 @@ class ResidentProcessClient:
         finally:
             returncode = process.wait()
             self._reader_done.set()
-            if not self._closing:
+            with self._state_lock:
+                suppressed = self._closing or process is self._aborted_process
+            if not suppressed:
                 stderr_thread = self._stderr_thread
                 if stderr_thread is not None and stderr_thread is not threading.current_thread():
                     stderr_thread.join(timeout=0.2)
@@ -454,13 +457,19 @@ class ResidentProcessClient:
                 pass
 
     def _force_stop(self) -> None:
+        """Abort a failed startup attempt without permanently marking the client closed."""
         with self._state_lock:
             process = self._process
             if process is None:
                 return
-            self._closing = True
+            self._aborted_process = process
+            self._process = None
+            self._ready = None
             threads = self._take_threads_locked()
         if process.poll() is None:
             self._terminate_process_tree(process)
         self._join_threads(threads)
         self._cleanup_process(process)
+        with self._state_lock:
+            if self._aborted_process is process:
+                self._aborted_process = None

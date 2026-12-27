@@ -604,7 +604,7 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
                 'python_executable': child_python(),
                 'extra_paths': [selected] if selected else [],
                 'environment': worker_environment(selected),
-                'startup_timeout': 8.0,
+                'startup_timeout': 20.0,
                 'shutdown_timeout': 2.0,
             }
             self._player = QuickMixdownPlayer(
@@ -1087,9 +1087,10 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         if callable(callback):
             callback()
 
-    def _player_error(self, message):
+    def _player_error(self, message, *, phase=''):
         was_playing = bool(self._player is not None and self._player.play_intent)
         seeking = self._preview is not None and self._preview.pending_seek is not None
+        err_info = dict(getattr(self._player, 'last_error_info', None) or {})
         if self._preview is not None:
             self._preview.failed()
         self._clear_hotspots()
@@ -1100,7 +1101,39 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         report = getattr(self.parent(), 'report_problem', None)
         if report is not None and self._state.message != getattr(self, '_last_preview_problem', ''):
             self._last_preview_problem = self._state.message
-            report('mixdown-preview', RuntimeError(str(message)))
+            err_type = str(err_info.get('error_type') or '')
+            raw_text = str(message)
+            if err_type == 'ValueError':
+                reported_error: Exception = ValueError(raw_text)
+            elif err_type == 'TimeoutError':
+                reported_error = TimeoutError(raw_text)
+            elif err_type == 'PermissionError':
+                reported_error = PermissionError(raw_text)
+            elif err_type == 'FileNotFoundError':
+                reported_error = FileNotFoundError(raw_text)
+            else:
+                from vwa.mixdown.mixdown_native_output import NativeOutputError
+                from vwa.mixdown.mixdown_transport import ServiceStartError, ServiceUnavailable
+                if err_type in ('NativeOutputError', 'NativeDeviceError'):
+                    reported_error = NativeOutputError(raw_text)
+                elif err_type == 'ServiceStartError':
+                    reported_error = ServiceStartError(raw_text)
+                elif err_type == 'ServiceUnavailable':
+                    reported_error = ServiceUnavailable(raw_text)
+                else:
+                    reported_error = RuntimeError(raw_text)
+            effective_phase = phase or str(err_info.get('phase') or '')
+            report_kwargs = {'raw': raw_text}
+            if effective_phase:
+                report_kwargs['phase'] = effective_phase
+            if err_info.get('exit_code') is not None:
+                report_kwargs['exit_code'] = err_info['exit_code']
+            if err_info.get('stderr_tail'):
+                report_kwargs['stderr_tail'] = err_info['stderr_tail']
+            try:
+                report('mixdown-preview', reported_error, **report_kwargs)
+            except TypeError:
+                report('mixdown-preview', reported_error)
         self._recompute_and_emit()
 
     def _apply_reverb_measurement(self, data):
@@ -1209,12 +1242,15 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         if self._closed or self._player is None:
             return
         if (self._player.loading and self._preview_open_started_at > 0.0
-                and time.monotonic() - self._preview_open_started_at >= 15.0):
+                and time.monotonic() - self._preview_open_started_at >= 45.0):
             self._preview_open_started_at = 0.0
             if self._preview is not None:
                 self._preview.release()
                 self._preview.dirty = True
-            self._player_error('连续试听准备超时（15 秒），已自动取消；请检查音频文件或点击播放重试。')
+            self._player_error(
+                '连续试听准备超时（45 秒），已自动取消；请检查音频文件或点击播放重试。',
+                phase='prepare',
+            )
             return
         try:
             self._player.poll()

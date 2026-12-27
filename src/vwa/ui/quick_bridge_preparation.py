@@ -802,7 +802,20 @@ class QuickBridgePreparationMixin:
             if error is not None:
                 from vwa.app.vwa_io import PausedError
                 state = 'paused' if isinstance(error, PausedError) else ('cancelled' if isinstance(error, InterruptedError) else 'failed')
-                value = {'state': state, 'message': str(error)[:1600]}
+                raw_msg = str(error)[:1600]
+                if state == 'failed':
+                    from vwa.app.error_recovery import explain
+                    recovery = explain(error)
+                    rec_msg = raw_msg if (recovery['title'] == '处理未完成' and raw_msg) else recovery['message']
+                    value = {
+                        'state': state,
+                        'message': raw_msg,
+                        'recovery_title': recovery['title'],
+                        'recovery_message': rec_msg,
+                        'recovery_action': recovery['action'],
+                    }
+                else:
+                    value = {'state': state, 'message': raw_msg}
             task.update(value)
             if task.get('state') == 'done':
                 task['completed_draft_revision'] = started_revision
