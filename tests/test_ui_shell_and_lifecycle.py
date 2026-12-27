@@ -838,10 +838,11 @@ class ModalAndAsyncStartupTests(unittest.TestCase):
 
         # Verify Main.qml defines independent allowClose / closingAnimRunning & disables Windows resize grips.
         main_qml = (APP_ROOT / 'src/quick_ui/Main.qml').read_text(encoding='utf-8')
+        exit_dialogs_qml = (APP_ROOT / 'src/quick_ui/ShellExitDialogs.qml').read_text(encoding='utf-8')
         self.assertIn('property bool allowClose: false', main_qml)
         self.assertIn('property bool closingAnimRunning: false', main_qml)
         self.assertIn('Qt.platform.os !== "windows"', main_qml)
-        self.assertIn('controller.cancelPendingExit()', main_qml)
+        self.assertIn('controller.cancelPendingExit()', exit_dialogs_qml)
 
 
 if __name__ == '__main__':

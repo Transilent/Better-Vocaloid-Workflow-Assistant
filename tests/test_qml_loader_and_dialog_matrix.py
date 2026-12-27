@@ -70,12 +70,13 @@ class LoaderMatrix(unittest.TestCase):
                             feedback.assert_called_once()
                         controller.support.feedback.closeDialog()
                         wait(lambda: not find('feedbackDialog').property('opened'), 'feedbackDialog close')
-                        if not window.property('drawerDocked'):
-                            find('shellDrawerButton').clicked.emit()
-                        loaded('shellArtifactLoader')
-                        separate('workspaceStage', 'shellArtifactDrawer')
-                        bounds(find('artifactScroll'))
-                        find('shellDrawerButton').clicked.emit()
+                        find('shellSongButton').clicked.emit()
+                        wait(lambda: find('shellSongPopover') and find('shellSongPopover').property('visible'), 'shellSongPopover')
+                        find('songHubModeSwitch').activated.emit(1)
+                        wait(lambda: find('songHubFilesScroll') and find('songHubFilesScroll').isVisible(), 'songHubFilesScroll')
+                        bounds(find('songHubFilesScroll'))
+                        find('shellSongPopover').close()
+                        wait(lambda: not find('shellSongPopover').property('visible'), 'shellSongPopover close')
                     elif route == 'tuning':
                         from tests.factories import sample_svp_dict as _sample_svp_dict
                         path = Path(tmp) / 'matrix.svp'

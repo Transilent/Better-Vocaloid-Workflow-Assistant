@@ -248,6 +248,14 @@
       "guard": "tests/test_ui_modal_and_atom_guards.py::ModalGuards.test_shell_modal_lifecycle"
     },
     {
+      "id": "packaging.inplace_updater_quick_ui_path_compat",
+      "area": ["packaging", "ui", "updates"],
+      "severity": "must",
+      "rule": "For v4.2.x in-place updates from already-shipped clients, new QML/JS/QSB modules MUST live under src/quick_ui/ or src/quick_ui/core/ (matching legacy tools/update_apply.py _QUICK_UI_RE) rather than introducing new subdirectories.",
+      "anchor": "tools/update_apply.py",
+      "guard": "tests/test_source_layout.py::SourceLayoutTests.test_portable_mapping_impact_selection_and_source_inventory"
+    },
+    {
       "id": "engineering.root_cause_and_scar_capture",
       "area": ["engineering", "process", "quality"],
       "severity": "must",

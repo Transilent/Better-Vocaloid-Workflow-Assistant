@@ -30,6 +30,7 @@ QtObject {
     property string materialMode: "auto"
     property bool hardwareEffects: true
     property var translator: null
+    property Item backdropSource: null
 
     // Canonical QML i18n helper (falls back cleanly in standalone component tests).
     function t(message) {

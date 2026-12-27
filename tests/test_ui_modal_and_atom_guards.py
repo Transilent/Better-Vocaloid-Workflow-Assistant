@@ -41,6 +41,29 @@ class ModalGuards(unittest.TestCase):
             self.assertNotRegex(text, r'UiDialog\s*\{\s*id:\s*clipRange')
         main = (QML / 'Main.qml').read_text(encoding='utf-8')
         self.assertRegex(main, r'userManualDialog\.openAfterClosed\(\(\) => .*openFeedbackDialog')
+        # Wave U2 shell extraction & right-drawer retirement guards
+        self.assertFalse((QML / 'core/ArtifactDrawer.qml').exists(), 'Legacy push ArtifactDrawer must stay removed')
+        self.assertNotIn('shellDrawerButton', main)
+        self.assertIn('shellBackdropProxy', main)
+        self.assertLess(len(main.splitlines()), 1250, 'Main.qml shell decomposition budget exceeded')
+        shell_parts = (
+            'ShellAmbientBackdrop', 'ShellTopBar', 'ShellSidebar', 'SongHubPopover',
+            'StagePeekPopover', 'SpotlightPalette', 'ShellActivityIsland', 'ShellExitDialogs',
+        )
+        entries = json.loads((ROOT / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
+        sources = {row['source'] for row in entries}
+        for name in shell_parts:
+            path = QML / f'{name}.qml'
+            self.assertTrue(path.is_file(), f'Missing extracted shell part: {name}')
+            self.assertIn(path.relative_to(ROOT).as_posix(), sources)
+        # Prevent page-nested UiDialog from binding backdropSource during async PageLoader incubation (PM-050).
+        ui_dialog = (QML / 'UiDialog.qml').read_text(encoding='utf-8')
+        self.assertNotIn('backdropSource', ui_dialog,
+                         'UiDialog.qml must not bind VwaTheme.backdropSource directly (PM-050)')
+        # Prevent QML circular directory type-loader cycles (core/ must never instantiate/inherit UiDialog).
+        for core_qml in (QML / 'core').glob('*.qml'):
+            self.assertNotIn('UiDialog', core_qml.read_text(encoding='utf-8'),
+                             f'{core_qml.name} inside core/ must not depend on root UiDialog (Qt 6 async loader cycle risk)')
 
     @unittest.skipUnless(has_qt6(), 'Requires Qt 6')
     def test_shell_modal_lifecycle(self):

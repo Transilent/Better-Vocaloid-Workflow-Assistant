@@ -406,8 +406,40 @@
       "source": "src/quick_ui/SettingsPresetLibrary.qml"
     },
     {
+      "file": "src/quick_ui/ShellActivityIsland.qml",
+      "source": "src/quick_ui/ShellActivityIsland.qml"
+    },
+    {
+      "file": "src/quick_ui/ShellAmbientBackdrop.qml",
+      "source": "src/quick_ui/ShellAmbientBackdrop.qml"
+    },
+    {
+      "file": "src/quick_ui/ShellExitDialogs.qml",
+      "source": "src/quick_ui/ShellExitDialogs.qml"
+    },
+    {
+      "file": "src/quick_ui/ShellSidebar.qml",
+      "source": "src/quick_ui/ShellSidebar.qml"
+    },
+    {
+      "file": "src/quick_ui/ShellTopBar.qml",
+      "source": "src/quick_ui/ShellTopBar.qml"
+    },
+    {
       "file": "src/quick_ui/ShortcutSheetDialog.qml",
       "source": "src/quick_ui/ShortcutSheetDialog.qml"
+    },
+    {
+      "file": "src/quick_ui/SongHubPopover.qml",
+      "source": "src/quick_ui/SongHubPopover.qml"
+    },
+    {
+      "file": "src/quick_ui/SpotlightPalette.qml",
+      "source": "src/quick_ui/SpotlightPalette.qml"
+    },
+    {
+      "file": "src/quick_ui/StagePeekPopover.qml",
+      "source": "src/quick_ui/StagePeekPopover.qml"
     },
     {
       "file": "src/quick_ui/StartupCards.qml",
@@ -576,10 +608,6 @@
     {
       "file": "src/quick_ui/VwaTheme/qmldir",
       "source": "src/quick_ui/VwaTheme/qmldir"
-    },
-    {
-      "file": "src/quick_ui/core/ArtifactDrawer.qml",
-      "source": "src/quick_ui/core/ArtifactDrawer.qml"
     },
     {
       "file": "src/quick_ui/core/CoreTimelineCanvas.qml",
