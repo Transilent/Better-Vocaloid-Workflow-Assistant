@@ -20,6 +20,9 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/Transilent/Better-Vocaloid-Workflow-Assistant?color=43c58e" alt="MIT License">
   </a>
+  <a href="https://www.bilibili.com/video/BV1nmS3zCE4t/">
+    <img src="https://img.shields.io/badge/Bilibili-%E5%AE%9E%E6%9C%BA%E6%BC%94%E7%A4%BA-FB7299?logo=bilibili&logoColor=white" alt="Bilibili 实机演示">
+  </a>
   <img src="https://img.shields.io/badge/QQ%E4%BA%A4%E6%B5%81%E7%BE%A4-490619616-12B7F5" alt="QQ Group 490619616">
 </p>
 
@@ -31,12 +34,13 @@
 
 <p align="center">
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>立即下载最新版</strong></a> ·
+  <a href="https://www.bilibili.com/video/BV1nmS3zCE4t/"><strong>实机演示视频</strong></a> ·
   <a href="docs/QuickStart.zh-CN.md">快速上手</a> ·
   <a href="docs/UserGuide.zh-CN.md">使用指南</a> ·
   <a href="llms.txt">AI Agent / MCP 接入</a> ·
   <a href="docs/ROADMAP.md">路线图</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose">问题反馈</a>
+  <a href="https://vwa.transilent.dev/feedback">在线反馈</a>
 </p>
 
 ---
@@ -47,6 +51,10 @@ VWA（Vocaloid Workflow Assistant）是一个以「单首歌曲」为中心组�
 
 <p align="center">
   <img src="docs/images/manual/preparation.png" width="880" alt="VWA 准备页界面">
+</p>
+
+<p align="center">
+  🎬 <strong>实机演示视频</strong>：<a href="https://www.bilibili.com/video/BV1nmS3zCE4t/">【VWA 实机演示】自动带参扒谱、修音、PV 工作台全流程（Bilibili · BV1nmS3zCE4t）</a>
 </p>
 
 > VWA 不包含商业声库与合成引擎，实际歌声合成仍需在 Synthesizer V、VOCALOID、OpenUtau、TuneLab、ACE Studio 等编辑器中完成。
@@ -125,8 +133,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Setup-AgentMCP.ps1 -
 ## 文档、社区与参与贡献
 
 - **使用文档**：[快速上手指南](docs/QuickStart.zh-CN.md) · [完整使用指南](docs/UserGuide.zh-CN.md) · [路线图](docs/ROADMAP.md) · [本地 Agent / MCP](docs/AgentMCP.zh-CN.md) · [合唱修音工作台](docs/ChorusWorkspace.zh-CN.md) · [便携版与安装](docs/Portable.zh-CN.md) · [下载源设置](docs/DownloadSources.zh-CN.md) · [更新日志](CHANGELOG.md)
-- **开发者与贡献**：想参与开发请先看 [贡献规范与推荐贡献方向](CONTRIBUTING.zh-CN.md)、[开发者快速上手指南](docs/DeveloperGuide.zh-CN.md) 与 [文档总索引](docs/README.md)。当前最欢迎社区共建的方向包括 **v4.2 真实宿主回开与成品质检反馈**、**16+ 工程格式保真与跨软件生态**、**AMD/Intel WebGPU 实机验证与 ONNX 模型评测**、**中粤人工音素金标与 v4.3 研究方向**（如官方伴奏亚采样反相、华语/粤语「倒字协音」质检）以及三语文档。
-- **交流与反馈**：QQ 交流群 **`490619616`** ｜ [GitHub Issues](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose)（反馈问题时建议点右上角常驻的 **本机诊断** 按钮导出已脱敏诊断包 `.zip`）
+- **开发者与贡献**：想参与开发请先看 [贡献规范与推荐贡献方向](CONTRIBUTING.zh-CN.md)、[开发者快速上手指南](docs/DeveloperGuide.zh-CN.md) 与 [文档总索引](docs/README.md)。当前最欢迎社区共建的方向包括 **v4.2 真实宿主回开与成品质检反馈**、**16+ 工程格式保真与跨软件生态**、**AMD/Intel WebGPU 实机验证与 ONNX 模型评测**、**中粤人工音素金标与 v4.3 研究方向**（如华语/粤语「倒字协音」质检、声库响应先验）以及三语文档。
+- **交流与反馈**：QQ 交流群 **`490619616`** ｜ [在线反馈与工单追踪](https://vwa.transilent.dev/feedback) ｜ [GitHub Issues](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose)（软件内支持直接提交带脱敏诊断包的工单并查询处理进度）
 
 ---
 

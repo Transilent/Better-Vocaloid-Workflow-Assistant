@@ -47,25 +47,41 @@ def _semver_to_pep440(ver: str) -> str:
 
 
 WINGET = "packaging/winget/Transilent.VWA.yaml"
+WINGET_INSTALLER = "packaging/winget/Transilent.VWA.installer.yaml"
+WINGET_LOCALE_EN = "packaging/winget/Transilent.VWA.locale.en-US.yaml"
+WINGET_LOCALE_ZH = "packaging/winget/Transilent.VWA.locale.zh-CN.yaml"
+WINGET_FILES = (WINGET, WINGET_INSTALLER, WINGET_LOCALE_EN, WINGET_LOCALE_ZH)
+_WINGET_REPO = "https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant"
 
 
-def update_winget(root: Path, version: str, sha256: str | None = None) -> None:
-    path = root / WINGET
-    text = path.read_text(encoding="utf-8")
-    fields = {
+def update_winget(root: Path, version: str, sha256: str | None = None) -> list[str]:
+    if sha256 is not None and not re.fullmatch("[0-9a-fA-F]{64}", sha256):
+        raise ValueError("Invalid Winget installer SHA-256")
+    installer_fields = {
         "PackageVersion": version,
-        "InstallerUrl": ("https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/"
-                         f"releases/download/v{version}/VWA-Setup-{version}-x64.exe"),
+        "DisplayVersion": version,
+        "InstallerUrl": f"{_WINGET_REPO}/releases/download/v{version}/VWA-Setup-{version}-x64.exe",
     }
     if sha256 is not None:
-        if not re.fullmatch("[0-9a-fA-F]{64}", sha256):
-            raise ValueError("Invalid Winget installer SHA-256")
-        fields["InstallerSha256"] = sha256.upper()
-    for key, value in fields.items():
-        text, count = re.subn(rf"(?m)^([ ]*{key}: ).*$", lambda m: m[1] + value, text)
-        if count != 1:
-            raise ValueError(f"Expected one Winget {key} field")
-    path.write_text(text, encoding="utf-8", newline="\n")
+        installer_fields["InstallerSha256"] = sha256.upper()
+    notes_url = f"{_WINGET_REPO}/releases/tag/v{version}"
+    targets = (
+        (WINGET, {"PackageVersion": version}),
+        (WINGET_INSTALLER, installer_fields),
+        (WINGET_LOCALE_EN, {"PackageVersion": version, "ReleaseNotesUrl": notes_url}),
+        (WINGET_LOCALE_ZH, {"PackageVersion": version, "ReleaseNotesUrl": notes_url}),
+    )
+    updated: list[str] = []
+    for rel, fields in targets:
+        path = root / rel
+        text = path.read_text(encoding="utf-8")
+        for key, value in fields.items():
+            text, count = re.subn(rf"(?m)^([ ]*(?:-[ ]+)?{key}: ).*$", lambda m: m[1] + value, text)
+            if count != 1:
+                raise ValueError(f"Expected one Winget {key} field in {rel}")
+        path.write_text(text, encoding="utf-8", newline="\n")
+        updated.append(rel)
+    return updated
 
 
 def sync_version_metadata(version: str, *, channel: str | None = None, root: Path = ROOT) -> dict:
@@ -167,8 +183,7 @@ def sync_version_metadata(version: str, *, channel: str | None = None, root: Pat
             pyproj_path.write_text(new_pyproj, encoding="utf-8", newline="\n")
             updated.append("pyproject.toml")
 
-    update_winget(root, ver)
-    updated.append(WINGET)
+    updated.extend(update_winget(root, ver))
     return {"version": ver, "channel": eff_channel, "assembly_version": asm_ver, "updated": updated}
 
 
@@ -216,6 +231,26 @@ def check_version_sync(root: Path = ROOT) -> dict:
         pyproj_text = pyproj_path.read_text(encoding="utf-8")
         if f'version = "{pep_ver}"' not in pyproj_text:
             errors.append(f"pyproject.toml version != {pep_ver!r} (for {ver!r})")
+
+    if (root / WINGET).is_file():
+        expected_installer_url = f"{_WINGET_REPO}/releases/download/v{ver}/VWA-Setup-{ver}-x64.exe"
+        expected_notes_url = f"{_WINGET_REPO}/releases/tag/v{ver}"
+        for rel in WINGET_FILES:
+            wp = root / rel
+            if not wp.is_file():
+                errors.append(f"Missing Winget manifest file: {rel}")
+                continue
+            wtext = wp.read_text(encoding="utf-8")
+            if f"PackageVersion: {ver}" not in wtext:
+                errors.append(f"{rel} PackageVersion != {ver!r}")
+            if rel == WINGET_INSTALLER:
+                if f"DisplayVersion: {ver}" not in wtext:
+                    errors.append(f"{rel} DisplayVersion != {ver!r}")
+                if f"InstallerUrl: {expected_installer_url}" not in wtext:
+                    errors.append(f"{rel} InstallerUrl != {expected_installer_url!r}")
+            elif rel in (WINGET_LOCALE_EN, WINGET_LOCALE_ZH):
+                if f"ReleaseNotesUrl: {expected_notes_url}" not in wtext:
+                    errors.append(f"{rel} ReleaseNotesUrl != {expected_notes_url!r}")
 
     try:
         project = tomllib.loads((root / "packaging/vwa-mcp/pyproject.toml").read_text(encoding="utf-8"))

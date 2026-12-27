@@ -20,6 +20,9 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/Transilent/Better-Vocaloid-Workflow-Assistant?color=43c58e" alt="MIT License">
   </a>
+  <a href="https://www.bilibili.com/video/BV1nmS3zCE4t/">
+    <img src="https://img.shields.io/badge/Bilibili-%E5%AE%9F%E6%A9%9F%E3%83%87%E3%83%A2-FB7299?logo=bilibili&logoColor=white" alt="Bilibili 実機デモ動画">
+  </a>
 </p>
 
 <p align="center">
@@ -30,10 +33,11 @@
 
 <p align="center">
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>最新版をダウンロード</strong></a> ·
+  <a href="https://www.bilibili.com/video/BV1nmS3zCE4t/"><strong>実機デモ動画</strong></a> ·
   <a href="docs/UserGuide.en.md">ユーザーガイド (EN)</a> ·
   <a href="docs/ROADMAP.md">ロードマップ</a> ·
   <a href="CHANGELOG.md">更新履歴</a> ·
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose">Issue</a>
+  <a href="https://vwa.transilent.dev/feedback">フィードバック</a>
 </p>
 
 ---
@@ -44,6 +48,10 @@ VWA は、楽曲単位でカバー制作やボーカル処理の前後工程を 
 
 <p align="center">
   <img src="docs/images/manual/preparation.png" width="880" alt="VWA 準備画面">
+</p>
+
+<p align="center">
+  🎬 <strong>実機デモ動画</strong>：<a href="https://www.bilibili.com/video/BV1nmS3zCE4t/">VWA 実機デモ — パラメータ付き自動採譜・ボーカル補正・PV ワークベンチ（Bilibili · BV1nmS3zCE4t）</a>
 </p>
 
 > 商用音源や合成エンジン自体は同梱していません。最終的な歌唱合成は Synthesizer V、VOCALOID、OpenUtau、TuneLab、ACE Studio などのエディターで行います。

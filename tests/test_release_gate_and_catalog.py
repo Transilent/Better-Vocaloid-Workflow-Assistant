@@ -201,12 +201,12 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertFalse(hasattr(chorus_pitch_dsp, "_rubberband"))
         self.assertIn(chorus_pitch_dsp.resolve_pitch_engine("r3"), ("signalsmith", "vwa"))
 
-        # 2. Isolated copy sync_version_metadata updates all seven version targets
+        # 2. Isolated copy sync_version_metadata updates all ten version targets (incl. 4-file Winget manifest)
         with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-", ignore_cleanup_errors=True) as tmp:
             fake = Path(tmp).resolve()
             (fake / "packaging" / "velopack-launcher").mkdir(parents=True)
             for rel in (
-                release_gate.WINGET,
+                *release_gate.WINGET_FILES,
                 "server.json",
                 "packaging/vwa-mcp/pyproject.toml",
                 "src/vwa/mcp/server.py",
@@ -219,21 +219,31 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             ):
                 (fake / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / rel, fake / rel)
-            winget = fake / release_gate.WINGET
-            digest = winget.read_text().split("InstallerSha256: ")[1].splitlines()[0]
+            winget_installer = fake / release_gate.WINGET_INSTALLER
+            digest = winget_installer.read_text(encoding="utf-8").split("InstallerSha256: ")[1].splitlines()[0]
             res = release_gate.sync_version_metadata("4.0.0-beta.9", root=fake)
             self.assertEqual(res["version"], "4.0.0-beta.9")
             self.assertEqual(res["channel"], "beta")
-            self.assertEqual(len(res["updated"]), 7)
-            self.assertIn("PackageVersion: 4.0.0-beta.9", winget.read_text())
-            self.assertIn("/v4.0.0-beta.9/VWA-Setup-4.0.0-beta.9-x64.exe", winget.read_text())
-            self.assertIn("InstallerSha256: " + digest, winget.read_text())
+            self.assertEqual(len(res["updated"]), 10)
+            for rel in release_gate.WINGET_FILES:
+                self.assertIn("PackageVersion: 4.0.0-beta.9", (fake / rel).read_text(encoding="utf-8"))
+            installer_text = winget_installer.read_text(encoding="utf-8")
+            self.assertIn("DisplayVersion: 4.0.0-beta.9", installer_text)
+            self.assertIn("/v4.0.0-beta.9/VWA-Setup-4.0.0-beta.9-x64.exe", installer_text)
+            self.assertIn("InstallerSha256: " + digest, installer_text)
+            for rel in (release_gate.WINGET_LOCALE_EN, release_gate.WINGET_LOCALE_ZH):
+                self.assertIn("/releases/tag/v4.0.0-beta.9", (fake / rel).read_text(encoding="utf-8"))
             self.assertIn('version = "4.0.0b9"', (fake / "pyproject.toml").read_text(encoding="utf-8"))
             vs = release_gate.check_version_sync(fake)
             self.assertTrue(vs["ok"], vs)
             registry = fake / "server.json"
             registry.write_text(json.dumps({**json.loads(registry.read_text()), "version": "0.0.0"}))
             self.assertIn("vwa-mcp version mismatch", str(release_gate.check_version_sync(fake)["errors"]))
+            winget_installer.write_text(
+                installer_text.replace("DisplayVersion: 4.0.0-beta.9", "DisplayVersion: 0.0.0"),
+                encoding="utf-8",
+            )
+            self.assertIn("DisplayVersion", str(release_gate.check_version_sync(fake)["errors"]))
 
     def test_release_preflight_and_channel_sync(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
@@ -281,9 +291,11 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         with zipfile.ZipFile(base / "assets/VWA-Program-Update.zip", "w") as archive:
             archive.writestr("update-inventory.json", json.dumps(inventory))
         self.assertEqual(orchestrator._load_json(orchestrator._previous_inventory(base, root)), inventory)
-        winget = root / release_gate.WINGET
-        winget.parent.mkdir(parents=True)
-        shutil.copy2(ROOT / release_gate.WINGET, winget)
+        for rel in release_gate.WINGET_FILES:
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dest)
+        winget_installer = root / release_gate.WINGET_INSTALLER
         orchestrator._write_json(root / "packaging/version.json", {"version": "4.5.0", "qt_version": "6.99"})
         simulation = json.loads(orchestrator._simulation_version(root, "4.4.0", "stable"))
         self.assertEqual(simulation["qt_version"], "6.99")
@@ -293,7 +305,9 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         with patch.object(orchestrator, "ROOT", root):
             orchestrator.main(["--mode", "full", "--version", "4.5.0", "--maint-root", str(root),
                                "--release-dir", str(root), "--update-winget"])
-        self.assertIn("InstallerSha256: " + "AB" * 32, winget.read_text())
+        self.assertIn("InstallerSha256: " + "AB" * 32, winget_installer.read_text(encoding="utf-8"))
+        for rel in release_gate.WINGET_FILES:
+            self.assertIn("PackageVersion: 4.5.0", (root / rel).read_text(encoding="utf-8"))
         manifest["assets"][0]["sha256"] = "invalid"
         orchestrator._write_json(root / "UPLOAD_MANIFEST.json", manifest)
         with patch.object(orchestrator, "ROOT", root), self.assertRaises(ValueError):
@@ -766,9 +780,10 @@ class Tier2InfraTests(unittest.TestCase):
             sums_text = Path(out_paths["sha256sums"]).read_text(encoding="ascii")
             assert "VWA-Windows-x64.zip" in sums_text and "sbom.cdx.json" in sums_text
 
-        # Velopack launcher, winget, signing docs & pytest conftest presence
+        # Velopack launcher, 4-file winget manifest, signing docs & pytest conftest presence
         assert (APP / "packaging/velopack-launcher/VwaLauncher.csproj").is_file()
-        assert (APP / "packaging/winget/Transilent.VWA.yaml").is_file()
+        for rel in release_gate.WINGET_FILES:
+            assert (APP / rel).is_file(), f"Missing {rel}"
         assert (APP / "docs/RELEASE_SIGNING.md").is_file()
         assert (APP / "tests/conftest.py").is_file()
 

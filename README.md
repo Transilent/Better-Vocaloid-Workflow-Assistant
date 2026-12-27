@@ -20,6 +20,9 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/Transilent/Better-Vocaloid-Workflow-Assistant?color=43c58e" alt="MIT License">
   </a>
+  <a href="https://www.bilibili.com/video/BV1nmS3zCE4t/">
+    <img src="https://img.shields.io/badge/Bilibili-Demo%20Video-FB7299?logo=bilibili&logoColor=white" alt="Bilibili Demo Video">
+  </a>
 </p>
 
 <p align="center">
@@ -30,12 +33,13 @@
 
 <p align="center">
   <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest"><strong>Download Latest</strong></a> ·
+  <a href="https://www.bilibili.com/video/BV1nmS3zCE4t/"><strong>Demo Video</strong></a> ·
   <a href="docs/QuickStart.zh-CN.md">Quick Start (ZH)</a> ·
   <a href="docs/UserGuide.en.md">User Guide</a> ·
   <a href="llms.txt">For AI Agents (MCP)</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues/new/choose">Issues</a>
+  <a href="https://vwa.transilent.dev/feedback">Feedback</a>
 </p>
 
 ---
@@ -46,6 +50,10 @@ VWA (Vocaloid Workflow Assistant) is a song-centric Windows desktop tool that gr
 
 <p align="center">
   <img src="docs/images/manual/preparation.png" width="880" alt="VWA Preparation workspace">
+</p>
+
+<p align="center">
+  🎬 <strong>Walkthrough Demo</strong>: <a href="https://www.bilibili.com/video/BV1nmS3zCE4t/">VWA Real-Machine Demo — Auto-Transcription with Expression Curves, Vocal Repair &amp; PV Workbench (Bilibili · BV1nmS3zCE4t)</a>
 </p>
 
 > VWA does not bundle commercial voicebanks or synthesis engines. Final vocal rendering still runs in your chosen editor (Synthesizer V, VOCALOID, OpenUtau, TuneLab, ACE Studio, etc.).

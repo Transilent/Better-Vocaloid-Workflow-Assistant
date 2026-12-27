@@ -1,29 +1,9 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
-# Template for submitting VWA releases to microsoft/winget-pkgs.
-# Update PackageVersion, InstallerUrl, and InstallerSha256 from SHA256SUMS.txt on each release.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+# Multi-file manifest for submitting VWA releases to microsoft/winget-pkgs.
+# Synchronized via tools/release_gate.py (--mode sync-version) and tools/release_orchestrator.py (--update-winget).
+
 PackageIdentifier: Transilent.VWA
 PackageVersion: 4.2.3
-PackageLocale: zh-CN
-Publisher: Transilent
-PublisherUrl: https://github.com/Transilent
-PublisherSupportUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/issues
-PackageName: VWA (Vocaloid Workflow Assistant)
-PackageUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant
-License: MIT
-LicenseUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/LICENSE
-ShortDescription: Desktop vocal production, tuning, chorus pitch correction, mixdown, and project conversion suite.
-Tags:
-  - audio
-  - vocaloid
-  - synthesizer-v
-  - openutau
-  - midi
-  - music-production
-Installers:
-  - Architecture: x64
-    InstallerType: exe
-    Scope: user
-    InstallerUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v4.2.3/VWA-Setup-4.2.3-x64.exe
-    InstallerSha256: F2085DE2B9EC1F6DB533D38DAAF832A04069CFF97632AB201A29024465C50936
-ManifestType: singleton
+DefaultLocale: en-US
+ManifestType: version
 ManifestVersion: 1.6.0
