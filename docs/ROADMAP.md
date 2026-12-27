@@ -94,7 +94,11 @@
 
 ## 实验与后续阶段（v4.3 / v5.0 · 经证据门槛后晋级）
 
-- **首次上手引导与体验深化**：面向 Core 轻量版首次启动的「3 步场景引导向导」（按翻调 / 修音 / 仅分轨场景一键安装必要组件），配合 `Ctrl+K`、错误恢复直达与宿主桥接细节打磨。
+- **前端 UI 重塑：暗色液态玻璃（Liquid Glass）与极简骨架体系（Wave U0–U4，详见 [UiRedesignLiquidGlassPlan.zh-CN.md](UiRedesignLiquidGlassPlan.zh-CN.md)）**：
+  - **视觉与光学体系**：围绕 [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces)（`glass.cndy.dev`）在 Qt 6 RHI 落地 G2 连续曲率角（Squircle）、双背景采样折射 + 暗色鲜活度提纯（`vibrancy`）、`core/halo` 锐利边缘高光、7-tap 边缘色散与 Lift-on-Press 弹簧物理；严守暗色优先（`ui.default_dark_theme_for_releases`）与“内容层沉静哑光、浮层液态玻璃、静止 0 GPU 开销”四层分工；
+  - **原子组件与统一骨架**：收敛唯一表面原语 `UiSurface` 与 `UiText` 原子（消除重复 bevel shader 拷贝与局部别名），将 `Main.qml`（3,351L）拆解至壳层子模块，全 9 页统一收敛至 `WorkflowFormScaffold` / `DawWorkspaceScaffold` / `MasterDetailScaffold` 三套骨架与统一悬浮液态玻璃底栏 `UiFloatingDock`；
+  - **弹窗降维、砍除冗余右侧栏与视觉减负**：建立全局唯一 `ModalHost` 模态锁消灭同屏叠弹窗与快捷键穿透，将 46 个阻塞模态框按内联/抽屉/锚定 Popover 降维至 ≤18 个（含将 `SettingsPresetLibrary` 升格为设置子 Tab）；移除低频挤压式全局右侧产物栏 `ArtifactDrawer`，将本曲文件无损融合进左上歌曲卡液态玻璃浮层（`SongHubPopover`）与增强版顶栏阶段快览（`StagePeekPopover`）；落地去说明书文案、零卡片套卡片、单卡徽章 ≤2 与进度单一真相源。
+- **首次上手引导与体验深化**：面向 Core 轻量版首次启动的「3 步场景引导向导」（按翻调 / 修音 / 仅分轨场景一键安装必要组件），配合原生 DAW 液态玻璃启动卡片、`Ctrl+K`、错误恢复直达与宿主桥接细节打磨。
 - **声库响应先验与跨发音导唱对齐（研究）**：以标准化多音区探针统计构建可信先验；在已知歌词 + `TiFA` 锚点单调约束对齐基础上，视许可核查结果评估受限跨发音特征对照。
 - **蓝海能力探索**：调教工程连续曲线直驱 PV 与口型、跨引擎白盒自动和声与差异化减参、个人手调风味轻量模型与华语/粤语「倒字协音」质检。
 - **社区与分发基建**：
