@@ -230,7 +230,7 @@ class AmdGpuFoundationTests(unittest.TestCase):
                     self.assertTrue(sessions_opened[0].closed)
 
     def test_06_preparation_preset_menu_uses_stable_keys(self):
-        qml = (APP / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
+        qml = (APP / 'src/quick_ui/PreparationRecommendationDialog.qml').read_text(encoding='utf-8')
         self.assertIn('page.controller.preparationPresets', qml)
         self.assertIn('applyPreparationPreset(modelData.key)', qml)
 
@@ -253,10 +253,12 @@ class AmdGpuFoundationQt6Tests(unittest.TestCase):
             # instead of assuming create_workspace already created it synchronously.
             deadline = time.monotonic() + 8
             button = None
+            loader = window.findChild(QObject, 'shellLoader_processing')
             while time.monotonic() < deadline:
                 app.processEvents()
-                button = window.findChild(QObject, 'preparationPresetButton')
-                if button is not None and button.property('visible'):
+                if loader.property('item') and loader.property('visible'):
+                    button = window.findChild(QObject, 'preparationPresetButton')
+                if button is not None and button.property('visible') and button.width() > 0:
                     break
                 time.sleep(.02)
             self.assertIsNotNone(button)

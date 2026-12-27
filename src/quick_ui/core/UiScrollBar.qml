@@ -1,6 +1,6 @@
 import QtQuick
-import QtQuick.Controls
 import VwaTheme
+import QtQuick.Controls
 
 ScrollBar {
     id: bar

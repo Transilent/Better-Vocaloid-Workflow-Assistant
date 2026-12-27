@@ -13,6 +13,7 @@ from vwa.app.common import (
     load_config,
     output_directory,
 )
+from vwa.app.component_catalog import COMPONENT_FACTS
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import clock_text, describe, error_text, journal_for
 from vwa.preparation import preparation_commands as preparation
@@ -437,8 +438,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Property('QVariantMap', notify=componentRailChanged)
     def componentRail(self):
+        current = self._rail_rows.get(self.state.selected_id) or next(iter(self._rail_rows.values()), {})
         return {'category': self._component_category, 'counts': self._rail_counts,
-                'current': self._rail_rows.get(self.state.selected_id) or next(iter(self._rail_rows.values()), {})}
+                'current': current, 'facts': [tr(line) for line in COMPONENT_FACTS.get(current.get('id'), ())]}
 
 
     @Property('QVariantMap', notify=selectionChanged)
@@ -1005,7 +1007,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Slot(str)
     def openSettingsTab(self, tab):
-        if tab not in ('general', 'hardware', 'storage', 'agent', 'about'):
+        if tab not in ('general', 'hardware', 'storage', 'agent', 'presets', 'about'):
             return
         if tab != self._settings_tab:
             self._settings_tab = tab

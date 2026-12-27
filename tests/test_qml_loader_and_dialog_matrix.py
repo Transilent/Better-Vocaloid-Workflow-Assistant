@@ -109,6 +109,18 @@ class LoaderMatrix(unittest.TestCase):
                         separate('deliveryPvMode', 'deliveryAudioDrop')
                     elif route == 'updates':
                         separate('settingsTabs', 'settingsContentFlickable')
+                        wait(lambda: find('settingsPresetLibraryButton'), 'general tab')
+                        find('settingsPresetLibraryButton').clicked.emit()
+                        wait(lambda: (
+                            find('settingsPresetEntries')
+                            and find('settingsPresetEntries').isVisible()
+                            and find('settingsPresetEntries').property('width') > 0
+                            and find('settingsPresetEntries').property('height') > 0
+                        ), 'inline preset library')
+                        self.assertEqual(controller.settingsTab, 'presets')
+                        self.assertFalse(window.property('theme').property('hasActiveModal'))
+                        bounds(find('settingsPresetEntries'))
+                        controller.openSettingsTab('general')
                         controller.support.showDiagnostics()
                         wait(lambda: find('diagnosticsDialog') and find('diagnosticsDialog').property('opened'), 'diagnostics')
                         bounds(find('diagnosticsDialog'))

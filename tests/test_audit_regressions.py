@@ -626,9 +626,8 @@ class WaveBUiContractTests(unittest.TestCase):
         self.assertIn('segments.visible', seg_qml)
 
         for rel in (
-            'src/quick_ui/PreparationPage.qml',
-            'src/quick_ui/ProjectConvertPage.qml',
-            'src/quick_ui/SettingsPage.qml',
+            *(path.relative_to(ROOT).as_posix() for family in ('Preparation', 'ProjectConvert', 'Settings')
+              for path in (ROOT / 'src/quick_ui').glob(f'{family}*.qml')),
         ):
             text = (ROOT / rel).read_text(encoding='utf-8')
             self.assertIsNone(

@@ -310,12 +310,36 @@
       "source": "src/quick_ui/ChorusWaveform.js"
     },
     {
+      "file": "src/quick_ui/ComponentsBundleGrid.qml",
+      "source": "src/quick_ui/ComponentsBundleGrid.qml"
+    },
+    {
+      "file": "src/quick_ui/ComponentsControls.qml",
+      "source": "src/quick_ui/ComponentsControls.qml"
+    },
+    {
+      "file": "src/quick_ui/ComponentsDetailPane.qml",
+      "source": "src/quick_ui/ComponentsDetailPane.qml"
+    },
+    {
       "file": "src/quick_ui/ComponentsPage.qml",
       "source": "src/quick_ui/ComponentsPage.qml"
     },
     {
+      "file": "src/quick_ui/DeliveryControls.qml",
+      "source": "src/quick_ui/DeliveryControls.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryPage.qml",
       "source": "src/quick_ui/DeliveryPage.qml"
+    },
+    {
+      "file": "src/quick_ui/DeliveryPublicationPanel.qml",
+      "source": "src/quick_ui/DeliveryPublicationPanel.qml"
+    },
+    {
+      "file": "src/quick_ui/DeliveryVideoPanel.qml",
+      "source": "src/quick_ui/DeliveryVideoPanel.qml"
     },
     {
       "file": "src/quick_ui/DiagnosticsDialog.qml",
@@ -358,8 +382,36 @@
       "source": "src/quick_ui/NegotiationReceiptCard.qml"
     },
     {
+      "file": "src/quick_ui/PreparationActionDock.qml",
+      "source": "src/quick_ui/PreparationActionDock.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparationAdvancedSection.qml",
+      "source": "src/quick_ui/PreparationAdvancedSection.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparationControls.qml",
+      "source": "src/quick_ui/PreparationControls.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparationLyricsSection.qml",
+      "source": "src/quick_ui/PreparationLyricsSection.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparationMediaSourceSection.qml",
+      "source": "src/quick_ui/PreparationMediaSourceSection.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparationOutputParamsSection.qml",
+      "source": "src/quick_ui/PreparationOutputParamsSection.qml"
+    },
+    {
       "file": "src/quick_ui/PreparationPage.qml",
       "source": "src/quick_ui/PreparationPage.qml"
+    },
+    {
+      "file": "src/quick_ui/PreparationRecommendationDialog.qml",
+      "source": "src/quick_ui/PreparationRecommendationDialog.qml"
     },
     {
       "file": "src/quick_ui/PreparationSourcesDialog.qml",
@@ -374,6 +426,14 @@
       "source": "src/quick_ui/PreparedStyleDialog.qml"
     },
     {
+      "file": "src/quick_ui/ProjectConvertControls.qml",
+      "source": "src/quick_ui/ProjectConvertControls.qml"
+    },
+    {
+      "file": "src/quick_ui/ProjectConvertForm.qml",
+      "source": "src/quick_ui/ProjectConvertForm.qml"
+    },
+    {
       "file": "src/quick_ui/ProjectConvertPage.qml",
       "source": "src/quick_ui/ProjectConvertPage.qml"
     },
@@ -386,8 +446,20 @@
       "source": "src/quick_ui/RecoveryBanner.qml"
     },
     {
+      "file": "src/quick_ui/ResultsControls.qml",
+      "source": "src/quick_ui/ResultsControls.qml"
+    },
+    {
+      "file": "src/quick_ui/ResultsDetailPane.qml",
+      "source": "src/quick_ui/ResultsDetailPane.qml"
+    },
+    {
       "file": "src/quick_ui/ResultsPage.qml",
       "source": "src/quick_ui/ResultsPage.qml"
+    },
+    {
+      "file": "src/quick_ui/ResultsTaskList.qml",
+      "source": "src/quick_ui/ResultsTaskList.qml"
     },
     {
       "file": "src/quick_ui/RoformerOnnxBar.qml",
@@ -398,12 +470,36 @@
       "source": "src/quick_ui/RoformerRuntimeBar.qml"
     },
     {
+      "file": "src/quick_ui/SettingsAboutTab.qml",
+      "source": "src/quick_ui/SettingsAboutTab.qml"
+    },
+    {
+      "file": "src/quick_ui/SettingsAgentTab.qml",
+      "source": "src/quick_ui/SettingsAgentTab.qml"
+    },
+    {
+      "file": "src/quick_ui/SettingsControls.qml",
+      "source": "src/quick_ui/SettingsControls.qml"
+    },
+    {
+      "file": "src/quick_ui/SettingsGeneralTab.qml",
+      "source": "src/quick_ui/SettingsGeneralTab.qml"
+    },
+    {
+      "file": "src/quick_ui/SettingsHardwareTab.qml",
+      "source": "src/quick_ui/SettingsHardwareTab.qml"
+    },
+    {
       "file": "src/quick_ui/SettingsPage.qml",
       "source": "src/quick_ui/SettingsPage.qml"
     },
     {
       "file": "src/quick_ui/SettingsPresetLibrary.qml",
       "source": "src/quick_ui/SettingsPresetLibrary.qml"
+    },
+    {
+      "file": "src/quick_ui/SettingsStorageTab.qml",
+      "source": "src/quick_ui/SettingsStorageTab.qml"
     },
     {
       "file": "src/quick_ui/ShellActivityIsland.qml",
@@ -538,10 +634,6 @@
       "source": "src/quick_ui/UiProgressBar.qml"
     },
     {
-      "file": "src/quick_ui/UiScrollBar.qml",
-      "source": "src/quick_ui/UiScrollBar.qml"
-    },
-    {
       "file": "src/quick_ui/UiSlider.qml",
       "source": "src/quick_ui/UiSlider.qml"
     },
@@ -614,8 +706,16 @@
       "source": "src/quick_ui/core/CoreTimelineCanvas.qml"
     },
     {
+      "file": "src/quick_ui/core/DawWorkspaceScaffold.qml",
+      "source": "src/quick_ui/core/DawWorkspaceScaffold.qml"
+    },
+    {
       "file": "src/quick_ui/core/IconPaths.js",
       "source": "src/quick_ui/core/IconPaths.js"
+    },
+    {
+      "file": "src/quick_ui/core/MasterDetailScaffold.qml",
+      "source": "src/quick_ui/core/MasterDetailScaffold.qml"
     },
     {
       "file": "src/quick_ui/core/TextEditContextMenu.qml",
@@ -682,6 +782,10 @@
       "source": "src/quick_ui/core/UiPopover.qml"
     },
     {
+      "file": "src/quick_ui/core/UiScrollBar.qml",
+      "source": "src/quick_ui/core/UiScrollBar.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiSegmentedControl.qml",
       "source": "src/quick_ui/core/UiSegmentedControl.qml"
     },
@@ -720,6 +824,10 @@
     {
       "file": "src/quick_ui/core/VwaFileDialog.qml",
       "source": "src/quick_ui/core/VwaFileDialog.qml"
+    },
+    {
+      "file": "src/quick_ui/core/WorkflowFormScaffold.qml",
+      "source": "src/quick_ui/core/WorkflowFormScaffold.qml"
     },
     {
       "file": "src/quick_ui/core/liquidGlassSpring.js",

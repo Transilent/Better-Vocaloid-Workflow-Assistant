@@ -41,7 +41,7 @@ class UxContradictionGuardsTests(unittest.TestCase):
         results_qml = (ROOT / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
         recovery_qml = (ROOT / 'src/quick_ui/RecoveryBanner.qml').read_text(encoding='utf-8')
         prep_qml = (ROOT / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
-        settings_qml = (ROOT / 'src/quick_ui/SettingsPage.qml').read_text(encoding='utf-8')
+        settings_qml = (ROOT / 'src/quick_ui/SettingsStorageTab.qml').read_text(encoding='utf-8')
 
         # P0-1: UiToastStack must render inside Overlay.overlay above modals
         self.assertIn('parent: Overlay.overlay ? Overlay.overlay : null', toast_qml)
@@ -299,6 +299,7 @@ class UxContradictionGuardsTests(unittest.TestCase):
     def test_pm043_preparation_qml_exposes_one_click_core_fix_and_guards_empty_missing(self):
         prep_qml = (ROOT / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
         self.assertIn('missingItems.length > 0 && (', prep_qml)
+        prep_qml = (ROOT / 'src/quick_ui/PreparationActionDock.qml').read_text(encoding='utf-8')
         self.assertIn('controller.installMissingPreparationComponents()', prep_qml)
         self.assertIn('objectName: "preparationFixComponents"', prep_qml)
         self.assertIn('page.task.recovery_action === "components"', prep_qml)

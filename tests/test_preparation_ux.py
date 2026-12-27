@@ -98,7 +98,8 @@ class PreparationAndSliderQmlSourceTests(unittest.TestCase):
         prep = (root / "src/quick_ui/PreparationPage.qml").read_text(encoding="utf-8")
         self.assertIn("separatorComponentIds", prep)
         self.assertIn("refreshPreparationPlan", prep)
-        self.assertIn("implicitWidth: 424", prep)
+        params = (root / "src/quick_ui/PreparationOutputParamsSection.qml").read_text(encoding="utf-8")
+        self.assertIn("implicitWidth: 424", params)
         slider = (root / "src/quick_ui/UiSlider.qml").read_text(encoding="utf-8")
         self.assertIn("sliderPrecisionArea", slider)
         self.assertIn("preventStealing: true", slider)
@@ -500,8 +501,8 @@ class UserFeedbackPrepResultsTests(unittest.TestCase):
         self.assertIn('10000 → 900', receipt['curve_summary'])
 
     def test_qml_structural_guards_for_prep_and_results_ux(self):
-        prep_qml = (ROOT / 'src/quick_ui/PreparationPage.qml').read_text(encoding='utf-8')
-        results_qml = (ROOT / 'src/quick_ui/ResultsPage.qml').read_text(encoding='utf-8')
+        prep_qml = (ROOT / 'src/quick_ui/PreparationActionDock.qml').read_text(encoding='utf-8')
+        results_qml = (ROOT / 'src/quick_ui/ResultsDetailPane.qml').read_text(encoding='utf-8')
         card_qml = (ROOT / 'src/quick_ui/NegotiationReceiptCard.qml').read_text(encoding='utf-8')
 
         # Bug #3: Redo with current settings exists both as dirty-draft CTA and in More menu
@@ -510,8 +511,8 @@ class UserFeedbackPrepResultsTests(unittest.TestCase):
         self.assertIn('draftChangedAfterDone', prep_qml)
 
         # Bug #4: Bottom done actions uses strictly single-row RowLayout (not wrapping Flow)
-        self.assertIn('RowLayout {\n                    id: preparationDoneActions', prep_qml)
-        self.assertNotIn('Flow {\n                    id: preparationDoneActions', prep_qml)
+        self.assertRegex(prep_qml, r'RowLayout\s*\{\s*id: preparationDoneActions')
+        self.assertNotRegex(prep_qml, r'Flow\s*\{\s*id: preparationDoneActions')
 
         # Bug #2: NegotiationReceiptCard is left-aligned, collapsed by default, and placed inside detailScroll in ResultsPage
         self.assertIn('leftAligned: true', card_qml)

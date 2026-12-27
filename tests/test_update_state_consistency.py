@@ -792,7 +792,7 @@ class UpdateStateConsistencyTests(unittest.TestCase):
         self.assertEqual(fake.owner.closeReady.emitted, 1)
 
     def test_qml_exposes_notes_only_for_available_release_and_gates_failed_actions(self):
-        settings = (SOURCE_ROOT / 'src/quick_ui/SettingsPage.qml').read_text(encoding='utf-8')
+        settings = (SOURCE_ROOT / 'src/quick_ui/SettingsAboutTab.qml').read_text(encoding='utf-8')
         startup = (SOURCE_ROOT / 'src/quick_ui/StartupCards.qml').read_text(encoding='utf-8')
         self.assertTrue('readonly property bool actionable: page.update.update_state !== "failed"' in settings,
                         'SettingsPage.qml must make failed state non-actionable')

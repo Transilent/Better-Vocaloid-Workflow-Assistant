@@ -12,7 +12,8 @@ from tests.qt_harness import QmlHarness, capture_fatal_qml_warnings, has_qt6, pu
 ROOT = Path(__file__).resolve().parents[1]
 QML = ROOT / 'src/quick_ui'
 ATOMS = ('UiText', 'UiPageHeader', 'UiBanner', 'UiDropZone', 'UiPopover',
-         'UiFloatingDock', 'UiInspectorDrawer')
+         'UiFloatingDock', 'UiInspectorDrawer', 'WorkflowFormScaffold',
+         'DawWorkspaceScaffold', 'MasterDetailScaffold')
 
 
 class ModalGuards(unittest.TestCase):
@@ -35,10 +36,11 @@ class ModalGuards(unittest.TestCase):
                 self.assertNotRegex(text, r'\bPopup\s*\{[^}]*\bmodal:\s*true', path)
             for shortcut in re.findall(r'\bShortcut\s*\{([^}]*)', text):
                 self.assertIn('!VwaTheme.hasActiveModal', shortcut, path)
-        for name in ('TuningStyleReferences', 'SettingsPresetLibrary'):
-            text = (QML / f'{name}.qml').read_text(encoding='utf-8')
-            self.assertEqual(text.count('UiDialog {'), 1, name)
-            self.assertNotRegex(text, r'UiDialog\s*\{\s*id:\s*clipRange')
+        library = (QML / 'SettingsPresetLibrary.qml').read_text(encoding='utf-8')
+        self.assertNotIn('UiDialog', library)
+        references = (QML / 'TuningStyleReferences.qml').read_text(encoding='utf-8')
+        self.assertEqual(references.count('UiDialog {'), 1)
+        self.assertNotRegex(references, r'UiDialog\s*\{\s*id:\s*clipRange')
         main = (QML / 'Main.qml').read_text(encoding='utf-8')
         self.assertRegex(main, r'userManualDialog\.openAfterClosed\(\(\) => .*openFeedbackDialog')
         # Wave U2 shell extraction & right-drawer retirement guards
@@ -78,9 +80,25 @@ class ModalGuards(unittest.TestCase):
         startup_cards = (QML / 'StartupCards.qml').read_text(encoding='utf-8')
         self.assertGreaterEqual(startup_cards.count('pageScoped: false'), 2)
         # Ensure dark-background text never uses dark warningInk (#1d1404) outside solid yellow fills.
-        for rel in ('PreparationPage.qml', 'ProjectConvertPage.qml', 'ResultsPage.qml'):
-            text = (QML / rel).read_text(encoding='utf-8')
-            self.assertNotRegex(text, r'color\s*:\s*[^;\n]*\bwarningInk\b', rel)
+        for prefix in ('Preparation', 'ProjectConvert', 'Results'):
+            for path in QML.glob(f'{prefix}*.qml'):
+                self.assertNotRegex(path.read_text(encoding='utf-8'), r'color\s*:\s*[^;\n]*\bwarningInk\b', path)
+
+    def test_page_scaffolds(self):
+        for name, limit, scaffold in (
+            ('Preparation', 700, 'WorkflowFormScaffold'),
+            ('Settings', 350, 'WorkflowFormScaffold'),
+            ('ProjectConvert', 350, 'WorkflowFormScaffold'),
+            ('Results', 500, 'MasterDetailScaffold'),
+            ('Components', 450, 'MasterDetailScaffold'),
+            ('Delivery', 500, 'MasterDetailScaffold'),
+        ):
+            source = (QML / f'{name}Page.qml').read_text(encoding='utf-8')
+            self.assertIn(scaffold + ' {', source, name)
+            self.assertLessEqual(len(source.splitlines()), limit, name)
+        for part in ('RecommendationDialog', 'MediaSourceSection', 'OutputParamsSection',
+                     'LyricsSection', 'AdvancedSection', 'ActionDock'):
+            self.assertTrue((QML / f'Preparation{part}.qml').is_file())
 
     @unittest.skipUnless(has_qt6(), 'Requires Qt 6')
     def test_shell_modal_lifecycle(self):
@@ -111,13 +129,30 @@ class ModalGuards(unittest.TestCase):
             return find(name)
 
         try:
+            atom_warnings = []
+            def record_warnings(errors):
+                atom_warnings.extend(error.toString() for error in errors)
+
+            engine.warnings.connect(record_warnings)
             component = QQmlComponent(engine)
             component.setData(b'import QtQuick\nimport "core"\nItem {\n' +
                               b''.join(f'    {name} {{}}\n'.encode() for name in ATOMS) +
-                              b'}', QUrl.fromLocalFile(str(QML / 'AtomSmoke.qml')))
+                              b'''    DawWorkspaceScaffold {
+        width: 1000; height: 600
+        toolbarContent: Item { implicitHeight: 40 }
+        bannerContent: Item { implicitHeight: 24 }
+        leftRailContent: Item {}
+        canvasContent: Item {}
+        rightInspectorContent: Item {}
+        emptyOverlayContent: Item {}
+        dockContent: Item { implicitWidth: 180; implicitHeight: 32 }
+    }
+}''', QUrl.fromLocalFile(str(QML / 'AtomSmoke.qml')))
             self.assertFalse(component.isError(), component.errorString())
             atoms = component.create()
             self.assertIsNotNone(atoms)
+            engine.warnings.disconnect(record_warnings)
+            self.assertEqual(atom_warnings, [])
             atoms.deleteLater()
             window.requestActivate()
             wait(window.isActive, 'active shell')

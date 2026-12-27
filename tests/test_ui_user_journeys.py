@@ -189,6 +189,8 @@ class P0UserJourneyTests(unittest.TestCase):
                             state='done', job=str(job1), diagnostics=prep_diag1, styleProfile={'available': False},
                         )
                         bridge.preparationTaskChanged.emit()
+                        loader = window.findChild(QQuickItem, 'shellLoader_processing')
+                        self.wait_for(app, lambda: loader.property('item') and loader.isVisible())
                         prep_cta = self._find_visible(app, window, 'preparationReviewNotesButton')
                         self.assertTrue(bool(prep_cta.property('warning')))
                         self.assertFalse(bool(prep_cta.property('quiet')))

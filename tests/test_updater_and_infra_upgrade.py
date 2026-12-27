@@ -424,7 +424,7 @@ class UpdaterAndInfraUpgradeTests(unittest.TestCase):
             self.assertIn('hand_pitch', res['report'])
 
     def test_09_settings_update_actions_no_deadlock_and_reminder_suppressed_on_about(self):
-        settings_qml = (APP / 'src/quick_ui/SettingsPage.qml').read_text(encoding='utf-8')
+        settings_qml = (APP / 'src/quick_ui/SettingsAboutTab.qml').read_text(encoding='utf-8')
         self.assertNotIn('download.visible || applyUpdate.visible', settings_qml)
         self.assertIn('objectName: "settingsDownloadUpdate"', settings_qml)
         self.assertIn('objectName: "settingsFullMigrate"', settings_qml)
