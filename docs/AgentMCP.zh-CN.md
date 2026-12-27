@@ -46,6 +46,7 @@
 | diff_rendered_vocal | 成品质检（原唱 vs 外部编辑器渲染干声）：自动完成全局偏移校准与响度匹配，逐句/逐音符诊断音准、颤音、抢拖拍、响度与气声偏差，返回带目标宿主通道名与具体音节的拟人可实操修复建议并保存 `render_diff_report.json`（需 `desktop_full`）。 |
 | finalize_host_project | 宿主工程就绪门禁与便携打包：校验声库绑定（识别未绑定与 `Tianyi_CHN` 等默认占位）、音频引用便携性与静音伴奏轨、曲线密度与高危待核对项；支持绑定 `voicebank_name`、替换 `backing_audio` 并打包至相对目录 `package_dir`，诚实返回 `host_ready` 与阻断清单（跨平台轻量版支持同格式校验打包）。 |
 | audit_score | 一键乐谱体检：估算曲目调式、检测稀疏副轨、幽灵碎音/音高跳变/歌词异常与曲线密度，返回可直接交由 `preview_edits`/`edit_notes` 确认的 `ready_operations`（跨平台轻量版可用）。 |
+| audit_tone_alignment | 华语四声与粤语 `0243`/JyutFit 倒字协音只读体检：自动处理普通话变调与粤语多音词/入声，并结合 6 宿主原生音高线复核已补偿项，返回倒字点、候选声调与音高线修音提示（跨平台轻量版可用）。 |
 | compare_lyrics | 带状 DP 汉字↔拼音逐字对照：传入 `reference_text`，返回一致率与逐字对齐状态（一致/错字/丢字/多字，跨平台轻量版可用）。 |
 | inspect_tuning | 可用 anchor_offset 和 anchor_limit 控制锚点分页。默认打开活动工程或首个导出乐谱。可传 source、track_index（从 0 开始）、start_s、end_s、offset、limit（默认 50，最多 500）、include_curves，返回 `note_id`、`placement_id`、`editable_fields`、分页稀疏锚点与 `source_sha256`。 |
 | edit_notes / edit_curves / batch / preview_edits | 通过无损 `ScoreEditEngine` 预览或提交稀疏音符/曲线编辑（覆盖 `svp`/`acep`/`ustx`/`vpr`/`vprx`/`vsqx` 原生稀疏 Codec；写操作建议传 `if_revision` 与 `command_id`）。 |
@@ -76,13 +77,14 @@ and `artifact_changed` on resume. With `VWA_JOBS_DIR`, saved style cards use its
 Use the bundled Python from `VWA_DESKTOP_ROOT` and inspect `get_diagnostics` for effective
 roots, `world_ready`, `export_runtime_ready` and `writable_check`.
 
-Call `song_ops` with `project`, `action` and an `args` object. Discover the 26 actions with
+Call `song_ops` with `project`, `action` and an `args` object. Discover the 27 actions with
 `describe_capabilities` and check `available_song_actions` and `desktop_required_song_actions`.
 Relative paths start at the song directory. Absolute inputs must stay in that directory or the
 exchange root. Use a fresh song-local `output` with the source extension.
 
 | Action | Keys in `args` |
 | --- | --- |
+| `audit_tone_alignment` | `source`, `track_index`, `language` (`auto`/`zh`/`yue`), `reference_text`, `include_rescued`, `min_severity` (`medium`/`high`/`info`) |
 | `inspect_phrases` | `source`, `track_index`, `voice`, `attach_reference_lyrics` (text, not a filename) |
 | `generate_harmony_track` | `source`, `output`, `track_index`, `mode`, `key`, `scope`, `phrase_indices`, `min_pitch`, `max_pitch`, `min_note_ms`, `pitch_damp`, `loudness_db`, `soften_backing`, `onset_shift_ms`, `release_trim_ms`, `dry_run` |
 | `arrange_phrase_styles` | `source`, `output`, `track_index`, `default_style`, `assignments`, `expression_density` |

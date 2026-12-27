@@ -29,7 +29,7 @@ MODULES = {
              'song_commands song_edit_contract song_edit_service song_ops_service song_whitebox_ops '
              'task_contract task_index task_store ui_state',
     'analysis': 'diatonic audio_primitives expression_component phrase_segmenter pitch_accuracy score_matching '
-                'transcription_quality vocal_analyzer vocal_structure voice_roles',
+                'tone_alignment transcription_quality vocal_analyzer vocal_structure voice_roles',
     'preparation': 'artifact_cache lyrics_sources preparation_languages separation_artifacts workflow workflow_graph',
 }
 

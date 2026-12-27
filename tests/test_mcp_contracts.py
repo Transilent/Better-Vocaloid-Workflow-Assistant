@@ -296,7 +296,7 @@ class SongTests(unittest.TestCase):
         self.assertGreaterEqual(len(actions), 25)
         for name in ('compare_lyrics', 'inspect_phrases', 'arrange_phrase_styles',
                      'distill_style_card', 'inject_reference_to_score', 'diff_rendered_vocal',
-                     'audit_score', 'finalize_host_project'):
+                     'audit_score', 'audit_tone_alignment', 'finalize_host_project'):
             self.assertIn(name, actions)
         for args in (dict(request=dict(vocals=[dict(path='../escape')])),
                      dict(track_updates={'lead': dict(path='../escape')}),
@@ -458,8 +458,9 @@ class StdioContracts(unittest.TestCase):
         self.assertIn(ROOT / 'src/vwa/app/runtime_deps.py', set(build_vwa_mcp_wheel.sources()))
         self.scope.tier = 'lightweight_score'
         actions = self.call('describe_capabilities')
-        self.assertEqual(len(actions['actions']), 26)
+        self.assertEqual(len(actions['actions']), 27)
         self.assertIn('generate_harmony_track', server.WHITEBOX_ACTIONS)
+        self.assertIn('audit_tone_alignment', server.WHITEBOX_ACTIONS)
         for action in actions['desktop_required_song_actions']:
             result = self.call(action, error='RUNTIME_REQUIRED')
             self.assertIn('Setup-AgentMCP.ps1 -Check', result['install_guidance'])

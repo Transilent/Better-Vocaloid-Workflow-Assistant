@@ -353,6 +353,60 @@ def sample_conversion_pitch(curves, positions, key):
     return abs_cents, valid
 
 
+def tone_pitch_sampler(data, native, parts):
+    """Sample only flagged notes in part-local coordinates, once per onset.
+
+    Parts maps score or editor note identities to their native placements.
+    VSQX callers supply the projected sequence used by the pitch layer.
+    """
+    cache = {}
+
+    def sample(note):
+        part = parts.get(note['id'])
+        if part is None:
+            return None
+        if part.path not in cache:
+            cache[part.path] = _collect(data, native.format, at_path(data, part.path))
+        curves = cache[part.path]
+        if not curves:
+            return None
+        place, clock = part.placement, native.clock
+        key = note['pitch'] - (place.ref.get('pitchOffset', 0) if native.format == 'svp' else 0)
+        start, end = note['start'], note['end']
+        span = end - start
+        times = [start + min(.12, span * .4) * i / 8 for i in range(9)]
+        times.extend((start + span * .55, start + span * .92))
+        positions = [(clock.to_position(t) - place.offset) / clock.step for t in times]
+        absolute, valid = sample_conversion_pitch(curves, positions, key)
+        cents = np.where(valid, absolute - key * 100., 0.)
+        return dict(onset_min_cents=float(min(cents[:-2])), onset_max_cents=float(max(cents[:-2])),
+                    body_cents=float(cents[-2]), tail_cents=float(cents[-1]))
+
+    return sample
+
+
+def snapshot_tone_sampler(snapshot, track_index):
+    layout = snapshot.score.geometry[1]
+    parts = {f'{track_index}:{place.key}:{note.index}': layout.native.parts[track_index, place.key]
+             for place in layout.tracks[track_index].placements for note in place.notes}
+    data = layout.sequence if snapshot.format == 'vsqx' else snapshot.data
+    return tone_pitch_sampler(data, layout.native, parts)
+
+
+def editor_tone_sampler(project):
+    snap = getattr(project, 'snapshot', None)
+    editor = getattr(project, 'score_editor', None)
+    if snap is None or editor is None:
+        return None
+    layout = snap.score.geometry[1]
+    by_path = {part.path: part for part in layout.native.parts.values()}
+    parts = {nid: by_path[target.path] for nid, target in editor.targets.items() if target.path in by_path}
+    if not parts:
+        return None
+    data = layout.sequence if snap.format == 'vsqx' else (getattr(project, 'native_preview', None) or snap.data)
+    return tone_pitch_sampler(data, layout.native, parts)
+
+
 def _reduce(xs, ys):
     """Retain boundary values, gaps and both extrema within a visual bucket."""
     if len(xs) <= POINT_BUDGET:

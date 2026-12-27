@@ -718,6 +718,10 @@
       "source": "src/vwa/analysis/tempo_estimator.py"
     },
     {
+      "file": "src/vwa/analysis/tone_alignment.py",
+      "source": "src/vwa/analysis/tone_alignment.py"
+    },
+    {
       "file": "src/vwa/analysis/transcription_quality.py",
       "source": "src/vwa/analysis/transcription_quality.py"
     },

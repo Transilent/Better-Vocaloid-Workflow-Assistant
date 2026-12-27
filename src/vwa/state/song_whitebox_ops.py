@@ -139,6 +139,62 @@ def _audit_notes(notes, targets, scale, anomalies, operations, reference):
         operations.extend(dict(op='update', note_id=k, patch={'lyric': v}) for k, v in edits.items())
 
 
+def audit_tone_alignment(job, *, source=None, track_index=None, language='auto', reference_text=None,
+                         include_rescued=False, min_severity='medium', _asset=Path):
+    """Read native contours and attached lyrics without creating a mutation."""
+    from vwa.analysis.tone_alignment import analyze_tone_alignment
+    from vwa.preparation.preparation_languages import load_preparation_request
+    from vwa.tuning.harmony_native import HOSTS
+    from vwa.tuning.tuning_native_pitch import snapshot_tone_sampler
+
+    doc = resolve_paths(job, read_project(job))
+    snap = _source(job, doc, source, _asset)
+    score = snap.score
+    if track_index is not None and not 0 <= track_index < len(score.tracks):
+        raise ValueError('Invalid track_index.')
+    if min_severity not in ('medium', 'high', 'info'):
+        raise ValueError('Invalid min_severity.')
+    if language == 'auto':
+        hint = doc.get('language')
+        if not hint and _asset(Path(job) / 'request.json').is_file():
+            hint = load_preparation_request(job).get('language')
+        if hint in ('zh', 'yue'):
+            language = hint
+    indices = range(len(score.tracks)) if track_index is None else [track_index]
+    confirmed = load_confirmed_phrases(job)
+    lead = max(indices, key=lambda i: len(score.tracks[i].notes), default=None)
+    tracks, issues = [], []
+    for i in indices:
+        notes = _score_notes_for_track(score, i)
+        reference = reference_text if i == lead else None
+        ref = None
+        if not reference and any(_LATIN_SYLLABLE_RE.fullmatch(n['lyric']) for n in notes):
+            ref = lyrics_sources.load_reference_lyrics(job, voice=_voice_for_track(score, i))
+            reference = ref.display_text if ref else None
+        phrases = segment_vocal_phrases(notes, track_id=str(i), confirmed_phrases=confirmed,
+                                         raw_text=reference or '', cues=ref.cues if ref else None)
+        groups = [tuple(n['id'] for n in notes if p.start <= n['start'] < p.end)
+                  if p in confirmed else p.note_ids for p in phrases]
+        sampler = snapshot_tone_sampler(snap, i) if snap.format in HOSTS else None
+        result = analyze_tone_alignment(notes, phrases=groups, reference_text=reference, language=language,
+                                        include_rescued=include_rescued, pitch_sampler=sampler)
+        findings = result.pop('issues')
+        issues.extend(dict(row, track_index=i) for row in findings
+                      if min_severity != 'high' or row['severity'] == 'high')
+        tracks.append(dict(result, track_index=i))
+    report = dict(source=str(snap.path), format=snap.format, tracks=tracks, issues=issues[:30],
+                  issue_count=len(issues), rescued_count=sum(t['rescued_count'] for t in tracks),
+                  truncated=len(issues) > 30)
+    if lead is not None:
+        report.update(next(t for t in tracks if t['track_index'] == lead))
+        report['rescued_count'] = sum(t['rescued_count'] for t in tracks)
+    del tracks[30:]
+    while len(json.dumps(report).encode()) >= 8000 and (issues := report['issues'] or tracks):
+        issues.pop()
+        report['truncated'] = True
+    return report
+
+
 def audit_score(job, *, source=None, track_index=None, reference_text=None, _asset=Path):
     """Inspect native note identities without mutating the score or its journal."""
     doc = resolve_paths(job, read_project(job))

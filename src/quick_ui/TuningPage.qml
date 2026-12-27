@@ -1551,10 +1551,12 @@ Rectangle {
                             model: [
                                 {key: "all", label: page.t("全部")}, {key: "pitch", label: page.t("音高")},
                                 {key: "split_ghost", label: page.t("碎音与切分")},
-                                {key: "lyric_gap", label: page.t("漏音与词")}
+                                {key: "lyric_gap", label: page.t("漏音与词")},
+                                {key: "tone_clash", label: page.t("倒字协音")}
                             ]
                             delegate: Tool {
                                 required property var modelData
+                                objectName: "reviewFilter_" + modelData.key
                                 selected: page.controller.reviewCategoryFilter === modelData.key
                                 text: modelData.label
                                 onClicked: page.controller.setReviewCategoryFilter(modelData.key)

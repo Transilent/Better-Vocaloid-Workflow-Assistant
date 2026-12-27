@@ -15,8 +15,31 @@ _REVIEW_CATEGORIES = {
     'over_segmented': ('split_ghost', '可能多切'), 'under_segmented': ('split_ghost', '可能少切'),
     'short_ornament': ('split_ghost', '短装饰音'), 'missed_syllable': ('lyric_gap', '可能漏音'),
     'lyric_suspect': ('lyric_gap', '歌词待核对'),
+    'tone3_high_peak': ('tone_clash', '上声顶高倒字'),
+    'tone4_steep_rise': ('tone_clash', '去声逆升倒字'),
+    'tone2_steep_drop': ('tone_clash', '阳平逆坠倒字'),
+    'cantonese_tone_clash': ('tone_clash', '粤语倒字冲突'),
+    'cantonese_tone_mild': ('tone_clash', '粤语轻度协音'),
+    'checked_tone_too_long': ('tone_clash', '入声过长'),
 }
 _REVIEW_FIXES = frozenset(('set_pitch', 'delete_note', 'merge_next', 'split_note', 'insert_note'))
+
+
+def _tone_review_reason(issue):
+    cat = issue.get('category', '')
+    if cat == 'checked_tone_too_long':
+        ms = round(float(issue.get('duration') or 0) * 1000)
+        return tr('入声时长过长（{0} ms），可适当收短音符。').format(ms)
+    delta = int(issue.get('delta_pitch') or 0)
+    sign = f'+{delta}' if delta > 0 else str(delta)
+    cands = '/'.join(str(t) for t in (issue.get('candidate_tones') or ()))
+    hint = tr(issue['rescue_hint']) if issue.get('rescue_hint') else ''
+    parts = [tr('音程 {0} 半音').format(sign)]
+    if cands:
+        parts.append(tr('可换 {0} 声').format(cands))
+    if hint:
+        parts.append(hint)
+    return ' · '.join(parts)
 
 
 class QuickTuningReviewMixin:
@@ -301,9 +324,72 @@ class QuickTuningReviewMixin:
                                 if row['category'] == 'missed_syllable' and row['trackId']), default=0.)
         self._review_resolved = self._review_draft_resolutions()
         self._phrases.install(phrase_data)
+        self._append_tone_review_items()
         self.reviewChanged.emit()
         self.reviewFocusChanged.emit()
         self.reviewAudioChanged.emit()
+
+    def _append_tone_review_items(self):
+        if not self.project:
+            return
+        from vwa.analysis.tone_alignment import analyze_tone_alignment
+        from vwa.tuning.harmony_native import HOSTS
+        from vwa.tuning.tuning_native_pitch import editor_tone_sampler
+
+        lang = 'auto'
+        if self.job:
+            req_path = Path(self.job) / 'request.json'
+            if req_path.is_file():
+                from vwa.preparation.preparation_languages import load_preparation_request
+                try:
+                    hint = load_preparation_request(self.job).get('language', '')
+                    if hint in ('zh', 'yue'):
+                        lang = hint
+                except (OSError, ValueError, TypeError):
+                    pass
+        voices = self._review_tracks()
+        track_to_voice = {tid: voice for voice, tid in voices.items()}
+        fmt = (self.project.project or {}).get('format', '')
+        sampler = editor_tone_sampler(self.project) if fmt in HOSTS else None
+        refs = getattr(self._phrases, 'references', {}) or {}
+        by_track = {}
+        for note in self.project.notes.values():
+            by_track.setdefault(note['trackId'], []).append(note)
+        for tid, raw_notes in by_track.items():
+            notes = sorted(raw_notes, key=lambda n: n['start'])
+            if len(notes) < 2:
+                continue
+            voice = track_to_voice.get(tid, 'lead')
+            ref = refs.get('backing' if voice == 'backing' else 'lead') or refs.get('lead')
+            ref_text = ref.display_text if ref else None
+            try:
+                res = analyze_tone_alignment(
+                    notes, language=lang, reference_text=ref_text,
+                    pitch_sampler=sampler, include_rescued=False,
+                )
+            except (OSError, ValueError, TypeError):
+                continue
+            if res.get('status') != 'ok':
+                continue
+            detected = res.get('language')
+            for idx, issue in enumerate(res.get('issues') or ()):
+                sev = issue.get('severity', 'medium')
+                if detected == 'zh' and sev != 'high':
+                    continue
+                cat = issue.get('category', 'tone3_high_peak')
+                group, label = _REVIEW_CATEGORIES.get(cat, ('tone_clash', '倒字协音'))
+                item_id = f'tone:{tid}:{issue["note_id"]}:{cat}:{idx}'
+                if item_id in self._review_items:
+                    continue
+                self._review_items[item_id] = {
+                    'id': item_id, 'phrase_id': '', 'start': float(issue['start']), 'end': float(issue['end']),
+                    'pitch': int(issue['pitch']), 'voice': voice, 'trackId': tid,
+                    'category': cat, 'group': group, 'label': label,
+                    'tier': 'high' if sev == 'high' else 'secondary', 'severity': sev,
+                    'note_id': issue['note_id'], 'partner': issue.get('prev_note_id', ''),
+                    'lyric': str(issue.get('lyric') or ''), 'reason': _tone_review_reason(issue),
+                    'tags': [], 'action': {}, 'insert_id': '',
+                }
 
     def _review_draft_resolutions(self):
         resolved = set()
@@ -372,7 +458,7 @@ class QuickTuningReviewMixin:
 
     @Slot(str)
     def setReviewCategoryFilter(self, category):
-        if category in ('all', 'pitch', 'split_ghost', 'lyric_gap') and category != self._review_filter:
+        if category in ('all', 'pitch', 'split_ghost', 'lyric_gap', 'tone_clash') and category != self._review_filter:
             self._review_filter = category
             self.reviewChanged.emit()
             if not any(row['id'] == self._review_active for row in self._pending_reviews(filtered=True)):
