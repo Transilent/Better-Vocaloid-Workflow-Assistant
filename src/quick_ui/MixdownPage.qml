@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -122,14 +123,14 @@ Rectangle {
         }
     }
 
-    Shortcut { sequences: page.shortcut("mix_eq", ["Ctrl+1"]); enabled: page.visible; onActivated: page.setTab(0) }
-    Shortcut { sequences: page.shortcut("mix_dynamics", ["Ctrl+2"]); enabled: page.visible; onActivated: page.setTab(1) }
-    Shortcut { sequences: page.shortcut("mix_reverb", ["Ctrl+3"]); enabled: page.visible; onActivated: page.setTab(2) }
-    Shortcut { sequences: page.shortcut("mix_alignment", ["Ctrl+4"]); enabled: page.visible; onActivated: page.setTab(3) }
-    Shortcut { sequences: page.shortcut("mix_play", ["Space"]); enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
-    Shortcut { sequence: "Home"; enabled: page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.commitSeek(0) }
-    Shortcut { sequences: page.shortcut("mix_undo", ["Ctrl+Z"]); enabled: page.visible && !page.textFocus && page.view.canUndoPreset && !page.view.busy; onActivated: page.controller.undoPreset() }
-    Shortcut { sequences: page.shortcut("mix_export", ["Ctrl+E"]); enabled: page.visible && page.view.canExport; onActivated: page.exportDialog() }
+    Shortcut { sequences: page.shortcut("mix_eq", ["Ctrl+1"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(0) }
+    Shortcut { sequences: page.shortcut("mix_dynamics", ["Ctrl+2"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(1) }
+    Shortcut { sequences: page.shortcut("mix_reverb", ["Ctrl+3"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(2) }
+    Shortcut { sequences: page.shortcut("mix_alignment", ["Ctrl+4"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(3) }
+    Shortcut { sequences: page.shortcut("mix_play", ["Space"]); enabled: !VwaTheme.hasActiveModal && page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
+    Shortcut { sequence: "Home"; enabled: !VwaTheme.hasActiveModal && page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.commitSeek(0) }
+    Shortcut { sequences: page.shortcut("mix_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.visible && !page.textFocus && page.view.canUndoPreset && !page.view.busy; onActivated: page.controller.undoPreset() }
+    Shortcut { sequences: page.shortcut("mix_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.view.canExport; onActivated: page.exportDialog() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -911,7 +912,6 @@ Rectangle {
             id: monitorControls
             objectName: "mixMonitorControls"
             theme: page.theme
-            parent: Overlay.overlay; anchors.centerIn: parent
             width: 440
             title: page.t("试听设置")
             standardButtons: Dialog.Close
@@ -968,7 +968,6 @@ Rectangle {
             id: guardDialog
             objectName: "mixdownExportGuard"
             theme: page.theme
-            parent: Overlay.overlay; anchors.centerIn: parent
             title: page.t("确认导出的声音")
             modal: true
             contentItem: ColumnLayout {
@@ -1004,7 +1003,6 @@ Rectangle {
         sourceComponent: UiDialog {
             id: exportSettings
             theme: page.theme
-            parent: Overlay.overlay; anchors.centerIn: parent
             modal: true
             title: page.t("导出混音 WAV")
             standardButtons: Dialog.Ok | Dialog.Cancel
@@ -1027,7 +1025,6 @@ Rectangle {
         sourceComponent: UiDialog {
             id: resetTrack
             theme: page.theme
-            parent: Overlay.overlay; anchors.centerIn: parent
             title: page.t("重置当前轨？")
             modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
             contentItem: Small { text: page.t("恢复这一轨的音量、声像和效果设置。") }
@@ -1041,7 +1038,6 @@ Rectangle {
         sourceComponent: UiDialog {
             id: presetSave
             theme: page.theme
-            parent: Overlay.overlay; anchors.centerIn: parent
             title: page.t("保存混音预设")
             modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
             onOpened: {

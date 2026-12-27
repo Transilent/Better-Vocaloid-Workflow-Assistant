@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -17,6 +18,7 @@ Item {
 
     DropArea {
         id: globalDrop
+        enabled: !VwaTheme.hasActiveModal
         objectName: "globalWindowDropArea"
         anchors.fill: parent
         keys: ["text/uri-list"]
@@ -91,28 +93,12 @@ Item {
         id: dropChooserLoader
         active: false
         function ensure() { active = true; return item }
-        sourceComponent: Popup {
+        sourceComponent: UiDialog {
             id: dropChooser
             objectName: "globalDropChooser"
-            parent: Overlay.overlay
-            x: parent ? Math.round((parent.width - width) / 2) : 0
-            y: parent ? Math.round((parent.height - height) / 2) : 0
+            theme: overlay.theme
             width: parent ? Math.min(parent.width - Math.round(32 * overlay.theme.scale), Math.round(460 * overlay.theme.scale)) : 460
-            modal: true
-            focus: true
-            padding: Math.round(18 * overlay.theme.scale)
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-            Overlay.modal: Rectangle {
-                color: overlay.theme.chooserScrim !== undefined ? overlay.theme.chooserScrim : overlay.theme.glassShadow
-            }
-
-            background: Rectangle {
-                radius: overlay.theme.radiusXl
-                color: overlay.theme.surface
-                border.width: 1
-                border.color: overlay.theme.line
-            }
 
             contentItem: ColumnLayout {
                 spacing: Math.round(10 * overlay.theme.scale)
@@ -176,8 +162,7 @@ Item {
                             onClicked: {
                                 const targetId = modelData.id
                                 const paths = overlay.pendingDrop.paths
-                                dropChooser.close()
-                                overlay.controller.ux.routeDroppedFiles(targetId, paths)
+                                dropChooser.openAfterClosed(() => overlay.controller.ux.routeDroppedFiles(targetId, paths))
                             }
                         }
                     }

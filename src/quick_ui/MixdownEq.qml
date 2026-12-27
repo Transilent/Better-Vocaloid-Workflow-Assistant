@@ -43,8 +43,8 @@ Item {
     property real dragGain: 0
     property bool dragPending: false
     property bool dragEqEnabled: false
-    readonly property color beforeInk: theme.dark ? "#e7b671" : "#925318"
-    readonly property color afterInk: theme.dark ? "#63d5d9" : "#00747d"
+    readonly property color beforeInk: theme.eqPreSpectrum
+    readonly property color afterInk: theme.eqPostSpectrum
     readonly property real spectrumFloor: -96
     readonly property var gridTheme: [theme.line, theme.selectedLine, theme.muted, theme.scale]
     readonly property color responseInk: theme.accent
@@ -368,7 +368,7 @@ Item {
             Layout.minimumHeight: root.minimumPlotHeight
             radius: Math.round(9 * root.theme.scale)
             gradient: Gradient {
-                GradientStop { position: 0; color: root.theme.dark ? "#1b1d27" : root.theme.surface }
+                GradientStop { position: 0; color: root.theme.eqCanvasBg }
                 GradientStop { position: 1; color: root.theme.base }
             }
             border.width: 1
@@ -645,10 +645,11 @@ Item {
 
             Repeater {
                 model: root.availableBands
-                Button {
+                UiButton {
                     id: bandCard
+                    theme: root.theme
                     required property int index
-                    readonly property bool selected: root.activeBand === index
+                    selected: root.activeBand === index
                     readonly property bool blocksMixdownSpace: true
                     readonly property string details: root.frequencyLabel(root.bandFrequency(index))
                         + "  " + root.gainLabel(root.bandGain(index)) + "  Q " + root.qValue(index).toFixed(2)

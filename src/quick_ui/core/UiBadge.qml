@@ -1,8 +1,9 @@
 import QtQuick
+import VwaTheme
 
 Rectangle {
     id: badge
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property string text: ""
     property color ink: theme.muted
     property color fill: theme.glassEnabled ? theme.glassPill : theme.bgRaised

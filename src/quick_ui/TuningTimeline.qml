@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import Vwa.Tuning 1.0
 import "core"
@@ -191,7 +192,7 @@ CoreTimelineCanvas {
     }
 
     function trackColor(index) {
-        const colors = theme && theme.trackPalette ? theme.trackPalette : ["#4e9af1", "#e0715b", "#51ad72", "#b179d6", "#d2a347", "#42aeb3"]
+        const colors = theme && theme.trackPalette ? theme.trackPalette : VwaTheme.trackPalette
         return index <= 0 ? theme.accent : colors[index % colors.length]
     }
 
@@ -1064,8 +1065,9 @@ CoreTimelineCanvas {
                 timeline.controller.editRegion(String(region.id))
             }
 
-            Button {
+            UiButton {
                 id: regionButton
+                theme: timeline.theme
                 objectName: "tuningStyleBand_" + String(styleBlock.region.id)
                 anchors.fill: parent
                 hoverEnabled: true
@@ -1082,7 +1084,7 @@ CoreTimelineCanvas {
                 onClicked: styleBlock.openRegion()
                 contentItem: Text {
                     text: regionButton.text
-                    color: "#ffffff"
+                    color: timeline.theme.regionInk
                     elide: Text.ElideRight
                     verticalAlignment: Text.AlignVCenter
                     font.pixelSize: Math.max(12, Math.round(10 * timeline.scale))
@@ -1102,7 +1104,7 @@ CoreTimelineCanvas {
                             width: 2
                             height: Math.max(0, parent.height - 6)
                             radius: 1
-                            color: "#ffffff"
+                            color: timeline.theme.regionInk
                             opacity: 0.65
                         }
                     }
@@ -1608,7 +1610,7 @@ CoreTimelineCanvas {
             layerStyle: ({
                 scale: timeline.scale,
                 handColor: String(timeline.handColor),
-                haloColor: timeline.dark ? "#103333" : "#f5fffc"
+                haloColor: timeline.theme.pitchHalo
             })
         }
     }
@@ -1650,7 +1652,7 @@ CoreTimelineCanvas {
                 color: String(timeline.handColor),
                 width: 2.2 * timeline.scale,
                 dash: [],
-                halo: timeline.dark ? "#103333" : "#f5fffc",
+                halo: timeline.theme.pitchHalo,
                 haloWidth: 4.6 * timeline.scale
             }] : []
         }

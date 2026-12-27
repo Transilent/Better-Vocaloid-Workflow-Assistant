@@ -602,8 +602,16 @@
       "source": "src/quick_ui/core/UiBadge.qml"
     },
     {
+      "file": "src/quick_ui/core/UiBanner.qml",
+      "source": "src/quick_ui/core/UiBanner.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiDivider.qml",
       "source": "src/quick_ui/core/UiDivider.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiDropZone.qml",
+      "source": "src/quick_ui/core/UiDropZone.qml"
     },
     {
       "file": "src/quick_ui/core/UiEmptyState.qml",
@@ -614,6 +622,10 @@
       "source": "src/quick_ui/core/UiFileRow.qml"
     },
     {
+      "file": "src/quick_ui/core/UiFloatingDock.qml",
+      "source": "src/quick_ui/core/UiFloatingDock.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiGlassSurface.qml",
       "source": "src/quick_ui/core/UiGlassSurface.qml"
     },
@@ -622,12 +634,24 @@
       "source": "src/quick_ui/core/UiGroupedSection.qml"
     },
     {
+      "file": "src/quick_ui/core/UiInspectorDrawer.qml",
+      "source": "src/quick_ui/core/UiInspectorDrawer.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiInspectorSection.qml",
       "source": "src/quick_ui/core/UiInspectorSection.qml"
     },
     {
+      "file": "src/quick_ui/core/UiPageHeader.qml",
+      "source": "src/quick_ui/core/UiPageHeader.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiPipelineNode.qml",
       "source": "src/quick_ui/core/UiPipelineNode.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiPopover.qml",
+      "source": "src/quick_ui/core/UiPopover.qml"
     },
     {
       "file": "src/quick_ui/core/UiSegmentedControl.qml",
@@ -652,6 +676,10 @@
     {
       "file": "src/quick_ui/core/UiSurface.qml",
       "source": "src/quick_ui/core/UiSurface.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiText.qml",
+      "source": "src/quick_ui/core/UiText.qml"
     },
     {
       "file": "src/quick_ui/core/UiTextArea.qml",

@@ -151,7 +151,7 @@ def check_theme_tokens(root: Path) -> tuple[int, list[str]]:
     theme = qml_root / 'VwaTheme/VwaTheme.qml'
     code = _qml_code(theme.read_text(encoding='utf-8-sig'))
     tokens = set(re.findall(r'\bproperty\s+[\w<>]+\s+(\w+)\s*:', code))
-    tokens.update(re.findall(r'\bfunction\s+(\w+)\s*\(', code))
+    tokens.update(re.findall(r'\b(?:function|signal)\s+(\w+)\s*\(', code))
     errors: list[str] = []
     checked = 0
     for qml in sorted(qml_root.rglob('*.qml')):

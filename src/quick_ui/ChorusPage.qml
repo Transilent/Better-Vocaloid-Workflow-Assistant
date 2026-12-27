@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs
@@ -159,58 +160,58 @@ Rectangle {
         onTriggered: page.controller.mergePitchNotes([])
     }
 
-    Shortcut { sequences: page.shortcut("chorus_pitch", ["Alt+Q"]); enabled: page.shortcutReady; onActivated: page.setLayer(0) }
-    Shortcut { sequences: page.shortcut("chorus_timing", ["Alt+W"]); enabled: page.shortcutReady; onActivated: page.setLayer(1) }
-    Shortcut { sequences: page.shortcut("chorus_gain", ["Alt+E"]); enabled: page.shortcutReady; onActivated: page.setLayer(2) }
-    Shortcut { sequences: page.shortcut("chorus_export", ["Ctrl+E"]); enabled: page.visible && page.canProcess; onActivated: exportOptions.open() }
-    Shortcut { sequences: page.shortcut("chorus_save", ["Ctrl+S"]); enabled: page.visible && page.ready; onActivated: page.view.path ? page.controller.saveProject() : projectSave.open() }
-    Shortcut { sequences: page.shortcut("chorus_tool_1", ["1"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(0) }
-    Shortcut { sequences: page.shortcut("chorus_tool_2", ["2"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(1) }
-    Shortcut { sequences: page.shortcut("chorus_tool_3", ["3"]); enabled: page.shortcutReady && page.ready; onActivated: page.chooseTool(2) }
-    Shortcut { sequences: page.shortcut("chorus_review", ["N"]); enabled: page.shortcutReady && page.ready; onActivated: page.nextIssue() }
-    Shortcut { sequences: page.shortcut("chorus_loop", ["L"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setLoop(!page.view.loop) }
-    Shortcut { sequences: page.shortcut("chorus_follow", ["F"]); enabled: page.shortcutReady && page.ready; onActivated: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
-    Shortcut { sequences: page.shortcut("chorus_play", ["Space"]); enabled: page.shortcutReady && playAction.enabled && (!pitch.visible || !pitch.activeFocus) && (!dynamics.visible || !dynamics.activeFocus); onActivated: playAction.trigger() }
+    Shortcut { sequences: page.shortcut("chorus_pitch", ["Alt+Q"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady; onActivated: page.setLayer(0) }
+    Shortcut { sequences: page.shortcut("chorus_timing", ["Alt+W"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady; onActivated: page.setLayer(1) }
+    Shortcut { sequences: page.shortcut("chorus_gain", ["Alt+E"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady; onActivated: page.setLayer(2) }
+    Shortcut { sequences: page.shortcut("chorus_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.canProcess; onActivated: exportOptions.open() }
+    Shortcut { sequences: page.shortcut("chorus_save", ["Ctrl+S"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.ready; onActivated: page.view.path ? page.controller.saveProject() : projectSave.open() }
+    Shortcut { sequences: page.shortcut("chorus_tool_1", ["1"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.chooseTool(0) }
+    Shortcut { sequences: page.shortcut("chorus_tool_2", ["2"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.chooseTool(1) }
+    Shortcut { sequences: page.shortcut("chorus_tool_3", ["3"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.chooseTool(2) }
+    Shortcut { sequences: page.shortcut("chorus_review", ["N"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.nextIssue() }
+    Shortcut { sequences: page.shortcut("chorus_loop", ["L"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.controller.setLoop(!page.view.loop) }
+    Shortcut { sequences: page.shortcut("chorus_follow", ["F"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.controller.setFollowPlayhead(!page.view.followPlayhead) }
+    Shortcut { sequences: page.shortcut("chorus_play", ["Space"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && playAction.enabled && (!pitch.visible || !pitch.activeFocus) && (!dynamics.visible || !dynamics.activeFocus); onActivated: playAction.trigger() }
     Shortcut {
         sequence: "Home"
-        enabled: page.shortcutReady && page.ready && !viewportStrip.activeFocus
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && !viewportStrip.activeFocus
         onActivated: page.controller.seek(page.view.first)
     }
-    Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && undoAction.enabled && !pitch.activeFocus; onActivated: undoAction.trigger() }
-    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && redoAction.enabled && !pitch.activeFocus; onActivated: redoAction.trigger() }
+    Shortcut { sequences: page.shortcut("chorus_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && undoAction.enabled && !pitch.activeFocus; onActivated: undoAction.trigger() }
+    Shortcut { sequences: page.shortcut("chorus_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && redoAction.enabled && !pitch.activeFocus; onActivated: redoAction.trigger() }
     Shortcut {
         sequence: "Ctrl+A"
-        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.take.role === "vocal"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.take.role === "vocal"
         onActivated: pitch.selectAllVocalNotes()
     }
     Shortcut {
         sequence: "Up"
-        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
         onActivated: pitch.nudgeSelectedPitch(100)
     }
     Shortcut {
         sequence: "Down"
-        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
         onActivated: pitch.nudgeSelectedPitch(-100)
     }
     Shortcut {
         sequence: "Ctrl+Up"
-        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
         onActivated: pitch.nudgeSelectedPitch(1200)
     }
     Shortcut {
         sequence: "Ctrl+Down"
-        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
         onActivated: pitch.nudgeSelectedPitch(-1200)
     }
     Shortcut {
         sequence: "Alt+Up"
-        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
         onActivated: pitch.nudgeSelectedPitch(10)
     }
     Shortcut {
         sequence: "Alt+Down"
-        enabled: page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready && page.currentLayer === 0 && page.view.selectedNoteCount > 0 && page.view.take.role === "vocal"
         onActivated: pitch.nudgeSelectedPitch(-10)
     }
 
@@ -1341,7 +1342,6 @@ Rectangle {
     UiDialog {
         id: exportOptions
         objectName: "chorusExportOptions"
-        parent: Overlay.overlay; anchors.centerIn: parent
         theme: page.theme; modal: true
         title: page.t("导出修后分轨 WAV")
         standardButtons: Dialog.Ok | Dialog.Cancel
@@ -1356,7 +1356,6 @@ Rectangle {
     UiDialog {
         id: lyricDialog
         objectName: "chorusLyricsDialog"
-        parent: Overlay.overlay; anchors.centerIn: parent
         theme: page.theme; modal: true; width: 430
         title: page.t("核对选区歌词")
         standardButtons: Dialog.Cancel
@@ -1392,7 +1391,6 @@ Rectangle {
     }
     UiDialog {
         id: gainEdit
-        parent: Overlay.overlay; anchors.centerIn: parent
         theme: page.theme; modal: true
         title: page.t("调整选区增益")
         standardButtons: Dialog.Ok | Dialog.Cancel
@@ -1453,7 +1451,6 @@ Rectangle {
     UiDialog {
         id: replaceProject
         property url file
-        parent: Overlay.overlay; anchors.centerIn: parent
         theme: page.theme; modal: true
         title: page.t("打开新的修音工程？")
         standardButtons: Dialog.Yes | Dialog.Cancel

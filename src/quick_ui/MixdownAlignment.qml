@@ -1,4 +1,5 @@
 import QtQuick
+import VwaControls as Styled
 import QtQuick.Controls
 import QtQuick.Layouts
 import Vwa.AudioGraphs 1.0
@@ -351,7 +352,7 @@ ColumnLayout {
             color: root.theme.accent
         }
     }
-    Slider {
+    Styled.Slider {
         id: panSlider
         objectName: "mixdownAlignmentPan"
         Layout.fillWidth: true

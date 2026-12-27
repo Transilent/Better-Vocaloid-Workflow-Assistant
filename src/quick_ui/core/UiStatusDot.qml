@@ -1,8 +1,9 @@
 import QtQuick
+import VwaTheme
 
 Item {
     id: dot
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property int size: 7
     property bool pulse: state === "running"
     property color cutout: "transparent"

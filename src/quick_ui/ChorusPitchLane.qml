@@ -253,7 +253,6 @@ CoreTimelineCanvas {
     UiDialog {
         id: precise
         theme: lane.theme
-        parent: Overlay.overlay; anchors.centerIn: parent
         modal: true; title: lane.t("精确调整音符")
         standardButtons: Dialog.Ok | Dialog.Cancel
         function syncOk() {

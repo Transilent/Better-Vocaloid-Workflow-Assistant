@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 
 Item {
     id: timeline
@@ -354,36 +355,36 @@ Item {
         objectName: "timelineUndoShortcut"
         sequences: timeline.undoKeys
         autoRepeat: false
-        enabled: timeline.undoEnabled
+        enabled: !VwaTheme.hasActiveModal && timeline.undoEnabled
         onActivated: timeline.undoRequested()
     }
     Shortcut {
         objectName: "timelineRedoShortcut"
         sequences: timeline.redoKeys
         autoRepeat: false
-        enabled: timeline.redoEnabled
+        enabled: !VwaTheme.hasActiveModal && timeline.redoEnabled
         onActivated: timeline.redoRequested()
     }
     Shortcut {
         sequences: timeline.findKeys
-        enabled: timeline.findEnabled
+        enabled: !VwaTheme.hasActiveModal && timeline.findEnabled
         onActivated: timeline.findRequested()
     }
     Shortcut {
         sequences: timeline.deleteKeys
         autoRepeat: false
-        enabled: timeline.deleteEnabled
+        enabled: !VwaTheme.hasActiveModal && timeline.deleteEnabled
         onActivated: timeline.deleteRequested()
     }
     Shortcut {
         sequence: "Esc"
         autoRepeat: false
-        enabled: timeline.escapeEnabled
+        enabled: !VwaTheme.hasActiveModal && timeline.escapeEnabled
         onActivated: timeline.escapeRequested()
     }
     Shortcut {
         sequences: timeline.transportKeys
-        enabled: timeline.enableAudioTransport && timeline.transportEnabled
+        enabled: !VwaTheme.hasActiveModal && timeline.enableAudioTransport && timeline.transportEnabled
         onActivated: timeline.transportRequested()
     }
 }

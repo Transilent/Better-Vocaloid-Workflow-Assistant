@@ -1,10 +1,11 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import ".."
 
 TextField {
     id: field
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property string leadingGlyph: ""
     font.family: theme.uiFont
     font.pixelSize: theme.fontBody

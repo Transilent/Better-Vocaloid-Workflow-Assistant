@@ -240,6 +240,14 @@
       "guard": "tests/test_ui_piano_roll_and_review.py::PianoTonePreviewTests.test_settings_audio_probe_submits_entire_tone"
     },
     {
+      "id": "ui.modal_ownership",
+      "area": ["ui", "navigation"],
+      "severity": "must",
+      "rule": "Blocking Quick dialogs use UiDialog. Gate workspace shortcuts while a modal is visible, close page dialogs on navigation and wait for closed before handing off to another modal.",
+      "anchor": "src/quick_ui/UiDialog.qml",
+      "guard": "tests/test_ui_modal_and_atom_guards.py::ModalGuards.test_shell_modal_lifecycle"
+    },
+    {
       "id": "engineering.root_cause_and_scar_capture",
       "area": ["engineering", "process", "quality"],
       "severity": "must",

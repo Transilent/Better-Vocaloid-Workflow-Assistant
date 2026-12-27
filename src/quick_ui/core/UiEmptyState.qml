@@ -1,10 +1,11 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Layouts
 import ".."
 
 ColumnLayout {
     id: empty
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property string glyph: "file"
     property string title: ""
     property string detail: ""

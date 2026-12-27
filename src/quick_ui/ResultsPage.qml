@@ -746,7 +746,6 @@ Item {
             id: rename
             objectName: "resultsRenameDialog"
             property string job: ""
-            property string inlineError: ""
             theme: page.theme
             width: 390
             title: qsTr("重命名工程")
@@ -788,15 +787,6 @@ Item {
                     maximumLength: 120
                     placeholderText: qsTr("歌名")
                     onAccepted: rename.save()
-                }
-                Label {
-                    Layout.fillWidth: true
-                    visible: !!rename.inlineError
-                    text: rename.inlineError
-                    color: page.theme.error
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
-                    textFormat: Text.PlainText
                 }
             }
             footer: RowLayout {
@@ -895,7 +885,7 @@ Item {
             property var clearablePaths: []
             property var total: ({})
             property bool cacheOnly: true
-            property string inlineError: ""
+            property string preflightError: ""
             title: cacheOnly ? qsTr("清除中间缓存") : qsTr("确认删除工程目录")
             function openCleanup(pathList, onlyCache, totals) {
                 paths = pathList.slice()
@@ -903,11 +893,11 @@ Item {
                 total = totals
                 acknowledge.checked = false
                 const check = page.history ? page.history.preflightClear(paths, cacheOnly) : ({ok: true, error: "", clearable: paths})
-                inlineError = check.ok ? "" : (check.error || "")
+                preflightError = check.ok ? "" : (check.error || "")
                 clearablePaths = check.clearable || []
                 open()
             }
-            onClosed: { acknowledge.checked = false; inlineError = "" }
+            onClosed: { acknowledge.checked = false; preflightError = "" }
             contentItem: ColumnLayout {
                 spacing: 10
                 TextNote {
@@ -939,7 +929,7 @@ Item {
                 Rectangle {
                     objectName: "resultsCleanupInlineError"
                     Layout.fillWidth: true
-                    visible: !!cleanup.inlineError
+                    visible: !!cleanup.preflightError
                     implicitHeight: cleanupErrLabel.implicitHeight + 14
                     radius: page.theme.radiusMd
                     color: page.theme.warningFill
@@ -947,7 +937,7 @@ Item {
                         id: cleanupErrLabel
                         anchors.fill: parent
                         anchors.margins: 7
-                        text: cleanup.inlineError
+                        text: cleanup.preflightError
                         color: page.theme.warningInk
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
@@ -958,7 +948,7 @@ Item {
                     id: acknowledge
                     theme: page.theme
                     text: qsTr("我确认永久删除上述目录")
-                    visible: !cleanup.cacheOnly && (!cleanup.inlineError || cleanup.clearablePaths.length > 0)
+                    visible: !cleanup.cacheOnly && (!cleanup.preflightError || cleanup.clearablePaths.length > 0)
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -966,7 +956,7 @@ Item {
                     Action { text: qsTr("取消"); onClicked: cleanup.close() }
                     Action {
                         objectName: "resultsCleanupSkipBlocked"
-                        visible: !!cleanup.inlineError && cleanup.clearablePaths.length > 0
+                        visible: !!cleanup.preflightError && cleanup.clearablePaths.length > 0
                         destructive: !cleanup.cacheOnly
                         primary: cleanup.cacheOnly
                         enabled: !page.busy && (cleanup.cacheOnly || acknowledge.checked)
@@ -980,17 +970,17 @@ Item {
                                 cleanup.close()
                             } else {
                                 const recheck = page.history.preflightClear(targets, cleanup.cacheOnly)
-                                cleanup.inlineError = recheck.error || qsTr("无法开始清理，请稍后重试。")
+                                cleanup.preflightError = recheck.error || qsTr("无法开始清理，请稍后重试。")
                             }
                         }
                     }
                     Action {
                         objectName: "resultsCleanupConfirm"
-                        visible: !cleanup.inlineError || cleanup.clearablePaths.length === 0
+                        visible: !cleanup.preflightError || cleanup.clearablePaths.length === 0
                         text: cleanup.cacheOnly ? qsTr("清除缓存") : qsTr("永久删除")
                         primary: cleanup.cacheOnly
                         destructive: !cleanup.cacheOnly
-                        enabled: !page.busy && !cleanup.inlineError && (cleanup.cacheOnly || acknowledge.checked)
+                        enabled: !page.busy && !cleanup.preflightError && (cleanup.cacheOnly || acknowledge.checked)
                         onClicked: {
                             const targets = cleanup.paths.slice()
                             if (page.history.clear(targets, cleanup.cacheOnly)) {
@@ -998,7 +988,7 @@ Item {
                                 cleanup.close()
                             } else {
                                 const recheck = page.history.preflightClear(targets, cleanup.cacheOnly)
-                                cleanup.inlineError = recheck.error || qsTr("无法开始清理，请稍后重试。")
+                                cleanup.preflightError = recheck.error || qsTr("无法开始清理，请稍后重试。")
                                 cleanup.clearablePaths = recheck.clearable || []
                             }
                         }

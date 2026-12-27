@@ -7,7 +7,28 @@ import "core"
 Dialog {
     id: dialog
     property QtObject theme: VwaTheme
+    property bool pageScoped: true
+    property string inlineError: ""
+    property string primaryText: ""
+    property string secondaryText: ""
+    property bool primaryEnabled: true
+    signal primaryTriggered()
+    signal secondaryTriggered()
     property var _afterClosedAction: null
+
+    onVisibleChanged: {
+        if (visible) VwaTheme.registerModal(dialog)
+        else VwaTheme.unregisterModal(dialog)
+    }
+    Component.onDestruction: VwaTheme.unregisterModal(dialog)
+    readonly property Connections pageConnections: Connections {
+        target: VwaTheme
+        enabled: dialog.pageScoped
+        function onClosePageModalsRequested() {
+            dialog._afterClosedAction = null
+            if (dialog.visible) dialog.close()
+        }
+    }
 
     function openAfterClosed(callback) {
         if (visible) {
@@ -19,6 +40,7 @@ Dialog {
     }
 
     onClosed: {
+        if (inlineError) inlineError = ""
         if (_afterClosedAction) {
             const action = _afterClosedAction
             _afterClosedAction = null
@@ -33,6 +55,46 @@ Dialog {
     focus: true
     padding: Math.round(18 * theme.scale)
     topPadding: title.length > 0 ? Math.round(12 * theme.scale) : padding
+
+    // Reserve space above the native footer so standardButtons and custom footers
+    // retain Qt's accept/reject wiring and their own implicit sizes.
+    bottomPadding: padding + actionArea.implicitHeight
+    readonly property ColumnLayout actionArea: ColumnLayout {
+        parent: dialog.background
+        x: dialog.leftPadding
+        width: dialog.availableWidth
+        y: dialog.contentItem ? dialog.contentItem.y + dialog.contentItem.height : 0
+        spacing: Math.round(8 * dialog.theme.scale)
+        UiText {
+            objectName: "dialogInlineError"
+            Layout.fillWidth: true
+            visible: !!text
+            theme: dialog.theme
+            tone: "error"
+            text: dialog.inlineError
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            visible: !!dialog.primaryText || !!dialog.secondaryText
+            Layout.fillWidth: true
+            Item { Layout.fillWidth: true }
+            UiButton {
+                theme: dialog.theme
+                visible: !!text
+                text: dialog.secondaryText
+                onClicked: dialog.secondaryTriggered()
+            }
+            UiButton {
+                theme: dialog.theme
+                objectName: "dialogPrimaryAction"
+                primary: true
+                visible: !!text
+                enabled: dialog.primaryEnabled
+                text: dialog.primaryText
+                onClicked: dialog.primaryTriggered()
+            }
+        }
+    }
 
     Overlay.modal: Rectangle {
         color: dialog.theme.modalScrim !== undefined ? dialog.theme.modalScrim : VwaTheme.modalScrim
@@ -66,14 +128,12 @@ Dialog {
             anchors.rightMargin: Math.round(18 * dialog.theme.scale)
             anchors.topMargin: Math.round(16 * dialog.theme.scale)
             spacing: Math.round(8 * dialog.theme.scale)
-            Text {
+            UiText {
                 Layout.fillWidth: true
+                theme: dialog.theme
+                role: "title"
                 text: dialog.title
-                color: dialog.theme.text
-                font.pixelSize: Math.round(16 * dialog.theme.scale)
-                font.weight: Font.DemiBold
                 elide: Text.ElideRight
-                textFormat: Text.PlainText
             }
         }
         Rectangle {

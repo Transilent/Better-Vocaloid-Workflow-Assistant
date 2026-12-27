@@ -1,0 +1,150 @@
+"""Protect the shared Quick controls and exercise modal ownership in the shell."""
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests.qt_harness import QmlHarness, capture_fatal_qml_warnings, has_qt6, pump
+
+ROOT = Path(__file__).resolve().parents[1]
+QML = ROOT / 'src/quick_ui'
+ATOMS = ('UiText', 'UiPageHeader', 'UiBanner', 'UiDropZone', 'UiPopover',
+         'UiFloatingDock', 'UiInspectorDrawer')
+
+
+class ModalGuards(unittest.TestCase):
+    def test_shared_controls(self):
+        entries = json.loads((ROOT / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
+        sources = {row['source'] for row in entries}
+        for name in ATOMS:
+            path = QML / 'core' / f'{name}.qml'
+            self.assertTrue(path.is_file(), name)
+            self.assertIn(path.relative_to(ROOT).as_posix(), sources)
+        for path in [*QML.glob('core/*.qml'), QML / 'UiToastStack.qml']:
+            self.assertNotIn('required property QtObject theme', path.read_text(encoding='utf-8'), path)
+
+    def test_modal_ownership(self):
+        for path in QML.rglob('*.qml'):
+            text = path.read_text(encoding='utf-8')
+            self.assertNotRegex(text, r'Overlay\.modal\s*:\s*Rectangle\s*\{[^}]*0\.82', path)
+            if path != QML / 'UiDialog.qml':
+                self.assertNotRegex(text, r'(?<![\w.])Dialog\s*\{', path)
+                self.assertNotRegex(text, r'\bPopup\s*\{[^}]*\bmodal:\s*true', path)
+            for shortcut in re.findall(r'\bShortcut\s*\{([^}]*)', text):
+                self.assertIn('!VwaTheme.hasActiveModal', shortcut, path)
+        for name in ('TuningStyleReferences', 'SettingsPresetLibrary'):
+            text = (QML / f'{name}.qml').read_text(encoding='utf-8')
+            self.assertEqual(text.count('UiDialog {'), 1, name)
+            self.assertNotRegex(text, r'UiDialog\s*\{\s*id:\s*clipRange')
+        main = (QML / 'Main.qml').read_text(encoding='utf-8')
+        self.assertRegex(main, r'userManualDialog\.openAfterClosed\(\(\) => .*openFeedbackDialog')
+
+    @unittest.skipUnless(has_qt6(), 'Requires Qt 6')
+    def test_shell_modal_lifecycle(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
+        self.enterContext(patch.dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
+                                     VWA_TESTING='1', BVWA_TESTING='1', VWA_DATA_DIR=tmp,
+                                     VWA_JOBS_DIR=str(Path(tmp) / 'jobs')))
+        from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QUrl
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtQml import QQmlComponent
+        from PySide6.QtTest import QTest
+        from vwa.ui.quick_app import create_workspace
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        fatal = self.enterContext(capture_fatal_qml_warnings())
+        engine, window, controller, modes = create_workspace(app, root=ROOT, viewport=(1440, 900), scale=100)
+        scene = QmlHarness(window, fatal)
+        find, wait = scene.find, scene.wait
+        theme = window.property('theme')
+        counts = []
+
+        def check_count(expected):
+            self.assertEqual(theme.property('activeModalCount'), expected)
+            self.assertEqual(theme.property('hasActiveModal'), bool(expected))
+
+        def opened(name):
+            wait(lambda: find(name) and find(name).property('opened'), name)
+            return find(name)
+
+        try:
+            component = QQmlComponent(engine)
+            component.setData(b'import QtQuick\nimport "core"\nItem {\n' +
+                              b''.join(f'    {name} {{}}\n'.encode() for name in ATOMS) +
+                              b'}', QUrl.fromLocalFile(str(QML / 'AtomSmoke.qml')))
+            self.assertFalse(component.isError(), component.errorString())
+            atoms = component.create()
+            self.assertIsNotNone(atoms)
+            atoms.deleteLater()
+            window.requestActivate()
+            wait(window.isActive, 'active shell')
+            pump(app, 250)
+            check_count(0)
+            theme.activeModalCountChanged.connect(lambda: counts.append(theme.property('activeModalCount')))
+            window.showShortcutSheet(False)
+            sheet = opened('shortcutSheetDialog')
+            theme.registerModal(sheet)
+            check_count(1)
+            sheet.setProperty('primaryText', 'Apply')
+            sheet.setProperty('primaryEnabled', False)
+            sheet.setProperty('inlineError', 'Invalid value')
+            error = sheet.findChild(QObject, 'dialogInlineError')
+            wait(lambda: error.property('visible') and error.property('height') > 0, 'inline error')
+            self.assertEqual(error.property('text'), 'Invalid value')
+            primary = sheet.findChild(QObject, 'dialogPrimaryAction')
+            self.assertFalse(primary.property('enabled'))
+            sheet.setProperty('primaryEnabled', True)
+            triggers = []
+            sheet.primaryTriggered.connect(lambda: triggers.append(True))
+            pump(app, 100)
+            center = primary.mapToScene(QPointF(primary.width() / 2, primary.height() / 2))
+            self.assertGreater(center.y(), error.mapToScene(QPointF(0, error.height())).y())
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center.toPoint())
+            self.assertEqual(triggers, [True])
+            QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
+            QTest.keyClick(window, Qt.Key_2, Qt.AltModifier)
+            pump(app, 200)
+            self.assertIsNone(find('shellSpotlight'))
+            self.assertEqual(controller.route, 'processing')
+            controller.navigate('tuning', skip_song_apply=True)
+            wait(lambda: not sheet.property('visible'), 'route dismissed sheet')
+            self.assertEqual(sheet.property('inlineError'), '')
+            theme.unregisterModal(sheet)
+            check_count(0)
+            QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
+            spotlight = opened('shellSpotlight')
+            check_count(1)
+            spotlight.close()
+            wait(lambda: not theme.property('hasActiveModal'), 'spotlight closed')
+            QTest.keyClick(window, Qt.Key_1, Qt.AltModifier)
+            wait(lambda: controller.route == 'processing', 'unlocked route shortcut')
+            for _ in range(2):
+                window.openUserManual()
+                opened('quickUserManualDialog')
+                check_count(1)
+                find('manualFeedbackButton').clicked.emit()
+                opened('feedbackDialog')
+                check_count(1)
+                controller.support.feedback.closeDialog()
+                wait(lambda: not theme.property('hasActiveModal'), 'feedback closed')
+                check_count(0)
+            window.showShortcutSheet(False)
+            opened('shortcutSheetDialog')
+            find('shellShortcutSheetLoader').setProperty('active', False)
+            wait(lambda: not theme.property('hasActiveModal'), 'destroyed dialog released lock')
+            check_count(0)
+            self.assertEqual(counts, [1, 0] * 7)
+        finally:
+            window.hide()
+            modes.close()
+            controller.close()
+            engine.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertEqual(fatal, [])
+
+
+if __name__ == '__main__':
+    unittest.main()

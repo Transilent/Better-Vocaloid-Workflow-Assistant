@@ -12,10 +12,20 @@ Item {
         || (cards.update.update_state !== "failed"
             && !!(cards.update.can_update || cards.update.can_full_migrate))
     property bool updateQueued: false
+    property bool openingManual: false
+    Connections {
+        target: cards.theme
+        function onHasActiveModalChanged() {
+            if (cards.updateQueued && !cards.openingManual && !cards.theme.hasActiveModal) {
+                cards.updateQueued = false
+                Qt.callLater(cards.openUpdate)
+            }
+        }
+    }
     function t(value) { return controller.text(value) }
     function openGuide() { if (!guide.visible) guide.open() }
     function openUpdate() {
-        if (guide.visible) updateQueued = true
+        if (cards.theme.hasActiveModal && !updateCard.visible) updateQueued = true
         else if (!updateCard.visible) updateCard.open()
     }
 
@@ -29,10 +39,6 @@ Item {
         onAboutToShow: choseScene = false
         onClosed: {
             cards.controller.finishQuickGuide(choseScene)
-            if (cards.updateQueued) {
-                cards.updateQueued = false
-                cards.openUpdate()
-            }
         }
         contentItem: ColumnLayout {
             spacing: 12
@@ -86,8 +92,11 @@ Item {
                     leadingGlyph: "help_circle"
                     text: cards.t("查看使用指南")
                     onClicked: {
-                        guide.close()
-                        cards.controller.showUserManual()
+                        cards.openingManual = true
+                        guide.openAfterClosed(() => {
+                            cards.controller.showUserManual()
+                            cards.openingManual = false
+                        })
                     }
                 }
                 UiButton {

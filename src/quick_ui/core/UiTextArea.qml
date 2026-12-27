@@ -1,9 +1,10 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 
 TextArea {
     id: area
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     selectByMouse: true
     color: theme.text
     placeholderTextColor: theme.muted

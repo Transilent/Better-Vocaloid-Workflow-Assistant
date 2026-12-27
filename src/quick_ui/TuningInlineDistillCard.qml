@@ -77,8 +77,6 @@ ScrollView {
     UiDialog {
         id: removeStyle
         property var entry: ({})
-        parent: Overlay.overlay
-        anchors.centerIn: parent
         theme: card.theme
         title: card.t("删除唱腔风格？")
         modal: true

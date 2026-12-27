@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -7,7 +8,7 @@ import ".."
 Rectangle {
     id: drawer
     objectName: "shellArtifactDrawer"
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     required property QtObject controller
     readonly property QtObject song: controller.songs
     property var operations: []

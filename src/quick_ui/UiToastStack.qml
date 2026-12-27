@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
@@ -6,7 +7,7 @@ import "core"
 Item {
     id: stack
     objectName: "uiToastStack"
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     required property QtObject controller
     property Item blurSource: null
     readonly property int maxVisible: 3

@@ -139,8 +139,8 @@ ApplicationWindow {
         {label: t("打开快速引导"), icon: "nav_processing", run: () => controller.showQuickGuide()}
     ]
     function openUserManual() {
-        userManualLoader.openRequested = true
         if (userManualLoader.item) userManualLoader.item.open()
+        else userManualLoader.active = true
     }
     function showShortcutSheet(toggle) {
         if (!shortcutSheet.active) shortcutSheet.active = true
@@ -258,6 +258,7 @@ ApplicationWindow {
         stagePeekPopover.close()
         if (!route)
             return
+        VwaTheme.closePageModalsRequested()
         const raw = String(route)
         window.navRequestId += 1
         window.requestedRoute = window.normalizeRoute(raw)
@@ -376,6 +377,9 @@ ApplicationWindow {
         if (componentState === "ready") return t("核心模型已就绪") + " · " + status.accelerator
         return t("查看模型与组件")
     }
+    // Controller-driven navigation can bypass go().
+    readonly property string currentRoute: controller.route
+    onCurrentRouteChanged: VwaTheme.closePageModalsRequested()
     Connections {
         target: window.controller
         function onNavigationChanged() {
@@ -391,7 +395,7 @@ ApplicationWindow {
     Shortcut {
         sequences: window.standardShortcutKeys.spotlight
         context: Qt.ApplicationShortcut
-        enabled: !window.keyboard.shortcutRecording
+        enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording
         onActivated: {
             if (spotlight.item && spotlight.item.visible) spotlight.close()
             else {
@@ -403,41 +407,41 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+Shift+S"
         context: Qt.ApplicationShortcut
-        enabled: !window.keyboard.shortcutRecording
+        enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording
         onActivated: window.controller.saveAllAndFlush()
     }
     Shortcut {
         sequences: window.standardShortcutKeys.artifacts
-        enabled: !window.stageTool && !window.keyboard.shortcutRecording
+        enabled: !VwaTheme.hasActiveModal && !window.stageTool && !window.keyboard.shortcutRecording
         onActivated: window.toggleArtifacts()
     }
     Shortcut {
         sequences: window.standardShortcutKeys.sidebar_toggle
         context: Qt.ApplicationShortcut
-        enabled: !window.keyboard.shortcutRecording
+        enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording
         onActivated: window.toggleSidebar()
     }
     Shortcut {
         sequences: window.standardShortcutKeys.focus_mode
         context: Qt.ApplicationShortcut
-        enabled: !window.keyboard.shortcutRecording
+        enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording
         onActivated: window.toggleFocusMode()
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !!window.stageTool && !(songPopover.item && songPopover.item.visible)
+        enabled: !VwaTheme.hasActiveModal && !!window.stageTool && !(songPopover.item && songPopover.item.visible)
             && !exitDialog.visible && !chorusExitDialog.visible && !(spotlight.item && spotlight.item.visible)
         onActivated: window.controller.navigate(window.workPage)
     }
-    Shortcut { sequences: window.shortcutKeys("nav_processing"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("processing") }
-    Shortcut { sequences: window.shortcutKeys("nav_tuning"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("tuning") }
-    Shortcut { sequences: window.shortcutKeys("nav_chorus"); enabled: window.showChorus && !window.keyboard.shortcutRecording; onActivated: window.go("chorus") }
-    Shortcut { sequences: window.shortcutKeys("nav_mixdown"); enabled: !window.keyboard.shortcutRecording; onActivated: window.go("audio_mixdown") }
-    Shortcut { sequences: window.standardShortcutKeys.nav_delivery; enabled: !window.keyboard.shortcutRecording; onActivated: window.go("video_mixdown") }
+    Shortcut { sequences: window.shortcutKeys("nav_processing"); enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording; onActivated: window.go("processing") }
+    Shortcut { sequences: window.shortcutKeys("nav_tuning"); enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording; onActivated: window.go("tuning") }
+    Shortcut { sequences: window.shortcutKeys("nav_chorus"); enabled: !VwaTheme.hasActiveModal && window.showChorus && !window.keyboard.shortcutRecording; onActivated: window.go("chorus") }
+    Shortcut { sequences: window.shortcutKeys("nav_mixdown"); enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording; onActivated: window.go("audio_mixdown") }
+    Shortcut { sequences: window.standardShortcutKeys.nav_delivery; enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording; onActivated: window.go("video_mixdown") }
 
     Shortcut {
         sequences: window.standardShortcutKeys.help
-        enabled: !window.keyboard.shortcutRecording
+        enabled: !VwaTheme.hasActiveModal && !window.keyboard.shortcutRecording
         onActivated: window.showShortcutSheet(true)
     }
 
@@ -1157,16 +1161,13 @@ ApplicationWindow {
         function open() { if (item) item.open(); else active = true }
         onLoaded: item.open()
         function close() { if (item) item.close() }
-        sourceComponent: Popup {
+        sourceComponent: UiDialog {
             id: spotlightPopup
             objectName: "shellSpotlight"
-            parent: Overlay.overlay
             x: Math.max(16, Math.round(((parent ? parent.width : window.width) - width) / 2))
             y: Math.max(24, Math.round(((parent ? parent.height : window.height) - height) * .26))
             width: Math.min(620, (parent ? parent.width : window.width) - 48)
             padding: 12
-            modal: true
-            focus: true
             enter: Transition {
                 enabled: !VwaTheme.reduceMotion
                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110; easing.type: Easing.OutCubic }
@@ -1258,8 +1259,7 @@ ApplicationWindow {
             }
             function run(row) {
                 if (!row) return
-                close()
-                row.run()
+                spotlightPopup.openAfterClosed(() => row.run())
             }
             function move(step) {
                 if (!matches.length) return
@@ -2976,8 +2976,8 @@ ApplicationWindow {
 
     Loader {
         id: userManualLoader
-        property bool openRequested: false
-        active: openRequested
+        // Keep the callback context alive through deferred dialog handoffs.
+        active: false
         sourceComponent: UiDialog {
             id: userManualDialog
             objectName: "quickUserManualDialog"
@@ -2986,7 +2986,7 @@ ApplicationWindow {
             width: Math.min(720, window.width - 64)
             height: Math.min(600, window.height - 96)
             title: window.t("VWA 使用指南")
-            onClosed: { userManualDialog.showFullGuide = false; userManualLoader.openRequested = false }
+            onClosed: userManualDialog.showFullGuide = false
             contentItem: ColumnLayout {
                 spacing: 10
                 ScrollView {
@@ -3002,7 +3002,7 @@ ApplicationWindow {
                         linkColor: window.theme.accent
                         font.family: window.theme.uiFont
                         font.pixelSize: window.theme.fontBody
-                        text: window.controller.userManualHtml(window.theme.dark, userManualDialog.showFullGuide)
+                        text: userManualDialog.visible ? window.controller.userManualHtml(window.theme.dark, userManualDialog.showFullGuide) : ""
                         onLinkActivated: function(link) {
                             if (link && link.indexOf("http") === 0) Qt.openUrlExternally(link)
                             else if (link && link.indexOf("UserGuide") >= 0) {
@@ -3036,13 +3036,13 @@ ApplicationWindow {
                     UiButton {
                         theme: window.tokens; quiet: true
                         text: window.t("查看快捷键")
-                        onClicked: { userManualDialog.close(); window.showShortcutSheet(false) }
+                        onClicked: userManualDialog.openAfterClosed(() => window.showShortcutSheet(false))
                     }
                     UiButton {
                         objectName: "manualFeedbackButton"
                         theme: window.tokens; quiet: true; leadingGlyph: "feedback"
                         text: window.t("在线反馈")
-                        onClicked: window.controller.support.openFeedbackDialog("help", "", "app_settings")
+                        onClicked: userManualDialog.openAfterClosed(() => window.controller.support.openFeedbackDialog("help", "", "app_settings"))
                     }
                     Item { Layout.fillWidth: true }
                     UiButton {
@@ -3053,7 +3053,7 @@ ApplicationWindow {
                 }
             }
         }
-        onLoaded: if (openRequested && item) item.open()
+        onLoaded: item.open()
     }
 
     Loader {
@@ -3106,6 +3106,25 @@ ApplicationWindow {
         }
     }
 
+    property bool pendingExitConfirmation: false
+    Connections {
+        target: VwaTheme
+        function onHasActiveModalChanged() {
+            if (window.pendingExitConfirmation && !VwaTheme.hasActiveModal) {
+                window.pendingExitConfirmation = false
+                Qt.callLater(() => window.close())
+            }
+        }
+    }
+    function confirmExit(prompt) {
+        if (prompt.visible) return
+        VwaTheme.closePageModalsRequested()
+        if (VwaTheme.hasActiveModal)
+            pendingExitConfirmation = true
+        else
+            prompt.open()
+    }
+
     onClosing: function(event) {
         if (window.closingAnimRunning) {
             event.accepted = false
@@ -3113,10 +3132,10 @@ ApplicationWindow {
         }
         if ((controller.hasActiveOperations || controller.mixPreviewLoading) && !closingAfterTask) {
             event.accepted = false
-            if (!exitDialog.visible) exitDialog.open()
+            window.confirmExit(exitDialog)
         } else if (controller.chorusHasUnsavedChanges && !discardChorusOnExit) {
             event.accepted = false
-            if (!chorusExitDialog.visible) chorusExitDialog.open()
+            window.confirmExit(chorusExitDialog)
         } else if (!window.allowClose && window.showWindow && !VwaTheme.reduceMotion) {
             event.accepted = false
             window.closingAnimRunning = true
@@ -3131,6 +3150,7 @@ ApplicationWindow {
 
     UiDialog {
         id: safeExitDialog
+        pageScoped: false
         objectName: "safeExitDialog"
         theme: window.tokens
         title: window.controller.text("安全保存并退出")
@@ -3180,6 +3200,7 @@ ApplicationWindow {
 
     UiDialog {
         id: chorusExitDialog
+        pageScoped: false
         objectName: "chorusExitDialog"
         theme: window.tokens
         title: window.controller.text("修音工程有未保存修改")
@@ -3236,22 +3257,14 @@ ApplicationWindow {
         }
     }
 
-    Popup {
+    UiDialog {
         id: exitDialog
+        pageScoped: false
         objectName: "activeTaskExitDialog"
-        parent: Overlay.overlay
-        modal: true
-        focus: true
         closePolicy: Popup.CloseOnEscape
-        anchors.centerIn: parent
         width: Math.min(parent.width - 36, Math.round(430 * theme.scale))
         height: exitBody.implicitHeight + topPadding + bottomPadding
         padding: Math.round(16 * theme.scale)
-        background: Rectangle {
-            color: theme.surface
-            radius: Math.round(10 * theme.scale)
-            border.color: theme.line
-        }
         contentItem: Column {
             id: exitBody
             spacing: Math.round(12 * theme.scale)

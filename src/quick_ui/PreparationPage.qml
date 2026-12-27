@@ -2309,7 +2309,7 @@ Rectangle {
                             quiet: true; leadingGlyph: "plus"
                             enabled: !page.locked
                             text: page.t("将当前设置存为方案…")
-                            onClicked: { recommendationDialog.close(); savePreset.open() }
+                            onClicked: { recommendationDialog.openAfterClosed(() => savePreset.open()) }
                         }
                         Action {
                             objectName: "resetPreparationPlansDefault"
@@ -2389,8 +2389,6 @@ Rectangle {
     UiDialog {
         id: missingComponentDialog
         objectName: "preparationMissingComponentDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
         width: 480
         theme: dialogTheme
         modal: true

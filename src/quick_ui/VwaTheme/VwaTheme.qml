@@ -3,6 +3,26 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    property int activeModalCount: 0
+    readonly property bool hasActiveModal: activeModalCount > 0
+    property var _activeModals: []
+    signal closePageModalsRequested()
+
+    function registerModal(owner) {
+        if (owner && !_activeModals.includes(owner)) {
+            _activeModals.push(owner)
+            activeModalCount = _activeModals.length
+        }
+    }
+
+    function unregisterModal(owner) {
+        const index = _activeModals.indexOf(owner)
+        if (index >= 0) {
+            _activeModals.splice(index, 1)
+            activeModalCount = _activeModals.length
+        }
+    }
+
     property bool dark: true
     property real scale: 1
     property bool reduceMotion: false
@@ -189,9 +209,13 @@ QtObject {
     readonly property color menuHighlightBorder: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.35) : Qt.rgba(0.39, 0.27, 0.83, 0.28)
     readonly property color menuShadow: dark ? Qt.rgba(0, 0, 0, 0.56) : Qt.rgba(0.10, 0.13, 0.24, 0.14)
     readonly property color menuSeparator: dark ? "#2f3548" : "#d9dde8"
-    readonly property color modalScrim: dark ? "#9606080e" : "#44121626"
+    readonly property color modalScrim: dark ? "#7606080e" : "#3c121626"
     readonly property color dropScrim: dark ? "#990e1016" : "#99e4e7ef"
-    readonly property color chooserScrim: dark ? "#8007090f" : "#4418162a"
+    readonly property color progressTrack: dark ? "#242838" : "#cbd0de"
+    readonly property color regionInk: "#ffffff"
+    readonly property color pitchHalo: dark ? "#103333" : "#f5fffc"
+    readonly property color numericFill: glassEnabled ? glassControl : bgRaised
+    readonly property int numericHeight: Math.round(32 * scale)
     readonly property color readoutHoverBg: dark ? "#1fffffff" : "#12000000"
     readonly property color warningSelectedBorder: dark ? "#fff3c4" : "#8a5a00"
 

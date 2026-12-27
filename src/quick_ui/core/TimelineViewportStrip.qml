@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 
 Item {
@@ -7,7 +8,7 @@ Item {
         return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
     }
     objectName: "timelineViewportStrip"
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     required property real timelineStart
     required property real timelineDuration
     required property real viewportStart

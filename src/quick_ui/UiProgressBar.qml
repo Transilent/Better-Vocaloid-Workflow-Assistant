@@ -12,7 +12,7 @@ ProgressBar {
 
     background: Rectangle {
         radius: height / 2
-        color: control.theme.dark ? "#242838" : "#cbd0de"
+        color: control.theme.progressTrack
     }
 
     contentItem: Item {

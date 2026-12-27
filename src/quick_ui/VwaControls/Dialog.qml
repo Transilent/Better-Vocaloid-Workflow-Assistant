@@ -41,6 +41,6 @@ T.Dialog {
         background: Item {}
     }
     T.Overlay.modal: Rectangle {
-        color: VwaTheme.dark ? "#9606080e" : "#44121626"
+        color: VwaTheme.modalScrim
     }
 }

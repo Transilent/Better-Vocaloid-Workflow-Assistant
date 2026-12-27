@@ -1,10 +1,11 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
     id: row
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property string title: ""
     property string detail: ""
     property Item action

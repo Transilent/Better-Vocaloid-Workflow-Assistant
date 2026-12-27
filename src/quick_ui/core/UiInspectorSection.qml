@@ -1,10 +1,11 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Layouts
 import ".."
 
 ColumnLayout {
     id: section
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property string title: ""
     property bool expanded: true
     default property alias body: controls.data

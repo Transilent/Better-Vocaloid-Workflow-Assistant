@@ -4,10 +4,10 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
 
-Dialog {
+UiDialog {
     id: dialog
     objectName: "feedbackDialog"
-    required property QtObject theme
+    pageScoped: false
     required property QtObject support
     required property QtObject feedback
     readonly property var state: feedback.dialog
@@ -15,12 +15,8 @@ Dialog {
     property bool showPreview: false
     readonly property var categoryValues: ["bug", "compat", "perf", "feature", "help"]
 
-    parent: Overlay.overlay
-    modal: true
-    focus: true
     closePolicy: state.submitting ? Popup.NoAutoClose : Popup.CloseOnEscape
     padding: Math.round(18 * theme.scale)
-    anchors.centerIn: parent
     width: Math.min(parent ? parent.width - 36 : 680, Math.round(680 * theme.scale))
     height: Math.min(parent ? parent.height - 36 : 640, Math.round(640 * theme.scale))
 
@@ -40,13 +36,6 @@ Dialog {
     Component.onCompleted: sync()
     onStateChanged: sync()
     onClosed: if (state.open) feedback.closeDialog()
-
-    Overlay.modal: Rectangle { color: Qt.rgba(dialog.theme.base.r, dialog.theme.base.g, dialog.theme.base.b, 0.82) }
-    background: Rectangle {
-        color: dialog.theme.surface
-        radius: Math.round(12 * theme.scale)
-        border.color: dialog.theme.line
-    }
 
     contentItem: ColumnLayout {
         spacing: Math.round(10 * dialog.theme.scale)

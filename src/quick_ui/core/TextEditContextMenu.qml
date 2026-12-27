@@ -1,11 +1,12 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import ".."
 
 Item {
     id: context
     required property Item editor
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     anchors.fill: parent
 
     TapHandler {

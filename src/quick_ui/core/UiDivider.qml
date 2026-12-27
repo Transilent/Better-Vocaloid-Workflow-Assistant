@@ -1,8 +1,9 @@
 import QtQuick
+import VwaTheme
 
 Item {
     id: divider
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property bool vertical: false
     property real inset: 0
     implicitWidth: 1

@@ -186,7 +186,8 @@ Rectangle {
                 }
                 Action { enabled: !agent.info.busy; text: page.t("一键复制配置"); onClicked: page.controller.copyMcpConfig(client.currentText) }
             }
-            TextArea {
+            UiTextArea {
+                theme: page.theme
                 Layout.fillWidth: true
                 readOnly: true
                 selectByMouse: true

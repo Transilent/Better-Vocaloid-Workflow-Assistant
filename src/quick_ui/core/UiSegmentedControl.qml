@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
@@ -7,7 +8,7 @@ import "liquidGlassSpring.js" as LiquidSpring
 
 Item {
     id: segments
-    required property QtObject theme
+    property QtObject theme: VwaTheme
     property var labels: []
     property var tooltips: []
     property int currentIndex: 0

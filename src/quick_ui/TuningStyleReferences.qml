@@ -124,215 +124,226 @@ Item {
     UiDialog {
         id: referenceImportDialog
         objectName: "styleReferenceImportDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
         width: Math.min(580, parent ? parent.width - 40 : 580)
         theme: board.theme
         modal: true
-        title: board.t("批量添加参考工程与干声")
+        title: clipRange.opened && clipRange.sourceId ? board.t("选段与试听") : board.t("批量添加参考工程与干声")
+        onClosed: { clipRange.opened = false; clipRange.sourceId = "" }
         contentItem: ColumnLayout {
             spacing: 10
-            Hint {
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: board.t("支持单独导入人声干声（WAV / MP3 / FLAC / M4A）、单独导入已调音工程（SVP / USTX / VPR / VSQX / ACEP），或同时导入同名工程与干声进行精确配对。")
-            }
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 48
-                radius: board.theme.radiusLg
-                color: refDrop.containsDrag ? board.theme.glassSelected
-                    : (board.theme.glassEnabled ? board.theme.glassControl : board.theme.bgRaised)
-                border.color: refDrop.containsDrag ? board.theme.accent : board.theme.glassBorder
-                DropArea {
-                    id: refDrop
-                    anchors.fill: parent
-                    onDropped: event => { if (event.hasUrls) board.addPendingFiles(event.urls) }
+                visible: !clipRange.opened
+                spacing: 10
+                Hint {
+                    Layout.fillWidth: true
+                    text: board.t("支持单独导入人声干声（WAV / MP3 / FLAC / M4A）、单独导入已调音工程（SVP / USTX / VPR / VSQX / ACEP），或同时导入同名工程与干声进行精确配对。")
                 }
-                RowLayout {
-                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
-                    Action {
-                        objectName: "stylePickAudios"
-                        leadingGlyph: "folder"
-                        text: board.t("批量选干声音频…")
-                        onClicked: referenceAudio.open()
+                UiDropZone {
+                    theme: board.theme
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 48
+                    dragActive: refDrop.containsDrag
+                    DropArea {
+                        id: refDrop
+                        anchors.fill: parent
+                        onDropped: event => { if (event.hasUrls) board.addPendingFiles(event.urls) }
                     }
-                    Action {
-                        objectName: "stylePickScores"
-                        leadingGlyph: "folder"
-                        text: board.t("批量选工程…")
-                        onClicked: referenceScore.open()
-                    }
-                    Item { Layout.fillWidth: true }
-                    Action {
-                        quiet: true; glyph: "trash"
-                        visible: board.pendingScores.length > 0 || board.pendingAudios.length > 0
-                        text: board.t("清空列表")
-                        onClicked: board.clearPendingRefs()
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
+                        Action {
+                            objectName: "stylePickAudios"
+                            leadingGlyph: "folder"
+                            text: board.t("批量选干声音频…")
+                            onClicked: referenceAudio.open()
+                        }
+                        Action {
+                            objectName: "stylePickScores"
+                            leadingGlyph: "folder"
+                            text: board.t("批量选工程…")
+                            onClicked: referenceScore.open()
+                        }
+                        Item { Layout.fillWidth: true }
+                        Action {
+                            quiet: true; glyph: "trash"
+                            visible: board.pendingScores.length > 0 || board.pendingAudios.length > 0
+                            text: board.t("清空列表")
+                            onClicked: board.clearPendingRefs()
+                        }
                     }
                 }
-            }
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(220, Math.max(76, board.pendingPairs.length * 36 + 16))
-                clip: true
-                contentWidth: availableWidth
-                ColumnLayout {
-                    width: parent.width
-                    spacing: 4
-                    Hint {
-                        Layout.fillWidth: true; Layout.margins: 8
-                        visible: !board.pendingPairs.length
-                        text: board.t("尚未选择参考素材。点击上方按钮选择干声音频或虚拟歌手工程，或直接拖入此处。")
-                    }
-                    Repeater {
-                        model: board.pendingPairs.length
-                        delegate: RowLayout {
-                            required property int index
-                            readonly property var pair: board.pendingPairs[index] || ({})
-                            Layout.fillWidth: true; spacing: 6
-                            Label {
-                                Layout.fillWidth: true
-                                text: pair.project ? board.fileNameOf(pair.project) : board.fileNameOf(pair.audio)
-                                color: board.theme.text; font.pixelSize: 12; elide: Text.ElideRight; textFormat: Text.PlainText
-                            }
-                            Label {
-                                Layout.preferredWidth: 126
-                                readonly property var span: board.pendingAudioRanges[pair.audio]
-                                text: pair.mode === "paired"
-                                    ? (board.pendingPairAnchors[board.pairKey(pair)] ? board.t("手动对齐") : "+ " + board.fileNameOf(pair.audio))
-                                    : (pair.mode === "audio" ? (span ? span[0] + "–" + span[1] + " s" : board.t("纯干声自动分析"))
-                                                            : board.t("仅提取工程参数"))
-                                color: (pair.mode === "paired" || pair.mode === "audio") ? board.theme.accent : board.theme.muted
-                                font.pixelSize: 12; elide: Text.ElideRight; textFormat: Text.PlainText
-                            }
-                            Action {
-                                objectName: "styleAudioRange_" + index
-                                visible: pair.mode === "audio" || pair.mode === "paired"
-                                quiet: true
-                                text: board.t(pair.mode === "paired" ? "对齐位置" : "选段与试听")
-                                onClicked: {
-                                    clipRange.audio = pair.audio
-                                    clipRange.sourceId = ""
-                                    clipRange.anchorKey = pair.mode === "paired" ? board.pairKey(pair) : ""
-                                    const span = clipRange.anchorKey ? board.pendingPairAnchors[clipRange.anchorKey]
-                                                                    : board.pendingAudioRanges[pair.audio]
-                                    rangeStart.text = span ? String(span[0]) : "0"
-                                    rangeEnd.text = span ? String(span[1]) : ""
-                                    clipRange.open()
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(220, Math.max(76, board.pendingPairs.length * 36 + 16))
+                    clip: true
+                    contentWidth: availableWidth
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 4
+                        Hint {
+                            Layout.fillWidth: true; Layout.margins: 8
+                            visible: !board.pendingPairs.length
+                            text: board.t("尚未选择参考素材。点击上方按钮选择干声音频或虚拟歌手工程，或直接拖入此处。")
+                        }
+                        Repeater {
+                            model: board.pendingPairs.length
+                            delegate: RowLayout {
+                                required property int index
+                                readonly property var pair: board.pendingPairs[index] || ({})
+                                Layout.fillWidth: true; spacing: 6
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: pair.project ? board.fileNameOf(pair.project) : board.fileNameOf(pair.audio)
+                                    color: board.theme.text; font.pixelSize: 12; elide: Text.ElideRight; textFormat: Text.PlainText
                                 }
-                            }
-                            Action {
-                                quiet: true; leadingGlyph: "close"; text: ""
-                                Accessible.name: board.t("移除")
-                                onClicked: board.removePendingRow(pair)
+                                Label {
+                                    Layout.preferredWidth: 126
+                                    readonly property var span: board.pendingAudioRanges[pair.audio]
+                                    text: pair.mode === "paired"
+                                        ? (board.pendingPairAnchors[board.pairKey(pair)] ? board.t("手动对齐") : "+ " + board.fileNameOf(pair.audio))
+                                        : (pair.mode === "audio" ? (span ? span[0] + "–" + span[1] + " s" : board.t("纯干声自动分析"))
+                                                                : board.t("仅提取工程参数"))
+                                    color: (pair.mode === "paired" || pair.mode === "audio") ? board.theme.accent : board.theme.muted
+                                    font.pixelSize: 12; elide: Text.ElideRight; textFormat: Text.PlainText
+                                }
+                                Action {
+                                    objectName: "styleAudioRange_" + index
+                                    visible: pair.mode === "audio" || pair.mode === "paired"
+                                    quiet: true
+                                    text: board.t(pair.mode === "paired" ? "对齐位置" : "选段与试听")
+                                    onClicked: {
+                                        clipRange.audio = pair.audio
+                                        clipRange.sourceId = ""
+                                        clipRange.anchorKey = pair.mode === "paired" ? board.pairKey(pair) : ""
+                                        const span = clipRange.anchorKey ? board.pendingPairAnchors[clipRange.anchorKey]
+                                                                        : board.pendingAudioRanges[pair.audio]
+                                        rangeStart.text = span ? String(span[0]) : "0"
+                                        rangeEnd.text = span ? String(span[1]) : ""
+                                        clipRange.open()
+                                    }
+                                }
+                                Action {
+                                    quiet: true; leadingGlyph: "close"; text: ""
+                                    Accessible.name: board.t("移除")
+                                    onClicked: board.removePendingRow(pair)
+                                }
                             }
                         }
                     }
                 }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 6
+                    Hint {
+                        Layout.fillWidth: true
+                        text: board.pendingPairs.length
+                            ? board.t("待提取：{0} 份参考").replace("{0}", board.pendingPairs.length)
+                            : ""
+                    }
+                    Action {
+                        text: board.t("取消")
+                        onClicked: referenceImportDialog.close()
+                    }
+                    Action {
+                        objectName: "styleConfirmBatchImport"
+                        primary: true
+                        enabled: board.pendingPairs.length > 0 && !board.dataView.busy
+                        text: board.t("开始批量提取")
+                        onClicked: {
+                            const batch = board.referenceBatch()
+                            board.clearPendingRefs()
+                            referenceImportDialog.close()
+                            board.controller.addBoardReferences(batch)
+                        }
+                    }
+                }
             }
-            RowLayout {
-                Layout.fillWidth: true; spacing: 6
+            ColumnLayout {
+                id: clipRange
+                objectName: "styleAudioRangeDialog"
+                Layout.fillWidth: true
+                property bool opened: false
+                visible: opened
+                function open() {
+                    opened = true
+                    if (!referenceImportDialog.visible) referenceImportDialog.open()
+                }
+                function close() {
+                    if (sourceId) referenceImportDialog.close()
+                    else opened = false
+                }
+                property string audio: ""
+                property string anchorKey: ""
+                property string sourceId: ""
+                property var autoSpan: []
+                readonly property real startTime: Number(rangeStart.text)
+                readonly property real endTime: Number(rangeEnd.text)
+                readonly property bool validRange: rangeStart.acceptableInput && rangeEnd.acceptableInput
+                                                   && (!!anchorKey || (endTime - startTime >= .24 && endTime - startTime <= 120))
+                spacing: 8
+                UiText {
+                    theme: board.theme
+                    visible: !clipRange.sourceId
+                    role: "section"
+                    text: clipRange.anchorKey ? board.t("手动对齐") : board.t("选段与试听")
+                }
+                Hint { Layout.fillWidth: true; text: board.fileNameOf(clipRange.audio) }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Field {
+                        id: rangeStart
+                        objectName: "styleAudioRangeStart"
+                        Layout.fillWidth: true
+                        placeholderText: clipRange.anchorKey ? board.t("工程位置（秒）") : board.t("起始秒数")
+                        validator: DoubleValidator { bottom: 0; decimals: 2; notation: DoubleValidator.StandardNotation; locale: "C" }
+                    }
+                    Field {
+                        id: rangeEnd
+                        objectName: "styleAudioRangeEnd"
+                        Layout.fillWidth: true
+                        placeholderText: clipRange.anchorKey ? board.t("音频位置（秒）") : board.t("结束秒数")
+                        validator: DoubleValidator { bottom: 0; decimals: 2; notation: DoubleValidator.StandardNotation; locale: "C" }
+                    }
+                }
                 Hint {
                     Layout.fillWidth: true
-                    text: board.pendingPairs.length
-                        ? board.t("待提取：{0} 份参考").replace("{0}", board.pendingPairs.length)
-                        : ""
+                    text: board.dataView.notice || (clipRange.anchorKey
+                          ? board.t("填写同一个音节在工程和参考音频里的位置。")
+                          : board.t("片段长度需为 0.24 至 120 秒。试听将在系统播放器中打开。"))
                 }
-                Action {
-                    text: board.t("取消")
-                    onClicked: referenceImportDialog.close()
-                }
-                Action {
-                    objectName: "styleConfirmBatchImport"
-                    primary: true
-                    enabled: board.pendingPairs.length > 0 && !board.dataView.busy
-                    text: board.t("开始批量提取")
-                    onClicked: {
-                        const batch = board.referenceBatch()
-                        board.clearPendingRefs()
-                        referenceImportDialog.close()
-                        board.controller.addBoardReferences(batch)
-                    }
-                }
-            }
-        }
-    }
-
-    UiDialog {
-        id: clipRange
-        objectName: "styleAudioRangeDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(470, parent ? parent.width - 40 : 470)
-        theme: board.theme
-        modal: true
-        title: anchorKey ? board.t("手动对齐") : board.t("选段与试听")
-        property string audio: ""
-        property string anchorKey: ""
-        property string sourceId: ""
-        property var autoSpan: []
-        readonly property real startTime: Number(rangeStart.text)
-        readonly property real endTime: Number(rangeEnd.text)
-        readonly property bool validRange: rangeStart.acceptableInput && rangeEnd.acceptableInput
-                                           && (!!anchorKey || (endTime - startTime >= .24 && endTime - startTime <= 120))
-        contentItem: ColumnLayout {
-            spacing: 8
-            Hint { Layout.fillWidth: true; text: board.fileNameOf(clipRange.audio) }
-            RowLayout {
-                Layout.fillWidth: true
-                Field {
-                    id: rangeStart
-                    objectName: "styleAudioRangeStart"
+                RowLayout {
                     Layout.fillWidth: true
-                    placeholderText: clipRange.anchorKey ? board.t("工程位置（秒）") : board.t("起始秒数")
-                    validator: DoubleValidator { bottom: 0; decimals: 2; notation: DoubleValidator.StandardNotation; locale: "C" }
-                }
-                Field {
-                    id: rangeEnd
-                    objectName: "styleAudioRangeEnd"
-                    Layout.fillWidth: true
-                    placeholderText: clipRange.anchorKey ? board.t("音频位置（秒）") : board.t("结束秒数")
-                    validator: DoubleValidator { bottom: 0; decimals: 2; notation: DoubleValidator.StandardNotation; locale: "C" }
-                }
-            }
-            Hint {
-                Layout.fillWidth: true
-                text: board.dataView.notice || (clipRange.anchorKey
-                      ? board.t("填写同一个音节在工程和参考音频里的位置。")
-                      : board.t("片段长度需为 0.24 至 120 秒。试听将在系统播放器中打开。"))
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Action {
-                    quiet: true; text: clipRange.anchorKey ? board.t("恢复自动对齐") : board.t("恢复自动选段")
-                    enabled: !board.dataView.busy
-                    onClicked: {
-                        if (clipRange.sourceId)
-                            board.controller.refinePreparedSource(clipRange.sourceId, clipRange.autoSpan[0], clipRange.autoSpan[1])
-                        else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, null)
-                        else board.setPendingRange(clipRange.audio, null)
-                        clipRange.close()
+                    Action {
+                        quiet: true; text: clipRange.anchorKey ? board.t("恢复自动对齐") : board.t("恢复自动选段")
+                        enabled: !board.dataView.busy
+                        onClicked: {
+                            if (clipRange.sourceId)
+                                board.controller.refinePreparedSource(clipRange.sourceId, clipRange.autoSpan[0], clipRange.autoSpan[1])
+                            else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, null)
+                            else board.setPendingRange(clipRange.audio, null)
+                            clipRange.close()
+                        }
                     }
-                }
-                Item { Layout.fillWidth: true }
-                Action {
-                    objectName: "styleAuditionAudioSpan"
-                    text: board.t("试听片段")
-                    visible: !clipRange.anchorKey
-                    enabled: clipRange.validRange && !board.dataView.busy
-                    onClicked: board.controller.auditionReferenceSpan(clipRange.audio, clipRange.startTime, clipRange.endTime)
-                }
-                Action {
-                    objectName: "styleConfirmAudioSpan"
-                    primary: true; text: clipRange.anchorKey ? board.t("使用此对齐位置") : board.t("使用此区间")
-                    enabled: clipRange.validRange && !board.dataView.busy
-                    onClicked: {
-                        const values = [clipRange.startTime, clipRange.endTime]
-                        if (clipRange.sourceId)
-                            board.controller.refinePreparedSource(clipRange.sourceId, values[0], values[1])
-                        else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, values)
-                        else board.setPendingRange(clipRange.audio, values)
-                        clipRange.close()
+                    Item { Layout.fillWidth: true }
+                    Action { quiet: true; text: board.t("取消"); onClicked: clipRange.close() }
+                    Action {
+                        objectName: "styleAuditionAudioSpan"
+                        text: board.t("试听片段")
+                        visible: !clipRange.anchorKey
+                        enabled: clipRange.validRange && !board.dataView.busy
+                        onClicked: board.controller.auditionReferenceSpan(clipRange.audio, clipRange.startTime, clipRange.endTime)
+                    }
+                    Action {
+                        objectName: "styleConfirmAudioSpan"
+                        primary: true; text: clipRange.anchorKey ? board.t("使用此对齐位置") : board.t("使用此区间")
+                        enabled: clipRange.validRange && !board.dataView.busy
+                        onClicked: {
+                            const values = [clipRange.startTime, clipRange.endTime]
+                            if (clipRange.sourceId)
+                                board.controller.refinePreparedSource(clipRange.sourceId, values[0], values[1])
+                            else if (clipRange.anchorKey) board.setPendingAnchor(clipRange.anchorKey, values)
+                            else board.setPendingRange(clipRange.audio, values)
+                            clipRange.close()
+                        }
                     }
                 }
             }

@@ -55,7 +55,7 @@ UiTextField {
         applyValue(Math.max(minimum, Math.min(maximum, next)), scopeKey);
     }
 
-    implicitHeight: Math.round(32 * theme.scale)
+    implicitHeight: theme.numericHeight
     leftPadding: Math.round(8 * theme.scale)
     rightPadding: unitLabel.implicitWidth + Math.round(15 * theme.scale)
     topPadding: 0
@@ -65,9 +65,9 @@ UiTextField {
     verticalAlignment: TextInput.AlignVCenter
     color: theme.text
     selectionColor: theme.accent
-    selectedTextColor: theme.accentInk !== undefined ? theme.accentInk : "#ffffff"
-    font.pixelSize: Math.round(12 * theme.scale)
-    font.family: "Consolas"
+    selectedTextColor: theme.accentInk
+    font.pixelSize: theme.fontSm
+    font.family: theme.monoFont
     inputMethodHints: Qt.ImhFormattedNumbersOnly
     validator: DoubleValidator {
         bottom: field.minimum
@@ -82,11 +82,11 @@ UiTextField {
     ToolTip.delay: dirty && !acceptableInput ? 0 : 650
     ToolTip.text: Accessible.description
     background: Rectangle {
-        radius: Math.round(6 * field.theme.scale)
-        color: field.theme.base
+        radius: field.theme.radiusMd
+        color: field.theme.numericFill
         border.width: field.activeFocus ? 2 : 1
         border.color: field.activeFocus && field.dirty && !field.acceptableInput && !field.inputMethodComposing
-            ? field.theme.error : field.activeFocus ? field.theme.accent : field.theme.line
+            ? field.theme.error : field.activeFocus ? field.theme.accent : field.theme.glassBorder
     }
     Text {
         id: unitLabel

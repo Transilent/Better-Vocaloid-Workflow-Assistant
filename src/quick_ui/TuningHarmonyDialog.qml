@@ -2,15 +2,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Dialog {
+UiDialog {
     id: dialog
     objectName: "tuningHarmonyDialog"
     required property QtObject controller
-    required property QtObject theme
     required property int selectedCount
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    modal: true
     width: Math.min(530, parent ? parent.width - 24 : 530)
     padding: 18
     title: t("生成和声轨")
@@ -34,15 +30,6 @@ Dialog {
     })
     readonly property var stats: opened ? controller.phrases.previewHarmony(options) : ({})
     onAboutToShow: scope.currentIndex = selectedCount > 0 ? 1 : 0
-    background: Rectangle { radius: 10; color: dialog.theme.bgSurface; border.color: dialog.theme.line }
-    header: Label {
-        text: dialog.title
-        color: dialog.theme.text
-        font.pixelSize: 17
-        font.weight: Font.DemiBold
-        leftPadding: 18
-        topPadding: 14
-    }
     component Picker: UiComboBox {
         theme: dialog.theme
         Layout.fillWidth: true
@@ -121,11 +108,11 @@ Dialog {
             from: 0; to: 250; value: 90
             valueText: Math.round(value) + " ms"
         }
-        CheckBox {
+        UiCheckBox {
+            theme: dialog.theme
             id: soften
             checked: true
             text: dialog.t("降低张力并增加气声")
-            palette.windowText: dialog.theme.text
         }
         Label {
             objectName: "tuningHarmonyPreview"

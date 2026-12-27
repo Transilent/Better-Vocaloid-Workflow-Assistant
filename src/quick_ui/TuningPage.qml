@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs
@@ -385,12 +386,12 @@ Rectangle {
         onTriggered: page.directory.action("merge")
     }
 
-    Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: page.visible; onActivated: projectPicker.open() }
-    Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: page.visible && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
-    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: page.visible && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
-    Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: page.visible && page.hasProject; onActivated: page.search() }
-    Shortcut { sequence: "Escape"; enabled: page.visible && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
-    Shortcut { sequence: "Escape"; enabled: page.visible && lyrics.opened; onActivated: lyrics.close() }
+    Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: projectPicker.open() }
+    Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
+    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
+    Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.hasProject; onActivated: page.search() }
+    Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && page.visible && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
+    Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && page.visible && lyrics.opened; onActivated: lyrics.close() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -1735,47 +1736,47 @@ Rectangle {
     readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
     readonly property bool shortcutReady: page.visible && !page.textFocus
         && !lyrics.opened && !draftDialog.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
-    Shortcut { sequence: "A"; enabled: page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
-    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
-    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: page.shortcutReady && redoAction.enabled; onActivated: redoAction.trigger() }
-    Shortcut { sequence: "Alt+Down"; enabled: page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
-    Shortcut { sequence: "Alt+Up"; enabled: page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
+    Shortcut { sequence: "A"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
+    Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
+    Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && redoAction.enabled; onActivated: redoAction.trigger() }
+    Shortcut { sequence: "Alt+Down"; enabled: !VwaTheme.hasActiveModal && page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
+    Shortcut { sequence: "Alt+Up"; enabled: !VwaTheme.hasActiveModal && page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
     Shortcut {
         sequences: page.shortcut("tuning_delete", ["Delete", "Backspace"])
-        enabled: page.shortcutReady && deleteAction.enabled
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && deleteAction.enabled
         onActivated: deleteAction.trigger()
     }
     Shortcut {
         sequence: "Ctrl+A"
-        enabled: page.shortcutReady && page.hasProject
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.hasProject
         onActivated: page.controller.selectAllNotes()
     }
     Shortcut {
         sequence: "Ctrl+0"
-        enabled: page.shortcutReady && page.hasProject
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.hasProject
         onActivated: page.controller.setViewport(roll.origin, roll.fullSpan)
     }
     Shortcut {
         sequence: "S"
-        enabled: page.shortcutReady && splitAction.enabled && roll.selectedNotes.length === 1
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && splitAction.enabled && roll.selectedNotes.length === 1
         onActivated: splitAction.trigger()
     }
     Shortcut {
         sequence: "M"
-        enabled: page.shortcutReady && mergeAction.enabled
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && mergeAction.enabled
         onActivated: mergeAction.trigger()
     }
     Shortcut {
         sequence: "Space"
-        enabled: page.shortcutReady && playAction.enabled
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && playAction.enabled
         onActivated: playAction.trigger()
     }
     Shortcut {
         sequence: "Escape"
-        enabled: page.shortcutReady && !page.searchOpen && (roll.selectedNotes.length > 0 || !!page.selection.regionId || roll.selectionEnd > roll.selectionStart)
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.searchOpen && (roll.selectedNotes.length > 0 || !!page.selection.regionId || roll.selectionEnd > roll.selectionStart)
         onActivated: roll.clearSelection()
     }
-    Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: page.shortcutReady && page.hasProject; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
+    Shortcut { sequences: page.shortcut("tuning_parameters", ["P"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.hasProject; onActivated: page.controller.setParameterOpen(!page.view.parameterOpen) }
     VwaFileDialog {
         id: projectPicker
         objectName: "tuningProjectDialog"

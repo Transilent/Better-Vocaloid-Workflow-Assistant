@@ -4,18 +4,14 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
 
-Dialog {
+UiDialog {
     id: dialog
     objectName: "diagnosticsDialog"
-    required property QtObject theme
+    pageScoped: false
     required property QtObject controller
     readonly property var diagnostic: controller.diagnostics
-    parent: Overlay.overlay
-    modal: true
-    focus: true
     closePolicy: Popup.CloseOnEscape
     padding: Math.round(16 * theme.scale)
-    anchors.centerIn: parent
     width: Math.min(parent ? parent.width - 36 : 780, Math.round(780 * theme.scale))
     height: Math.min(parent ? parent.height - 36 : 580, Math.round(580 * theme.scale))
 
@@ -31,12 +27,6 @@ Dialog {
     onDiagnosticChanged: sync()
     onClosed: if (diagnostic.open) controller.closeDiagnostics()
 
-    Overlay.modal: Rectangle { color: Qt.rgba(dialog.theme.base.r, dialog.theme.base.g, dialog.theme.base.b, 0.82) }
-    background: Rectangle {
-        color: dialog.theme.surface
-        radius: Math.round(10 * theme.scale)
-        border.color: dialog.theme.line
-    }
     contentItem: ColumnLayout {
         spacing: Math.round(8 * theme.scale)
         Text {
@@ -195,8 +185,7 @@ Dialog {
                 text: dialog.tr("应用内一键反馈")
                 helpText: dialog.tr("在应用内直接提交反馈与脱敏诊断包（免跳转浏览器，支持提交后追踪进度与回复）。")
                 onClicked: {
-                    dialog.close()
-                    dialog.controller.openFailureFeedbackDialog("app_diagnostics")
+                    dialog.openAfterClosed(() => dialog.controller.openFailureFeedbackDialog("app_diagnostics"))
                 }
             }
             UiButton {
