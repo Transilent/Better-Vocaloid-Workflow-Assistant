@@ -1077,7 +1077,10 @@ class QuickSupport(QObject):
             if stop.is_set():
                 raise InterruptedError('Audio probe cancelled')
             with make_wasapi_output(dll, 48000, buffer_frames=32768) as output:
-                output.write(samples)
+                output.seek(0, epoch=1)
+                written = output.write(samples, epoch=1, start_frame=0)
+                if written != len(samples):
+                    raise RuntimeError(f'Audio probe accepted {written} of {len(samples)} frames')
                 output.mark_end(len(samples), epoch=1)
                 output.set_playing()
                 if stop.wait(.55):

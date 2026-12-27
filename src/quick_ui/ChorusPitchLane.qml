@@ -127,6 +127,67 @@ CoreTimelineCanvas {
         }
         return true
     }
+    Rectangle {
+        id: chorusPitchZoomBar
+        visible: lane.externalSnap >= 0 && lane.timeInset >= 36 && lane.timeRulerHeight >= 18
+        x: 1
+        y: 1
+        width: Math.max(0, lane.timeInset - 2)
+        height: Math.max(0, lane.timeRulerHeight - 2)
+        z: 6
+        radius: 5
+        color: lane.theme.bgRaised
+        border { color: lane.theme.lineSubtle; width: 1 }
+        Row {
+            anchors.fill: parent
+            anchors.margins: 1
+            spacing: 0
+            Repeater {
+                model: [
+                    { name: "chorusPitchZoomOut", glyph: "-", tip: lane.t("纵向缩小 (Alt+滚轮)"), action: "out" },
+                    { name: "chorusPitchZoomReset", glyph: "·", tip: lane.t("重置纵向缩放 (双击琴键)"), action: "reset" },
+                    { name: "chorusPitchZoomIn", glyph: "+", tip: lane.t("纵向放大 (Alt+滚轮)"), action: "in" }
+                ]
+                Rectangle {
+                    required property var modelData
+                    objectName: modelData.name
+                    width: Math.floor(parent.width / 3)
+                    height: parent.height
+                    radius: 3
+                    color: chorusZoomMouse.pressed ? lane.theme.selected
+                        : chorusZoomMouse.containsMouse ? lane.theme.hover : "transparent"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.tip
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.glyph
+                        color: chorusZoomMouse.containsMouse ? lane.theme.text : lane.theme.muted
+                        font.family: lane.theme.uiFont
+                        font.pixelSize: Math.max(10, Math.round(11 * lane.theme.scale))
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        id: chorusZoomMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        ToolTip.visible: containsMouse && !pressed
+                        ToolTip.delay: 500
+                        ToolTip.text: modelData.tip
+                        onClicked: {
+                            const mid = (lane.lowNote + lane.highNote) / 2
+                            if (modelData.action === "out")
+                                lane.zoomPitch(1.18, mid)
+                            else if (modelData.action === "in")
+                                lane.zoomPitch(0.85, mid)
+                            else
+                                lane.resetPitchRange()
+                        }
+                    }
+                }
+            }
+        }
+    }
     UiComboBox {
         id: gridChoice
         theme: lane.theme
@@ -975,6 +1036,9 @@ CoreTimelineCanvas {
         height: Math.max(1, parent.height - 2)
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         hoverEnabled: true
+        ToolTip.visible: containsMouse && !pressed
+        ToolTip.delay: 600
+        ToolTip.text: lane.t("点按试听；滚轮滚动音域，Alt+滚轮纵向缩放，双击重置")
         cursorShape: rangeDragging ? Qt.SizeVerCursor : Qt.PointingHandCursor
         property real pressY: 0
         property real startLow: 48

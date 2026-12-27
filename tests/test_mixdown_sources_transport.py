@@ -1,5 +1,6 @@
 import json
-from unittest.mock import Mock
+import tempfile
+from unittest.mock import Mock, patch
 from pathlib import Path
 import sys
 import unittest
@@ -69,8 +70,72 @@ class MixdownTests(unittest.TestCase):
         client._ready = {'ready': True}
         self.assertEqual(client.start(), {'ready': True})
 
+    def test_audio_profile_validation_migration_and_roundtrip(self):
+        from vwa.app import vwa_config
+        from vwa.mixdown.audio_device_recovery import resolve_audio_output_profile
+        from vwa.state import workspace_settings
+
+        for raw in ({'audio_buffer_profile': 'fast', 'audio_exclusive_mode': 1},
+                    {'hardware': {'audio_buffer_profile': [], 'audio_exclusive_mode': 'false'}}):
+            clean, warnings, _ = vwa_config.validate_and_migrate(raw)
+            self.assertEqual(clean['audio_buffer_profile'], 'balanced')
+            self.assertIs(clean['audio_exclusive_mode'], False)
+            self.assertTrue(any('audio_buffer_profile' in warning for warning in warnings))
+            self.assertTrue(any('audio_exclusive_mode' in warning for warning in warnings))
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            self.assertEqual(resolve_audio_output_profile(root), dict(
+                period_frames=512, block_frames=512, capacity_frames=16384, share_mode='shared'))
+            config = root / 'config.json'
+            config.write_text(json.dumps(dict(audio_buffer_profile='safe', audio_exclusive_mode=True)), encoding='utf8')
+            with patch.object(workspace_settings, 'DATA_ROOT', root):
+                settings = workspace_settings.SettingsState([('Auto', 'auto')])
+                self.assertEqual(settings.values['audio_buffer_profile'], 'safe')
+                self.assertIs(settings.values['audio_exclusive_mode'], True)
+                with self.assertRaises(ValueError):
+                    settings.save('audio_buffer_profile', 'fast')
+                with self.assertRaises(ValueError):
+                    settings.save('audio_exclusive_mode', 'false')
+                for name, frames in (('low', 256), ('balanced', 512), ('safe', 1024)):
+                    settings.save('audio_buffer_profile', name)
+                    stored = json.loads(config.read_bytes())
+                    self.assertNotIn('audio_buffer_profile', stored)
+                    self.assertEqual(stored['hardware']['audio_buffer_profile'], name)
+                    self.assertIs(stored['hardware']['audio_exclusive_mode'], True)
+                    self.assertEqual(resolve_audio_output_profile(root), dict(
+                        period_frames=frames, block_frames=frames, capacity_frames=frames * 32,
+                        share_mode='exclusive'))
+                settings.save('audio_exclusive_mode', False)
+                self.assertEqual(resolve_audio_output_profile(root)['share_mode'], 'shared')
+
+    def test_exclusive_retries_target_then_default_then_safe_period(self):
+        from vwa.app import vwa_config
+        from vwa.mixdown import audio_device_recovery as recovery
+        from vwa.mixdown.mixdown_native_output import NativeOutputError
+
+        output = Mock(side_effect=[NativeOutputError('busy')] * 3 + ['opened'])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            vwa_config.save_config_changes({'audio_buffer_profile': 'low', 'audio_exclusive_mode': True}, root)
+            with patch.object(recovery, 'resolve_device_index', return_value=3), \
+                    patch('vwa.mixdown.mixdown_native_output.NativeOutput', output), \
+                    self.assertLogs(recovery.__name__, level='WARNING') as logs:
+                self.assertEqual(recovery.make_wasapi_output('fake.dll', 48000, root=root), 'opened')
+            self.assertIn('exclusive', ' '.join(logs.output).lower())
+            self.assertIn('shared', ' '.join(logs.output).lower())
+            calls = [call.kwargs for call in output.call_args_list]
+            self.assertEqual([(kw.get('device_index', -1), kw['period_frames'], kw['share_mode'])
+                              for kw in calls], [(3, 256, 'exclusive'), (3, 256, 'shared'),
+                                                 (-1, 256, 'shared'), (-1, 2048, 'shared')])
+            self.assertTrue(all(kw['capacity_frames'] == 8192 for kw in calls))
+            explicit = Mock()
+            recovery.open_wasapi_output('fake.dll', 48000, capacity_frames=4096, period_frames=128,
+                                        share_mode='shared', root=root, output_cls=explicit)
+            explicit.assert_called_once_with('fake.dll', sample_rate=48000, channels=2, capacity_frames=4096,
+                                             period_frames=128, mode='wasapi', share_mode='shared')
+
     def test_open_wasapi_output_falls_back_to_default_device_and_larger_period(self):
-        from unittest.mock import patch
         from vwa.mixdown import audio_device_recovery as recovery
         from vwa.mixdown.mixdown_native_output import NativeOutputError
 
@@ -88,7 +153,7 @@ class MixdownTests(unittest.TestCase):
         with patch.object(recovery, 'resolve_device_index', return_value=2):
             out = recovery.open_wasapi_output(
                 'fake.dll', sample_rate=48000, channels=2,
-                capacity_frames=16384, period_frames=512, output_cls=FakeOutput,
+                capacity_frames=16384, period_frames=512, share_mode='shared', output_cls=FakeOutput,
             )
         self.assertIsInstance(out, FakeOutput)
         self.assertEqual(len(calls), 3)

@@ -1028,7 +1028,7 @@ class QuickChorusEditsMixin:
 
     @Slot(int, bool)
     def playPianoNote(self, midi, soft=False):
-        if soft and self._playing:
+        if soft and self._intent:
             return
         self._piano_tone.play(midi, soft=bool(soft))
 

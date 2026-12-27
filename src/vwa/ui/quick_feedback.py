@@ -241,6 +241,12 @@ class QuickFeedbackBridge(QObject):
             cat = str(value or 'bug').strip().lower()
             if cat in FEEDBACK_CATEGORIES:
                 self._dialog['category'] = cat
+                if cat == 'feature' and (self._dialog['op'] or self._dialog['code']):
+                    self._dialog.update(op='', code='', fallbackUrl='', bundleReady=False,
+                                        bundlePath='', bundleSizeLabel='', bundleFileCount=0,
+                                        bundleFiles=[], bundleSummary='')
+                    if self._dialog['attachBundle']:
+                        self.prepareBundle()
                 self.dialogChanged.emit()
         elif key == 'attachBundle':
             attach = bool(value)
@@ -312,6 +318,12 @@ class QuickFeedbackBridge(QObject):
 
         def finish(preview, error):
             self._dialog['bundleBusy'] = False
+            if latest_failure and not self._dialog['op']:
+                # The category changed while exporting the failure context.
+                if self._dialog['attachBundle']:
+                    self.prepareBundle()
+                self.dialogChanged.emit()
+                return
             if error is not None or not isinstance(preview, dict) or not preview.get('ready'):
                 self._dialog.update(
                     bundleReady=False,

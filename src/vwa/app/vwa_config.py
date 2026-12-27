@@ -53,6 +53,8 @@ CONFIG_DEFAULTS: dict[str, Any] = {
     "theme": "dark",
     "download_workers": 2,
     "audio_output_device": "",
+    "audio_buffer_profile": "balanced",
+    "audio_exclusive_mode": False,
 }
 
 CONFIG_CHOICES: dict[str, tuple[Any, ...]] = {
@@ -61,9 +63,10 @@ CONFIG_CHOICES: dict[str, tuple[Any, ...]] = {
     "separation_device": ("cpu", "dml"),
     "midi_device": ("cpu", "dml"),
     "attribution": ("source_and_upstream", "source_only", "none"),
+    "audio_buffer_profile": ("low", "balanced", "safe"),
 }
 
-_BOOL_KEYS = ("show_chorus_workspace", "mdx_denoise", "check_for_updates", "auto_download_updates", "auto_restart_updates")
+_BOOL_KEYS = ("show_chorus_workspace", "mdx_denoise", "check_for_updates", "auto_download_updates", "auto_restart_updates", "audio_exclusive_mode")
 _STRING_KEYS = (
     "python",
     "vocal2midi",
@@ -80,7 +83,8 @@ _STRING_KEYS = (
 _SECTIONS = {
     'general': {'language': 'zh_CN', 'theme': 'dark', 'material': 'auto',
                 'ui_scale': 1.0, 'reduced_motion': False, 'show_chorus_workspace': True},
-    'hardware': {'audio_device_id': 'auto', 'gpu_backend': 'auto', 'cpu_threads': 0,
+    'hardware': {'audio_device_id': 'auto', 'audio_buffer_profile': 'balanced',
+                 'audio_exclusive_mode': False, 'gpu_backend': 'auto', 'cpu_threads': 0,
                  'qt_graphics_api': 'auto',
                  'alignment_engine': 'tifa'},
     'network_storage': {'proxy_mode': 'system', 'proxy_url': '', 'preferred_mirror': 'auto',
@@ -93,7 +97,10 @@ _ALIASES = {
     'material': ('general', 'material'), 'ui_scale': ('general', 'ui_scale'),
     'show_chorus_workspace': ('general', 'show_chorus_workspace'),
     'reduce_motion': ('general', 'reduced_motion'), 'render_backend': ('hardware', 'qt_graphics_api'),
-    'audio_output_device': ('hardware', 'audio_device_id'), 'network_proxy_mode': ('network_storage', 'proxy_mode'),
+    'audio_output_device': ('hardware', 'audio_device_id'),
+    'audio_buffer_profile': ('hardware', 'audio_buffer_profile'),
+    'audio_exclusive_mode': ('hardware', 'audio_exclusive_mode'),
+    'network_proxy_mode': ('network_storage', 'proxy_mode'),
     'download_source': ('network_storage', 'preferred_mirror'),
     'network_proxy_url': ('network_storage', 'proxy_url'),
     'download_workers': ('network_storage', 'max_parallel_downloads'),

@@ -232,6 +232,14 @@
       "guard": "tests/test_release_gate_and_catalog.py::Tier2InfraTests.test_config_index_and_crash_recovery"
     },
     {
+      "id": "audio.native_output_epoch",
+      "area": ["audio", "playback"],
+      "severity": "must",
+      "rule": "A finite audio probe must seek to its write epoch and verify the entire submission before marking the end and starting playback.",
+      "anchor": "src/vwa/ui/quick_support.py",
+      "guard": "tests/test_ui_piano_roll_and_review.py::PianoTonePreviewTests.test_settings_audio_probe_submits_entire_tone"
+    },
+    {
       "id": "engineering.root_cause_and_scar_capture",
       "area": ["engineering", "process", "quality"],
       "severity": "must",

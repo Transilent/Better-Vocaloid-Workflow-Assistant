@@ -8,7 +8,7 @@ import os
 import threading
 from PySide6.QtCore import QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
-from vwa.mixdown.audio_device_recovery import make_wasapi_output
+from vwa.mixdown.audio_device_recovery import make_wasapi_output, resolve_audio_output_profile
 from vwa.app.model_batch import safe_rmtree
 from vwa.chorus.chorus_project import (VARIANTS,
                             number)
@@ -337,8 +337,10 @@ class QuickChorusPlaybackMixin:
             if not dll:
                 raise RuntimeError('缺少原生音频输出组件。')
             snapshot = AuditionPCM(project.rate, buffer.audio, self._frame(self._position))
+            profile = resolve_audio_output_profile()
             self._session = RealtimeAuditionSession(
                 snapshot, lambda: make_wasapi_output(dll, project.rate),
+                block_frames=profile['block_frames'],
                 silent=os.environ.get('VWA_REALTIME_SILENT_PROBE') == '1').start()
             self._session.set_volume(self._studio_amounts['volume'])
             self._session_geometry = self._geometry()

@@ -327,7 +327,7 @@ class _RealtimeWorkerServer:
             silent_probe: bool | None = None,
             event_sink: Callable[[dict[str, Any]], None] | None = None,
             tick_seconds: float = LIVE_TICK_SECONDS,
-            block_frames: int = BLOCK_FRAMES) -> None:
+            block_frames: int | None = None) -> None:
         self._graph_factory = graph_factory
         self._session_factory = session_factory
         self._output_factory_factory = output_factory_factory
@@ -335,7 +335,7 @@ class _RealtimeWorkerServer:
         self._silent_probe = _silent_probe_enabled() if silent_probe is None else bool(silent_probe)
         self._event_sink = event_sink
         self._tick_seconds = max(0.001, float(tick_seconds))
-        self._block_frames = int(block_frames)
+        self._block_frames = None if block_frames is None else int(block_frames)
 
         self._condition = threading.Condition(threading.RLock())
         self._output_lock = threading.Lock()
@@ -767,10 +767,17 @@ class _RealtimeWorkerServer:
             factory = self._session_factory
             if factory is None:
                 factory = _RUNTIME_SESSION.RealtimeAuditionSession
+            resolved_block_frames = self._block_frames
+            if resolved_block_frames is None:
+                try:
+                    from vwa.mixdown.audio_device_recovery import resolve_audio_output_profile
+                    resolved_block_frames = int(resolve_audio_output_profile()['block_frames'])
+                except Exception:
+                    resolved_block_frames = BLOCK_FRAMES
             session = factory(
                 graph,
                 output_factory,
-                block_frames=self._block_frames,
+                block_frames=resolved_block_frames,
                 silent=self._silent_probe,
             )
             session.set_volume(spec.volume)
@@ -947,8 +954,6 @@ class _RealtimeWorkerServer:
                 spec.dll_path,
                 sample_rate=sample_rate,
                 channels=channels,
-                capacity_frames=16384,
-                period_frames=512,
                 output_cls=native_output,
             )
 

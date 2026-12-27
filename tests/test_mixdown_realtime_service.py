@@ -366,6 +366,17 @@ class RealtimeServerTests(unittest.TestCase):
             "volume": 72,
         }
 
+    def test_reopen_picks_up_current_audio_block_size(self):
+        from vwa.mixdown import audio_device_recovery
+
+        server, events, _, sessions = self.make_server()
+        for name, frames in (("low", 256), ("safe", 1024)):
+            with mock.patch.object(audio_device_recovery.vwa_config, "load_validated_config",
+                                   return_value=({"audio_buffer_profile": name}, [])):
+                server.handle_command(self.open_command(name))
+                wait_event(events, lambda item: item.get("type") == "live_ready" and item.get("request_id") == name)
+                self.assertEqual(sessions.created[-1].block_frames, frames)
+
     def test_actual_graph_and_session_no_device_baseline(self):
         try:
             import numpy as np

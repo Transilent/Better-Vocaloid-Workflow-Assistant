@@ -373,6 +373,11 @@ CoreTimelineCanvas {
         return clamp(127.5 - (pitchOffset + y / Math.max(1, pitchRowHeight)), 0, 127)
     }
 
+    function resetPitchZoom() {
+        zoomPitch(1 / verticalZoom)
+        verticalZoom = 1.0
+    }
+
     function zoomPitch(factor, anchorY) {
         const prev = pitchRowHeight
         const nextZoom = clamp(verticalZoom * factor, 0.6, 2.6)
@@ -578,10 +583,12 @@ CoreTimelineCanvas {
         const dy = wheel.pixelDelta.y || wheel.angleDelta.y
         const dx = wheel.pixelDelta.x || wheel.angleDelta.x
         if (!dx && !dy) return false
-        if (wheel.modifiers & Qt.AltModifier)
-            movePitch(dy > 0 ? -2 : 2)
+        if (dy && (wheel.modifiers & Qt.AltModifier))
+            zoomPitch(dy > 0 ? 1.15 : 1 / 1.15, plotY === undefined ? undefined : plotY + plotTop)
         else if (wheel.modifiers & Qt.ControlModifier)
             zoomAt(Math.pow(.82, dy / (wheel.pixelDelta.y ? 48 : 120)), timeForPlotX(plotX))
+        else if (dy && (wheel.modifiers & Qt.ShiftModifier))
+            movePitch(dy > 0 ? -2 : 2)
         else
             panBy(-(Math.abs(dx) > Math.abs(dy) ? dx : dy) * visibleSpan /
                   (wheel.pixelDelta.x || wheel.pixelDelta.y ? plotWidth : 1000))
@@ -876,6 +883,67 @@ CoreTimelineCanvas {
     }
 
     Rectangle {
+        id: tuningPitchZoomBar
+        visible: timeline.hasSource && timeline.plotLeft >= 36 && timeline.rulerHeight >= 18
+        x: 1
+        y: 1
+        width: Math.max(0, timeline.plotLeft - 2)
+        height: Math.max(0, timeline.rulerHeight - 2)
+        z: 6
+        radius: 5
+        color: timeline.theme.bgRaised
+        border { color: timeline.theme.lineSubtle; width: 1 }
+        Row {
+            anchors.fill: parent
+            anchors.margins: 1
+            spacing: 0
+            Repeater {
+                model: [
+                    { name: "tuningPitchZoomOut", glyph: "-", tip: timeline.vwaTr("纵向缩小 (Alt+滚轮)"), action: "out" },
+                    { name: "tuningPitchZoomReset", glyph: "·", tip: timeline.vwaTr("重置纵向缩放 (双击琴键)"), action: "reset" },
+                    { name: "tuningPitchZoomIn", glyph: "+", tip: timeline.vwaTr("纵向放大 (Alt+滚轮)"), action: "in" }
+                ]
+                Rectangle {
+                    required property var modelData
+                    objectName: modelData.name
+                    width: Math.floor(parent.width / 3)
+                    height: parent.height
+                    radius: 3
+                    color: zoomBtnMouse.pressed ? timeline.theme.selected
+                        : zoomBtnMouse.containsMouse ? timeline.theme.hover : "transparent"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.tip
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.glyph
+                        color: zoomBtnMouse.containsMouse ? timeline.theme.text : timeline.theme.muted
+                        font.family: timeline.theme.uiFont
+                        font.pixelSize: Math.max(10, Math.round(11 * timeline.scale))
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        id: zoomBtnMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        ToolTip.visible: containsMouse && !pressed
+                        ToolTip.delay: 500
+                        ToolTip.text: modelData.tip
+                        onClicked: {
+                            if (modelData.action === "out")
+                                timeline.zoomPitch(1 / 1.15)
+                            else if (modelData.action === "in")
+                                timeline.zoomPitch(1.15)
+                            else
+                                timeline.resetPitchZoom()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
         x: visible ? timeline.xForTime(timeline.cursorTime) : 0; y: timeline.rulerHeight; width: 1
         height: Math.max(0, timeline.height - y); color: timeline.theme.accent; opacity: 0.75; z: 2
         visible: timeline.cursorTime >= timeline.visibleStart && timeline.cursorTime <= timeline.visibleEnd
@@ -1135,7 +1203,7 @@ CoreTimelineCanvas {
         cursorShape: Qt.PointingHandCursor
         ToolTip.visible: containsMouse
         ToolTip.delay: 600
-        ToolTip.text: timeline.vwaTr("滚轮平移，Ctrl 缩放，Alt 上下滚动。点击定位试听。")
+        ToolTip.text: timeline.vwaTr("滚轮平移，Ctrl 横向缩放，Alt 纵向缩放，Shift 滚动音域。点击定位试听。")
         onClicked: mouse => {
             timeline.forceActiveFocus(Qt.MouseFocusReason)
             timeline.editCursor = timeline.timeForPlotX(mouse.x)
@@ -1156,7 +1224,7 @@ CoreTimelineCanvas {
         cursorShape: Qt.PointingHandCursor
         ToolTip.visible: containsMouse && !pressed
         ToolTip.delay: 600
-        ToolTip.text: timeline.vwaTr("点按或划过琴键试听标准音；滚轮滚动音域，Alt+滚轮缩放行高")
+        ToolTip.text: timeline.vwaTr("点按试听；滚轮滚动音域，Alt+滚轮纵向缩放，双击重置")
         onPressed: function(mouse) {
             timeline.forceActiveFocus(Qt.MouseFocusReason)
             const p = timeline.pitchAtPlotY(mouse.y)
@@ -1177,7 +1245,16 @@ CoreTimelineCanvas {
         onReleased: timeline.pressedKeyPitch = -1
         onCanceled: timeline.pressedKeyPitch = -1
         onExited: { timeline.hoveredKeyPitch = -1; if (!pressed) timeline.pressedKeyPitch = -1 }
-        onWheel: wheel => wheel.accepted = timeline.viewportWheel(wheel, 0, wheel.y)
+        onDoubleClicked: timeline.resetPitchZoom()
+        onWheel: wheel => {
+            const dy = wheel.pixelDelta.y || wheel.angleDelta.y
+            if (!dy) return
+            if (wheel.modifiers & Qt.AltModifier)
+                timeline.zoomPitch(dy > 0 ? 1.15 : 1 / 1.15, wheel.y + timeline.plotTop)
+            else
+                timeline.movePitch(dy > 0 ? -2 : 2)
+            wheel.accepted = true
+        }
     }
 
     MouseArea {

@@ -687,11 +687,14 @@ static int initialize_wasapi(VwaOutput* output, char* error_text, size_t error_t
         }
     }
 
+    bool want_exclusive = output->share_mode == VWA_OUTPUT_SHARE_EXCLUSIVE;
+    const char* mode_label = want_exclusive ? "exclusive WASAPI" : "shared WASAPI";
+
     config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_f32;
     config.playback.channels = output->channels;
     config.playback.pDeviceID = has_selected_id ? &selected_id : NULL;
-    config.playback.shareMode = ma_share_mode_shared;
+    config.playback.shareMode = want_exclusive ? ma_share_mode_exclusive : ma_share_mode_shared;
     config.sampleRate = output->sample_rate;
     config.periodSizeInFrames = output->requested_period_frames;
     config.periods = 2u;
@@ -709,7 +712,8 @@ static int initialize_wasapi(VwaOutput* output, char* error_text, size_t error_t
         (void)snprintf(
             message,
             sizeof(message),
-            "ma_device_init(shared WASAPI) failed: %s (%d)",
+            "ma_device_init(%s) failed: %s (%d)",
+            mode_label,
             ma_result_description(result),
             (int)result);
         set_handle_device_error(output, -200 + (int64_t)result, message);
@@ -717,7 +721,7 @@ static int initialize_wasapi(VwaOutput* output, char* error_text, size_t error_t
         return VWA_OUTPUT_ERR_DEVICE_INIT;
     }
     output->device_initialized = true;
-    output->share_mode = VWA_OUTPUT_SHARE_SHARED;
+    output->share_mode = want_exclusive ? VWA_OUTPUT_SHARE_EXCLUSIVE : VWA_OUTPUT_SHARE_SHARED;
 
     query_static_wasapi_metadata_locked(output);
     (void)acquire_audio_clock_locked(output);
@@ -730,7 +734,8 @@ static int initialize_wasapi(VwaOutput* output, char* error_text, size_t error_t
         (void)snprintf(
             message,
             sizeof(message),
-            "ma_device_start(shared WASAPI) failed: %s (%d)",
+            "ma_device_start(%s) failed: %s (%d)",
+            mode_label,
             ma_result_description(result),
             (int)result);
         set_handle_device_error(output, -300 + (int64_t)result, message);
@@ -788,6 +793,31 @@ int vwa_output_create_for_device(
     char* error_text,
     size_t error_text_capacity)
 {
+    return vwa_output_create_ex(
+        mode,
+        sample_rate,
+        channels,
+        capacity_frames,
+        period_frames,
+        device_index,
+        mode == VWA_OUTPUT_BACKEND_WASAPI ? VWA_OUTPUT_SHARE_SHARED : VWA_OUTPUT_SHARE_NONE,
+        out_output,
+        error_text,
+        error_text_capacity);
+}
+
+int vwa_output_create_ex(
+    uint32_t mode,
+    uint32_t sample_rate,
+    uint32_t channels,
+    uint32_t capacity_frames,
+    uint32_t period_frames,
+    int32_t device_index,
+    uint32_t share_mode,
+    VwaOutput** out_output,
+    char* error_text,
+    size_t error_text_capacity)
+{
     VwaOutput* output;
     size_t sample_count;
     int result;
@@ -801,6 +831,7 @@ int vwa_output_create_for_device(
     }
     *out_output = NULL;
     if (mode > VWA_OUTPUT_BACKEND_WASAPI ||
+        share_mode > VWA_OUTPUT_SHARE_EXCLUSIVE ||
         sample_rate < 1000u || sample_rate > 384000u ||
         channels == 0u || channels > 8u ||
         capacity_frames == 0u || capacity_frames > 4194304u ||
@@ -815,9 +846,13 @@ int vwa_output_create_for_device(
         return VWA_OUTPUT_ERR_ALLOCATION;
     }
     output->backend = mode;
-    output->share_mode = mode == VWA_OUTPUT_BACKEND_WASAPI
-        ? VWA_OUTPUT_SHARE_SHARED
-        : VWA_OUTPUT_SHARE_NONE;
+    if (mode == VWA_OUTPUT_BACKEND_WASAPI) {
+        output->share_mode = share_mode == VWA_OUTPUT_SHARE_EXCLUSIVE
+            ? VWA_OUTPUT_SHARE_EXCLUSIVE
+            : VWA_OUTPUT_SHARE_SHARED;
+    } else {
+        output->share_mode = VWA_OUTPUT_SHARE_NONE;
+    }
     output->sample_rate = sample_rate;
     output->channels = channels;
     output->capacity_frames = capacity_frames;

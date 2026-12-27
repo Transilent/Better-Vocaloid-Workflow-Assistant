@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import unittest
 from unittest.mock import patch
 
 import numpy as np
@@ -85,6 +86,7 @@ class _MockWasapiDll:
         self.device_error_code = 0
         self.device_error = b''
         self.snapshot_calls = 0
+        self.share_mode = 1
         self.create_calls = 0
         self.destroy_calls = 0
 
@@ -108,7 +110,7 @@ class _MockWasapiDll:
         ).contents
         native.abi_version = 1
         native.backend = 1
-        native.share_mode = 1
+        native.share_mode = self.share_mode
         native.sample_rate = 48000
         native.channels = 2
         native.period_frames = 256
@@ -154,6 +156,38 @@ def _write_all(output: NativeOutput, samples: np.ndarray, epoch: int, start_fram
                 raise AssertionError('null writer made no progress')
             time.sleep(0.001)
     assert accepted_total == len(samples)
+
+
+def test_share_modes_and_abi() -> None:
+    checks = unittest.TestCase()
+    with checks.assertRaisesRegex(ValueError, 'share_mode'):
+        NativeOutput(DLL_PATH, share_mode='invalid')
+    with NativeOutput(DLL_PATH, mode='null', share_mode='exclusive') as output:
+        assert output.snapshot()['share_mode'] == 'none'
+        assert output.snapshot()['abi_version'] == 1
+        assert output._dll.vwa_output_snapshot_size() == 1208
+    with patch.object(ctypes, 'CDLL') as load:
+        load.return_value.vwa_output_snapshot_size.return_value = 1200
+        with checks.assertRaisesRegex(NativeOutputError, 'ABI size mismatch'):
+            NativeOutput(DLL_PATH)
+
+    class ExtendedDll(_MockWasapiDll):
+        def vwa_output_create_ex(self, mode, rate, channels, capacity, period, index,
+                                 share_mode, handle, error, size):
+            assert index == 3 and share_mode == 2
+            self.share_mode = share_mode
+            return self.vwa_output_create(mode, rate, channels, capacity, period, handle, error, size)
+
+    with patch.object(native_output_module, '_bind_library', return_value=ExtendedDll()):
+        with NativeOutput(DLL_PATH, mode='wasapi', device_index=3, share_mode='exclusive') as output:
+            snapshot = output.snapshot()
+            assert snapshot['share_mode'] == 'exclusive'
+            assert snapshot['backend'] == 'wasapi-exclusive'
+    with patch.object(native_output_module, '_bind_library', return_value=_MockWasapiDll()):
+        with checks.assertRaisesRegex(NativeOutputError, 'exclusive'):
+            NativeOutput(DLL_PATH, mode='wasapi', share_mode='exclusive')
+        with NativeOutput(DLL_PATH, mode='wasapi') as output:
+            assert output.snapshot()['backend'] == 'wasapi-shared'
 
 
 def test_null_wrapper() -> None:
@@ -401,6 +435,7 @@ def test_optional_silent_wasapi() -> None:
 
 if __name__ == '__main__':
     _build()
+    test_share_modes_and_abi()
     test_null_wrapper()
     test_mock_wasapi_error_surfaces_without_recreation()
     test_null_pull_thread_is_serialized_with_write_and_seek()

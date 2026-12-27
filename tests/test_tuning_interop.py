@@ -176,6 +176,26 @@ class InteropTests(unittest.TestCase):
                             break
                         QTest.qWait(20)
                     self.assertIsNotNone(window.findChild(QObject, item), item)
+                bridge.openSettingsTab('hardware')
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    choice = window.findChild(QObject, 'settingsAudioBufferProfile')
+                    toggle = window.findChild(QObject, 'settingsAudioExclusiveMode')
+                    if choice is not None and toggle is not None and choice.property('count'):
+                        break
+                    QTest.qWait(20)
+                self.assertIsNotNone(choice)
+                self.assertIsNotNone(toggle)
+                with patch('vwa.state.workspace_settings.DATA_ROOT', self.root):
+                    bridge.support.setSetting('audio_buffer_profile', 'low')
+                    bridge.support.setSetting('audio_exclusive_mode', False)
+                    self.assertEqual(choice.property('currentValue'), 'low')
+                    self.assertFalse(toggle.property('checked'))
+                    bridge.support.setSetting('audio_buffer_profile', 'safe')
+                    bridge.support.setSetting('audio_exclusive_mode', True)
+                    self.assertEqual(choice.property('currentValue'), 'safe')
+                    self.assertTrue(toggle.property('checked'))
+
                 import soundfile as sf
 
                 wav = self.root / 'dry.wav'
@@ -194,6 +214,41 @@ class InteropTests(unittest.TestCase):
                 bridge.navigate('chorus', skip_song_apply=True)
                 QTest.qWait(200)
                 self.assertEqual(bridge.route, 'chorus')
+                from tests.qt_harness import visual_items
+                from PySide6.QtCore import QPointF, Qt
+
+                chorus = bridge.chorus
+                chorus._commit(chorus.project.add([chorus_project.Recording.read(wav)]))
+                deadline = time.monotonic() + 8
+                lane = None
+                while time.monotonic() < deadline:
+                    lane = next(visual_items(window.contentItem(), 'chorusPitchLane'), None)
+                    if lane is not None and lane.isVisible():
+                        break
+                    QTest.qWait(25)
+                self.assertIsNotNone(lane)
+                self.assertTrue(lane.isVisible())
+
+                def click_zoom(action, target=window):
+                    button = next(visual_items(lane, 'chorusPitchZoom' + action))
+                    self.assertTrue(button.isVisible())
+                    pos = button.mapToItem(lane, QPointF(button.width(), button.height()))
+                    self.assertLessEqual(pos.x(), lane.property('timeInset') + .01)
+                    self.assertLessEqual(pos.y(), lane.property('timeRulerHeight') + .01)
+                    center = button.mapToScene(QPointF(button.width() / 2, button.height() / 2))
+                    QTest.mouseClick(target, Qt.LeftButton, pos=center.toPoint())
+
+                def pitch_span():
+                    return lane.property('highNote') - lane.property('lowNote')
+
+                span = pitch_span()
+                click_zoom('In')
+                self.assertLess(pitch_span(), span)
+                click_zoom('Out')
+                self.assertGreater(pitch_span(), 8)
+                click_zoom('Reset')
+                self.assertFalse(lane.property('manualPitchRange'))
+                self.assertEqual(pitch_span(), span)
                 with patch.object(bridge.support._appearance_writes, 'schedule'):
                     for show in (False, True):
                         bridge.support.setSetting('show_chorus_workspace', show)

@@ -205,6 +205,20 @@ def _bind_library(dll_path: Path) -> ctypes.CDLL:
             ctypes.c_size_t,
         ]
         library.vwa_output_create_for_device.restype = ctypes.c_int
+    if hasattr(library, "vwa_output_create_ex"):
+        library.vwa_output_create_ex.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_int32,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+        ]
+        library.vwa_output_create_ex.restype = ctypes.c_int
     if hasattr(library, "vwa_output_list_devices"):
         library.vwa_output_list_devices.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
         library.vwa_output_list_devices.restype = ctypes.c_int
@@ -244,10 +258,14 @@ class NativeOutput:
         period_frames: int = 256,
         mode: str = "null",
         device_index: int = -1,
+        share_mode: str = "shared",
     ) -> None:
         mode_id = {"null": 0, "wasapi": 1}.get(str(mode).lower())
         if mode_id is None:
             raise ValueError("mode must be 'null' or 'wasapi'")
+        share_id = {"shared": 1, "exclusive": 2}.get(str(share_mode).lower())
+        if share_id is None:
+            raise ValueError("share_mode must be 'shared' or 'exclusive'")
         for name, value in (
             ("sample_rate", sample_rate),
             ("channels", channels),
@@ -270,11 +288,28 @@ class NativeOutput:
         self.capacity_frames = capacity_frames
         self.period_frames = period_frames
         self.mode = "null" if mode_id == 0 else "wasapi"
+        self.share_mode = "none" if mode_id == 0 else ("exclusive" if share_id == 2 else "shared")
         self._owner_ident = threading.get_ident()
+
+        if mode_id == 1 and share_id == 2 and not hasattr(self._dll, "vwa_output_create_ex"):
+            raise NativeOutputError("installed vwa_native_output.dll does not support exclusive WASAPI mode")
 
         create_error = ctypes.create_string_buffer(_ERROR_CAPACITY)
         handle = ctypes.c_void_p()
-        if int(device_index) >= 0 and hasattr(self._dll, "vwa_output_create_for_device"):
+        if hasattr(self._dll, "vwa_output_create_ex") and (share_id == 2 or int(device_index) >= 0 or mode_id == 0):
+            result = self._dll.vwa_output_create_ex(
+                mode_id,
+                sample_rate,
+                channels,
+                capacity_frames,
+                period_frames,
+                int(device_index),
+                share_id if mode_id == 1 else 0,
+                ctypes.byref(handle),
+                create_error,
+                len(create_error),
+            )
+        elif int(device_index) >= 0 and hasattr(self._dll, "vwa_output_create_for_device"):
             result = self._dll.vwa_output_create_for_device(
                 mode_id,
                 sample_rate,
@@ -385,7 +420,12 @@ class NativeOutput:
             if result != 0:
                 self._operation_error("snapshot", result, error)
 
-        backend = "null" if native.backend == 0 else "wasapi-shared"
+        share_mode_name = {0: "none", 1: "shared", 2: "exclusive"}.get(int(native.share_mode), "none")
+        backend = (
+            "null"
+            if native.backend == 0
+            else ("wasapi-exclusive" if native.share_mode == 2 else "wasapi-shared")
+        )
         if native.backend == 0:
             clock_quality = "deterministic-null"
         elif native.wasapi_clock_query_ok:
@@ -415,7 +455,7 @@ class NativeOutput:
         return {
             "abi_version": int(native.abi_version),
             "backend": backend,
-            "share_mode": "shared" if native.share_mode == 1 else "none",
+            "share_mode": share_mode_name,
             "epoch": int(native.epoch),
             "capacity_frames": int(native.capacity_frames),
             "queued_frames": int(native.queued_frames),

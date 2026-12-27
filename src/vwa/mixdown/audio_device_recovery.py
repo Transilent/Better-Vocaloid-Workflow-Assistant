@@ -6,12 +6,21 @@ or unplugging headphones resumes playback seamlessly without infinite loops.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import time
 from typing import Any, Callable
 
 from vwa.app import vwa_config
 from vwa.app.vwa_paths import DATA_ROOT, resolve_component_path
+
+_LOG = logging.getLogger(__name__)
+
+_AUDIO_BUFFER_PROFILES: dict[str, tuple[int, int, int]] = {
+    'low': (256, 256, 8192),
+    'balanced': (512, 512, 16384),
+    'safe': (1024, 1024, 32768),
+}
 
 _RECOVERABLE_KEYWORDS = (
     'disconnected',
@@ -118,47 +127,87 @@ def resolve_device_index(
     return -1
 
 
+def resolve_audio_output_profile(root: Path = DATA_ROOT) -> dict[str, Any]:
+    """Resolve configured audio buffer profile and WASAPI share mode."""
+    try:
+        cfg, _ = vwa_config.load_validated_config(root=root, persist_migration=False)
+    except Exception:
+        cfg = {}
+    name = str(cfg.get('audio_buffer_profile') or 'balanced').strip().lower()
+    period_frames, block_frames, capacity_frames = _AUDIO_BUFFER_PROFILES.get(
+        name, _AUDIO_BUFFER_PROFILES['balanced']
+    )
+    share_mode = 'exclusive' if cfg.get('audio_exclusive_mode') is True else 'shared'
+    return {
+        'period_frames': int(period_frames),
+        'block_frames': int(block_frames),
+        'capacity_frames': int(capacity_frames),
+        'share_mode': share_mode,
+    }
+
+
 def open_wasapi_output(
     dll_path: str | Path,
     sample_rate: int,
     channels: int = 2,
-    capacity_frames: int = 16384,
-    period_frames: int = 512,
+    capacity_frames: int | None = None,
+    period_frames: int | None = None,
     *,
+    share_mode: str | None = None,
     root: Path = DATA_ROOT,
     output_cls: Any = None,
 ):
-    """Open shared WASAPI output with fallback to system default and a larger period."""
+    """Open WASAPI output with graceful exclusive->shared, default-device, and period fallbacks."""
     from vwa.mixdown.mixdown_native_output import NativeOutput, NativeOutputError
 
     cls = NativeOutput if output_cls is None else output_cls
+    profile = resolve_audio_output_profile(root=root)
+    resolved_capacity = int(profile['capacity_frames'] if capacity_frames is None else capacity_frames)
+    resolved_period = int(profile['period_frames'] if period_frames is None else period_frames)
+    resolved_share = str(profile['share_mode'] if share_mode is None else share_mode).strip().lower()
+    if resolved_share not in ('shared', 'exclusive'):
+        resolved_share = 'shared'
+
     try:
         device_index = resolve_device_index(dll_path=dll_path, root=root)
     except Exception:
         device_index = -1
 
-    safe_period = min(max(int(period_frames), 2048), max(int(period_frames), int(capacity_frames) // 4))
-    attempts: list[tuple[int, int]] = [(device_index, int(period_frames))]
+    safe_period = min(max(resolved_period, 2048), max(resolved_period, resolved_capacity // 4))
+    attempts: list[tuple[int, int, str]] = []
+    if resolved_share == 'exclusive':
+        attempts.append((device_index, resolved_period, 'exclusive'))
+        attempts.append((device_index, resolved_period, 'shared'))
+    else:
+        attempts.append((device_index, resolved_period, 'shared'))
     if device_index >= 0:
-        attempts.append((-1, int(period_frames)))
-    if safe_period > int(period_frames):
-        attempts.append((-1, safe_period))
+        attempts.append((-1, resolved_period, 'shared'))
+    if safe_period > resolved_period:
+        attempts.append((-1, safe_period, 'shared'))
 
     first_error: Exception | None = None
-    for idx, period in attempts:
-        kwargs: dict[str, Any] = {}
+    for idx, period, mode in attempts:
+        kwargs: dict[str, Any] = {'share_mode': mode}
         if idx >= 0:
             kwargs['device_index'] = idx
         try:
-            return cls(
+            opened = cls(
                 dll_path,
                 sample_rate=sample_rate,
                 channels=channels,
-                capacity_frames=capacity_frames,
+                capacity_frames=resolved_capacity,
                 period_frames=period,
                 mode='wasapi',
                 **kwargs,
             )
+            if resolved_share == 'exclusive' and mode == 'shared':
+                _LOG.warning(
+                    'WASAPI exclusive mode failed (%s); fell back to shared mode (device=%s, period=%s)',
+                    first_error,
+                    idx,
+                    period,
+                )
+            return opened
         except NativeOutputError as exc:
             if first_error is None:
                 first_error = exc
@@ -171,17 +220,19 @@ def make_wasapi_output(
     dll_path: str | Path,
     sample_rate: int,
     channels: int = 2,
-    buffer_frames: int = 16384,
-    period_frames: int = 512,
+    buffer_frames: int | None = None,
+    period_frames: int | None = None,
     *,
+    share_mode: str | None = None,
     root: Path = DATA_ROOT,
 ):
-    """Create a NativeOutput bound to the user's configured WASAPI device (or system default)."""
+    """Create a NativeOutput bound to the user's configured WASAPI device and buffer profile."""
     return open_wasapi_output(
         dll_path,
         sample_rate=sample_rate,
         channels=channels,
         capacity_frames=buffer_frames,
         period_frames=period_frames,
+        share_mode=share_mode,
         root=root,
     )

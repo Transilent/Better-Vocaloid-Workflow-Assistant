@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -348,6 +348,21 @@ class FeedbackV2ClientTests(unittest.TestCase):
             support = FakeSupport()
             bridge = QuickFeedbackBridge(support, data_root=root)
             try:
+                with patch.object(bridge, '_submit_lane', MagicMock(kind='')) as lane:
+                    start = lane.start
+                    bridge._open_with_context(category='bug', title='Test', source='app_diagnostics',
+                                              issue={'code': 'device_failure', 'id': 'op-1'})
+                    self.assertEqual(bridge.dialog['op'], 'op-1')
+                    finish = start.call_args.args[2]
+                    with patch.object(bridge._submit_lane, 'kind', 'feedback-prepare-bundle'):
+                        bridge.setField('category', 'feature')
+                    finish({'ready': True, 'path': 'old.zip'}, None)
+                    self.assertEqual(start.call_count, 2)
+                    self.assertEqual(bridge.dialog['category'], 'feature')
+                    for field in ('code', 'op', 'bundlePath', 'bundleReady', 'fallbackUrl'):
+                        self.assertFalse(bridge.dialog[field], field)
+                    bridge.closeDialog()
+
                 bridge.runTicketAction('check_update', 'v4.2.3')
                 bridge.runTicketAction('open_components', '')
                 bridge.runTicketAction('open_storage', '')

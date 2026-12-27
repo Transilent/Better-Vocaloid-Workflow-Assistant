@@ -25,7 +25,8 @@ enum {
 
 enum {
     VWA_OUTPUT_SHARE_NONE = 0,
-    VWA_OUTPUT_SHARE_SHARED = 1
+    VWA_OUTPUT_SHARE_SHARED = 1,
+    VWA_OUTPUT_SHARE_EXCLUSIVE = 2
 };
 
 enum {
@@ -133,6 +134,23 @@ VWA_OUTPUT_API int vwa_output_create_for_device(
     uint32_t capacity_frames,
     uint32_t period_frames,
     int32_t device_index,
+    VwaOutput** out_output,
+    char* error_text,
+    size_t error_text_capacity);
+
+/*
+ * Extended device-selectable creation supporting WASAPI share mode selection
+ * (VWA_OUTPUT_SHARE_SHARED=1, VWA_OUTPUT_SHARE_EXCLUSIVE=2; 0 defaults to shared
+ * for WASAPI and none for null).
+ */
+VWA_OUTPUT_API int vwa_output_create_ex(
+    uint32_t mode,
+    uint32_t sample_rate,
+    uint32_t channels,
+    uint32_t capacity_frames,
+    uint32_t period_frames,
+    int32_t device_index,
+    uint32_t share_mode,
     VwaOutput** out_output,
     char* error_text,
     size_t error_text_capacity);

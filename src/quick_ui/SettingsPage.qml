@@ -325,6 +325,22 @@ Rectangle {
                         }
                     }
                 }
+                Setting {
+                    title: page.t("缓冲档位")
+                    action: Choice {
+                        objectName: "settingsAudioBufferProfile"
+                        key: "audio_buffer_profile"
+                        model: page.options(["低延迟", "标准（推荐）", "稳健防卡顿"], ["low", "balanced", "safe"])
+                    }
+                }
+                Setting {
+                    title: page.t("WASAPI 独占模式")
+                    detail: page.t("降低播放延迟；开启期间其他软件可能暂时无声，不可用时自动回退共享模式。")
+                    action: Check {
+                        objectName: "settingsAudioExclusiveMode"
+                        key: "audio_exclusive_mode"
+                    }
+                }
             }
             Group {
                 title: page.t("显卡与算力")

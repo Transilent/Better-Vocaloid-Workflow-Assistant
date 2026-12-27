@@ -447,6 +447,69 @@ VwaFileDialog {
 
 
 class PianoTonePreviewTests(unittest.TestCase):
+    def test_chorus_session_uses_profile_for_block_and_output(self):
+        from vwa.ui.quick_chorus_playback import QuickChorusPlaybackMixin
+        from vwa.mixdown import audio_device_recovery
+
+        chorus = Mock(_session=None, _intent=True, _audio_focus=None, _position=0,
+                      _studio_amounts={'volume': 70}, _error=False)
+        chorus._frame.return_value = 0
+        project = SimpleNamespace(rate=48000)
+        buffer = SimpleNamespace(audio=np.zeros((2048, 2), dtype=np.float32))
+        cfg = {'audio_buffer_profile': 'safe', 'audio_exclusive_mode': True}
+        with patch.object(audio_device_recovery.vwa_config, 'load_validated_config', return_value=(cfg, [])), \
+                patch('vwa.mixdown.mixdown_realtime_core.native_output_path', return_value='fake.dll'), \
+                patch('vwa.mixdown.mixdown_realtime_session.RealtimeAuditionSession') as session, \
+                patch('vwa.mixdown.mixdown_native_output.NativeOutput') as output:
+            QuickChorusPlaybackMixin._load_buffer(chorus, project, 'original', 'key', buffer)
+            self.assertEqual(session.call_args.kwargs['block_frames'], 1024)
+            session.call_args.args[1]()
+            output.assert_called_once_with('fake.dll', sample_rate=48000, channels=2, capacity_frames=32768,
+                                           period_frames=1024, mode='wasapi', share_mode='exclusive')
+
+    def test_chorus_soft_note_respects_playback_intent(self):
+        from vwa.ui.quick_chorus import QuickChorus
+
+        chorus = SimpleNamespace(_intent=False, _piano_tone=Mock())
+        QuickChorus.playPianoNote(chorus, 60, True)
+        chorus._piano_tone.play.assert_called_once_with(60, soft=True)
+        chorus._intent = True
+        QuickChorus.playPianoNote(chorus, 60, True)
+        chorus._piano_tone.play.assert_called_once_with(60, soft=True)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows native output DLL')
+    def test_settings_audio_probe_submits_entire_tone(self):
+        from vwa.mixdown.mixdown_native_output import NativeOutput
+        from vwa.ui.quick_support import QuickSupport
+
+        dll = ROOT / 'components/native-audio/vwa_native_output.dll'
+        lane = Mock(kind='')
+        support = SimpleNamespace(audio_probe_lane=lane, _closed=False, _audio_focus=None)
+        QuickSupport.testAudioOutput(support)
+        _, work, _ = lane.start.call_args.args
+        stop = Mock()
+        stop.is_set.return_value = False
+        stop.wait.return_value = False
+        with NativeOutput(dll, mode='null', capacity_frames=32768) as output:
+            with patch('vwa.ui.quick_support.resolve_component_path', return_value=dll), \
+                    patch('vwa.mixdown.audio_device_recovery.make_wasapi_output') as factory:
+                factory.return_value.__enter__.return_value = output
+                work(stop, None)
+                snapshot = output.snapshot()
+                self.assertEqual(snapshot['stale_epoch_writes'], 0)
+                self.assertEqual(snapshot['queued_frames'], 24000)
+                self.assertEqual(snapshot['accepted_end_frame'], 24000)
+                self.assertTrue(np.any(output.pull(24000)))
+                self.assertEqual(output.snapshot()['submitted_frames'], 24000)
+
+                partial = Mock()
+                partial.write.return_value = 123
+                factory.return_value.__enter__.return_value = partial
+                with self.assertRaisesRegex(RuntimeError, '123.*24000'):
+                    work(stop, None)
+                partial.mark_end.assert_not_called()
+                partial.set_playing.assert_not_called()
+
     def test_equal_temperament_wav_synthesis_and_caching(self):
         from vwa.ui.quick_piano_tone import PianoTonePreview, midi_frequency_hz, synthesize_piano_wav
 
@@ -682,6 +745,41 @@ Window {
                     roll = next(visual_items(window.contentItem(), 'tuningTimelineCanvas'))
                     roll.setProperty('topRow', 55.)
                     painter = next(visual_items(window.contentItem(), 'tuningScorePaint'))
+
+                    from PySide6.QtGui import QWheelEvent
+
+                    def wheel(x, modifiers):
+                        pos = QPoint(x, 210)
+                        event = QWheelEvent(pos, pos, QPoint(), QPoint(0, 120), Qt.NoButton,
+                                            modifiers, Qt.ScrollUpdate, False)
+                        self.app.sendEvent(window, event)
+
+                    def anchor():
+                        return roll.property('pitchOffset') + (210 - roll.property('plotTop')) / roll.property('pitchRowHeight')
+
+                    initial_row = anchor()
+                    wheel(500, Qt.AltModifier)
+                    self.assertAlmostEqual(roll.property('verticalZoom'), 1.15)
+                    self.assertAlmostEqual(anchor(), initial_row)
+                    wheel(20, Qt.AltModifier)
+                    self.assertAlmostEqual(roll.property('verticalZoom'), 1.15 ** 2)
+                    self.assertAlmostEqual(anchor(), initial_row)
+                    wheel(20, Qt.NoModifier)
+                    self.assertAlmostEqual(anchor(), initial_row - 2)
+                    wheel(500, Qt.ShiftModifier)
+                    self.assertAlmostEqual(anchor(), initial_row - 4)
+                    QTest.mouseDClick(window, Qt.LeftButton, pos=QPoint(20, 210))
+                    self.assertAlmostEqual(roll.property('verticalZoom'), 1.)
+                    for action, zoom in (('Out', 1 / 1.15), ('In', 1.), ('In', 1.15), ('Reset', 1.)):
+                        button = next(visual_items(roll, 'tuningPitchZoom' + action))
+                        self.assertTrue(button.isVisible())
+                        corner = button.mapToScene(QPoint(round(button.width()), round(button.height())))
+                        self.assertLessEqual(corner.x(), roll.property('plotLeft') + 1)
+                        self.assertLessEqual(corner.y(), roll.property('rulerHeight') + 1)
+                        center = button.mapToScene(QPoint(round(button.width() / 2), round(button.height() / 2)))
+                        QTest.mouseClick(window, Qt.LeftButton, pos=center.toPoint())
+                        self.assertAlmostEqual(roll.property('verticalZoom'), zoom)
+                    roll.setProperty('topRow', 55.)
 
                     def boxes():
                         QTest.qWait(35)

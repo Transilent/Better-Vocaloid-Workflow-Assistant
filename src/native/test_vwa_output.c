@@ -124,6 +124,18 @@ static int run_null_test(void)
     } \
 } while (0)
 
+    result = vwa_output_create_ex(VWA_OUTPUT_BACKEND_NULL, 48000u, 2u, 256u, 64u, -1, 99u, &output, error, sizeof(error));
+    CHECK(result == VWA_OUTPUT_ERR_INVALID_ARGUMENT && output == NULL, "reject invalid share_mode");
+    result = vwa_output_create_ex(
+        VWA_OUTPUT_BACKEND_NULL, 48000u, 2u, 256u, 64u, -1, VWA_OUTPUT_SHARE_EXCLUSIVE, &output, error, sizeof(error));
+    CHECK(result == VWA_OUTPUT_OK && output != NULL, "create_ex null accepts exclusive flag");
+    if (output != NULL) {
+        CHECK(snapshot_of(output, &before) != 0, "create_ex null snapshot");
+        CHECK(before.share_mode == VWA_OUTPUT_SHARE_NONE, "null share_mode always none");
+        vwa_output_destroy(output);
+        output = NULL;
+    }
+
     result = vwa_output_create(VWA_OUTPUT_BACKEND_NULL, 48000u, 2u, 256u, 64u, &output, error, sizeof(error));
     CHECK(result == VWA_OUTPUT_OK, error);
     if (result != VWA_OUTPUT_OK) {

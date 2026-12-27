@@ -23,6 +23,8 @@
   },
   "hardware": {
     "audio_device_id": "auto",
+    "audio_buffer_profile": "balanced",
+    "audio_exclusive_mode": false,
     "gpu_backend": "auto",
     "cpu_threads": 0,
     "qt_graphics_api": "auto",
