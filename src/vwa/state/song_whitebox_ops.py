@@ -155,11 +155,15 @@ def audit_tone_alignment(job, *, source=None, track_index=None, language='auto',
     if min_severity not in ('medium', 'high', 'info'):
         raise ValueError('Invalid min_severity.')
     if language == 'auto':
-        hint = doc.get('language')
+        hint = str(doc.get('language') or '').strip().lower()
         if not hint and _asset(Path(job) / 'request.json').is_file():
-            hint = load_preparation_request(job).get('language')
+            hint = str(load_preparation_request(job).get('language') or '').strip().lower()
         if hint in ('zh', 'yue'):
             language = hint
+        elif hint and hint != 'auto':
+            return dict(source=str(snap.path), format=snap.format, language=hint,
+                        status='unsupported_language', tracks=[], issues=[],
+                        issue_count=0, rescued_count=0, resolved_count=0, truncated=False)
     indices = range(len(score.tracks)) if track_index is None else [track_index]
     confirmed = load_confirmed_phrases(job)
     lead = max(indices, key=lambda i: len(score.tracks[i].notes), default=None)

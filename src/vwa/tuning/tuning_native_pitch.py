@@ -374,13 +374,15 @@ def tone_pitch_sampler(data, native, parts):
         key = note['pitch'] - (place.ref.get('pitchOffset', 0) if native.format == 'svp' else 0)
         start, end = note['start'], note['end']
         span = end - start
-        times = [start + min(.12, span * .4) * i / 8 for i in range(9)]
+        margin = min(.015, span * .08)
+        onset_end = start + max(margin, min(.12, span * .4))
+        times = [start + margin + (onset_end - start - margin) * i / 8 for i in range(9)]
         times.extend((start + span * .55, start + span * .92))
         positions = [(clock.to_position(t) - place.offset) / clock.step for t in times]
         absolute, valid = sample_conversion_pitch(curves, positions, key)
         cents = np.where(valid, absolute - key * 100., 0.)
-        return dict(onset_min_cents=float(min(cents[:-2])), onset_max_cents=float(max(cents[:-2])),
-                    body_cents=float(cents[-2]), tail_cents=float(cents[-1]))
+        return dict(onset_start_cents=float(cents[0]), onset_min_cents=float(min(cents[:-2])),
+                    onset_max_cents=float(max(cents[:-2])), body_cents=float(cents[-2]), tail_cents=float(cents[-1]))
 
     return sample
 

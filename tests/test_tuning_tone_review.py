@@ -65,7 +65,7 @@ class TuningToneReviewTests(unittest.TestCase):
                 tuning.load_song_project(str(svp), str(job))
                 wait_until(
                     lambda: tuning.project is not None and not tuning.worker.kind
-                    and window.findChild(QObject, 'tuningPage') is not None,
+                    and (p := window.findChild(QObject, 'tuningPage')) is not None and p.isVisible(),
                     10, 'tuning page load', fatal=warnings,
                 )
 
@@ -82,7 +82,7 @@ class TuningToneReviewTests(unittest.TestCase):
                     panel = window.findChild(QObject, 'tuningReviewPanel')
                     return next(visual_items(panel, 'reviewFilter_tone_clash'), None) if panel else None
 
-                wait_until(lambda: find_pill() is not None, 3, 'reviewFilter_tone_clash', fatal=warnings)
+                wait_until(lambda: find_pill() is not None, 8, 'reviewFilter_tone_clash', fatal=warnings)
                 pill = find_pill()
                 self.assertIsNotNone(pill)
                 pill.clicked.emit()

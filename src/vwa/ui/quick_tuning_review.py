@@ -342,9 +342,11 @@ class QuickTuningReviewMixin:
             if req_path.is_file():
                 from vwa.preparation.preparation_languages import load_preparation_request
                 try:
-                    hint = load_preparation_request(self.job).get('language', '')
+                    hint = str(load_preparation_request(self.job).get('language') or '').strip().lower()
                     if hint in ('zh', 'yue'):
                         lang = hint
+                    elif hint and hint != 'auto':
+                        return
                 except (OSError, ValueError, TypeError):
                     pass
         voices = self._review_tracks()

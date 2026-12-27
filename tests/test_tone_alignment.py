@@ -298,5 +298,167 @@ class PitchRescuePinyinAndMcpTests(unittest.TestCase):
             self.assertTrue(rep_all['issues'][0]['rescued_by_pitch'])
 
 
+class Phase11RealSongRegressionTests(unittest.TestCase):
+    def test_japanese_romaji_and_english_cv_zero_false_alarms(self):
+        # Japanese romaji (ko/ro/no/to/ki/ri/so/ra) must never be classified as Chinese pinyin
+        ja_romaji = [
+            _note(i, i * 0.25, (i + 1) * 0.25, 60 + (i % 5), tok)
+            for i, tok in enumerate(['ko', 'ko', 'ro', 'no', 'to', 'bi', 'ra', 'wo', 'hi', 'ra', 'ki', 'so', 'ra'])
+        ]
+        res_ja = ta.analyze_tone_alignment(ja_romaji, language='auto')
+        self.assertEqual(res_ja['status'], 'unsupported_language')
+        self.assertEqual(res_ja['issues'], [])
+
+        # Japanese romaji + Kanji/Kana reference text must return unsupported_language
+        res_ja_ref = ta.analyze_tone_alignment(ja_romaji, language='auto', reference_text='心の扉を開き空へ')
+        self.assertEqual(res_ja_ref['status'], 'unsupported_language')
+        self.assertEqual(res_ja_ref['issues'], [])
+
+        # Short English CV pop must not be misread as pinyin
+        en_cv = [
+            _note(i, i * 0.25, (i + 1) * 0.25, 60 + (i % 4), tok)
+            for i, tok in enumerate(['do', 'you', 'go', 'to', 'the', 'top', 'of', 'my', 'world', 'so', 'be', 'it'])
+        ]
+        self.assertEqual(ta.analyze_tone_alignment(en_cv, language='auto')['status'], 'unsupported_language')
+
+        # MCP audit_tone_alignment respects non-Chinese language hint in project.vwa.json
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            job = Path(tmp)
+            svp = _write_svp(job / 'ja.svp', [
+                {'start': 0.0, 'end': 0.3, 'pitch': 60, 'lyric': 'ko'},
+                {'start': 0.3, 'end': 0.6, 'pitch': 65, 'lyric': 'ro'},
+            ])
+            update_project(job, {'language': 'ja', 'tuning': {'active_project_path': str(svp)}})
+            rep = audit_tone_alignment(job, source=str(svp), language='auto', reference_text='心路')
+            self.assertEqual(rep['status'], 'unsupported_language')
+            self.assertEqual(rep['issue_count'], 0)
+
+    def test_pinyin_majority_with_stray_char_and_dp_reference_alignment(self):
+        # 1 stray non-ASCII char in Mandarin pinyin score still returns needs_hanzi_reference
+        pinyin = [_note(i, i * 0.25, (i + 1) * 0.25, 60, tok)
+                  for i, tok in enumerate(['zhuang', 'zuo', 'ren', 'de', 'xiao', 'hai', 'chun', 'shui', 'liu', 'x?'])]
+        res = ta.analyze_tone_alignment(pinyin, language='auto')
+        self.assertEqual(res['status'], 'needs_hanzi_reference')
+
+        # Banded DP aligns 6 Hanzi onto 5 pinyin notes when 1 syllable is missing in MIDI
+        if ta._provider('pypinyin') is not None:
+            notes5 = [
+                _note(0, 0.0, 0.3, 60, 'zhuang'),
+                _note(1, 0.3, 0.6, 62, 'zuo'),
+                _note(2, 0.6, 0.9, 60, 'ren'),
+                _note(3, 0.9, 1.2, 60, 'xiao'),
+                _note(4, 1.2, 1.5, 65, 'hai'),
+            ]
+            # Reference has extra '的' between 人 and 小 — DP must keep 小->xiao, 孩->hai aligned!
+            aligned = ta._align_reference_hanzi(notes5, list('装作人的小孩'))
+            self.assertEqual(aligned['0:main:3'], '小')
+            self.assertEqual(aligned['0:main:4'], '孩')
+
+    def test_cantonese_vernacular_chars_and_polyphone_defaults(self):
+        vernacular = '佢嘅喺唔咗嘢睇啲嚟裏冇'
+        readings = ta._readings(vernacular, 'yue')
+        self.assertTrue(all(readings), readings)
+        self.assertEqual(readings[0], 'keoi5')
+        self.assertEqual(readings[3], 'm4')
+        # Single-char defaults never pick kui2 / dok6
+        self.assertEqual(ta._readings('会度', 'yue'), ['wui5', 'dou6'])
+        self.assertEqual(ta._readings('便宜少年相处为何亲切数量命运', 'yue'),
+                         ['pin4', 'ji4', 'siu3', 'nin4', 'soeng1', 'cyu2', 'wai6', 'ho4',
+                          'can1', 'cit3', 'sou3', 'loeng6', 'ming6', 'wan6'])
+
+    def test_tone4_and_tone3_false_rescue_prevention(self):
+        # Tone 4 scooped under (-86 -> -246) or flat onset (+5 -> -161) must NOT falsely rescue
+        notes = [_note(0, 0.0, 0.3, 60, 'lai2'), _note(1, 0.3, 0.6, 67, 'qu4')]
+        scooped = {'0:main:1': {'onset_start_cents': -86.0, 'onset_min_cents': -120.0,
+                                'onset_max_cents': -86.0, 'body_cents': -150.0, 'tail_cents': -246.0}}
+        flat_onset = {'0:main:1': {'onset_start_cents': 5.0, 'onset_min_cents': -20.0,
+                                   'onset_max_cents': 5.0, 'body_cents': -58.0, 'tail_cents': -161.0}}
+        real_attack = {'0:main:1': {'onset_start_cents': 75.0, 'onset_min_cents': 10.0,
+                                    'onset_max_cents': 75.0, 'body_cents': 15.0, 'tail_cents': -20.0}}
+        self.assertEqual(ta.analyze_tone_alignment(notes, language='zh', pitch_contours=scooped)['rescued_count'], 0)
+        self.assertEqual(ta.analyze_tone_alignment(notes, language='zh', pitch_contours=flat_onset)['rescued_count'], 0)
+        self.assertEqual(ta.analyze_tone_alignment(notes, language='zh', pitch_contours=real_attack)['rescued_count'], 1)
+
+        # Tone 3 on steep +7st leap with monotonic portamento (start=-200 -> min=-200 -> body=+5) is NOT a dip rescue
+        t3_notes = [_note(0, 0.0, 0.3, 60, 'hai2'), _note(1, 0.3, 0.6, 67, 'xiang3')]
+        mono_glide = {'0:main:1': {'onset_start_cents': -200.0, 'onset_min_cents': -200.0,
+                                   'onset_max_cents': -10.0, 'body_cents': 5.0, 'tail_cents': 0.0}}
+        true_dip = {'0:main:1': {'onset_start_cents': -20.0, 'onset_min_cents': -115.0,
+                                 'onset_max_cents': 0.0, 'body_cents': 0.0, 'tail_cents': 0.0}}
+        self.assertEqual(ta.analyze_tone_alignment(t3_notes, language='zh', pitch_contours=mono_glide)['rescued_count'], 0)
+        self.assertEqual(ta.analyze_tone_alignment(t3_notes, language='zh', pitch_contours=true_dip)['rescued_count'], 1)
+
+    def test_sandhi_particles_breaths_melisma_and_short_note_guards(self):
+        # 3-3-3 sandhi: underlying Tone 3 sandhi'd to 2 does NOT false-alarm tone2_steep_drop
+        sandhi_333 = [
+            _note(0, 0.0, 0.3, 67, '句'),
+            _note(1, 0.3, 0.6, 62, '你'),
+            _note(2, 0.6, 0.9, 62, '可'),
+            _note(3, 0.9, 1.2, 60, '以'),
+        ]
+        res_333 = ta.analyze_tone_alignment(
+            sandhi_333, language='zh',
+            tone_overrides={'句': 'ju4', '你': 'ni3', '可': 'ke3', '以': 'yi3'},
+        )
+        self.assertEqual(res_333['issues'], [])
+
+        # Structural particle 得 (去得完美) and 第一 exemption
+        de_notes = [
+            _note(0, 0.0, 0.3, 67, '去'),
+            _note(1, 0.3, 0.6, 60, '得'),
+            _note(2, 0.6, 0.9, 62, '完'),
+        ]
+        res_de = ta.analyze_tone_alignment(
+            de_notes, language='zh',
+            tone_overrides={'去': 'qu4', '得': 'de2', '完': 'wan2'},
+        )
+        self.assertEqual(res_de['issues'], [])
+
+        di_yi = [
+            _note(0, 0.0, 0.3, 60, '第'),
+            _note(1, 0.3, 0.6, 65, '一'),
+            _note(2, 0.6, 0.9, 65, '天'),
+        ]
+        res_diyi = ta.analyze_tone_alignment(
+            di_yi, language='zh',
+            tone_overrides={'第': 'di4', '一': 'yi1', '天': 'tian1'},
+        )
+        self.assertEqual(res_diyi['issues'], [])
+
+        # Numbered SV breath br1 resets comparison
+        br_notes = [
+            _note(0, 0.0, 0.3, 60, 'chun1'),
+            _note(1, 0.3, 0.4, 60, 'br1'),
+            _note(2, 0.4, 0.7, 65, 'shui3'),
+        ]
+        self.assertEqual(ta.analyze_tone_alignment(br_notes, language='zh')['issues'], [])
+
+        # Octave reset (-12st across gap=0.14s) resets comparison
+        oct_notes = [
+            _note(0, 0.0, 0.3, 74, 'tian1'),
+            _note(1, 0.44, 0.75, 62, 'ren2'),
+            _note(2, 0.75, 1.0, 64, 'xin1'),
+        ]
+        self.assertEqual(ta.analyze_tone_alignment(oct_notes, language='zh')['issues'], [])
+
+        # Melisma '-' exit_pitch: ('似', 65), ('-', 62), ('水', 69) => delta_pitch == +7 (not +4)
+        melisma = [
+            _note(0, 0.0, 0.2, 65, 'si4'),
+            _note(1, 0.2, 0.35, 62, '-'),
+            _note(2, 0.35, 0.65, 69, 'shui3'),
+        ]
+        res_m = ta.analyze_tone_alignment(melisma, language='zh')
+        self.assertEqual(res_m['issues'][0]['delta_pitch'], 7)
+
+        # Rapid passing note (< 0.16s) downgrades tone2_steep_drop from high to medium
+        rapid = [
+            _note(0, 0.0, 0.3, 67, 'tian1'),
+            _note(1, 0.3, 0.42, 63, 'ren2'),
+            _note(2, 0.42, 0.72, 64, 'xin1'),
+        ]
+        res_r = ta.analyze_tone_alignment(rapid, language='zh')
+        self.assertEqual(res_r['issues'][0]['severity'], 'medium')
+
+
 if __name__ == '__main__':
     unittest.main()
