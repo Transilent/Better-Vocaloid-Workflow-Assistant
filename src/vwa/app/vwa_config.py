@@ -50,7 +50,7 @@ CONFIG_DEFAULTS: dict[str, Any] = {
     "show_chorus_workspace": True,
     "auto_download_updates": True,
     "auto_restart_updates": True,
-    "theme": "system",
+    "theme": "dark",
     "download_workers": 2,
     "audio_output_device": "",
 }
@@ -78,7 +78,7 @@ _STRING_KEYS = (
 )
 
 _SECTIONS = {
-    'general': {'language': 'zh_CN', 'theme': 'system', 'material': 'auto',
+    'general': {'language': 'zh_CN', 'theme': 'dark', 'material': 'auto',
                 'ui_scale': 1.0, 'reduced_motion': False, 'show_chorus_workspace': True},
     'hardware': {'audio_device_id': 'auto', 'gpu_backend': 'auto', 'cpu_threads': 0,
                  'qt_graphics_api': 'auto',
@@ -412,7 +412,7 @@ def unified_config_snapshot(root=DATA_ROOT) -> dict[str, Any]:
 
 
 APPEARANCE_DEFAULTS = {
-    'theme': 'system',
+    'theme': 'dark',
     'ui_scale': 100,
     'material': 'auto',
     'reduce_motion': False,

@@ -224,6 +224,14 @@
       ]
     },
     {
+      "id": "ui.default_dark_theme_for_releases",
+      "area": ["ui", "config", "release"],
+      "severity": "must",
+      "rule": "Default user configuration and release builds MUST default theme to 'dark' (never 'system' or 'light') because light-mode contrast and liquid-glass readability are inferior; manual light/system selection remains available in Settings.",
+      "anchor": "src/vwa/app/vwa_config.py",
+      "guard": "tests/test_release_gate_and_catalog.py::Tier2InfraTests.test_config_index_and_crash_recovery"
+    },
+    {
       "id": "engineering.root_cause_and_scar_capture",
       "area": ["engineering", "process", "quality"],
       "severity": "must",

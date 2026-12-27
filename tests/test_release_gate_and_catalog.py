@@ -645,7 +645,7 @@ class Tier2InfraTests(unittest.TestCase):
             (root / "config.json").write_text(json.dumps(legacy_cfg, indent=2), encoding="utf-8")
             clean, warnings = vwa_config.load_validated_config(root, persist_migration=True)
             assert clean["schema_version"] == vwa_config.CONFIG_SCHEMA_VERSION
-            assert clean["theme"] == "system"
+            assert clean["theme"] == "dark"
             assert clean["download_workers"] == vwa_config.CONFIG_DEFAULTS["download_workers"]
             assert clean["mdx_overlap"] == 0.5
             assert clean["check_for_updates"] is True
@@ -661,7 +661,7 @@ class Tier2InfraTests(unittest.TestCase):
             corrupt_root.mkdir()
             (corrupt_root / "config.json").write_text("{not valid json", encoding="utf-8")
             healed, heal_warnings = vwa_config.load_validated_config(corrupt_root, persist_migration=False)
-            assert healed["schema_version"] == 4 and healed["theme"] == "system"
+            assert healed["schema_version"] == 4 and healed["theme"] == "dark"
             assert any("config_parse_error" in w for w in heal_warnings)
 
             snap = vwa_config.unified_config_snapshot(root)
