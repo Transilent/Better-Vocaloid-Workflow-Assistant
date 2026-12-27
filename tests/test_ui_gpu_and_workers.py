@@ -800,10 +800,11 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         main_qml = (SRC / 'quick_ui/Main.qml').read_text(encoding='utf-8')
         # Wave 4.1.0 UX: idle prefetch waits for startup & user activity to settle,
         # skips while any page loader is actively incubating, and keeps an async loader.
-        self.assertIn('interval: first ? 3000 : 1200', main_qml)
-        self.assertIn('Date.now() - lastActivityMs < 2000', main_qml)
+        self.assertIn('interval: first ? 1000 : 900', main_qml)
+        self.assertIn('Date.now() - lastActivityMs < 1200', main_qml)
         self.assertIn('pages.hasLoadingPage("")', main_qml)
-        self.assertIn('prefetchRoutes: ["results", "updates"]', main_qml)
+        self.assertIn('prefetchRoutes: window.hardwareEffects', main_qml)
+        self.assertIn('? ["results", "tuning", "audio_mixdown", "updates"] : ["results", "updates"]', main_qml)
         self.assertIn('objectName: "shellPagePlaceholder"', main_qml)
         self.assertNotIn('interval: first ? 8000 : 650', main_qml)
 

@@ -862,6 +862,10 @@
       "source": "src/vwa/app/runtime_devices.py"
     },
     {
+      "file": "src/vwa/app/splash_ipc.py",
+      "source": "src/vwa/app/splash_ipc.py"
+    },
+    {
       "file": "src/vwa/app/support_info.py",
       "source": "src/vwa/app/support_info.py"
     },

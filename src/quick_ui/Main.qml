@@ -18,6 +18,19 @@ ApplicationWindow {
     required property bool initialReducedMotion
     required property bool systemDark
     required property bool showWindow
+    property bool waitForPage: false
+    property bool maximizeOnReveal: false
+    function revealWorkspace() {
+        if (!waitForPage) return
+        waitForPage = false
+        if (maximizeOnReveal) showMaximized()
+        showWindow = true
+    }
+    Timer {
+        interval: 6000
+        running: window.waitForPage
+        onTriggered: window.revealWorkspace()
+    }
     property bool hardwareEffects: true
     readonly property QtObject theme: VwaTheme
     readonly property var tokens: VwaTheme
@@ -2151,6 +2164,10 @@ ApplicationWindow {
                 property int transitionSeq: 0
                 property int revealSeq: 0
                 property bool targetReady: false
+                onTargetReadyChanged: {
+                    if (targetReady && window.waitForPage)
+                        Qt.callLater(window.revealWorkspace)
+                }
                 // Keep the stable shell visible under the very first reveal as well,
                 // so a cold page sliding into place never exposes an empty stage.
                 // Only while the very first target is loading and no page is visible.
@@ -2164,14 +2181,14 @@ ApplicationWindow {
                     property double lastActivityMs: Date.now()
                     property int cursor: 0
                     property bool warmed: false
-                    // Keep the QML prefetch budget at two pages. Studio panels only warm Python.
-                    readonly property var prefetchRoutes: ["results", "updates"]
-                    interval: first ? 3000 : 1200
+                    readonly property var prefetchRoutes: window.hardwareEffects
+                        ? ["results", "tuning", "audio_mixdown", "updates"] : ["results", "updates"]
+                    interval: first ? 1000 : 900
                     repeat: true
                     running: window.showWindow
                     onTriggered: {
                         first = false
-                        if (Date.now() - lastActivityMs < 2000)
+                        if (Date.now() - lastActivityMs < 1200)
                             return
                         if (pages.hasLoadingPage(""))
                             return
@@ -2184,8 +2201,7 @@ ApplicationWindow {
                             c.warmPanelModules()
                             return
                         }
-                        // results first, then updates; wait for the previous prefetch to
-                        // finish so both never compete for the UI thread at once.
+                        // Incubate one hidden page at a time.
                         while (cursor < prefetchRoutes.length) {
                             const loader = pages.loaderFor(prefetchRoutes[cursor])
                             if (!loader) {

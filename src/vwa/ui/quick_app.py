@@ -13,6 +13,7 @@ from vwa.ui.quick_runtime import acquire_application_lock, configure_quick_runti
 
 
 from vwa import APP_ROOT as ROOT
+from vwa.app.splash_ipc import close_splash, report_splash, splash_active
 from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
 
 _LAST_CLOSE_HAD_STRAGGLERS = False
@@ -221,7 +222,8 @@ def _install_catalog_translator(app):
     app._vwa_catalog_translator = translator
 
 
-def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, defer_song_apply=False, appearance=None):
+def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, defer_song_apply=False,
+                     appearance=None, splash=False):
     """Construct the same window for interactive launch, smoke and native QA."""
     from PySide6.QtCore import QSize, Qt, QUrl
     from PySide6.QtGui import QIcon
@@ -229,7 +231,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
     from PySide6.QtQuickControls2 import QQuickStyle
 
     from vwa.app.vwa_config import load_appearance
-    from vwa.app.i18n import set_language
+    from vwa.app.i18n import set_language, tr
     from vwa.ui.quick_bridge import QuickBridge
     from vwa.ui.quick_tuning_canvas import register_tuning_painters
     from vwa.ui.quick_audio_graphs import register_audio_graphs
@@ -258,6 +260,8 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
     engine = QQmlApplicationEngine()
     engine.addImageProvider('vwa-icon', VwaIconProvider(root))
     engine.addImportPath(qt_ui)
+    if splash:
+        report_splash(58, tr('正在读取配置与工程索引'))
     controller = QuickBridge(appearance)
     try:
         ui_state = None
@@ -289,6 +293,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
             and os.environ.get('QT_QUICK_BACKEND', '').lower() != 'software'
             and str((appearance or {}).get('render_backend') or '').lower() != 'software'
         )
+        wait_for_page = show and splash and report_splash(80, tr('正在加载工作区'))
         engine.setInitialProperties({
             'controller': controller,
             'assets': QUrl.fromLocalFile(qt_assets + '/'),
@@ -298,7 +303,9 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
             'initialReducedMotion': _system_reduce_motion(),
             'systemDark': app.styleHints().colorScheme() == Qt.ColorScheme.Dark,
             'hardwareEffects': hardware_effects,
-            'showWindow': show,
+            'showWindow': show and not wait_for_page,
+            'waitForPage': wait_for_page,
+            'maximizeOnReveal': bool(restored_geo and restored_geo.get('maximized')),
         })
         engine.load(QUrl.fromLocalFile(qt_ui + '/Main.qml'))
         if not engine.rootObjects():
@@ -320,7 +327,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
         if restored_geo is not None:
             try:
                 window.setPosition(restored_geo['x'], restored_geo['y'])
-                if restored_geo.get('maximized'):
+                if restored_geo.get('maximized') and not wait_for_page:
                     window.showMaximized()
             except RuntimeError:
                 pass
@@ -392,6 +399,8 @@ def main(argv=None):
         )
         if use_software:
             os.environ['QT_QUICK_BACKEND'] = 'software'
+        if owns_probe:
+            report_splash(35, '正在初始化软件渲染引擎' if use_software else '正在初始化界面引擎')
         _STARTUP_APPEARANCE = appearance
         try:
             exit_code = _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe)
@@ -460,7 +469,8 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
         sys.excepthook = exception_hook
         journal.event('session_start', kind='startup')
     try:
-        engine, window, controller, modes = create_workspace(app, show=not options.check,
+        splash = owns_probe and not check_mode and splash_active() and app.platformName() != 'offscreen'
+        engine, window, controller, modes = create_workspace(app, show=not options.check, splash=splash,
                                                              defer_song_apply=not check_mode,
                                                              appearance=appearance)
         if not check_mode:
@@ -469,10 +479,14 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
 
             def started():
                 nonlocal first_frame
-                if first_frame:
+                if first_frame or (splash and not window.property('showWindow')):
                     return
                 first_frame = True
                 window.frameSwapped.disconnect(started)
+                if splash:
+                    from vwa.app.i18n import tr
+                    report_splash(100, tr('工作区已就绪'))
+                    close_splash()
                 if owns_probe:
                     _mark_graphics_probe_ok(data_root, auto_fallback=auto_fallback)
                 QTimer.singleShot(0, controller.apply_restored_song)

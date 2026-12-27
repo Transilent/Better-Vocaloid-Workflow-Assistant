@@ -179,7 +179,7 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertIn('function releaseNavPress(item)', main)
         self.assertIn('function scheduleNavSync(animate)', main)
         self.assertIn('asynchronous: true', main)
-        self.assertIn('prefetchRoutes: ["results", "updates"]', main)
+        self.assertIn('prefetchRoutes: window.hardwareEffects', main)
 
         window, bridge = self.open_workspace()
         bridge.navigate('results', skip_song_apply=True)
@@ -337,8 +337,42 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertEqual(final[0][1], 1.0, final)
         self.assertEqual(final[0][2], 0.0, final)
 
+    def test_splash_reveals_loaded_page_before_first_frame(self):
+        with patch('vwa.ui.quick_app.report_splash', return_value=True) as report:
+            engine, window, bridge, modes = create_workspace(self.app, splash=True)
+        self._workspaces.append((engine, window, bridge))
+        self.addCleanup(modes.close)
+        self.assertEqual([call.args[0] for call in report.call_args_list], [58, 80])
+        self.assertFalse(window.isVisible())
+        pages = find_item(window, 'shellPages')
+        frames = []
+
+        def frame():
+            frames.append((window.isVisible(), pages.property('targetReady')))
+
+        window.frameSwapped.connect(frame, Qt.QueuedConnection)
+        self.wait_until(lambda: frames)
+        window.frameSwapped.disconnect(frame)
+        self.assertEqual(frames[0], (True, True))
+        self.assertTrue(window.property('showWindow'))
+        self.assertFalse(window.property('waitForPage'))
+
+    def test_hardware_prefetch_leaves_studio_pages_inactive(self):
+        window, bridge = self.open_workspace()
+        self.page_ready(window, 'processing')
+        window.setProperty('hardwareEffects', True)
+        for route in ('results', 'tuning', 'audio_mixdown', 'updates'):
+            loader = find_item(window, 'shellLoader_' + route)
+            item = self.wait_until(lambda: loader.property('item'))
+            self.assertTrue(loader.property('prefetched'))
+            self.assertFalse(loader.property('visible'))
+            if route in ('tuning', 'audio_mixdown'):
+                self.assertIs(item.property('pageActive'), False)
+        self.assertEqual(bridge.route, 'processing')
+
     def test_idle_prefetch_preinstantiates_only_results_and_updates_hidden(self):
         window, bridge = self.open_workspace()
+        window.setProperty('hardwareEffects', False)
         self.page_ready(window, 'processing')
         results = self.wait_until(
             lambda: (loader if (loader := find_item(window, 'shellLoader_results')) is not None

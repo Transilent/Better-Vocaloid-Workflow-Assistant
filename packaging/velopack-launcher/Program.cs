@@ -343,6 +343,7 @@ internal static class Program
                 return 0;
             }
 
+            if (SplashSession.Preview(root, layout.DataRoot, args)) return 0;
             string python = Path.Combine(root, "dependencies", "vocal2midi", "python", "pythonw.exe");
             if (!File.Exists(python))
             {
@@ -388,6 +389,7 @@ internal static class Program
             IntPtr job = CreateKillOnCloseJob();
             try
             {
+                using var splash = SplashSession.Start(root, layout.DataRoot, args);
                 using var process = Process.Start(start)
                     ?? throw new InvalidOperationException("无法启动 Python 桌面进程。");
                 if (job != IntPtr.Zero)
@@ -396,6 +398,7 @@ internal static class Program
                     catch (InvalidOperationException) { if (!process.HasExited) throw; }
                 }
                 process.WaitForExit();
+                splash?.Finish();
                 if (process.ExitCode != 0 && process.ExitCode != 2 && !diagnostic)
                 {
                     MessageBox.Show(
@@ -423,7 +426,7 @@ internal static class Program
             }
             catch { }
 
-            if (!diagnostic)
+            if (!diagnostic && !Array.Exists(args, a => a == "--splash-preview-capture"))
                 MessageBox.Show(error.Message, "术力口工作流助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }

@@ -4,10 +4,14 @@ import sys
 import traceback
 
 from vwa import APP_ROOT as ROOT, DATA_ROOT
+from vwa.app.splash_ipc import report_splash
 
 
 def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
     if os.environ.get('VWA_TESTING') != '1':
+        if '--check' not in args and '--smoke-test' not in args:
+            report_splash(18, '正在加载核心模块并迁移数据')
         try:
             from vwa.app.data_migration import auto_migrate_on_first_run
             auto_migrate_on_first_run(ROOT, DATA_ROOT)
@@ -15,7 +19,6 @@ def main(argv=None):
             import logging
             logging.getLogger(__name__).debug('First-run data migration skipped: %s', exc)
     from vwa.ui.quick_app import main as start
-    args = sys.argv[1:] if argv is None else argv
     # Existing shortcut arguments still resolve to the single desktop entry.
     return start([value for value in args if value != '--quick'])
 
@@ -33,6 +36,8 @@ def run():
     captured_faults = False
     try:
         if '--desktop' in sys.argv:
+            if os.environ.get('VWA_TESTING') != '1' and not {'--check', '--smoke-test'}.intersection(sys.argv):
+                report_splash(5, '正在启动运行环境')
             try:
                 DATA_ROOT.mkdir(parents=True, exist_ok=True)
                 path = DATA_ROOT / 'launcher.log'

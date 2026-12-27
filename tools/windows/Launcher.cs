@@ -103,6 +103,8 @@ internal static class Launcher
                 }
                 return 0;
             }
+            string data = Environment.GetEnvironmentVariable("VWA_DATA_DIR") ?? root;
+            if (SplashSession.Preview(root, data, args)) return 0;
             string python = Path.Combine(root, "dependencies", "vocal2midi", "python", "pythonw.exe");
             if (!File.Exists(python))
                 throw new FileNotFoundException("缺少运行库。请下载并解压完整便携包，保留 dependencies 文件夹。\n\nThe portable runtime is missing. Extract the complete package, including dependencies.");
@@ -131,6 +133,7 @@ internal static class Launcher
             IntPtr job = CreateKillOnCloseJob();
             try
             {
+                using (var splash = SplashSession.Start(root, data, args))
                 using (var process = Process.Start(start))
                 {
                     // An enclosing job on older Windows may disallow nested jobs.
@@ -140,6 +143,7 @@ internal static class Launcher
                         catch (InvalidOperationException) { if (!process.HasExited) throw; }
                     }
                     process.WaitForExit();
+                    if (splash != null) splash.Finish();
                     // Exit code 2 means an existing instance was activated via local IPC.
                     if (process.ExitCode != 0 && process.ExitCode != 2 && !diagnostic)
                         MessageBox.Show("助手未能正常启动或已异常退出。请查看 launcher.log，或运行 tools\\Start-Diagnostics.bat。\n\nSee launcher.log for details.", "术力口工作流助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -152,7 +156,7 @@ internal static class Launcher
         {
             try { File.AppendAllText(Path.Combine(root, "launcher.log"), error.ToString() + Environment.NewLine, Encoding.UTF8); }
             catch { }
-            if (!diagnostic)
+            if (!diagnostic && !Array.Exists(args, a => a == "--splash-preview-capture"))
                 MessageBox.Show(error.Message, "术力口工作流助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }

@@ -21,6 +21,7 @@
     <FileVersion>4.2.3.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\SplashWindow.cs" Link="SplashWindow.cs" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 </Project>

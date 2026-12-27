@@ -39,7 +39,7 @@ def render_launcher_source(template, version):
             .replace(INFORMATIONAL_VERSION_TOKEN, version))
 
 
-def build():
+def build(output=None):
     entry = ROOT / "src/launch.py"
     if not entry.is_file():
         raise FileNotFoundError(entry)
@@ -54,21 +54,20 @@ def build():
     generated = render_launcher_source(template, version)
     temporary_root = ROOT / 'work'
     temporary_root.mkdir(exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(
-        mode='w', encoding='utf-8', suffix='.cs', prefix='launcher-',
-        dir=temporary_root, delete=False)
-    try:
-        handle.write(generated)
-        handle.close()
+    with tempfile.TemporaryDirectory(dir=temporary_root, prefix='launcher-', ignore_cleanup_errors=True) as tmp:
+        source = Path(tmp) / 'Launcher.cs'
+        source.write_text(generated, encoding='utf-8')
+        # Framework csc rejects unknown directives even in inactive #if branches.
+        splash = (ROOT / 'packaging/SplashWindow.cs').read_text(encoding='utf-8')
+        splash_source = Path(tmp) / 'SplashWindow.cs'
+        splash_source.write_text(splash.replace('#nullable disable', '', 1), encoding='utf-8')
         subprocess.run([
             str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
             '/utf8output', '/codepage:65001', '/reference:System.Windows.Forms.dll',
-            '/win32icon:' + str(icon), '/out:' + str(ROOT / 'VWA.exe'), handle.name,
+            '/warn:4', '/warnaserror+', '/reference:System.Drawing.dll', '/reference:System.Core.dll',
+            '/reference:System.Runtime.Serialization.dll', '/win32icon:' + str(icon),
+            '/out:' + str(output or ROOT / 'VWA.exe'), str(source), str(splash_source),
         ], check=True)
-    finally:
-        if not handle.file.closed:
-            handle.close()
-        Path(handle.name).unlink(missing_ok=True)
     print('Built VWA.exe with version %s metadata and a multi-resolution app icon. No release archive was created.' % version)
 
 
