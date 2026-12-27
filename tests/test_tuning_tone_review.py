@@ -263,6 +263,20 @@ class DualTrackMidiOnlyHandoffTests(unittest.TestCase):
             self.assertEqual(sum(1 for item in selected if item['voice'] == 'lead'), 18)
             self.assertEqual(sum(1 for item in selected if item['voice'] == 'backing'), 42)
 
+            # 6. Legacy v4.2.3 MIDI-only job (missing midi/voices.ustx) auto-heals on demand
+            voices_ustx.unlink()
+            legacy_report = json.loads((job / 'midi/report.json').read_text(encoding='utf-8'))
+            legacy_report.pop('merged_ustx_sha256', None)
+            (job / 'midi/report.json').write_text(json.dumps(legacy_report), encoding='utf-8')
+            from vwa.preparation.pipeline import ensure_merged_review_ustx
+            healed = ensure_merged_review_ustx(job)
+            self.assertEqual(healed, voices_ustx.resolve())
+            self.assertTrue(voices_ustx.is_file())
+            healed_rows = task_contract.inspect(job)
+            healed_by_id = {row['id']: Path(row['path']).resolve() for row in healed_rows}
+            healed_targets = [healed_by_id[i] for i in studio_targets(job, healed_rows).get('tuning', ())]
+            self.assertEqual(healed_targets, [voices_ustx.resolve()])
+
 
 if __name__ == '__main__':
     unittest.main()

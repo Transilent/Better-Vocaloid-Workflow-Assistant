@@ -630,6 +630,12 @@ class QuickBridgePreparationMixin:
             self.pushToast('请先保存人声修音，再打开新素材。', 'warning')
             return
         def work(stop, _send):
+            if route == 'tuning':
+                try:
+                    from vwa.preparation.pipeline import ensure_merged_review_ustx
+                    ensure_merged_review_ustx(job)
+                except (OSError, ValueError):
+                    pass
             detail = quick_results.detail(job, stop.is_set)
             available = {row['id']: row for row in detail['artifacts'] if row['available']}
             if route == 'ace':

@@ -993,6 +993,11 @@ class QuickBridgeTasksMixin:
         self.activityChanged.emit()
 
         def work(stop, _send):
+            try:
+                from vwa.preparation.pipeline import ensure_merged_review_ustx
+                ensure_merged_review_ustx(job, index=False)
+            except (OSError, ValueError):
+                pass
             return quick_results.rebuild_artifacts(
                 job, expected_index_revision=expected_index_revision, check=stop.is_set)
 

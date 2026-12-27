@@ -1621,6 +1621,52 @@ def midi(job, request):
     print(f"已合并多轨 MIDI：voices.mid（{' / '.join(title for title, _ in merge_inputs)}）。", flush=True)
 
 
+def ensure_merged_review_ustx(job, *, index=True):
+    """Lazily synthesize midi/voices.ustx for legacy dual-track jobs created before PM-048."""
+    from vwa.analysis.voice_roles import default_voice_title, imported_vocal_keys
+    from vwa.formats.ustx_adapter import merge_voice_ustx
+    from vwa.state import task_contract
+
+    root = Path(job).resolve()
+    target = root / 'midi/voices.ustx'
+    if target.is_file():
+        return target
+    req_path = root / 'request.json'
+    if not req_path.is_file():
+        return None
+    try:
+        request = json.loads(req_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(request, dict) or request.get('voice_mode', 'single') == 'single':
+        return None
+    stems = request.get('imported_stems')
+    voices = (imported_vocal_keys(stems) if stems else None) or ('lead', 'backing')
+    if len(voices) < 2:
+        return None
+    ustx_paths = [(voice, root / 'midi' / voice / f'{voice}.ustx') for voice in voices]
+    if not all(path.is_file() for _, path in ustx_paths):
+        return None
+    report_path = root / 'midi/report.json'
+    try:
+        report = json.loads(report_path.read_text(encoding='utf-8')) if report_path.is_file() else {}
+    except (OSError, ValueError):
+        report = {}
+    roles = (report.get('voice_roles') or {}).get('tracks') if isinstance(report, dict) else None
+    stem_labels = request.get('imported_stem_labels') if isinstance(request.get('imported_stem_labels'), dict) else {}
+    inputs = [(default_voice_title(voice, labels=stem_labels, roles=roles), path) for voice, path in ustx_paths]
+    merged = merge_voice_ustx(inputs, target, job=root, expected_sha256=report.get('merged_ustx_sha256'))
+    if not merged:
+        return None
+    if isinstance(report, dict):
+        report['merged_ustx_sha256'] = merged['sha256']
+        atomic_json(report_path, report)
+    if index:
+        existing_files = [name for name in ('midi/voices.ustx', 'midi/report.json') if (root / name).is_file()]
+        task_contract.index_stage(root, 'midi', existing_files, replace=True)
+    return target
+
+
 def subtitles(job, request):
     from vwa.formats.lyrics_io import export_job
     export_job(job, request)
@@ -1877,6 +1923,11 @@ def _run(job, until):
                     except (OSError, ValueError):
                         intact = False
             if completed and intact:
+                if key == "midi" and request.get("voice_mode", "single") != "single" and not (job / "midi/voices.ustx").is_file():
+                    try:
+                        ensure_merged_review_ustx(job)
+                    except (OSError, ValueError):
+                        pass
                 if key in cached_stages and not status['steps'][key].get('receipt'):
                     status['steps'][key]['receipt'] = receipt(job, request, key, requirements(key, request, job=job))
                 index_stage(job, key, requirements(key, request, job=job), receipt=status['steps'][key].get('receipt'))
