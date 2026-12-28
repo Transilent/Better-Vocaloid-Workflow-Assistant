@@ -345,12 +345,16 @@ Rectangle {
             }
         }
     }
-    UiDialog {
+    UiPopover {
         id: exportOptions
         objectName: "chorusExportOptions"
-        theme: page.theme; modal: true
+        theme: page.theme
+        width: 340
         title: page.t("导出修后分轨 WAV")
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        secondaryText: page.t("取消")
+        primaryText: page.t("导出")
+        onSecondaryTriggered: exportOptions.reject()
+        onPrimaryTriggered: exportOptions.accept()
         contentItem: UiSegmentedControl {
             theme: page.theme
             labels: [page.t("本轨"), page.t("全部人声轨")]
@@ -359,13 +363,13 @@ Rectangle {
         }
         onAccepted: exportOptions.openAfterClosed(() => exportFolder.open())
     }
-    UiDialog {
+    UiPopover {
         id: lyricDialog
         objectName: "chorusLyricsDialog"
-        theme: page.theme; modal: true; width: 430
+        theme: page.theme; width: 430
         title: page.t("核对选区歌词")
-        standardButtons: Dialog.Cancel
         contentItem: ColumnLayout {
+            spacing: 8
             UiComboBox {
                 theme: page.theme; Layout.fillWidth: true
                 fieldLabel: page.t("歌词语言")
@@ -388,6 +392,10 @@ Rectangle {
                 }
                 Item { Layout.fillWidth: true }
                 DawControls.Button {
+                    text: page.t("取消"); quiet: true
+                    onClicked: lyricDialog.close()
+                }
+                DawControls.Button {
                     text: page.t("确认歌词"); primary: true
                     enabled: !page.view.busy && page.selectedRange && !!lyricText.text.trim()
                     onClicked: { page.controller.setLyrics("track", lyricText.text, page.lyricLanguage, true); lyricDialog.close() }
@@ -395,14 +403,17 @@ Rectangle {
             }
         }
     }
-    UiDialog {
+    UiPopover {
         id: gainEdit
-        theme: page.theme; modal: true
+        theme: page.theme
+        width: 320
         title: page.t("调整选区增益")
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        secondaryText: page.t("取消")
+        primaryText: page.t("完成")
+        primaryEnabled: gainNumber.acceptableInput
+        onSecondaryTriggered: gainEdit.reject()
+        onPrimaryTriggered: gainEdit.accept()
         onOpened: {
-            const btn = standardButton(Dialog.Ok)
-            if (btn) btn.enabled = gainNumber.acceptableInput
             gainNumber.forceActiveFocus()
             gainNumber.selectAll()
         }
@@ -413,10 +424,7 @@ Rectangle {
             text: Number(page.view.gain || 0).toFixed(1)
             validator: DoubleValidator { bottom: -30; top: 18 }
             placeholderText: page.t("增益（dB）")
-            onTextChanged: {
-                const btn = gainEdit.standardButton(Dialog.Ok)
-                if (btn) btn.enabled = acceptableInput
-            }
+            onAccepted: if (acceptableInput) gainEdit.accept()
         }
         onAccepted: if (gainNumber.acceptableInput) page.controller.editSelection("gain", Number(gainNumber.text))
     }

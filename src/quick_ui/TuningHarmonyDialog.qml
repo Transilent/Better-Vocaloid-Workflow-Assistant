@@ -1,13 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "core"
 
-UiDialog {
+UiInspectorDrawer {
     id: dialog
     objectName: "tuningHarmonyDialog"
     required property QtObject controller
     required property int selectedCount
-    width: Math.min(530, parent ? parent.width - 24 : 530)
+    preferredWidth: 480
     padding: 18
     title: t("生成和声轨")
     function t(value) { return controller.text(value) }

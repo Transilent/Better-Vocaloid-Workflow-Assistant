@@ -1,24 +1,141 @@
 import QtQuick
 import VwaTheme
 import QtQuick.Controls
+import QtQuick.Layouts
 
 Drawer {
     id: sheet
     property QtObject theme: VwaTheme
+    property string title: ""
+    property string subtitle: ""
+    property bool pageScoped: true
+    property bool showCloseButton: true
     property Item blurSource: null
+    property real preferredWidth: 460
+    property var _afterClosedAction: null
+
+    signal accepted()
+    signal rejected()
+
+    function accept() {
+        accepted()
+        close()
+    }
+    function reject() {
+        rejected()
+        close()
+    }
+    function openAfterClosed(callback) {
+        if (visible) {
+            _afterClosedAction = callback
+            close()
+        } else if (callback) {
+            Qt.callLater(callback)
+        }
+    }
+
+    readonly property Connections pageConnections: Connections {
+        target: VwaTheme
+        enabled: sheet.pageScoped
+        function onClosePageModalsRequested() {
+            sheet._afterClosedAction = null
+            if (sheet.visible) sheet.close()
+        }
+    }
+
+    onClosed: {
+        if (_afterClosedAction) {
+            const action = _afterClosedAction
+            _afterClosedAction = null
+            Qt.callLater(action)
+        }
+    }
+
+    parent: Overlay.overlay
     edge: Qt.RightEdge
     modal: false
     dim: false
     interactive: false
+    focus: true
     closePolicy: Popup.CloseOnEscape
-    padding: Math.round(16 * theme.scale)
-    width: Math.min(parent ? parent.width : 360, Math.round(360 * theme.scale))
-    height: parent ? parent.height : 0
+    readonly property int insetX: Math.round(20 * theme.scale)
+    readonly property int insetY: Math.round(16 * theme.scale)
+    leftPadding: insetX
+    rightPadding: insetX
+    bottomPadding: insetY
+    readonly property int headerGap: headerBar.visible ? Math.round(12 * theme.scale) : 0
+    topPadding: insetY + (headerBar.visible ? headerBar.implicitHeight + headerGap : 0)
+
+    readonly property int topOffset: parent && parent.height >= Math.round(480 * theme.scale) ? Math.round(44 * theme.scale) : 0
+    y: topOffset
+    width: Math.min(
+        parent ? Math.max(280, parent.width - Math.round(48 * theme.scale)) : Math.round(preferredWidth * theme.scale),
+        Math.round(preferredWidth * theme.scale)
+    )
+    height: parent ? Math.max(0, parent.height - topOffset) : 0
+
+    readonly property ColumnLayout headerBar: ColumnLayout {
+        parent: sheet.background
+        visible: sheet.title.length > 0 || sheet.subtitle.length > 0
+        x: sheet.leftPadding
+        y: sheet.insetY
+        width: sheet.availableWidth
+        spacing: Math.round(4 * sheet.theme.scale)
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Math.round(8 * sheet.theme.scale)
+            UiText {
+                Layout.fillWidth: true
+                theme: sheet.theme
+                role: "title"
+                text: sheet.title
+                elide: Text.ElideRight
+                visible: text.length > 0
+            }
+            AbstractButton {
+                id: closeBtn
+                visible: sheet.showCloseButton
+                implicitWidth: Math.round(28 * sheet.theme.scale)
+                implicitHeight: Math.round(28 * sheet.theme.scale)
+                hoverEnabled: true
+                background: Rectangle {
+                    radius: sheet.theme.radiusSm
+                    color: closeBtn.down ? sheet.theme.pressed
+                        : closeBtn.hovered ? sheet.theme.hover : "transparent"
+                }
+                contentItem: UiText {
+                    theme: sheet.theme
+                    text: "×"
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    tone: closeBtn.hovered ? "primary" : "muted"
+                }
+                onClicked: sheet.close()
+            }
+        }
+        UiText {
+            Layout.fillWidth: true
+            visible: sheet.subtitle.length > 0
+            theme: sheet.theme
+            role: "caption"
+            tone: "muted"
+            text: sheet.subtitle
+            wrapMode: Text.Wrap
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.topMargin: Math.round(6 * sheet.theme.scale)
+            height: 1
+            color: sheet.theme.lineSubtle !== undefined ? sheet.theme.lineSubtle : sheet.theme.line
+        }
+    }
+
     background: UiSurface {
         theme: sheet.theme
         tier: "glass"
         elevated: true
-        blurSource: sheet.blurSource
+        radius: 0
+        blurSource: sheet.visible ? sheet.blurSource : null
         blurOffsetX: sheet.x
         blurOffsetY: sheet.y
     }

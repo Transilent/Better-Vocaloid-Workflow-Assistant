@@ -29,12 +29,12 @@ Item {
         else if (!updateCard.visible) updateCard.open()
     }
 
-    UiDialog {
+    UiPopover {
         id: guide
         pageScoped: false
         objectName: "quickWelcomeGuide"
         theme: cards.theme
-        width: Math.min(720, parent.width - 48)
+        width: Math.min(720, parent ? parent.width - 48 : 720)
         title: cards.t("欢迎使用 VWA")
         property bool choseScene: false
         onAboutToShow: choseScene = false
@@ -111,14 +111,16 @@ Item {
             }
         }
     }
-    UiDialog {
+    UiPopover {
         id: updateCard
         pageScoped: false
         objectName: "quickUpdateReminder"
         theme: cards.theme
-        width: Math.min(495, parent.width - 48)
+        width: Math.min(495, parent ? parent.width - 48 : 495)
         title: cards.t("发现新版本")
-        onRejected: cards.controller.support.deferUpdate(86400)
+        property bool actionTaken: false
+        onAboutToShow: actionTaken = false
+        onClosed: if (!actionTaken) cards.controller.support.deferUpdate(86400)
         contentItem: ColumnLayout {
             spacing: 10
             Label {
@@ -134,14 +136,14 @@ Item {
                     objectName: "updateRemindTomorrow"
                     theme: cards.theme
                     text: cards.t("明天提醒")
-                    onClicked: { cards.controller.support.deferUpdate(86400); updateCard.close() }
+                    onClicked: { updateCard.actionTaken = true; cards.controller.support.deferUpdate(86400); updateCard.close() }
                 }
                 UiButton {
                     objectName: "updateOpenSettings"
                     theme: cards.theme
                     primary: !cards.updateActionable
                     text: cards.t("查看更新")
-                    onClicked: { cards.controller.support.dismissUpdate(); updateCard.close(); cards.controller.openSettingsTab("about") }
+                    onClicked: { updateCard.actionTaken = true; cards.controller.support.dismissUpdate(); updateCard.close(); cards.controller.openSettingsTab("about") }
                 }
                 UiButton {
                     objectName: "updateDirectAction"
@@ -153,6 +155,7 @@ Item {
                         : cards.t("一键下载并自动迁移")
                     onClicked: {
                         const up = cards.update
+                        updateCard.actionTaken = true
                         cards.controller.support.dismissUpdate()
                         updateCard.close()
                         cards.controller.openSettingsTab("about")

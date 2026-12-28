@@ -323,25 +323,25 @@ Rectangle {
         function ensure() { active = true; return item }
         sourceComponent: PreparationRecommendationDialog { page: workflow.parent }
     }
-    UiDialog {
+    UiPopover {
         id: savePreset
         theme: dialogTheme
+        width: 360
         title: page.t("保存准备方案")
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        secondaryText: page.t("取消")
+        primaryText: page.t("保存准备方案")
+        primaryEnabled: !page.locked && !!presetName.text.trim()
+        onSecondaryTriggered: savePreset.reject()
+        onPrimaryTriggered: savePreset.accept()
         onOpened: {
             presetName.clear()
-            const button = standardButton(Dialog.Ok)
-            if (button) button.enabled = false
             presetName.forceActiveFocus()
         }
-        UiTextField {
+        contentItem: UiTextField {
             id: presetName
             theme: dialogTheme
             placeholderText: page.t("准备方案名称")
-            onTextChanged: {
-                const button = savePreset.standardButton(Dialog.Ok)
-                if (button) button.enabled = !page.locked && !!text.trim()
-            }
+            onAccepted: if (savePreset.primaryEnabled) savePreset.accept()
         }
         onAccepted: page.controller.savePreparationPreset(presetName.text.trim())
     }

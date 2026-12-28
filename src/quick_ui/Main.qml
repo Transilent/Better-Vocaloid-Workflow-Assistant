@@ -978,7 +978,9 @@ ApplicationWindow {
         id: shortcutSheet
         objectName: "shellShortcutSheetLoader"
         active: false
-        Component.onCompleted: setSource(Qt.resolvedUrl("ShortcutSheetDialog.qml"), {theme: window.tokens, controller: window.keyboard})
+        Component.onCompleted: setSource(Qt.resolvedUrl("ShortcutSheetDialog.qml"), {
+            theme: window.tokens, controller: window.keyboard, blurSource: shellBackdropProxy
+        })
         onLoaded: item.open()
     }
     Loader {
@@ -1014,13 +1016,14 @@ ApplicationWindow {
     Loader {
         id: userManualLoader
         active: false
-        sourceComponent: UiDialog {
+        sourceComponent: UiInspectorDrawer {
             id: userManualDialog
             objectName: "quickUserManualDialog"
             theme: window.tokens
+            blurSource: shellBackdropProxy
+            pageScoped: false
+            preferredWidth: 640
             property bool showFullGuide: false
-            width: Math.min(720, window.width - 64)
-            height: Math.min(600, window.height - 96)
             title: window.t("VWA 使用指南")
             onClosed: userManualDialog.showFullGuide = false
             contentItem: ColumnLayout {
@@ -1042,7 +1045,7 @@ ApplicationWindow {
                         }
                     }
                 }
-                RowLayout {
+                Flow {
                     Layout.fillWidth: true; spacing: 8
                     UiButton {
                         theme: window.tokens; quiet: true
@@ -1062,7 +1065,6 @@ ApplicationWindow {
                         theme: window.tokens; quiet: true; leadingGlyph: "feedback"; text: window.t("在线反馈")
                         onClicked: userManualDialog.openAfterClosed(() => window.controller.support.openFeedbackDialog("help", "", "app_settings"))
                     }
-                    Item { Layout.fillWidth: true }
                     UiButton { theme: window.tokens; primary: true; text: window.t("关闭"); onClicked: userManualDialog.close() }
                 }
             }
@@ -1075,7 +1077,8 @@ ApplicationWindow {
         active: window.controller.shellDiagnosticsOpen || visited
         property bool visited: false
         Component.onCompleted: setSource(Qt.resolvedUrl("DiagnosticsDialog.qml"), {
-            theme: window.tokens, controller: Qt.binding(() => window.controller.support)
+            theme: window.tokens, controller: Qt.binding(() => window.controller.support),
+            blurSource: shellBackdropProxy
         })
         onLoaded: visited = true
     }

@@ -1,20 +1,79 @@
 import QtQuick
 import VwaTheme
 import QtQuick.Controls
+import QtQuick.Layouts
 
 Popup {
     id: popover
     property QtObject theme: VwaTheme
+    property string title: ""
+    property string subtitle: ""
+    property bool pageScoped: true
+    property bool showCloseButton: title.length > 0
     property Item blurSource: null
     property real blurOffsetX: x
     property real blurOffsetY: y
+    property string inlineError: ""
+    property string primaryText: ""
+    property string secondaryText: ""
+    property bool primaryEnabled: true
+    property var _afterClosedAction: null
+
+    signal primaryTriggered()
+    signal secondaryTriggered()
+    signal accepted()
+    signal rejected()
+
+    function accept() {
+        accepted()
+        close()
+    }
+    function reject() {
+        rejected()
+        close()
+    }
+    function openAfterClosed(callback) {
+        if (visible) {
+            _afterClosedAction = callback
+            close()
+        } else if (callback) {
+            Qt.callLater(callback)
+        }
+    }
+
+    readonly property Connections pageConnections: Connections {
+        target: VwaTheme
+        enabled: popover.pageScoped
+        function onClosePageModalsRequested() {
+            popover._afterClosedAction = null
+            if (popover.visible) popover.close()
+        }
+    }
+
+    onClosed: {
+        if (inlineError) inlineError = ""
+        if (_afterClosedAction) {
+            const action = _afterClosedAction
+            _afterClosedAction = null
+            Qt.callLater(action)
+        }
+    }
+
     parent: Overlay.overlay
     modal: false
     dim: false
     focus: true
-    margins: Math.round(8 * theme.scale)
-    padding: Math.round(12 * theme.scale)
+    margins: Math.round(10 * theme.scale)
+    padding: Math.round(16 * theme.scale)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    x: parent ? Math.max(margins, Math.min(Math.round((parent.width - width) / 2), parent.width - width - margins)) : 0
+    y: parent ? Math.max(margins, Math.min(Math.round((parent.height - height) / 2), parent.height - height - margins)) : 0
+
+    readonly property int headerGap: headerBar.visible ? Math.round(10 * theme.scale) : 0
+    topPadding: padding + (headerBar.visible ? headerBar.implicitHeight + headerGap : 0)
+    readonly property int actionGap: actionArea.implicitHeight > 0 ? Math.round(10 * theme.scale) : 0
+    bottomPadding: padding + actionGap + actionArea.implicitHeight
 
     function openAt(anchor, dx, dy) {
         if (!anchor || !parent) {
@@ -29,10 +88,149 @@ Popup {
         open()
     }
 
+    enter: Transition {
+        enabled: !popover.theme.reduceMotion
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "scale"; from: 0.98; to: 1.0; duration: 130; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        enabled: !popover.theme.reduceMotion
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 85; easing.type: Easing.InCubic }
+    }
+
+    readonly property ColumnLayout headerBar: ColumnLayout {
+        parent: popover.background
+        visible: popover.title.length > 0 || popover.subtitle.length > 0
+        x: popover.leftPadding
+        y: popover.padding
+        width: popover.availableWidth
+        spacing: Math.round(4 * popover.theme.scale)
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Math.round(8 * popover.theme.scale)
+            UiText {
+                Layout.fillWidth: true
+                theme: popover.theme
+                role: "title"
+                text: popover.title
+                elide: Text.ElideRight
+                visible: text.length > 0
+            }
+            AbstractButton {
+                id: closeBtn
+                visible: popover.showCloseButton
+                implicitWidth: Math.round(28 * popover.theme.scale)
+                implicitHeight: Math.round(28 * popover.theme.scale)
+                hoverEnabled: true
+                background: Rectangle {
+                    radius: popover.theme.radiusSm
+                    color: closeBtn.down ? popover.theme.pressed
+                        : closeBtn.hovered ? popover.theme.hover : "transparent"
+                }
+                contentItem: UiText {
+                    theme: popover.theme
+                    text: "×"
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    tone: closeBtn.hovered ? "primary" : "muted"
+                }
+                onClicked: popover.reject()
+            }
+        }
+        UiText {
+            Layout.fillWidth: true
+            visible: popover.subtitle.length > 0
+            theme: popover.theme
+            role: "caption"
+            tone: "muted"
+            text: popover.subtitle
+            wrapMode: Text.Wrap
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.topMargin: Math.round(4 * popover.theme.scale)
+            height: 1
+            color: popover.theme.lineSubtle !== undefined ? popover.theme.lineSubtle : popover.theme.line
+        }
+    }
+
+    readonly property ColumnLayout actionArea: ColumnLayout {
+        parent: popover.background
+        x: popover.leftPadding
+        width: popover.availableWidth
+        y: popover.contentItem ? popover.contentItem.y + popover.contentItem.height + popover.actionGap : popover.topPadding
+        spacing: Math.round(8 * popover.theme.scale)
+        UiText {
+            objectName: "popoverInlineError"
+            Layout.fillWidth: true
+            visible: !!text
+            theme: popover.theme
+            tone: "error"
+            text: popover.inlineError
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            visible: !!popover.primaryText || !!popover.secondaryText
+            Layout.fillWidth: true
+            Item { Layout.fillWidth: true }
+            AbstractButton {
+                id: secondaryBtn
+                visible: !!popover.secondaryText
+                hoverEnabled: true
+                leftPadding: Math.round(14 * popover.theme.scale)
+                rightPadding: Math.round(14 * popover.theme.scale)
+                topPadding: Math.round(6 * popover.theme.scale)
+                bottomPadding: Math.round(6 * popover.theme.scale)
+                implicitHeight: Math.round(32 * popover.theme.scale)
+                background: Rectangle {
+                    radius: popover.theme.radiusMd
+                    color: secondaryBtn.down ? popover.theme.pressed
+                        : secondaryBtn.hovered ? popover.theme.hover : popover.theme.surface
+                    border.width: 1
+                    border.color: popover.theme.line
+                }
+                contentItem: UiText {
+                    theme: popover.theme
+                    text: popover.secondaryText
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                onClicked: popover.secondaryTriggered()
+            }
+            AbstractButton {
+                id: primaryBtn
+                objectName: "popoverPrimaryAction"
+                visible: !!popover.primaryText
+                enabled: popover.primaryEnabled
+                hoverEnabled: true
+                leftPadding: Math.round(14 * popover.theme.scale)
+                rightPadding: Math.round(14 * popover.theme.scale)
+                topPadding: Math.round(6 * popover.theme.scale)
+                bottomPadding: Math.round(6 * popover.theme.scale)
+                implicitHeight: Math.round(32 * popover.theme.scale)
+                opacity: enabled ? 1.0 : 0.45
+                background: Rectangle {
+                    radius: popover.theme.radiusMd
+                    color: primaryBtn.down ? popover.theme.accentPressed
+                        : primaryBtn.hovered ? popover.theme.accentHover : popover.theme.accent
+                }
+                contentItem: UiText {
+                    theme: popover.theme
+                    text: popover.primaryText
+                    color: popover.theme.accentInk !== undefined ? popover.theme.accentInk : popover.theme.base
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                onClicked: popover.primaryTriggered()
+            }
+        }
+    }
+
     background: UiSurface {
         theme: popover.theme
         tier: "glass"
         elevated: true
+        radius: popover.theme.radiusLg !== undefined ? popover.theme.radiusLg : Math.round(14 * popover.theme.scale)
         blurSource: popover.visible ? popover.blurSource : null
         blurOffsetX: popover.blurOffsetX
         blurOffsetY: popover.blurOffsetY

@@ -82,7 +82,7 @@ Item {
             Flow {
                 Layout.fillWidth: true
                 visible: !!page.diagnostics.bpmLabel || !!page.diagnostics.vocalHealthLabel
-                    || page.diagnostics.reviewTotalCount > 0
+                    || (page.diagnostics.reviewTotalCount > 0 && page.diagnostics.hasReviewTarget !== true)
                 spacing: 6
                 UiBadge {
                     theme: page.theme; visible: !!page.diagnostics.bpmLabel
@@ -93,7 +93,8 @@ Item {
                     text: page.diagnostics.vocalHealthLabel || ""
                 }
                 UiBadge {
-                    theme: page.theme; visible: page.diagnostics.reviewTotalCount > 0
+                    theme: page.theme
+                    visible: page.diagnostics.reviewTotalCount > 0 && page.diagnostics.hasReviewTarget !== true
                     fill: (page.diagnostics.reviewHighCount || 0) > 0
                         ? page.theme.warningFill
                         : (page.theme.glassEnabled ? page.theme.glassPill : page.theme.bgRaised)

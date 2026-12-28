@@ -177,13 +177,14 @@ Rectangle {
         id: monitorControlsLoader
         active: false
         function ensure() { active = true; return item }
-        sourceComponent: UiDialog {
+        sourceComponent: UiPopover {
             id: monitorControls
             objectName: "mixMonitorControls"
             theme: page.theme
             width: 440
             title: page.t("试听设置")
-            standardButtons: Dialog.Close
+            secondaryText: page.t("关闭")
+            onSecondaryTriggered: monitorControls.close()
             contentItem: ColumnLayout {
                 spacing: 8
                 UiSettingRow {
@@ -218,7 +219,7 @@ Rectangle {
                 UiSettingRow {
                     theme: page.theme; Layout.fillWidth: true
                     title: page.t("目标响度")
-                    detail: page.t("以目标值对照已测响度，方便决定是否调整混音。")
+                    helpText: page.t("以目标值对照已测响度，方便决定是否调整混音。")
                     action: UiSegmentedControl {
                         theme: page.theme; labels: ["-14 LUFS", "-16 LUFS"]
                         currentIndex: page.view.targetLufs === -16 ? 1 : 0
@@ -269,12 +270,15 @@ Rectangle {
         id: exportSettingsLoader
         active: false
         function ensure() { active = true; return item }
-        sourceComponent: UiDialog {
+        sourceComponent: UiPopover {
             id: exportSettings
             theme: page.theme
-            modal: true
+            width: 380
             title: page.t("导出混音 WAV")
-            standardButtons: Dialog.Ok | Dialog.Cancel
+            secondaryText: page.t("取消")
+            primaryText: page.t("导出")
+            onSecondaryTriggered: exportSettings.reject()
+            onPrimaryTriggered: exportSettings.accept()
             contentItem: UiSegmentedControl {
                 theme: page.theme; labels: [page.t("24-bit（推荐，无损）"), page.t("16-bit（体积较小）")]
                 currentIndex: page.bits === 24 ? 0 : 1
@@ -304,23 +308,23 @@ Rectangle {
         id: presetSaveLoader
         active: false
         function ensure() { active = true; return item }
-        sourceComponent: UiDialog {
+        sourceComponent: UiPopover {
             id: presetSave
             theme: page.theme
+            width: 360
             title: page.t("保存混音预设")
-            modal: true; standardButtons: Dialog.Ok | Dialog.Cancel
+            secondaryText: page.t("取消")
+            primaryText: page.t("保存混音预设")
+            primaryEnabled: !!presetName.text.trim()
+            onSecondaryTriggered: presetSave.reject()
+            onPrimaryTriggered: presetSave.accept()
             onOpened: {
                 presetName.clear()
-                const btn = standardButton(Dialog.Ok)
-                if (btn) btn.enabled = false
                 presetName.forceActiveFocus()
             }
             contentItem: UiTextField {
                 id: presetName; theme: page.theme; placeholderText: page.t("预设名称")
-                onTextChanged: {
-                    const btn = presetSave.standardButton(Dialog.Ok)
-                    if (btn) btn.enabled = !!text.trim()
-                }
+                onAccepted: if (text.trim()) presetSave.accept()
             }
             onAccepted: if (presetName.text.trim()) page.controller.savePreset(presetName.text.trim(), true)
         }

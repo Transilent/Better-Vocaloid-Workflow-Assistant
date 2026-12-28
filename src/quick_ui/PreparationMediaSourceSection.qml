@@ -69,17 +69,21 @@ ColumnLayout {
                     columnSpacing: 8
                     Repeater {
                         model: page.coreStarter.needed && !page.starterDismissed ? page.coreStarter.bundles : []
-                        delegate: UiCard {
+                        delegate: UiSurface {
                             id: scenario
                             required property var modelData
                             readonly property var bundle: modelData
                             objectName: "coreStarterScenario_" + bundle.id
                             theme: page.theme
+                            tier: "recessed"
+                            radius: page.theme.radiusMd
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.preferredWidth: 1
                             implicitHeight: scenarioContent.implicitHeight + 20
-                            highlighted: page.activeBundle.id === bundle.id
+                            borderColor: page.activeBundle.id === bundle.id
+                                ? page.theme.accent
+                                : (page.theme.glassBorderSubtle !== undefined ? page.theme.glassBorderSubtle : page.theme.line)
                             ColumnLayout {
                                 id: scenarioContent
                                 anchors.fill: parent

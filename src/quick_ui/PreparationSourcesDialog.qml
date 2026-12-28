@@ -4,7 +4,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
 
-UiDialog {
+UiInspectorDrawer {
     id: dialog
     function vwaTr(message) {
         return typeof quickTranslation !== "undefined" && quickTranslation ? quickTranslation.text(message) : message
@@ -20,8 +20,7 @@ UiDialog {
     readonly property var network: view.network
 
     title: ({lyrics:dialog.vwaTr("核对网易云版本"), download:dialog.vwaTr("B站下载与账号"), check:dialog.vwaTr("检查准备组件")})[pane]
-    width: Math.min(parent.width - 42, Math.round(720 * theme.scale))
-    height: Math.min(parent.height - 48, Math.round((pane === "lyrics" ? 610 : pane === "download" ? 510 : 340) * theme.scale))
+    preferredWidth: 640
     padding: Math.round(15 * theme.scale)
 
     function openPane(name, initialQuery) {

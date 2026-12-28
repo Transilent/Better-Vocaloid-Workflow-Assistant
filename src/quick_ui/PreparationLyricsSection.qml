@@ -14,7 +14,7 @@ PreparationControls.Group {
         objectName: "preparationLyricSettings"
         visible: page.projectMode
         title: page.t("歌词选项")
-        detail: page.t("填写参考歌词时按词对齐，留空则自动识别写入。")
+        helpText: page.t("填写参考歌词时按词对齐，留空则自动识别写入。")
         action: RowLayout {
             implicitWidth: 360
             PreparationControls.Toggle {
@@ -57,7 +57,7 @@ PreparationControls.Group {
     PreparationControls.Setting {
         visible: !page.injecting && page.missingChineseAsr
         title: page.t("中文歌词识别模型尚未安装")
-        detail: page.t("可立即安装，或先关闭“写入歌词”用内置模型直接生成纯音高工程。")
+        helpText: page.t("可立即安装，或先关闭“写入歌词”用内置模型直接生成纯音高工程。")
         action: RowLayout {
             spacing: 6
             PreparationControls.Action {

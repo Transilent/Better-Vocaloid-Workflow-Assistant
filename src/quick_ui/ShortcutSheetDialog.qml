@@ -3,15 +3,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
 
-UiDialog {
+UiInspectorDrawer {
     id: sheet
     objectName: editable ? "shortcutSettingsDialog" : "shortcutSheetDialog"
     required property QtObject controller
     property bool editable: false
     property string recording: ""
     property string feedback: ""
-    width: Math.min(640, parent.width - 48)
-    height: Math.min(700, parent.height - 64)
+    preferredWidth: 560
     title: controller.text(editable ? "键盘快捷键" : "快捷键速查")
 
     function stopRecording() {

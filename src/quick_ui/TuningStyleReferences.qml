@@ -121,12 +121,11 @@ Item {
         clipRange.open()
     }
 
-    UiDialog {
+    UiInspectorDrawer {
         id: referenceImportDialog
         objectName: "styleReferenceImportDialog"
-        width: Math.min(580, parent ? parent.width - 40 : 580)
+        preferredWidth: 540
         theme: board.theme
-        modal: true
         title: clipRange.opened && clipRange.sourceId ? board.t("选段与试听") : board.t("批量添加参考工程与干声")
         onClosed: { clipRange.opened = false; clipRange.sourceId = "" }
         contentItem: ColumnLayout {

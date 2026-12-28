@@ -16,6 +16,36 @@ ATOMS = ('UiText', 'UiPageHeader', 'UiBanner', 'UiDropZone', 'UiPopover',
          'DawWorkspaceScaffold', 'MasterDetailScaffold')
 
 
+def _find_matching_brace(text: str, start: int) -> int:
+    depth = 0
+    in_str = None
+    i = start
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if ch == '\\':
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch == '/' and i + 1 < n and text[i + 1] == '/':
+                nl = text.find('\n', i)
+                i = n if nl == -1 else nl
+                continue
+            elif ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    return i
+        i += 1
+    return n - 1
+
+
 class ModalGuards(unittest.TestCase):
     def test_shared_controls(self):
         entries = json.loads((ROOT / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
@@ -39,8 +69,40 @@ class ModalGuards(unittest.TestCase):
         library = (QML / 'SettingsPresetLibrary.qml').read_text(encoding='utf-8')
         self.assertNotIn('UiDialog', library)
         references = (QML / 'TuningStyleReferences.qml').read_text(encoding='utf-8')
-        self.assertEqual(references.count('UiDialog {'), 1)
+        self.assertEqual(references.count('UiDialog {'), 0)
+        self.assertEqual(references.count('UiInspectorDrawer {'), 1)
         self.assertNotRegex(references, r'UiDialog\s*\{\s*id:\s*clipRange')
+        # Wave U4 modal demotion & visual declutter guards:
+        #   - Blocking UiDialog count <= 18 across entire src/quick_ui/
+        #   - Lightweight overlays demoted to UiPopover (>=12) and UiInspectorDrawer (>=9)
+        #   - Zero nested UiCard / UiGroupedSection containers outside core/
+        dialog_count = 0
+        popover_count = 0
+        drawer_count = 0
+        nested_cards = []
+        card_re = re.compile(r'\b(UiCard|UiGroupedSection)\s*\{')
+        for path in sorted(QML.rglob('*.qml')):
+            text = path.read_text(encoding='utf-8')
+            if path != QML / 'UiDialog.qml':
+                dialog_count += len(re.findall(r'(?<![\w.])UiDialog\s*\{', text))
+            if path.parent.name != 'core':
+                popover_count += len(re.findall(r'(?<![\w.])UiPopover\s*\{', text))
+                drawer_count += len(re.findall(r'(?<![\w.])UiInspectorDrawer\s*\{', text))
+                spans = []
+                for match in card_re.finditer(text):
+                    brace = text.find('{', match.start())
+                    spans.append((match.start(), _find_matching_brace(text, brace), match.group(1)))
+                for idx, (s1, e1, k1) in enumerate(spans):
+                    for s2, e2, k2 in spans[idx + 1:]:
+                        if s2 > s1 and e2 < e1:
+                            nested_cards.append((path.relative_to(QML).as_posix(), k1, k2))
+        self.assertLessEqual(dialog_count, 18, f'Blocking UiDialog budget exceeded: {dialog_count} > 18')
+        self.assertGreaterEqual(popover_count, 12, f'Expected >=12 UiPopover demotions, got {popover_count}')
+        self.assertGreaterEqual(drawer_count, 9, f'Expected >=9 UiInspectorDrawer demotions, got {drawer_count}')
+        self.assertEqual(nested_cards, [], f'Nested UiCard/UiGroupedSection forbidden (Wave U4): {nested_cards}')
+        for drawer_file in ('ShortcutSheetDialog.qml', 'DiagnosticsDialog.qml',
+                            'TuningHarmonyDialog.qml', 'PreparationRecommendationDialog.qml'):
+            self.assertIn('UiInspectorDrawer {', (QML / drawer_file).read_text(encoding='utf-8'), drawer_file)
         main = (QML / 'Main.qml').read_text(encoding='utf-8')
         self.assertRegex(main, r'userManualDialog\.openAfterClosed\(\(\) => .*openFeedbackDialog')
         # Wave U2 shell extraction & right-drawer retirement guards
@@ -172,21 +234,46 @@ class ModalGuards(unittest.TestCase):
             pump(app, 250)
             check_count(0)
             theme.activeModalCountChanged.connect(lambda: counts.append(theme.property('activeModalCount')))
+
+            # 1. Non-blocking UiInspectorDrawer (ShortcutSheetDialog) stays off the modal lock.
             window.showShortcutSheet(False)
             sheet = opened('shortcutSheetDialog')
-            theme.registerModal(sheet)
+            check_count(0)
+            sheet.close()
+            wait(lambda: not sheet.property('visible'), 'shortcut drawer closed')
+
+            # 2. Blocking page-scoped UiDialog enforces inlineError, primary actions, shortcut lock,
+            #    route auto-dismiss, and destruction lock cleanup.
+            modal_comp = QQmlComponent(engine)
+            modal_comp.setData(b'''
+import QtQuick
+UiDialog {
+    objectName: "testModalDialog"
+    width: 360
+    height: 220
+    title: "Test Modal"
+}
+''', QUrl.fromLocalFile(str(QML / 'ModalLifecycleSmoke.qml')))
+            self.assertFalse(modal_comp.isError(), modal_comp.errorString())
+            modal = modal_comp.create()
+            self.assertIsNotNone(modal)
+            modal.setParent(window)
+            modal.setProperty('parent', window.contentItem())
+            modal.open()
+            opened('testModalDialog')
+            theme.registerModal(modal)
             check_count(1)
-            sheet.setProperty('primaryText', 'Apply')
-            sheet.setProperty('primaryEnabled', False)
-            sheet.setProperty('inlineError', 'Invalid value')
-            error = sheet.findChild(QObject, 'dialogInlineError')
+            modal.setProperty('primaryText', 'Apply')
+            modal.setProperty('primaryEnabled', False)
+            modal.setProperty('inlineError', 'Invalid value')
+            error = modal.findChild(QObject, 'dialogInlineError')
             wait(lambda: error.property('visible') and error.property('height') > 0, 'inline error')
             self.assertEqual(error.property('text'), 'Invalid value')
-            primary = sheet.findChild(QObject, 'dialogPrimaryAction')
+            primary = modal.findChild(QObject, 'dialogPrimaryAction')
             self.assertFalse(primary.property('enabled'))
-            sheet.setProperty('primaryEnabled', True)
+            modal.setProperty('primaryEnabled', True)
             triggers = []
-            sheet.primaryTriggered.connect(lambda: triggers.append(True))
+            modal.primaryTriggered.connect(lambda: triggers.append(True))
             pump(app, 100)
             center = primary.mapToScene(QPointF(primary.width() / 2, primary.height() / 2))
             self.assertGreater(center.y(), error.mapToScene(QPointF(0, error.height())).y())
@@ -198,10 +285,20 @@ class ModalGuards(unittest.TestCase):
             self.assertIsNone(find('shellSpotlight'))
             self.assertEqual(controller.route, 'processing')
             controller.navigate('tuning', skip_song_apply=True)
-            wait(lambda: not sheet.property('visible'), 'route dismissed sheet')
-            self.assertEqual(sheet.property('inlineError'), '')
-            theme.unregisterModal(sheet)
+            wait(lambda: not modal.property('visible'), 'route dismissed modal')
+            self.assertEqual(modal.property('inlineError'), '')
+            theme.unregisterModal(modal)
             check_count(0)
+            # Re-open and destroy while open to verify destruction releases modal lock.
+            modal.open()
+            opened('testModalDialog')
+            check_count(1)
+            modal.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            wait(lambda: not theme.property('hasActiveModal'), 'destroyed dialog released lock')
+            check_count(0)
+
+            # 3. Unlocked keyboard shortcuts open SpotlightPalette (modal) & navigate routes.
             QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
             spotlight = opened('shellSpotlight')
             check_count(1)
@@ -209,22 +306,19 @@ class ModalGuards(unittest.TestCase):
             wait(lambda: not theme.property('hasActiveModal'), 'spotlight closed')
             QTest.keyClick(window, Qt.Key_1, Qt.AltModifier)
             wait(lambda: controller.route == 'processing', 'unlocked route shortcut')
+
+            # 4. Non-blocking User Manual drawer hands off cleanly to blocking FeedbackDialog.
             for _ in range(2):
                 window.openUserManual()
                 opened('quickUserManualDialog')
-                check_count(1)
+                check_count(0)
                 find('manualFeedbackButton').clicked.emit()
                 opened('feedbackDialog')
                 check_count(1)
                 controller.support.feedback.closeDialog()
                 wait(lambda: not theme.property('hasActiveModal'), 'feedback closed')
                 check_count(0)
-            window.showShortcutSheet(False)
-            opened('shortcutSheetDialog')
-            find('shellShortcutSheetLoader').setProperty('active', False)
-            wait(lambda: not theme.property('hasActiveModal'), 'destroyed dialog released lock')
-            check_count(0)
-            self.assertEqual(counts, [1, 0] * 7)
+            self.assertEqual(counts, [1, 0] * 5)
         finally:
             window.hide()
             modes.close()

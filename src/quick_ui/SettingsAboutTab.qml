@@ -18,12 +18,12 @@ ColumnLayout {
         SettingsControls.Setting { title: page.t("启动时自动检查更新"); action: SettingsControls.Check { settingsPage: page; key: "check_for_updates"; Accessible.name: page.t("启动时自动检查更新") } }
         SettingsControls.Setting {
             title: page.t("自动静默下载小体积更新")
-            detail: page.t("小于 150 MB 的程序更新会在后台低优先级自动下载（支持断点续传），下次启动时提示安装。")
+            helpText: page.t("小于 150 MB 的程序更新会在后台低优先级自动下载（支持断点续传），下次启动时提示安装。")
             action: SettingsControls.Check { settingsPage: page; objectName: "autoDownloadUpdatesCheck"; key: "auto_download_updates"; Accessible.name: page.t("自动静默下载小体积更新") }
         }
         SettingsControls.Setting {
             title: page.t("更新频道")
-            detail: page.t("正式版与内测版可随时切换；从内测版切回正式版后，将在下一更高正式版发布时自动并轨。")
+            helpText: page.t("正式版与内测版可随时切换；从内测版切回正式版后，将在下一更高正式版发布时自动并轨。")
             action: SettingsControls.Choice { settingsPage: page; objectName: "updateChannelChoice"; key: "update_channel"; model: page.options(["正式版", "内测版"], ["stable", "beta"]) }
         }
         SettingsControls.Hint {
@@ -74,7 +74,7 @@ ColumnLayout {
         title: page.t("问题排查与在线反馈")
         SettingsControls.Setting {
             title: page.t("在线反馈与建议")
-            detail: page.t("在应用内直接填写并一键附带脱敏诊断包，提交后可在本页随时查看处理进度与修复版本。")
+            helpText: page.t("在应用内直接填写并一键附带脱敏诊断包，提交后可在本页随时查看处理进度与修复版本。")
             action: RowLayout {
                 spacing: 6
                 SettingsControls.Action {

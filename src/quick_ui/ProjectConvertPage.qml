@@ -121,14 +121,16 @@ Rectangle {
             }
         }
     }
-    UiDialog {
+    UiInspectorDrawer {
         id: aceDialog
         objectName: "aceBridgeDialog"
         theme: page.theme
         visible: !!(page.view.aceOpen && page.visible)
         title: page.t("发送到 ACE Studio · 实验性")
-        width: Math.min(page.width - 24, 540 * theme.scale)
+        preferredWidth: 500
+        showCloseButton: !page.view.busy
         closePolicy: Popup.NoAutoClose
+        onClosed: if (page.view.aceOpen && !page.view.busy) page.controller.closeAce()
         onOpened: {
             if (!page.view.busy && !page.view.aceReady && !page.view.aceSent) {
                 tempo.checked = false

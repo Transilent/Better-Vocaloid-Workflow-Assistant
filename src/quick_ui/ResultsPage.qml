@@ -214,7 +214,7 @@ Item {
     }
     Component {
         id: renameComponent
-        UiDialog {
+        UiPopover {
             id: rename
             objectName: "resultsRenameDialog"
             property string job: ""
@@ -251,7 +251,7 @@ Item {
                 }
             }
             contentItem: ColumnLayout {
-                spacing: 8
+                spacing: 10
                 UiTextField {
                     id: renameField
                     Layout.fillWidth: true
@@ -260,17 +260,17 @@ Item {
                     placeholderText: qsTr("歌名")
                     onAccepted: rename.save()
                 }
-            }
-            footer: RowLayout {
-                Item { Layout.fillWidth: true }
-                ResultsControls.Action { text: qsTr("取消"); onClicked: rename.close() }
-                ResultsControls.Action {
-                    text: qsTr("保存歌名")
-                    primary: true
-                    enabled: !page.busy && !!renameField.text.trim() && page.selected === rename.job
-                    onClicked: rename.save()
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    ResultsControls.Action { text: qsTr("取消"); onClicked: rename.close() }
+                    ResultsControls.Action {
+                        text: qsTr("保存歌名")
+                        primary: true
+                        enabled: !page.busy && !!renameField.text.trim() && page.selected === rename.job
+                        onClicked: rename.save()
+                    }
                 }
-                Item { width: 12 }
             }
         }
     }
@@ -285,21 +285,22 @@ Item {
     }
     Component {
         id: detailsLogComponent
-        UiDialog {
+        UiInspectorDrawer {
             id: detailsLog
             objectName: "resultsDetailsLogDialog"
             theme: page.theme
             title: qsTr("处理日志")
-            width: Math.min(670, page.width - 40)
+            preferredWidth: 580
             property string body: ""
             function openWith(text) {
                 body = text
                 open()
             }
             contentItem: ColumnLayout {
+                spacing: 10
                 ScrollView {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 280
+                    Layout.fillHeight: true
                     contentWidth: availableWidth
                     clip: true
                     UiTextArea {

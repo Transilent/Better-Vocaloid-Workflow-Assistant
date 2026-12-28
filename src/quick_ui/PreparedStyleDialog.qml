@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
 
-UiDialog {
+UiPopover {
     id: dialog
     objectName: "preparedStyleDialog"
     required property QtObject actions
@@ -21,7 +21,8 @@ UiDialog {
     ]
     width: Math.min(600, parent ? parent.width - 40 : 600)
     title: qsTr("收藏原唱风格…")
-    closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+    closePolicy: busy ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+    showCloseButton: !busy
 
     function showProfile(value) {
         if (!value.available) return

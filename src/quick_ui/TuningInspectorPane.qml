@@ -20,10 +20,15 @@ Item {
             id: cardContent
             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
             anchors.margins: 8; spacing: 4
-            Flow {
-                Layout.fillWidth: true; spacing: 5
-                UiBadge { theme: page.theme; text: reviewCard.modelData.timeText }
-                UiBadge { theme: page.theme; text: reviewCard.modelData.trackName }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 6
+                DawControls.Small {
+                    Layout.fillWidth: true
+                    font.family: page.theme.monoFont
+                    font.features: ({"tnum": 1})
+                    color: page.theme.text
+                    text: [reviewCard.modelData.timeText, reviewCard.modelData.trackName].filter(Boolean).join(" · ")
+                }
                 UiBadge { theme: page.theme; text: reviewCard.modelData.label }
             }
             DawControls.Small {

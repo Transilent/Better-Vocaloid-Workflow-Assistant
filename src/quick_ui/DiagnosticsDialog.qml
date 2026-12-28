@@ -4,16 +4,15 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
 
-UiDialog {
+UiInspectorDrawer {
     id: dialog
     objectName: "diagnosticsDialog"
     pageScoped: false
     required property QtObject controller
     readonly property var diagnostic: controller.diagnostics
-    closePolicy: Popup.CloseOnEscape
+    preferredWidth: 660
+    title: dialog.tr("问题排查与反馈")
     padding: Math.round(16 * theme.scale)
-    width: Math.min(parent ? parent.width - 36 : 780, Math.round(780 * theme.scale))
-    height: Math.min(parent ? parent.height - 36 : 580, Math.round(580 * theme.scale))
 
     function tr(message) { return controller.text(message) }
     function sync() {
@@ -29,13 +28,6 @@ UiDialog {
 
     contentItem: ColumnLayout {
         spacing: Math.round(8 * theme.scale)
-        Text {
-            Layout.fillWidth: true
-            text: dialog.tr("问题排查与反馈")
-            color: dialog.theme.text
-            font.pixelSize: Math.round(18 * theme.scale)
-            font.weight: Font.DemiBold
-        }
         Rectangle {
             Layout.fillWidth: true
             radius: Math.round(8 * theme.scale)
@@ -163,7 +155,7 @@ UiDialog {
                 onClicked: dialog.controller.revealExportedBundle()
             }
         }
-        RowLayout {
+        Flow {
             id: diagActionRow
             Layout.fillWidth: true
             spacing: Math.round(7 * dialog.theme.scale)
@@ -212,7 +204,6 @@ UiDialog {
                 text: dialog.tr("日志目录")
                 onClicked: dialog.controller.openDiagnosticLogs()
             }
-            Item { Layout.fillWidth: true }
             UiButton {
                 objectName: "refreshDiagnostics"
                 theme: dialog.theme

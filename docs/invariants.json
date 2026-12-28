@@ -248,6 +248,17 @@
       "guard": "tests/test_ui_modal_and_atom_guards.py::ModalGuards.test_shell_modal_lifecycle"
     },
     {
+      "id": "ui.liquid_glass_redesign_guards",
+      "area": ["ui", "qml", "design"],
+      "severity": "must",
+      "rule": "VWA Quick UI MUST stay on the unified atomic/scaffold architecture: total blocking UiDialog instances <= 18 (lightweight params/pickers use non-blocking UiPopover, reference/log/tool sheets use UiInspectorDrawer), 0 nested UiCard/UiGroupedSection containers outside core/, all 9 workspace pages mount one of the 3 core scaffolds, and page-nested overlays MUST NOT bind VwaTheme.backdropSource directly.",
+      "anchor": "src/quick_ui/core/UiSurface.qml",
+      "guard": [
+        "tests/test_ui_modal_and_atom_guards.py::ModalGuards.test_modal_ownership",
+        "tests/test_ui_modal_and_atom_guards.py::ModalGuards.test_page_scaffolds"
+      ]
+    },
+    {
       "id": "packaging.inplace_updater_quick_ui_path_compat",
       "area": ["packaging", "ui", "updates"],
       "severity": "must",

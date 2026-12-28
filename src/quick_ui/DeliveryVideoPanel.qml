@@ -608,11 +608,11 @@ UiCard {
             }
         }
     }
-    UiDialog {
+    UiInspectorDrawer {
         id: framePicker
         theme: page.theme
         title: qsTr("从原视频取帧")
-        width: 460
+        preferredWidth: 440
         contentItem: ColumnLayout {
             spacing: 12
             Image {

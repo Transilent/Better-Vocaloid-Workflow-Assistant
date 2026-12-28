@@ -1,8 +1,19 @@
 # VWA 前端 UI 重塑计划（暗色液态玻璃 × 苹果风极简骨架体系）
 
-> 制定日期：2026-12-27（状态：**已规划，待后续版本分 Wave 推进**）  
+> 制定日期：2026-12-27 ｜ 完工日期：2026-12-28（状态：**✅ Wave U0 – U4 全量落地**）  
 > 视觉与光学参考：**[CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces)**（[glass.cndy.dev](https://glass.cndy.dev)，Apache-2.0，移植自 `Kyant0/Shapes` + `Kyant0/AndroidLiquidGlass`）  
 > 主题基线：**暗色优先**（`ui.default_dark_theme_for_releases`），兼容亮色、`solid`、`reduceMotion` 与软件渲染降级。
+
+### 落地收官量化对比（Wave U0 → U4）
+
+| 指标 | 重塑前基线 | Wave U4 收官实测 | 架构守卫 |
+| :--- | :---: | :---: | :--- |
+| 阻塞模态弹窗（`UiDialog`） | 46 个（含 3 条 P0 叠弹窗） | **18 个**（-61%，0 叠弹窗） | `test_modal_ownership` + `ui.liquid_glass_redesign_guards` |
+| 非阻塞液态浮层（`UiPopover` + `UiInspectorDrawer`） | 0 个 | **23 个**（13 Popover + 10 Drawer） | `test_modal_ownership` |
+| 卡片套卡片（嵌套 `UiCard` / `UiGroupedSection`） | 18 处 | **0 处**（-100%） | `test_modal_ownership` |
+| 巨型页面行数（`Main` / `Preparation` / `Tuning` / `Chorus` / `Mixdown`） | 3,351 / 2,456 / 1,839 / 1,473 / 1,090 | **1,204 / 413 / 557 / 479 / 359** | `test_page_scaffolds` |
+| 全局右侧挤压栏（`ArtifactDrawer`） | 挤压 260–480px | **彻底移除**（并入 `SongHubPopover` + `StagePeekPopover`） | `test_modal_ownership` |
+| 统一表面与 3 套页面骨架 | 3 份重复 bevel shader、0 套页面骨架 | **唯一 `UiSurface`（G2 Squircle + 3 份 `.qsb`）+ 3 套核心骨架覆盖 9/9 页面** | `test_shared_controls` + `test_page_scaffolds` |
 
 ---
 

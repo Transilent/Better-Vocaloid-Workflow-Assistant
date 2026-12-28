@@ -56,12 +56,12 @@ Item {
                     font.pixelSize: 18
                     font.bold: true
                     color: page.theme.text
+                    HoverHandler { id: deliveryHeaderHover }
+                    ToolTip.visible: deliveryHeaderHover.hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("合成成品视频（换音轨 / 做歌词 PV / 一图流），并一键整理投稿封面与文案。")
                 }
-                DeliveryControls.Caption {
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
-                    text: qsTr("合成成品视频（换音轨 / 做歌词 PV / 一图流），并一键整理投稿封面与文案。")
-                }
+                Item { Layout.fillWidth: true }
             }
         }
         masterContent: DeliveryVideoPanel { page: page; referenceText: publication.referenceText }

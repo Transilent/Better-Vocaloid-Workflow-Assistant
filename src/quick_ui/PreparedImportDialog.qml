@@ -3,11 +3,11 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
 
-UiDialog {
+UiPopover {
     id: dialog
     objectName: "preparedImportDialog"
     property var plan: ({})
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     title: qsTr("确认带入的文件")
     width: parent ? Math.min(parent.width - 40, 540 * theme.scale) : 540
 

@@ -54,7 +54,7 @@ PreparationControls.Group {
                 PreparationControls.Setting {
                     visible: !page.importing && page.draft.voice_mode !== "single"
                     title: page.t("和声串音处理")
-                    detail: page.t("原始保留分离结果，轻度减少重复人声，强化进一步清理串音。齐唱时可保留叠音。")
+                    helpText: page.t("原始保留分离结果，轻度减少重复人声，强化进一步清理串音。齐唱时可保留叠音。")
                     action: PreparationControls.Choice {
                         objectName: "preparationPartitionPolicy"
                         fieldLabel: page.t("和声串音处理")
@@ -143,7 +143,7 @@ PreparationControls.Group {
                     objectName: "preparationAnalysisDereverbRow"
                     visible: page.projectMode
                     title: page.t("扒谱前自动去混响（不影响导出干声）")
-                    detail: page.t("高混响人声自动生成干声供扒谱与音高提取，不改变导出的干声音频。")
+                    helpText: page.t("高混响人声自动生成干声供扒谱与音高提取，不改变导出的干声音频。")
                     action: RowLayout {
                         spacing: 8
                         PreparationControls.Action {

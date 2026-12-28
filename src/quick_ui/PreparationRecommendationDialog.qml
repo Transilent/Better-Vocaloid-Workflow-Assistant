@@ -4,7 +4,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
 
-UiDialog {
+UiInspectorDrawer {
     required property var page
     readonly property QtObject dialogTheme: page.theme
     id: recommendationDialog
@@ -17,8 +17,7 @@ UiDialog {
     }
     theme: dialogTheme
     title: page.t("准备方案")
-    width: Math.min(parent ? parent.width - 36 : 740, Math.round(740 * theme.scale))
-    height: Math.min(parent ? parent.height - 28 : 680, Math.round(680 * theme.scale))
+    preferredWidth: 660
     onOpened: page.sources.recommendCards(page.draft.language)
     onClosed: page.sources.clearRecommendation()
     contentItem: ColumnLayout {

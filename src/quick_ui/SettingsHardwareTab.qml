@@ -43,7 +43,7 @@ ColumnLayout {
         }
         SettingsControls.Setting {
             title: page.t("WASAPI 独占模式")
-            detail: page.t("降低播放延迟；开启期间其他软件可能暂时无声，不可用时自动回退共享模式。")
+            helpText: page.t("降低播放延迟；开启期间其他软件可能暂时无声，不可用时自动回退共享模式。")
             action: SettingsControls.Check { settingsPage: page;
                 objectName: "settingsAudioExclusiveMode"
                 key: "audio_exclusive_mode"

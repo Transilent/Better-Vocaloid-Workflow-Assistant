@@ -61,7 +61,7 @@ ColumnLayout {
         }
         SettingsControls.Setting {
             title: page.t("显示「真人人声修音」工作区")
-            detail: page.t("只用虚拟歌手时，可以隐藏修音入口，简化导航。随时可在这里重新开启。")
+            helpText: page.t("只用虚拟歌手时，可以隐藏修音入口，简化导航。随时可在这里重新开启。")
             action: SettingsControls.Check { settingsPage: page;
                 objectName: "settingsShowChorusWorkspace"
                 key: "show_chorus_workspace"

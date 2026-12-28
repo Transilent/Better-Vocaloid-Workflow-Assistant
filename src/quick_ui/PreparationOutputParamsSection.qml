@@ -96,7 +96,7 @@ PreparationControls.Group {
     PreparationControls.Setting {
         visible: (page.projectMode || page.injecting) && page.hasParamFormat
         title: page.t("自动附加和声轨")
-        detail: page.t("为 SVP、USTX、ACEP、VPR/VPRX、VSQX 添加可编辑的白盒和声轨，保留主唱，无需重新分离。")
+        helpText: page.t("为 SVP、USTX、ACEP、VPR/VPRX、VSQX 添加可编辑的白盒和声轨，保留主唱，无需重新分离。")
         action: PreparationControls.Choice {
             objectName: "preparationAutoHarmony"
             fieldLabel: page.t("自动附加和声轨")
@@ -115,7 +115,7 @@ PreparationControls.Group {
         objectName: "preparationSvpVersionRow"
         visible: page.projectMode && page.selectedFormats.includes("svp")
         title: page.t("SynthV 工程版本")
-        detail: page.t("SV1 通用版在 SV1/SV2 都能开且支持在 VWA 手绘音高；SV2 专用版写入原生绝对音高，在 VWA 里只读。")
+        helpText: page.t("SV1 通用版在 SV1/SV2 都能开且支持在 VWA 手绘音高；SV2 专用版写入原生绝对音高，在 VWA 里只读。")
         action: UiSegmentedControl {
             objectName: "preparationSvpVersion"
             theme: page.theme; implicitWidth: 424
@@ -144,7 +144,7 @@ PreparationControls.Group {
             visible: !page.injecting && page.hasPitchFormat
             Layout.fillWidth: true
             title: page.t("音高与参数写入")
-            detail: page.t("控制导出的工程是否带原唱音高线，以及是否自动填入响度、气声等参数。")
+            helpText: page.t("控制导出的工程是否带原唱音高线，以及是否自动填入响度、气声等参数。")
             action: UiSegmentedControl {
                 objectName: "preparationExpressionTier"
                 theme: page.theme; implicitWidth: 340
@@ -333,7 +333,7 @@ PreparationControls.Group {
         readonly property bool legacyMode: page.draft.separator_model === "roformer"
             || page.draft.separator_model === "roformer_onnx"
         title: page.t("分离质量")
-        detail: {
+        helpText: {
             if (legacyMode)
                 return page.t("当前使用旧版兼容引擎，建议切换为“高质三轨”获得更干净的效果。")
             if (singleVoice && page.draft.separator_model === "duality")

@@ -133,18 +133,11 @@ ColumnLayout {
                             ToolTip.visible: locationHover.hovered && !!text
                             ToolTip.text: text
                         }
-                        RowLayout {
+                        ResultsControls.TextNote {
                             Layout.fillWidth: true
                             visible: !!(entry.modelData.stages || []).length
-                            Repeater {
-                                model: entry.modelData.stages || []
-                                delegate: UiBadge {
-                                    required property string modelData
-                                    theme: page.theme
-                                    text: modelData
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
+                            text: (entry.modelData.stages || []).join(" · ")
+                            elide: Text.ElideRight
                         }
                         TapHandler {
                             onTapped: page.controller.selectTask(entry.modelData.jobId)
