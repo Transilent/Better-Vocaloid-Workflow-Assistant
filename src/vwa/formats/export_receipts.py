@@ -16,6 +16,7 @@ EXPORT_RECEIPT_SCHEMA_VERSION = 6  # Bump when export receipt cache-key structur
 PROJECT_EXPORTS_VERSION = 2
 VPRX_ADAPTER_VERSION = 1
 SVIP_COMPAT_VERSION = 1
+CCS_COMPAT_VERSION = 1
 VOCALOID_PITCH_VERSION = 1
 VOCALOID_ENGLISH_VERSION = 1
 STYLE_ADAPTER_VERSIONS = {'svp': 1, 'ustx': 1, 'acep': 1, 'vpr': 1, 'vsqx': 1, 'vprx': 1}
@@ -75,6 +76,8 @@ def project_signatures(job, request):
     for fmt in ('vpr', 'vprx'):
         if fmt in signatures:
             signatures[fmt] = fingerprint([signatures[fmt], VPRX_ADAPTER_VERSION])
+    if 'ccs' in signatures:
+        signatures['ccs'] = fingerprint([signatures['ccs'], CCS_COMPAT_VERSION])
     if 'svip' in signatures:
         signatures['svip'] = fingerprint([signatures['svip'], SVIP_COMPAT_VERSION])
     if 'vsqx' in signatures and request.get('export_pitch'):
@@ -121,6 +124,14 @@ def project_signatures(job, request):
         for fmt in signatures.keys() & set(HOSTS):
             signatures[fmt] = fingerprint([signatures[fmt], 'auto_harmony', mode])
     return signatures
+
+
+def audio_signature(source_hash, fmt, gain, wav_bit_depth='float32'):
+    if fmt != 'wav':
+        return fingerprint([2, source_hash, fmt, gain])
+    if wav_bit_depth == 'float32':
+        return fingerprint([1, source_hash, fmt])
+    return fingerprint([2, source_hash, fmt, gain, wav_bit_depth])
 
 
 def cached_output(job, path, signature, receipts):

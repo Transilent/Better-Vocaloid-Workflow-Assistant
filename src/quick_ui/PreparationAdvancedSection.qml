@@ -184,6 +184,21 @@ PreparationControls.Group {
                     }
                 }
                 PreparationControls.Setting {
+                    visible: !page.injecting && (page.draft.audio_formats || []).includes("wav")
+                    title: page.t("WAV 位深")
+                    action: PreparationControls.Choice {
+                        objectName: "preparationWavBitDepth"
+                        fieldLabel: page.t("WAV 位深")
+                        enabled: !page.locked
+                        implicitWidth: 300
+                        model: [{label: page.t("32-bit Float（无损默认）"), value: "float32"},
+                                {label: "24-bit PCM", value: "pcm24"},
+                                {label: page.t("16-bit PCM（兼容 CeVIO / VOCALOID）"), value: "pcm16"}]
+                        currentIndex: page.indexOf(model, page.draft.wav_bit_depth || "float32")
+                        onActivated: page.set("wav_bit_depth", currentValue)
+                    }
+                }
+                PreparationControls.Setting {
                     title: page.t("本次单独指定输出目录")
                     helpText: page.draft.output_directory || ""
                     detail: page.draft.output_directory || page.t("使用设置中的默认工程目录")

@@ -354,13 +354,28 @@ class PreparationTests(unittest.TestCase):
                 for _ in range(100):
                     QTest.qWait(50)
                     page = window.findChild(QObject, 'preparationPage')
-                    if page is not None:
+                    # The async loader exposes children before Component.onCompleted.
+                    if page is not None and page.property('visible'):
                         break
                 groups = window.property('navGroups').toVariant()
                 tuning = next(row for row in groups[0]['pages'] if row['route'] == 'tuning')
                 self.assertEqual(tuning['label'], controller.text('校对与快速调教'))
                 self.assertEqual(tuning['short'], controller.text('校对'))
                 self.assertIsNotNone(page, messages)
+                advanced = page.findChild(QObject, 'preparationAdvancedOptions')
+                advanced.setProperty('expanded', True)
+                controller.setPreparationField('audio_formats', ['wav'])
+                controller.setPreparationField('wav_bit_depth', 'pcm24')
+                QTest.qWait(80)
+                depth = page.findChild(QObject, 'preparationWavBitDepth')
+                self.assertTrue(depth.property('visible'), messages)
+                self.assertEqual(depth.property('currentIndex'), 1)
+                depth.setProperty('currentIndex', 2)
+                depth.activated.emit(2)
+                self.assertEqual(controller.preparation['wav_bit_depth'], 'pcm16')
+                controller.setPreparationField('audio_formats', ['flac'])
+                self.assertFalse(depth.property('visible'))
+                advanced.setProperty('expanded', False)
                 for field, name in [('lyrics', 'preparationLeadLyrics'), ('backing_lyrics', 'preparationBackingLyrics')]:
                     controller.setPreparationField(field, 'One，two！\n三。')
                     QTest.qWait(120)

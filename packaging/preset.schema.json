@@ -433,6 +433,13 @@
                 "include_instrumental": {
                   "type": "boolean"
                 },
+                "wav_bit_depth": {
+                  "enum": [
+                    "float32",
+                    "pcm24",
+                    "pcm16"
+                  ]
+                },
                 "auto_harmony_mode": {
                   "enum": [
                     "none",

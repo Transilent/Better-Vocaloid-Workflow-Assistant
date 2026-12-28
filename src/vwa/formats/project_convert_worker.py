@@ -33,6 +33,7 @@ from vwa.formats.project_convert_compat import (
     friendly_project_error,
     normalize_ufdata_pitch,
     patch_ustx_masked_curve,
+    prepare_ccs_project,
     prepare_diffsinger_project,
     strip_extended_prefix,
     verify_ufdata_pitch_output,
@@ -1350,7 +1351,7 @@ def _dump_and_verify_one(
     if options['pitch_mode'] == 'strip':
         _strip_project_pitch(sub_project)
 
-    draft = sub_project
+    draft = prepare_ccs_project(sub_project, language) if target_format == 'ccs' else sub_project
     if options['lyric_mode'] == 'adapt' and language == 'en' and target_format == 'svp':
         draft, _ = english_svp_project(draft)
     out_opts = _build_output_options(
@@ -1595,10 +1596,35 @@ def _verify_checked_output_timing(draft, reloaded, source_format):
         raise ValueError(detail)
 
 
+def _ccs_instrumentals(tracks, source_dir, destination, warnings):
+    from vwa.app.common import load_config
+    from vwa.app.worker_runner import run_worker_process
+    from vwa.formats.project_exports import encode_pcm16_companion
+
+    def run(command):
+        result = run_worker_process(command)
+        if result.returncode:
+            raise ValueError('CeVIO 伴奏转换失败：' + result.stderr[-300:])
+
+    converted = {}
+    result = []
+    for track in tracks:
+        source = (source_dir / track.audio_file_path).resolve()
+        if not source.is_file():
+            warnings.append(f'找不到伴奏文件，已略过：{source.name}')
+            continue
+        if source not in converted:
+            path = destination / f'vwa-ccs-{len(converted)}.wav'
+            encode_pcm16_companion(source, path, load_config()['ffmpeg'], run, lambda: None)
+            converted[source] = path
+        result.append(track.model_copy(update={'audio_file_path': str(converted[source])}))
+    return result
+
+
 def _handle_convert(payload: dict[str, Any]) -> dict[str, Any]:
-    if (payload['source_format'] in ('vpr', 'vprx') and payload['target_format'] in ('vpr', 'vprx')
+    if (payload['source_format'] in ('vpr', 'vprx') and payload['target_format'] in ('vpr', 'vprx', 'ccs')
             and payload['options']['include_instrumental']):
-        # The destination archive embeds its media; there is no reason to
+        # The destination embeds or transcodes its media. No need to
         # expose internal WAVs in the user's output folder, even on failures.
         from vwa.app.vwa_io import resilient_tempdir
         with resilient_tempdir(prefix='vwa-vocaloid-media-') as scratch:
@@ -1840,6 +1866,8 @@ def _run_conversion(payload, *, draft_media_dir=None):
 
     results = []
     warnings: list[str] = []
+    if target_format == 'ccs' and inst_tracks:
+        inst_tracks = _ccs_instrumentals(inst_tracks, source_path.parent, Path(payload['audio_dir']), warnings)
     if source_format == 'svip3':
         if any(n.start_pos < 0 for t in chosen_vocals for n in t.note_list):
             raise ValueError('SVIP3 含零点前的唱音，当前跨格式不自动平移；请保留原工程。')

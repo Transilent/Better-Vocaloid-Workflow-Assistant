@@ -271,6 +271,74 @@ class FeedbackV2ClientTests(unittest.TestCase):
                 self.assertTrue(store.remove_ticket(tid))
                 self.assertEqual(store.public_rows(current_version='4.2.2'), [])
 
+    @patch('vwa.app.feedback_client.time.sleep')
+    @patch('vwa.app.vwa_net.direct_urlopen')
+    def test_retry_all_endpoints_reuses_upload(self, opener, sleep):
+        from io import BytesIO
+        import ssl
+        from urllib.error import HTTPError, URLError
+
+        opener.side_effect = [
+            URLError(TimeoutError()), BytesIO(b'{"ok":true,"salt":"abc","difficulty":1}'),
+            ssl.SSLError('read'), TimeoutError(), BytesIO(b'{"ok":true,"ticket_id":"X"}'),
+            HTTPError('local', 503, 'busy', {}, BytesIO()), BytesIO(b'{"items":[{"found":true}]}'),
+        ]
+        messages = []
+        with patch('urllib.request.urlopen', side_effect=AssertionError('proxy bypass')):
+            result = fc.submit_app_feedback({'description': 'test'}, progress=messages.append)
+            self.assertEqual(result['ticket_id'], 'X')
+            self.assertEqual(fc.fetch_ticket_statuses([{'ticket_id': 'X', 'status_token': 'T'}]),
+                             [{'found': True}])
+        calls = opener.call_args_list
+        self.assertEqual([c.kwargs['timeout'] for c in calls], [20, 20, 45, 45, 45, 15, 15])
+        uploads = [c.args[0] for c in calls[2:5]]
+        self.assertTrue(uploads[0].get_header('Idempotency-key'))
+        self.assertEqual(len({req.get_header('Idempotency-key') for req in uploads}), 1)
+        self.assertEqual(len({req.data for req in uploads}), 1)
+        self.assertEqual(sum('重试' in msg for msg in messages), 3)
+        self.assertTrue(sleep.called)
+
+    @patch('vwa.app.feedback_client.time.sleep')
+    @patch('vwa.app.vwa_net.direct_urlopen')
+    def test_cancel_retry_and_permanent_error(self, opener, sleep):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        opener.side_effect = TimeoutError()
+        with self.assertRaises(InterruptedError):
+            fc.request_challenge(cancel_check=lambda: sleep.called)
+        self.assertEqual(opener.call_count, 1)
+        sleep.assert_called_once()
+        opener.side_effect = HTTPError('local', 400, 'bad', {}, BytesIO(b'{"error_code":"challenge_expired"}'))
+        with self.assertRaises(fc.FeedbackSubmitError) as caught:
+            fc.request_challenge()
+        self.assertEqual(caught.exception.error_code, 'challenge_expired')
+        self.assertTrue(caught.exception.should_fallback)
+        self.assertEqual(opener.call_count, 2)
+
+    @patch('vwa.app.feedback_client.time.sleep')
+    @patch('vwa.app.vwa_net.direct_urlopen')
+    def test_gateway_retry_budget_and_expired_upload(self, opener, sleep):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        opener.side_effect = [HTTPError('local', status, 'busy', {}, BytesIO()) for status in (502, 503, 504)]
+        with self.assertRaises(fc.FeedbackSubmitError) as caught:
+            fc.request_challenge()
+        self.assertEqual(caught.exception.status_code, 504)
+        self.assertEqual(opener.call_count, 3)
+        self.assertTrue(sleep.called)
+        opener.reset_mock()
+        opener.side_effect = [
+            BytesIO(b'{"ok":true,"salt":"abc","difficulty":1}'), TimeoutError(),
+            HTTPError('local', 400, 'expired', {}, BytesIO(b'{"error_code":"challenge_expired"}')),
+        ]
+        with self.assertRaises(fc.FeedbackSubmitError) as caught:
+            fc.submit_app_feedback({'description': 'test'})
+        self.assertEqual(caught.exception.error_code, 'challenge_expired')
+        self.assertTrue(caught.exception.should_fallback)
+        self.assertEqual(opener.call_count, 3)
+
     def test_disabled_direct_submit_triggers_graceful_fallback(self):
         with _MockFeedbackServer(direct_enabled=False) as srv:
             with self.assertRaises(fc.FeedbackSubmitError) as ctx:
@@ -295,26 +363,14 @@ class FeedbackV2ClientTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
-            nav_calls: list[tuple[str, str]] = []
-            checked_updates: list[bool] = []
-            scanned_storage: list[bool] = []
-            shown_diag: list[bool] = []
-
-            class FakeOwner(QObject):
-                def navigate(self, route):
-                    nav_calls.append(('navigate', route))
-
-                def openSettingsTab(self, tab):
-                    nav_calls.append(('settingsTab', tab))
-
-                def pushToast(self, _msg, _kind='info'):
-                    return
+            from vwa.ui.quick_support import QuickSupport
+            from vwa.ui.quick_bridge import QuickBridge
 
             class FakeSupport(QObject):
                 def __init__(self):
                     super().__init__()
                     self.version = '4.2.2'
-                    self.owner = FakeOwner(self)
+                    self.owner = MagicMock(spec_set=QuickBridge)
                     self.state = MagicMock(values={'ui_language': 'zh-CN'})
                     self.journal = MagicMock()
 
@@ -336,15 +392,6 @@ class FeedbackV2ClientTests(unittest.TestCase):
                 def _open_external_url(self, _url):
                     return True
 
-                def checkUpdates(self):
-                    checked_updates.append(True)
-
-                def scanStorage(self):
-                    scanned_storage.append(True)
-
-                def showDiagnostics(self):
-                    shown_diag.append(True)
-
             support = FakeSupport()
             bridge = QuickFeedbackBridge(support, data_root=root)
             try:
@@ -363,16 +410,25 @@ class FeedbackV2ClientTests(unittest.TestCase):
                         self.assertFalse(bridge.dialog[field], field)
                     bridge.closeDialog()
 
-                bridge.runTicketAction('check_update', 'v4.2.3')
-                bridge.runTicketAction('open_components', '')
-                bridge.runTicketAction('open_storage', '')
-                bridge.runTicketAction('open_diagnostics', '')
-                self.assertIn(('settingsTab', 'about'), nav_calls)
-                self.assertIn(('navigate', 'components'), nav_calls)
-                self.assertIn(('settingsTab', 'storage'), nav_calls)
-                self.assertEqual(len(checked_updates), 1)
-                self.assertEqual(len(scanned_storage), 1)
-                self.assertEqual(len(shown_diag), 1)
+                actions = {
+                    'check_update': ('openSettingsTab', 'about', 'checkForUpdates'),
+                    'open_components': ('navigate', 'components', None),
+                    'open_storage': ('openSettingsTab', 'storage', 'refreshStorage'),
+                    'open_audio_settings': ('openSettingsTab', 'hardware', None),
+                    'open_diagnostics': (None, None, 'showDiagnostics'),
+                }
+                self.assertEqual(set(actions), fc.ALLOWED_ACTION_HINTS)
+                for hint, (navigation, tab, method) in actions.items():
+                    with self.subTest(hint=hint):
+                        # owner is an instance attribute assigned in QuickSupport.__init__.
+                        contract = MagicMock(spec_set=[*dir(QuickSupport), 'owner'])
+                        contract.owner = MagicMock(spec_set=QuickBridge)
+                        with patch.object(bridge, '_support', contract):
+                            bridge.runTicketAction(hint, 'v4.2.3' if hint == 'check_update' else '')
+                        if navigation:
+                            getattr(contract.owner, navigation).assert_called_once_with(tab)
+                        if method:
+                            getattr(contract, method).assert_called_once_with()
 
                 # Verify both new QML files compile cleanly under Qt6 QQmlEngine with 0 errors
                 engine = QQmlEngine()

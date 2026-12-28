@@ -113,6 +113,63 @@ def _is_ja_romaji_token(token: str) -> bool:
     return False
 
 
+def _kana_table():
+    rows = {'': 'あいうえお', 'k': 'かきくけこ', 'g': 'がぎぐげご', 's': 'さしすせそ',
+            'z': 'ざじずぜぞ', 't': 'たちつてと', 'd': 'だぢづでど', 'n': 'なにぬねの',
+            'h': 'はひふへほ', 'b': 'ばびぶべぼ', 'p': 'ぱぴぷぺぽ', 'm': 'まみむめも',
+            'r': 'らりるれろ'}
+    table = {prefix + v: k for prefix, row in rows.items() for v, k in zip('aiueo', row)}
+    table.update(n='ん', nn='ん', shi='し', chi='ち', tsu='つ', fu='ふ', ji='じ', dzu='づ',
+                 ya='や', yi='い', yu='ゆ', ye='いぇ', yo='よ', wa='わ', wi='うぃ', wu='う',
+                 we='うぇ', wo='を', she='しぇ', che='ちぇ', je='じぇ', vu='ゔ')
+    for prefix, base in zip(('ky', 'gy', 'sh', 'sy', 'j', 'jy', 'ch', 'ty', 'dy', 'ny',
+                             'hy', 'by', 'py', 'my', 'ry'), 'きぎししじじちちぢにひびぴみり', strict=True):
+        table.update({prefix + v: base + k for v, k in zip('auo', 'ゃゅょ')})
+    for prefix, base in (('f', 'ふ'), ('v', 'ゔ'), ('ts', 'つ')):
+        table.update({prefix + v: base + k for v, k in zip('aieo', 'ぁぃぇぉ')})
+    for token in _JA_ROMAJI_SYLLABLES - table.keys():
+        table[token] = table[token[:-1]] + table[token[-1]]
+    return table
+
+
+_CCS_KANA = _kana_table()
+
+
+def ccs_lyric(lyric, kana=None):
+    """Convert one recognized Japanese note, leaving controls and mixed text intact."""
+    token = lyric.strip().lower()
+    if token == '-':
+        return 'ー'
+    if not _is_ja_romaji_token(token):
+        return lyric
+    prefix = ''
+    if _GEMINATE_RE.match(token) or token.startswith('tch'):
+        prefix, token = 'っ', token[1:]
+    if token == 'nn':
+        token = 'n'
+    value = kana.to_hiragana(token) if kana else ''
+    return prefix + (value if re.fullmatch('[ぁ-ゖ]+', value) else _CCS_KANA[token])
+
+
+def prepare_ccs_project(project, language):
+    from vwa.app.common import ROOT
+    from vwa.app.vwa_io import bundled_export_module
+
+    draft = project.model_copy(deep=True)
+    if language == 'ja':
+        try:
+            kana = bundled_export_module(ROOT, 'wanakana.japanese')
+        except ImportError:
+            kana = None
+        for track in draft.track_list:
+            for note in getattr(track, 'note_list', ()):
+                lyric = ccs_lyric(note.lyric, kana)
+                if lyric != note.lyric:
+                    note.lyric = lyric
+                    note.pronunciation = None
+    return draft
+
+
 def detect_tracks_language(tracks) -> str:
     """Detect zh / ja / en from SingingTrack note lyrics, distinguishing Japanese romaji from English."""
     cjk = kana = latin_total = ja_romaji = en_strong = non_romaji = 0

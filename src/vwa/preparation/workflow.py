@@ -13,6 +13,7 @@ from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, refe
 from vwa.preparation.workflow_graph import default_graph, validate_graph
 
 EXPRESSION_TIERS = ('notes_only', 'pitch_only', 'full_reference')
+WAV_BIT_DEPTHS = ('float32', 'pcm24', 'pcm16')
 SVP_VERSIONS = ('sv1_compat', 'sv2_native')
 DEFAULT_SVP_VERSION = 'sv1_compat'
 REFERENCE_FLAGS = (
@@ -63,7 +64,7 @@ DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
                    'alignment_engine':DEFAULT_ALIGNMENT_ENGINE,'project_formats':['svp'],
                    'svp_version': DEFAULT_SVP_VERSION, 'auto_harmony_mode': 'none',
-                   'audio_formats':['wav'],'project_export_enabled':True,'audio_export_enabled':True,
+                   'wav_bit_depth':'float32','audio_formats':['wav'],'project_export_enabled':True,'audio_export_enabled':True,
                    'expression_tier':'pitch_only','export_pitch':True,'include_instrumental':True,'expression_density':'editable',
                    'performance_style':style_catalog.DEFAULT_STYLE_ID,'style_strength':.6,'style_scope':'lead','style_pitch':False,'style_detail':None,
                    'style_technique':style_catalog.DEFAULT_TECHNIQUE_ID,'technique_strength':.6,'technique_pitch':True,
@@ -73,7 +74,7 @@ DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 
                    'reference_mode':'local','subtitles_mode':'midi','dml_adapter':'auto','cpu_threads':0,
                    **REFERENCE_DETAIL_DEFAULTS}
 EXPORT_PREFERENCE_KEYS = ('project_export_enabled', 'audio_export_enabled', 'project_formats', 'audio_formats',
-                          'svp_version', 'auto_harmony_mode',
+                          'svp_version', 'wav_bit_depth', 'auto_harmony_mode',
                           'expression_tier', 'export_pitch', 'include_instrumental', 'reference_dynamics', 'reference_tension',
                           'reference_breathiness', 'reference_voicing', 'reference_falsetto', 'dynamics_strength', 'expression_density',
                           'performance_style', 'style_strength', 'style_scope','style_pitch','style_detail',
@@ -102,7 +103,7 @@ def validate_options(options):
         raise ValueError('Invalid shared-note suppression flag')
     choices.update(reference_mode=('local','netease'),subtitles_mode=('midi','netease'))
     choices.update(separation_flow=('cascade','independent'),
-                   svp_version=SVP_VERSIONS, auto_harmony_mode=AUTO_HARMONY_MODES,
+                   svp_version=SVP_VERSIONS, wav_bit_depth=WAV_BIT_DEPTHS, auto_harmony_mode=AUTO_HARMONY_MODES,
                    performance_style=tuple(PRESETS),
                    style_scope=('lead','all_vocals'))
     if any(result[key] not in values for key, values in choices.items()) or type(result['recognize_lyrics']) is not bool or type(result['analysis_dereverb']) is not bool:

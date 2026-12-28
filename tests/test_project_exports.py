@@ -23,6 +23,91 @@ class ProjectExportsTests(unittest.TestCase):
         os.environ['NUMBA_CACHE_DIR']=native_path(APP/'work/test-numba-cache')
         configure(Path(os.environ.get('VWA_TEST_V2M_ROOT', APP / 'dependencies/vocal2midi2')), pitch_only=True)
 
+    def test_stem_wav_depth_and_shared_headroom(self):
+        from vwa.formats.project_exports import audio_signature, export_audio
+        from vwa.preparation.artifact_cache import fingerprint
+
+        legacy = fingerprint([1, 'hash', 'wav'])
+        self.assertEqual(audio_signature('hash', 'wav', .5), legacy)
+        self.assertEqual(audio_signature('hash', 'wav', 1., 'float32'), legacy)
+        self.assertNotEqual(audio_signature('hash', 'wav', .5, 'pcm16'),
+                            audio_signature('hash', 'wav', .5, 'pcm24'))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            job = Path(tmp)
+            (job / 'audio').mkdir()
+            original = {}
+            for voice, peak in (('vocals', 2.), ('instrumental', .5)):
+                path = job / 'audio' / (voice + '.wav')
+                sf.write(path, np.full((4800, 2), peak), 48000, subtype='FLOAT')
+                original[path] = path.read_bytes()
+            request = dict(voice_mode='single', audio_formats=['wav'], project_formats=[], tools=load_config(False))
+            with patch('vwa.app.process_control.run_process', side_effect=AssertionError('Redundant encode')):
+                raw = export_audio(job, request)
+                self.assertTrue(outputs_intact(job, request))
+                self.assertEqual([job / row['file'] for row in raw], list(original))
+            for depth, subtype in [('pcm16', 'PCM_16'), ('pcm24', 'PCM_24')]:
+                request['wav_bit_depth'] = depth
+                self.assertFalse(outputs_intact(job, request))
+                rows = export_audio(job, request)
+                self.assertTrue(outputs_intact(job, request))
+                for row, src, peak in zip(rows, original, (.95, .2375), strict=True):
+                    path = job / row['file']
+                    self.assertEqual(path, job / 'exports/audio' / src.name)
+                    info = sf.info(path)
+                    self.assertEqual((info.subtype, info.samplerate, info.frames, info.channels),
+                                     (subtype, 48000, 4800, 2))
+                    self.assertEqual(row['wav_bit_depth'], depth)
+                    self.assertAlmostEqual(row['gain'], .475)
+                    self.assertAlmostEqual(float(sf.read(path)[0].max()), peak, delta=.00002)
+                    self.assertEqual(src.read_bytes(), original[src])
+                with patch('vwa.app.process_control.run_process', side_effect=AssertionError('Cache missed')):
+                    self.assertEqual(export_audio(job, request), rows)
+            request['wav_bit_depth'] = 'float32'
+            self.assertEqual(export_audio(job, request), raw)
+            self.assertTrue(outputs_intact(job, request))
+
+    def test_ccs_lyrics_and_companions_in_both_export_paths(self):
+        import xml.etree.ElementTree as ET
+        from inference.API.ustx_api import save_ustx
+        from vwa.formats.project_convert_service import convert_project_file
+        from vwa.formats.project_exports import vsqx_audio_path, vsqx_audio_required
+        from vwa.formats.ustx_adapter import read_ustx
+
+        def verify(path, audio):
+            xml = ET.parse(path)
+            self.assertEqual([n.get('Lyric') for n in xml.findall('.//Note')], list('あなたのひとみわ'))
+            self.assertIn(str(audio), [u.get('FilePath') for u in xml.findall('.//Unit')])
+            info = sf.info(audio)
+            self.assertEqual((info.samplerate, info.channels, info.subtype), (44100, 2, 'PCM_16'))
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            job = Path(tmp)
+            folder = job / 'midi'
+            folder.mkdir(parents=True)
+            tokens = 'a na ta no hi to mi wa'.split()
+            notes = [SimpleNamespace(onset=i+.5, offset=i+1., pitch=60, lyric=t) for i, t in enumerate(tokens)]
+            save_ustx(notes, folder / 'vocals.ustx', tempo=120)
+            (job / 'audio').mkdir()
+            source = job / 'audio/instrumental.wav'
+            sf.write(source, np.full(48000, 1.25), 48000, subtype='FLOAT')
+            request = dict(voice_mode='single', language='ja', project_formats=['ccs', 'ustx'],
+                           audio_formats=[], export_pitch=False, tools=load_config(False))
+            self.assertTrue(vsqx_audio_required(job, request))
+            export_job(job, request)
+            verify(job / 'exports/voices.ccs', vsqx_audio_path(job))
+            self.assertTrue(outputs_intact(job, request))
+            with patch('vwa.formats.export_receipts.CCS_COMPAT_VERSION', 999):
+                self.assertFalse(outputs_intact(job, request))
+            ustx = job / 'exports/voices.ustx'
+            self.assertEqual([n['lyric'] for n in read_ustx(ustx)['voice_parts'][0]['notes']], tokens)
+            result = convert_project_file(ustx, 'ccs', job / 'converted')
+            self.assertEqual(result['detectedLanguage'], 'ja')
+            verify(result['outputs'][0]['path'], result['companionFiles'][0])
+            self.assertEqual(sf.info(source).subtype, 'FLOAT')
+            export_job(job, dict(request, language='en', project_formats=['ccs']))
+            xml = ET.parse(job / 'exports/voices.ccs')
+            self.assertEqual([n.get('Lyric') for n in xml.findall('.//Note')], tokens)
+
     def test_auto_harmony_exports(self):
         from inference.API.ustx_api import save_ustx
         from vwa.tuning.harmony_native import HOSTS

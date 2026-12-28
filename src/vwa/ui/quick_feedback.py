@@ -475,8 +475,13 @@ class QuickFeedbackBridge(QObject):
         self.ticketsChanged.emit()
         api_base = self._api_base
 
-        def work(_stop, _send):
-            return fetch_ticket_statuses(queryable, api_base=api_base)
+        def work(stop, send):
+            return fetch_ticket_statuses(queryable, api_base=api_base, cancel_check=stop.is_set, progress=send)
+
+        def progress(message):
+            if not only_open:
+                self._tickets_message = tr(message)
+                self.ticketsChanged.emit()
 
         def finish(items, error):
             self._tickets_busy = False
@@ -493,7 +498,7 @@ class QuickFeedbackBridge(QObject):
                 )
             self.ticketsChanged.emit()
 
-        self._status_lane.start('feedback-status-refresh', work, finish)
+        self._status_lane.start('feedback-status-refresh', work, finish, progress)
 
     @Slot()
     def startupRefreshOpenTickets(self):
@@ -567,7 +572,7 @@ class QuickFeedbackBridge(QObject):
                 owner.openSettingsTab('about')
             elif hasattr(owner, 'navigate'):
                 owner.navigate('updates')
-            self._support.checkUpdates()
+            self._support.checkForUpdates()
             if hasattr(owner, 'pushToast'):
                 msg = (tr('正在检查新版本 {0}…', resolved_version)
                        if resolved_version else tr('正在检查可用更新…'))
@@ -580,7 +585,7 @@ class QuickFeedbackBridge(QObject):
                 owner.openSettingsTab('storage')
             elif hasattr(owner, 'navigate'):
                 owner.navigate('updates')
-            self._support.scanStorage()
+            self._support.refreshStorage()
         elif hint == 'open_audio_settings':
             if hasattr(owner, 'openSettingsTab'):
                 owner.openSettingsTab('hardware')

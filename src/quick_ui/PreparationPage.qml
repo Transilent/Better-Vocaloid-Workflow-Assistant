@@ -113,9 +113,7 @@ Rectangle {
     function name(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
     function set(key, value) { controller.setPreparationField(key, value) }
     function offerLrc(url) {
-        if (lyrics.lyricsText !== (draft.lyrics || ""))
-            set("lyrics", lyrics.lyricsText)
-        if (lyrics.lyricsText !== (draft.lyrics || "") || !sources.offerLocalLrc(url))
+        if (!lyrics.flushLead() || !sources.offerLocalLrc(url))
             return false
         showReference = true
         return true

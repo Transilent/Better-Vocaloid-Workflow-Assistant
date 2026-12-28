@@ -67,7 +67,7 @@ PREPARATION_KEYS = (
     'midi_backend', 'alignment_engine', 'project_formats', 'audio_formats',
     'project_export_enabled', 'audio_export_enabled', 'export_pitch',
     'include_instrumental', 'separation_flow', 'reference_mode', 'subtitles_mode',
-    'auto_harmony_mode', *_PREPARATION_EXPRESSION_KEYS,
+    'auto_harmony_mode', 'wav_bit_depth', *_PREPARATION_EXPRESSION_KEYS,
 )
 
 
@@ -133,6 +133,7 @@ _PREPARATION_OPTIONS = _object({
     'audio_formats': _array(_enum('wav', 'flac', 'mp3', 'ogg'), 0, 4, unique=True),
     'project_export_enabled': _BOOL, 'audio_export_enabled': _BOOL,
     'export_pitch': _BOOL, 'include_instrumental': _BOOL,
+    'wav_bit_depth': _enum('float32', 'pcm24', 'pcm16'),
     'auto_harmony_mode': _enum(*AUTO_HARMONY_MODES),
     'expression_tier': _enum('notes_only', 'pitch_only', 'full_reference'),
     'dynamics_strength': _number(0, 1),
@@ -140,7 +141,7 @@ _PREPARATION_OPTIONS = _object({
     **dict.fromkeys(REFERENCE_DETAIL_DEFAULTS, _BOOL),
     'separation_flow': _enum('cascade', 'independent'),
     'reference_mode': _enum('local', 'netease'), 'subtitles_mode': _enum('midi', 'netease'),
-}, (key for key in PREPARATION_KEYS if key not in (*_PREPARATION_EXPRESSION_KEYS, 'export_pitch', 'auto_harmony_mode')))
+}, (key for key in PREPARATION_KEYS if key not in (*_PREPARATION_EXPRESSION_KEYS, 'export_pitch', 'auto_harmony_mode', 'wav_bit_depth')))
 _BAND = _object({'type': _enum('highpass', 'lowshelf', 'bell', 'highshelf'),
                  'freq_hz': _number(10, 20000), 'gain_db': _number(-24, 24),
                  'q': _number(.1, 18), 'enabled': _BOOL})

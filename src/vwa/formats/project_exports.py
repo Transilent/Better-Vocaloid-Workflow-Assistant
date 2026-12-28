@@ -36,7 +36,7 @@ JAPANESE_VSQX_VOICE = {'default_lang_id': 0, 'default_comp_id': 'BCX538C32N67536
 
 
 from vwa.formats.export_receipts import (
-    PREPARATION_NATIVE_REFERENCE_FORMATS, cached_output, clean_base_request, commit_receipt, project_expression_request, project_signatures, read_receipts, _compact_receipt_value,
+    PREPARATION_NATIVE_REFERENCE_FORMATS, audio_signature, cached_output, clean_base_request, commit_receipt, project_expression_request, project_signatures, read_receipts, _compact_receipt_value,
 )
 from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options
 from vwa.state.task_contract import STYLE_PROFILE_FILE, read_style_profile, style_profile_path
@@ -161,10 +161,11 @@ def _audio_voices(job, request):
 
 
 def audio_inputs(job, request, receipts):
-    """One bounded peak scan per input revision; all compressed stems share gain."""
+    """One bounded peak scan per input revision; all encoded stems share gain."""
     sources = {voice: job/'audio'/(voice+'.wav') for voice in _audio_voices(job, request)}
     hashes = {voice: file_hash(path) for voice, path in sources.items()}
-    if not any(fmt != 'wav' for fmt in request.get('audio_formats',['wav'])):
+    if request.get('wav_bit_depth', 'float32') == 'float32' and not any(
+            fmt != 'wav' for fmt in request.get('audio_formats', ['wav'])):
         return hashes, 1.0, None
     import numpy as np
     import soundfile as sf
@@ -193,8 +194,10 @@ def audio_inputs(job, request, receipts):
     return hashes, gain, peaks
 
 
-def audio_signature(source_hash, fmt, gain):
-    return fingerprint([1,source_hash,fmt] if fmt=='wav' else [2,source_hash,fmt,gain])
+def _audio_output(source, fmt, depth):
+    if fmt == 'wav' and depth == 'float32':
+        return source
+    return source.parents[1] / 'exports/audio' / (source.stem + '.' + fmt)
 
 
 def outputs_intact(job, request):
@@ -222,13 +225,14 @@ def outputs_intact(job, request):
             return False
         if not request.get('audio_formats', ['wav']):
             return True
+        depth = request.get('wav_bit_depth', 'float32')
         hashes, gain, _ = audio_inputs(job, request, receipts)
         for voice in _audio_voices(job, request):
             source = job / 'audio' / (voice + '.wav')
             source_hash = hashes[voice]
             for fmt in request.get('audio_formats', ['wav']):
-                path = source if fmt == 'wav' else job / 'exports/audio' / (voice + '.' + fmt)
-                if not cached_output(job, path, audio_signature(source_hash, fmt, gain), receipts):
+                path = _audio_output(source, fmt, depth)
+                if not cached_output(job, path, audio_signature(source_hash, fmt, gain, depth), receipts):
                     return False
         return True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -540,7 +544,8 @@ def remove_pitch_data(path, fmt):
             atomic_write_bytes(path, json.dumps(data, ensure_ascii=False, sort_keys=False).encode('utf-8'))
 
 
-VOCALOID_PCM16_FORMATS = frozenset(('vsqx', 'vpr', 'vprx'))
+PCM16_FORMATS = frozenset(('vsqx', 'vpr', 'vprx', 'ccs'))
+VOCALOID_PCM16_FORMATS = PCM16_FORMATS
 
 
 def vsqx_audio_path(job):
@@ -548,7 +553,7 @@ def vsqx_audio_path(job):
 
 
 def vsqx_audio_required(job, request):
-    return (bool(VOCALOID_PCM16_FORMATS.intersection(request.get('project_formats',[])))
+    return (bool(PCM16_FORMATS.intersection(request.get('project_formats',[])))
             and request.get('include_instrumental',True)
             and (job/'audio/instrumental.wav').is_file())
 
@@ -557,10 +562,29 @@ def vsqx_audio_signature(job):
     return fingerprint([1, file_hash(job/'audio/instrumental.wav'), 'pcm_s16le', 44100, 2])
 
 
-def prepare_vsqx_audio(job, request, receipts):
-    """VSQX accepts only 44.1-kHz 16-bit WAV. Preserve the original float stem."""
+def encode_pcm16_companion(source, pending, ffmpeg, run, check):
+    """Write editor-compatible stereo audio, checking the decoded input and output."""
     import numpy as np
     import soundfile as sf
+
+    peak = 0.
+    for block in sf.blocks(str(source), blocksize=65536, dtype='float32', always_2d=True):
+        check()
+        if not np.isfinite(block).all():
+            raise ValueError('伴奏包含无效采样，无法导出。')
+        peak = max(peak, float(np.max(np.abs(block), initial=0)))
+    gain = .95 / peak if peak > 1 else 1.
+    run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-n', '-i', str(source),
+         '-map', '0:a:0', '-vn', '-af', f'volume={gain:.12g}', '-ar', '44100',
+         '-ac', '2', '-c:a', 'pcm_s16le', str(pending)])
+    info, original = sf.info(str(pending)), sf.info(str(source))
+    if (info.samplerate != 44100 or info.channels != 2 or info.subtype != 'PCM_16'
+            or not info.frames or abs(info.duration - original.duration) > 1 / 44100):
+        raise ValueError('伴奏转换后的格式或时长不一致。')
+    return gain
+
+
+def prepare_vsqx_audio(job, request, receipts):
     from vwa.app.process_control import run_process
     source, destination = job/'audio/instrumental.wav', vsqx_audio_path(job)
     signature = vsqx_audio_signature(job)
@@ -570,21 +594,11 @@ def prepare_vsqx_audio(job, request, receipts):
         return saved
     destination.parent.mkdir(parents=True,exist_ok=True)
     pending = destination.with_name('instrumental.pending.wav')
-    peak = 0.
-    for block in sf.blocks(str(source),blocksize=65536,dtype='float32',always_2d=True):
-        cancelled(job)
-        if not np.isfinite(block).all(): raise ValueError('伴奏包含无效采样，无法导出 VSQX。')
-        peak = max(peak,float(np.max(np.abs(block),initial=0)))
-    gain = .95/peak if peak>1 else 1.
-    tools = resolve_tools(request.get('tools',{}))
-    command = [tools['ffmpeg'],'-hide_banner','-loglevel','error','-y','-i',str(source),
-               '-map','0:a:0','-vn','-af',f'volume={gain:.12g}','-ar','44100','-ac','2','-c:a','pcm_s16le',str(pending)]
+    pending.unlink(missing_ok=True)
     try:
-        run_process(command,job,'export_vsqx_audio')
-        info, original = sf.info(str(pending)), sf.info(str(source))
-        if (info.samplerate!=44100 or info.channels!=2 or info.subtype!='PCM_16'
-                or abs(info.duration-original.duration)>1/44100):
-            raise ValueError('VSQX 伴奏转换后的格式或时长不一致。')
+        gain = encode_pcm16_companion(
+            source, pending, resolve_tools(request.get('tools', {}))['ffmpeg'],
+            lambda command: run_process(command, job, 'export_vsqx_audio'), lambda: cancelled(job))
         if vsqx_audio_signature(job)!=signature: raise ValueError('导出期间伴奏发生变化，请重试。')
         cancelled(job)
         preserved = preserve_changed_file(job,destination,receipts.get(destination.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
@@ -982,7 +996,10 @@ def export_projects(job, request):
         if svp_version not in ('sv1_compat', 'sv2_native'):
             raise ValueError('SVP 导出版本无效。')
         options = project_output_options(fmt, request['language'], svp_version=svp_version)
-        audio_source = vsqx_audio_path(job) if fmt in VOCALOID_PCM16_FORMATS and companion else instrumental
+        audio_source = vsqx_audio_path(job) if fmt in PCM16_FORMATS and companion else instrumental
+        if fmt == 'ccs':
+            from vwa.formats.project_convert_compat import prepare_ccs_project
+            score = prepare_ccs_project(score, request['language'])
         for track in score.track_list:
             if isinstance(track,InstrumentalTrack): track.audio_file_path=str(audio_source)
         signature = base_signatures[fmt] if clean else signatures[fmt]
@@ -1195,11 +1212,17 @@ def export_audio(job, request):
     formats=request.get('audio_formats',['wav'])
     if not formats:
         return []
+    depth = request.get('wav_bit_depth', 'float32')
+    pcm = {'pcm16': ('pcm_s16le', 'PCM_16'), 'pcm24': ('pcm_s24le', 'PCM_24')}
+    if depth != 'float32' and depth not in pcm:
+        raise ValueError('Invalid WAV bit depth')
     destination=job/'exports/audio'
     destination.mkdir(parents=True,exist_ok=True)
     voices=_audio_voices(job, request)
     codec={'flac':['-c:a','flac','-sample_fmt','s32','-compression_level','8'],
            'mp3':['-c:a','libmp3lame','-q:a','2'], 'ogg':['-c:a','libvorbis','-q:a','5']}
+    if depth in pcm:
+        codec['wav'] = ['-c:a', pcm[depth][0]]
     outputs=[]
     receipts=read_receipts(job)
     hashes, gain, peaks = audio_inputs(job, request, receipts)
@@ -1208,7 +1231,7 @@ def export_audio(job, request):
         atomic_json(job/'exports/receipts.json',receipts)
     gain_db = 20 * math.log10(gain)
     if gain < 1:
-        print(f'压缩分轨统一应用 {gain_db:.2f} dB 峰值衰减，保持声部之间的音量关系。增益已记录在导出报告中。',flush=True)
+        print(f'编码分轨统一应用 {gain_db:.2f} dB 峰值衰减，保持声部之间的音量关系。增益已记录在导出报告中。',flush=True)
     for voice in voices:
         source=job/'audio'/(voice+'.wav')
         source_hash=hashes[voice]
@@ -1216,14 +1239,14 @@ def export_audio(job, request):
         selected={}
         for fmt in formats:
             cancelled(job)
-            path=source if fmt=='wav' else destination/(voice+'.'+fmt)
-            signature=audio_signature(source_hash,fmt,gain)
+            path = _audio_output(source, fmt, depth)
+            signature = audio_signature(source_hash, fmt, gain, depth)
             selected[fmt]=cached_output(job,path,signature,receipts)
             if selected[fmt]:
                 from vwa.state.task_contract import index_export
                 index_export(job, selected[fmt], replace=True)
                 continue
-            if fmt=='wav':
+            if path == source:
                 selected[fmt]=commit_receipt(job,path,signature,receipts)
             else:
                 missing.append((fmt,path,path.with_name(voice+'.pending.'+fmt),signature))
@@ -1240,13 +1263,16 @@ def export_audio(job, request):
                 source_info=sf.info(str(source))
                 for fmt,path,pending,signature in missing:
                     info=sf.info(str(pending))
-                    tolerance=0 if fmt=='flac' else 4096
+                    if fmt == 'wav' and (info.format not in ('WAV', 'WAVEX') or info.subtype != pcm[depth][1]):
+                        raise ValueError('Unexpected WAV encoding: ' + path.name)
+                    tolerance = 0 if fmt in ('wav', 'flac') else 4096
                     if info.samplerate!=source_info.samplerate or info.channels!=source_info.channels or abs(info.frames-source_info.frames)>tolerance:
                         raise ValueError('音频导出的采样率、声道或时长不一致：'+path.name)
                     cancelled(job)
                     preserved = preserve_changed_file(job,path,receipts.get(path.relative_to(job).as_posix(),{}).get('sha256'),file_hash(pending))
                     pending.replace(path)
-                    selected[fmt]=commit_receipt(job,path,signature,receipts,gain=gain,gain_db=gain_db)
+                    details = {'wav_bit_depth': depth} if fmt == 'wav' else {}
+                    selected[fmt]=commit_receipt(job,path,signature,receipts,gain=gain,gain_db=gain_db,**details)
                     if preserved:
                         selected[fmt]['preserved_copy'] = preserved
                         atomic_json(job/'exports/receipts.json',receipts)
@@ -1254,7 +1280,7 @@ def export_audio(job, request):
                 for fmt,path,pending,signature in missing:
                     pending.unlink(missing_ok=True)
         for fmt in formats:
-            path=source if fmt=='wav' else destination/(voice+'.'+fmt)
+            path = _audio_output(source, fmt, depth)
             if not path.is_file() or path.stat().st_size==0:
                 raise ValueError('音频导出未生成有效文件：'+path.name)
             outputs.append(selected[fmt])
@@ -1270,12 +1296,11 @@ def export_job(job, request):
     styles=export_style(job,request)
     audio=export_audio(job,request)
     (job/'exports').mkdir(exist_ok=True)
-    compressed = [item for item in audio if item['file'].rsplit('.',1)[-1]!='wav']
-    gain = compressed[0].get('gain',1.) if compressed else 1.
+    gain = next((item['gain'] for item in audio if 'gain' in item), 1.)
     report={'projects':project,'styles':styles,'audio':audio,'timeline_offset_seconds':0,'cache_schema':3,
             'base_outputs':project['base_outputs'],'reference_handoff':project['reference_handoff'],
             'style_profile': export_style_profile(job, request, project),
-            'audio_encoding':{'gain':gain,'gain_db':20*math.log10(gain),
+            'audio_encoding':{'wav_bit_depth':request.get('wav_bit_depth','float32'),'gain':gain,'gain_db':20*math.log10(gain),
                               'policy':'shared_peak_headroom','original_wav_preserved':True}}
     atomic_json(job/'exports/report.json', _compact_receipt_value(report))
     print('工程与分轨音频导出完成。',flush=True)

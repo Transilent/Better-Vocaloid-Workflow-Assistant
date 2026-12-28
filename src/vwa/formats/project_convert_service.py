@@ -936,7 +936,8 @@ def _run_conversion_batch(payload, *, cancel=None, runner=None):
     try:
         if check():
             raise InterruptedError('已取消工程互转操作。')
-        if (payload['source_format'] in ('vpr', 'vprx') and payload['options']['include_instrumental']
+        if ((payload['source_format'] in ('vpr', 'vprx') or payload['target_format'] == 'ccs')
+                and payload['options']['include_instrumental']
                 and SPECS_BY_ID[payload['target_format']].supports_instrumental):
             companion_dir = Path(tempfile.mkdtemp(prefix='vwa-convert-media-', dir=output_dir))
             staged_payload['audio_dir'] = str(companion_dir)
@@ -982,7 +983,7 @@ def _run_conversion_batch(payload, *, cancel=None, runner=None):
             # This operation creates the directory. Remove only its known output
             # filenames (including an interrupted extraction), never recurse.
             for entry in companion_dir.iterdir():
-                if re.fullmatch(r'vwa-vprx-[0-9a-f]{20}-\d+-\d+\.wav|\.vwa-vprx-[A-Za-z0-9_]+', entry.name):
+                if re.fullmatch(r'vwa-ccs-\d+\.wav|vwa-vprx-[0-9a-f]{20}-\d+-\d+\.wav|\.vwa-vprx-[A-Za-z0-9_]+', entry.name):
                     entry.unlink(missing_ok=True)
             companion_dir.rmdir()
 

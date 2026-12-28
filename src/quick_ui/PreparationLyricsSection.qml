@@ -7,7 +7,31 @@ import "core"
 
 PreparationControls.Group {
     required property var page
-    readonly property alias lyricsText: leadLyrics.text
+    property bool syncing: false
+    property string lastLead: ""
+    property string lastBacking: ""
+
+    function syncLyrics() {
+        const incoming = page.controller.preparation
+        const lead = incoming.lyrics || ""
+        const backing = incoming.backing_lyrics || ""
+        syncing = true
+        // Unrelated draft updates must leave uncommitted typing alone.
+        if (lead !== lastLead && leadLyrics.text !== lead) leadLyrics.text = lead
+        if (backing !== lastBacking && backingLyrics.text !== backing) backingLyrics.text = backing
+        lastLead = lead
+        lastBacking = backing
+        syncing = false
+    }
+    function flushLead() {
+        if (leadLyrics.text !== (page.draft.lyrics || "")) page.set("lyrics", leadLyrics.text)
+        return leadLyrics.text === (page.draft.lyrics || "")
+    }
+    Component.onCompleted: syncLyrics()
+    Connections {
+        target: page.controller
+        function onDraftChanged() { referenceSection.syncLyrics() }
+    }
     id: referenceSection
     objectName: "preparationReferenceLyrics"
     visible: page.projectMode
@@ -118,7 +142,11 @@ PreparationControls.Group {
             objectName: "importLeadLyrics"
             text: page.t("导入本地歌词文件…")
             enabled: !page.locked
-            onClicked: { page.localLyrics.voice = "lead"; page.localLyrics.open() }
+            onClicked: {
+                if (!referenceSection.flushLead()) return
+                page.localLyrics.voice = "lead"
+                page.localLyrics.open()
+            }
         }
         PreparationControls.Caption { text: page.t("在此处拖入一个 .lrc 文件，填入主唱歌词。") }
         PreparationControls.Caption { text: page.t("保留标点和换行，有助于校对和调整唱腔时自动分句。") }
@@ -134,44 +162,51 @@ PreparationControls.Group {
                 placeholderText: page.t("粘贴主唱参考歌词…")
                 enabled: !page.locked
                 textFormat: TextEdit.PlainText
-                text: page.draft.lyrics || ""
-                onTextChanged: if (text !== (page.draft.lyrics || "")) page.sources.cancelLocalLrc()
-                onActiveFocusChanged: if (!activeFocus && text !== page.draft.lyrics) page.set("lyrics", text)
+                onTextChanged: if (!referenceSection.syncing) page.sources.cancelLocalLrc()
+                onActiveFocusChanged: if (!activeFocus) referenceSection.flushLead()
             }
         }
-        ColumnLayout {
+        UiSurface {
             id: lrcPreview
             readonly property var candidate: page.sources.localLrcPreview
             visible: !!candidate.text
             Layout.fillWidth: true
-            PreparationControls.Caption {
-                text: page.t("预览 LRC 歌词") + " · " + (lrcPreview.candidate.name || "")
-                font.bold: true
-            }
-            PreparationControls.Caption { text: page.t("只略过明确标注的译文。未标注的行会保留，请核对。") }
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 122
-                UiTextArea {
-                    objectName: "preparationLrcPreview"
-                    theme: page.theme
-                    color: page.theme.text
-                    readOnly: true
-                    wrapMode: TextEdit.Wrap
-                    text: lrcPreview.candidate.text || ""
+            tier: "recessed"
+            highlighted: true
+            implicitHeight: previewContents.implicitHeight + 24
+            ColumnLayout {
+                id: previewContents
+                anchors.fill: parent
+                anchors.margins: 12
+                PreparationControls.Caption {
+                    text: page.t("待导入的主唱 LRC 预览") + " · " + (lrcPreview.candidate.name || "")
+                    font.bold: true
                 }
-            }
-            RowLayout {
-                PreparationControls.Action {
-                    objectName: "cancelPreparationLrc"
-                    text: page.t("取消")
-                    onClicked: page.sources.cancelLocalLrc()
+                PreparationControls.Caption { text: page.t("只略过明确标注的译文。未标注的行会保留，请核对。") }
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 122
+                    UiTextArea {
+                        objectName: "preparationLrcPreview"
+                        theme: page.theme
+                        color: page.theme.text
+                        readOnly: true
+                        wrapMode: TextEdit.Wrap
+                        text: lrcPreview.candidate.text || ""
+                    }
                 }
-                PreparationControls.Action {
-                    objectName: "replacePreparationLrc"
-                    text: page.t("替换主唱歌词")
-                    enabled: !page.locked
-                    onClicked: page.sources.replaceLocalLrc()
+                RowLayout {
+                    PreparationControls.Action {
+                        objectName: "cancelPreparationLrc"
+                        text: page.t("取消")
+                        onClicked: page.sources.cancelLocalLrc()
+                    }
+                    PreparationControls.Action {
+                        objectName: "replacePreparationLrc"
+                        text: page.t("替换主唱歌词")
+                        enabled: !page.locked
+                        onClicked: page.sources.replaceLocalLrc()
+                    }
                 }
             }
         }
@@ -194,11 +229,11 @@ PreparationControls.Group {
                 theme: page.theme
                 color: page.theme.text
                 wrapMode: TextEdit.Wrap
+                id: backingLyrics
                 objectName: "preparationBackingLyrics"
                 placeholderText: page.t("粘贴和声参考歌词…")
                 enabled: !page.locked
                 textFormat: TextEdit.PlainText
-                text: page.draft.backing_lyrics || ""
                 onActiveFocusChanged: if (!activeFocus && text !== page.draft.backing_lyrics) page.set("backing_lyrics", text)
             }
         }

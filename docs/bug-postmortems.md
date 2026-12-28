@@ -281,3 +281,15 @@ Independent dialogs owned their scrims and opened successors before exit animati
 ## Release and migration drift after independent metadata changes
 
 Duplicated defaults and file lists let worker validation, ticket migration and release metadata diverge. Validation now uses the configured default. Both migration paths preserve the local ticket store. Release checks compare MCP versions and native source hashes and require a valid metadata revision before channel publication. Regression coverage lives in `tests/test_backend_contracts.py`, `tests/test_storage_paths_and_recovery.py`, `tests/test_packaging_safety.py` and `tests/test_release_gate_and_catalog.py`. CI hygiene checks test references after suite renames.
+
+## 2026-12-28 · Feedback, CeVIO and lyric import
+
+- **Ticket actions.** The test double repeated stale support method names. Exercise every allowed hint against the actual QuickSupport and QuickBridge interfaces, including the settings destination.
+- **Feedback timeouts.** Three independent HTTP calls bypassed proxy settings and lost transient failures. Use one cancellable retry policy across challenge, upload and status. Replay the same serialized upload and idempotency key. Surface expired challenges without replaying a rejected request. Both feedback regressions live in `test_feedback_v2_client.py`.
+- **CeVIO Japanese lyrics.** Ambiguous Latin syllables reached the editor without a Japanese reading. Normalize recognized Japanese notes on a private CCS copy in both writers. `test_project_convert.py` covers fallback spellings, controls and cancellation.
+- **CeVIO accompaniment.** Project writers assumed float analysis stems were suitable for every editor. Verify stereo 44.1 kHz PCM16 companions separately from stem preferences and invalidate old CCS receipts. `test_project_exports.py` reads both exported projects and their linked audio.
+- **Repeated LRC imports.** Editable text lost synchronization while unrelated draft updates dismissed the preview. Flush pending input, synchronize both editors on draft changes and apply the candidate to the current song’s latest draft. `test_ui_prep_and_results.py` covers editing, replacement and clearing in Qt.
+
+### Stem export decision · Wrap
+
+Keep the existing FFmpeg process and soundfile checks. Apply one measured gain to all encoded outputs. The default float WAV retains its original path and signature. PCM depth belongs in export receipts only, so switching depth cannot invalidate separation or change the analysis input.

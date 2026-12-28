@@ -11,12 +11,16 @@ import json
 from pathlib import Path
 import re
 import secrets
+import ssl
+import time
+from http.client import IncompleteRead
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 import zipfile
 
+from vwa.app import vwa_net
 from vwa.app.support_info import (
     FEEDBACK_BASE_URL,
     FEEDBACK_CATEGORIES,
@@ -64,6 +68,7 @@ ACTION_HINT_LABELS = {
 _SEMVER_RE = re.compile(r'^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
 _FALLBACK_ERROR_CODES = frozenset((
     'direct_submit_disabled',
+    'challenge_expired',
     'storage_quota_exceeded',
     'rate_limited',
     'network_error',
@@ -231,11 +236,13 @@ def _parse_http_error(exc: urllib.error.HTTPError, default_fallback: str = FEEDB
     raw = ''
     try:
         raw = exc.read().decode('utf-8', 'replace')
-    except OSError:
+    except (OSError, IncompleteRead):
         raw = ''
     try:
         doc = json.loads(raw) if raw.strip() else {}
     except ValueError:
+        doc = {}
+    if not isinstance(doc, dict):
         doc = {}
     code = str(doc.get('error_code') or f'http_{exc.code}')
     message = str(doc.get('message') or f'反馈服务返回异常（HTTP {exc.code}）。')
@@ -254,7 +261,39 @@ def _parse_http_error(exc: urllib.error.HTTPError, default_fallback: str = FEEDB
     )
 
 
-def request_challenge(*, api_base: str = FEEDBACK_API_BASE, timeout: float = 15.0) -> dict:
+def _request_json(req, timeout, message, cancel_check, progress, *, fallback=FEEDBACK_BASE_URL):
+    """Retry the same serialized request, including the upload idempotency key."""
+    # Poll cancellation every 100 ms during the 0.6 s and 1.5 s backoffs.
+    for wait_steps in (0, 6, 15):
+        if wait_steps and progress:
+            progress(_mark_tr('反馈服务连接中断，正在重试…'))
+        for _ in range(wait_steps):
+            if cancel_check and cancel_check():
+                raise InterruptedError('已取消提交。')
+            time.sleep(0.1)
+        if cancel_check and cancel_check():
+            raise InterruptedError('已取消提交。')
+        try:
+            with vwa_net.direct_urlopen(req, timeout=timeout) as resp:
+                doc = json.loads(resp.read().decode('utf-8', 'replace'))
+                return doc if isinstance(doc, dict) else {}
+        except urllib.error.HTTPError as exc:
+            with exc:
+                error = _parse_http_error(exc, default_fallback=fallback)
+            if exc.code not in (502, 503, 504):
+                raise error from None
+        except InterruptedError:
+            raise
+        except (OSError, IncompleteRead, ValueError) as exc:
+            # URLError, TLS failures and socket timeouts are OSError subclasses.
+            error = FeedbackSubmitError(f'{message}：{exc}', error_code='network_error', fallback_url=fallback)
+            if isinstance(getattr(exc, 'reason', exc), (ValueError, ssl.SSLCertVerificationError)):
+                raise error from None
+    raise error
+
+
+def request_challenge(*, api_base: str = FEEDBACK_API_BASE, timeout: float = 20.0,
+                      cancel_check=None, progress=None) -> dict:
     url = api_base.rstrip('/') + '/api/vwa/feedback/challenge'
     req = urllib.request.Request(
         url,
@@ -264,17 +303,7 @@ def request_challenge(*, api_base: str = FEEDBACK_API_BASE, timeout: float = 15.
             'User-Agent': 'VWA-Desktop/2.0',
         },
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            doc = json.loads(resp.read().decode('utf-8', 'replace'))
-    except urllib.error.HTTPError as exc:
-        raise _parse_http_error(exc) from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise FeedbackSubmitError(
-            f'无法连接反馈服务：{exc}',
-            error_code='network_error',
-            fallback_url=FEEDBACK_BASE_URL,
-        ) from None
+    doc = _request_json(req, timeout, '无法连接反馈服务', cancel_check, progress)
     if not isinstance(doc, dict) or not doc.get('ok'):
         raise FeedbackSubmitError(
             str((doc or {}).get('message') or '获取反馈校验参数失败。'),
@@ -309,7 +338,7 @@ def submit_app_feedback(
         category = 'bug'
 
     report(_mark_tr('正在连接反馈服务…'))
-    challenge = request_challenge(api_base=api_base, timeout=min(15.0, timeout))
+    challenge = request_challenge(api_base=api_base, timeout=min(20.0, timeout), cancel_check=cancel_check, progress=report)
     limits = challenge.get('limits') if isinstance(challenge.get('limits'), dict) else {}
     max_bundle = int(limits.get('max_bundle_bytes') or MAX_ATTACHMENT_BYTES)
     max_shot = int(limits.get('max_screenshot_bytes') or MAX_ATTACHMENT_BYTES)
@@ -371,17 +400,7 @@ def submit_app_feedback(
             'User-Agent': 'VWA-Desktop/2.0',
         },
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            doc = json.loads(resp.read().decode('utf-8', 'replace'))
-    except urllib.error.HTTPError as exc:
-        raise _parse_http_error(exc) from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise FeedbackSubmitError(
-            f'上传反馈失败：{exc}',
-            error_code='network_error',
-            fallback_url=FEEDBACK_BASE_URL,
-        ) from None
+    doc = _request_json(req, timeout, '上传反馈失败', cancel_check, report)
     if not isinstance(doc, dict) or not doc.get('ok') or not doc.get('ticket_id'):
         raise FeedbackSubmitError(
             str((doc or {}).get('message') or '反馈提交未返回有效工单号。'),
@@ -396,6 +415,8 @@ def fetch_ticket_statuses(
     *,
     api_base: str = FEEDBACK_API_BASE,
     timeout: float = 15.0,
+    cancel_check=None,
+    progress=None,
 ) -> list[dict]:
     """Batch-fetch public ticket progress via POST /api/vwa/feedback/status (chunks of 20)."""
     pairs = [
@@ -421,13 +442,7 @@ def fetch_ticket_statuses(
                 'User-Agent': 'VWA-Desktop/2.0',
             },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                doc = json.loads(resp.read().decode('utf-8', 'replace'))
-        except urllib.error.HTTPError as exc:
-            raise _parse_http_error(exc, default_fallback='') from None
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            raise FeedbackSubmitError(f'刷新反馈进度失败：{exc}', error_code='network_error') from None
+        doc = _request_json(req, timeout, '刷新反馈进度失败', cancel_check, progress, fallback='')
         if isinstance(doc, dict) and isinstance(doc.get('items'), list):
             results.extend(item for item in doc['items'] if isinstance(item, dict))
     return results

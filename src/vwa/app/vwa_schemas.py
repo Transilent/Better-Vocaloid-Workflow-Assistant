@@ -99,6 +99,7 @@ def _build_models():
         auto_harmony_mode: Literal["none", "upper_3rd", "lower_3rd", "dual_3rd", "octave_up", "octave_down"] = "none"
         svp_version: str = "sv1_compat"
         audio_formats: Any = None
+        wav_bit_depth: Literal["float32", "pcm24", "pcm16"] = "float32"
         export_pitch: Any = None
         include_instrumental: bool = True
         lyric_reference: Any = None

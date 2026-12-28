@@ -25,6 +25,7 @@ _CHOICES = {
     'partition_policy': workflow.PARTITION_POLICIES,
     'expression_tier': workflow.EXPRESSION_TIERS,
     'svp_version': workflow.SVP_VERSIONS,
+    'wav_bit_depth': workflow.WAV_BIT_DEPTHS,
     'auto_harmony_mode': workflow.AUTO_HARMONY_MODES,
     'input_mode': ('local', 'bilibili'),
     'voice_mode': ('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
@@ -55,7 +56,7 @@ _PERSIST_OPTION_KEYS = (
     'language', 'recognize_lyrics', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version', 'auto_harmony_mode',
-    'audio_formats', 'project_export_enabled', 'audio_export_enabled', 'export_pitch', 'analysis_dereverb',
+    'audio_formats', 'wav_bit_depth', 'project_export_enabled', 'audio_export_enabled', 'export_pitch', 'analysis_dereverb',
     'include_instrumental', 'subtitles_mode', 'expression_tier', 'dynamics_strength',
     *workflow.REFERENCE_FLAGS, *workflow.REFERENCE_DETAIL_DEFAULTS,
 )
@@ -133,6 +134,7 @@ def apply_preset(draft, payload):
     if not isinstance(graph, dict):
         raise ValueError('准备预设工作流格式无效。')
     preset_options = deepcopy(payload['options'])
+    preset_options.setdefault('wav_bit_depth', 'float32')
     preset_options.setdefault('auto_harmony_mode', 'none')
     values = {**draft.preferences(), **preset_options, **workflow.expression_options(preset_options)}
     if preset_options.get('voice_mode') == 'single' and 'single_separator' not in preset_options:
@@ -679,7 +681,7 @@ def _job_arguments(draft):
         raise ValueError('请先获取网易云歌词，或切换为本地填写。')
     execution = workflow.execution_options(options, midi_enabled=data['target'] != 'separation')
     if injection:
-        execution.update(injection=injection, audio_formats=['wav'], audio_export_enabled=True,
+        execution.update(injection=injection, audio_formats=['wav'], wav_bit_depth='float32', audio_export_enabled=True,
                          expression_tier='pitch_only', reference_mode='local', analysis_dereverb=False)
     single_sep = 'duality' if draft.separator_model == 'duality_karaoke' else draft.separator_model
     return dict(

@@ -76,7 +76,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
                reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True,
                partition_policy=None, suppress_shared_notes=None, backing_reference=None, injection=None,
-               auto_harmony_mode='none'):
+               auto_harmony_mode='none', wav_bit_depth='float32'):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     if type(analysis_dereverb) is not bool:
@@ -107,7 +107,9 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     projects=list(project_formats or [])
     audios=list(['wav'] if audio_formats is None else audio_formats)
     validate_options(projects,audios)
-    from vwa.preparation.workflow import AUTO_HARMONY_MODES
+    from vwa.preparation.workflow import AUTO_HARMONY_MODES, WAV_BIT_DEPTHS
+    if wav_bit_depth not in WAV_BIT_DEPTHS:
+        raise ValueError('Invalid WAV bit depth')
     if auto_harmony_mode not in AUTO_HARMONY_MODES:
         raise ValueError('Invalid automatic harmony mode')
     if svp_version not in ('sv1_compat', 'sv2_native'):
@@ -273,7 +275,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         **({'reference_calibration':saved_path(reference_calibration)} if reference_calibration else {}),
         "midi_steps": int(midi_steps), "bpm": bpm, "backing_lyrics": clean_lyrics(backing_lyrics, language=language),
         'auto_harmony_mode': auto_harmony_mode,
-        'project_formats':projects,'svp_version':svp_version,'audio_formats':audios,'export_pitch':bool(export_pitch),
+        'project_formats':projects,'svp_version':svp_version,'audio_formats':audios,'wav_bit_depth':wav_bit_depth,'export_pitch':bool(export_pitch),
         'project_export_enabled':bool(projects),'audio_export_enabled':bool(audios),
         **({'export_preferences':export_preferences} if export_preferences is not None else {}),
         'include_instrumental':bool(include_instrumental),'alignment_engine':alignment_engine,
@@ -1802,7 +1804,10 @@ def planned_steps(request, until=None):
     if until is not None and until not in {item[0] for item in STEPS}:
         raise ValueError('未知的结束阶段：'+str(until)+'。可选阶段：'+', '.join(item[0] for item in STEPS))
     target = validate_graph(request['workflow_graph']) if 'workflow_graph' in request else 'midi'
-    wants_exports=(bool(request.get('project_formats')) and target!='separation') or any(fmt!='wav' for fmt in request.get('audio_formats',['wav']))
+    formats = request.get('audio_formats', ['wav'])
+    wants_exports = (bool(request.get('project_formats')) and target != 'separation'
+                     or any(fmt != 'wav' for fmt in formats)
+                     or 'wav' in formats and request.get('wav_bit_depth', 'float32') != 'float32')
     enabled={'metadata','download','audio','separation'}
     if target!='separation' or until in ('midi','subtitles'):
         enabled.add('midi')
@@ -2047,7 +2052,8 @@ def main():
     parser.add_argument('--reference-phoneme-timing', action='store_true')
     parser.add_argument('--reference-mouth-opening', action='store_true')
     parser.add_argument('--reference-auto-breath', action='store_true')
-    from vwa.preparation.workflow import EXPRESSION_TIERS
+    from vwa.preparation.workflow import EXPRESSION_TIERS, WAV_BIT_DEPTHS
+    parser.add_argument('--wav-bit-depth', choices=WAV_BIT_DEPTHS, default='float32')
     parser.add_argument('--expression-tier', choices=EXPRESSION_TIERS)
     parser.add_argument('--reference-dynamics', action='store_true', help='Transfer reference dynamics to SVP loudness (experimental)')
     parser.add_argument('--dynamics-strength', type=float, default=.6, help='Reference dynamics amount, from 0 to 1')
@@ -2093,6 +2099,7 @@ def main():
                              parent=args.output_dir,
                              local_music=args.audio_file,
                              midi_backend=args.midi_backend,project_formats=args.project_formats,
+                             wav_bit_depth=args.wav_bit_depth,
                              audio_formats=[] if args.no_audio_export else args.audio_formats,
                              export_pitch=not args.no_pitch_curve,expression_tier=args.expression_tier,
                              stabilize_pitch_intonation=args.stabilize_pitch_intonation,

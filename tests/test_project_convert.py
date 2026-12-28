@@ -167,6 +167,38 @@ def _mixed_lyric_midi(path):
 
 
 class ProjectConvertServiceTests(unittest.TestCase):
+    def test_ccs_ja_syllables_and_controls_without_runtime(self):
+        from types import SimpleNamespace
+        from vwa.formats.project_convert_compat import ccs_lyric, detect_tracks_language
+
+        tokens = ('a na ta no hi to mi wa shi tsu chi fu ji zu si ti tu hu n nn wo '
+                  'kya sha cha nya hya mya rya gya ja bya pya fa fi fe fo va vi vu ve vo tto kka '
+                  'so me do go be - ー キ あ br R sil sp pau ap hello').split()
+        expected = ('あ な た の ひ と み わ し つ ち ふ じ ず し ち つ ふ ん ん を '
+                    'きゃ しゃ ちゃ にゃ ひゃ みゃ りゃ ぎゃ じゃ びゃ ぴゃ ふぁ ふぃ ふぇ ふぉ ゔぁ ゔぃ ゔ ゔぇ ゔぉ っと っか '
+                    'そ め ど ご べ ー ー キ あ br R sil sp pau ap hello').split()
+        self.assertEqual([ccs_lyric(t) for t in tokens], expected)
+        for text, lang in ((tokens[:8], 'ja'), ('hello world no hi to me'.split(), 'en')):
+            track = SimpleNamespace(note_list=[SimpleNamespace(lyric=t) for t in text])
+            self.assertEqual(detect_tracks_language([track]), lang)
+
+    def test_ccs_conversion_cancel_removes_partial_companions(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            payload = {
+                'output_dir': tmp, 'source_format': 'ustx', 'target_format': 'ccs',
+                'options': {'include_instrumental': True},
+                'planned_outputs': [{'path': str(root / 'song.ccs')}],
+            }
+
+            def worker(_cmd, request, **kwargs):
+                (Path(request['audio_dir']) / 'vwa-ccs-0.wav').write_bytes(b'partial')
+                raise InterruptedError('cancelled')
+
+            with self.assertRaises(InterruptedError):
+                svc._run_conversion_batch(payload, runner=worker)
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_midi_lyrics_use_event_bytes_and_note_positions(self):
         with tempfile.TemporaryDirectory(prefix='vwa-midi-lyrics-', ignore_cleanup_errors=True) as tmp:
             source = Path(tmp) / 'mixed.mid'

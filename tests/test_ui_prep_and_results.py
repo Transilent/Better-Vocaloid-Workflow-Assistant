@@ -233,6 +233,58 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
     def tearDown(self):
         vwa_io.safe_rmtree(self._tmp)
 
+    def test_repeated_lead_lrc_import_after_manual_edit(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtTest import QTest
+        from vwa.ui.quick_app import create_workspace
+
+        engine, window, owner, modes = create_workspace(self._app, viewport=(1440, 900), scale=100)
+        try:
+            with patch.object(owner._preparation_writes, 'schedule'):
+                owner.navigate('processing', skip_song_apply=True)
+                self._wait_page(window, 'processing')
+                page = window.findChild(QObject, 'preparationPage')
+                owner.setPreparationField('target', 'midi')
+                owner.setPreparationField('lyrics', '')
+                owner.setPreparationField('backing_lyrics', 'Harmony')
+                lead = page.findChild(QObject, 'preparationLeadLyrics')
+                backing = page.findChild(QObject, 'preparationBackingLyrics')
+                preview = page.findChild(QObject, 'preparationLrcPreview')
+                replace = page.findChild(QObject, 'replacePreparationLrc')
+
+                def offer(line):
+                    path = self._tmp / (line + '.lrc')
+                    path.write_text('[00:01.00]' + line, encoding='utf-8')
+                    self.assertTrue(page.offerLrc(QUrl.fromLocalFile(str(path))))
+                    QTest.qWait(60)
+
+                offer('First')
+                self.assertEqual(lead.property('text'), 'First')
+                lead.setProperty('text', '')
+                lead.setProperty('text', 'Manual edit')
+                offer('Second')
+                self.assertEqual(owner.preparation['lyrics'], 'Manual edit')
+                self.assertEqual(preview.property('text'), 'Second')
+                owner.setPreparationField('language', 'ja')
+                self.assertTrue(replace.property('visible'))
+                replace.clicked.emit()
+                QTest.qWait(60)
+                self.assertEqual(owner.preparation['language'], 'ja')
+                self.assertEqual(owner.preparation['lyrics'], 'Second')
+                self.assertEqual(lead.property('text'), 'Second')
+                self.assertFalse(preview.property('visible'))
+                self.assertEqual(owner.preparation['backing_lyrics'], 'Harmony')
+                self.assertEqual(backing.property('text'), 'Harmony')
+                backing.setProperty('text', '')
+                owner.setPreparationField('backing_lyrics', 'New harmony')
+                self.assertEqual(backing.property('text'), 'New harmony')
+                lead.setProperty('text', '')
+                offer('Third')
+                self.assertEqual(lead.property('text'), 'Third')
+        finally:
+            self._close_workspace(engine, window, owner, modes)
+
     def test_tuning_actions_share_dispatch_and_preserve_shortcut_focus_guards(self):
         import json
         from PySide6.QtCore import QObject, QPointF, QUrl, Qt

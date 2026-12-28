@@ -105,6 +105,23 @@ class PreparationPresetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             draft.edit('dynamics_strength', float('nan'))
 
+    def test_wav_bit_depth_preferences(self):
+        from vwa.preparation.workflow import validate_options
+
+        draft = self.draft()
+        self.assertEqual(validate_options({})['wav_bit_depth'], 'float32')
+        with self.assertRaises(ValueError):
+            draft.edit('wav_bit_depth', 'pcm8')
+        with self.assertRaises(ValueError):
+            validate_options({'wav_bit_depth': 'pcm8'})
+        for depth in ('float32', 'pcm24', 'pcm16'):
+            selected = draft.edit('wav_bit_depth', depth)
+            payload = preparation.make_preset_document(selected, 'WAV')['payload']
+            self.assertEqual(preparation.apply_preset(draft, payload).view['wav_bit_depth'], depth)
+            self.assertEqual(request_options(selected.preferences())['wav_bit_depth'], depth)
+            payload['options'].pop('wav_bit_depth')
+            self.assertEqual(preparation.apply_preset(selected, payload).view['wav_bit_depth'], 'float32')
+
     def test_auto_harmony_preferences(self):
         draft = self.draft()
         self.assertEqual(draft.view['auto_harmony_mode'], 'none')

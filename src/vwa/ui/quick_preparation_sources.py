@@ -37,9 +37,9 @@ class QuickPreparationSources(QObject):
         worker.changed.connect(self.changed)
         owner.draftChanged.connect(self.changed)
         self._local_lrc = None
-        owner.draftChanged.connect(self.cancelLocalLrc)
+        owner.draftChanged.connect(self._check_local_lrc)
         owner.navigationChanged.connect(self.cancelLocalLrc)
-        owner.songs.changed.connect(self._local_lrc_song_changed)
+        owner.songs.changed.connect(self._check_local_lrc)
         self._recommendation = {}
         self._recommendation_request = None
         self._recommendation_ready = None
@@ -64,9 +64,12 @@ class QuickPreparationSources(QObject):
         _, _, reference = self._local_lrc
         return {'text': reference.display_text, 'name': reference.origin['name']}
 
-    def _local_lrc_song_changed(self):
-        if self._local_lrc is not None and self._local_lrc[1] != self.owner.songs.current.get('id'):
-            self.cancelLocalLrc()
+    def _check_local_lrc(self):
+        if self._local_lrc is not None:
+            lyrics, song, _ = self._local_lrc
+            if (song != self.owner.songs.current.get('id') or self.draft.fields['target'] == 'separation'
+                    or lyrics != self.draft.fields['lyrics']):
+                self.cancelLocalLrc()
 
     @Slot(QUrl, result=bool)
     def isLocalLrc(self, url):
@@ -86,7 +89,7 @@ class QuickPreparationSources(QObject):
         except ValueError as error:
             self.owner.pushToast(tr(str(error)), 'warning')
             return False
-        self._local_lrc = (self.draft, self.owner.songs.current.get('id'), reference)
+        self._local_lrc = (self.draft.fields['lyrics'], self.owner.songs.current.get('id'), reference)
         if not self.draft.fields['lyrics'].strip():
             return self.replaceLocalLrc()
         self.localLrcChanged.emit()
@@ -102,12 +105,12 @@ class QuickPreparationSources(QObject):
     def replaceLocalLrc(self):
         if self._local_lrc is None:
             return False
-        draft, song, reference = self._local_lrc
+        _, song, reference = self._local_lrc
         self.cancelLocalLrc()
-        if (self.owner.workBusy or self.owner.route != 'processing' or draft is not self.draft
+        if (self.owner.workBusy or self.owner.route != 'processing' or self.draft.fields['target'] == 'separation'
                 or song != self.owner.songs.current.get('id')):
             return False
-        updated = draft.apply_lyrics('lead', reference, display_raw=True).edit('reference_mode', 'local')
+        updated = self.draft.apply_lyrics('lead', reference, display_raw=True).edit('reference_mode', 'local')
         self.owner._update_draft(lambda: self.owner.state.set_draft(updated))
         return True
 
