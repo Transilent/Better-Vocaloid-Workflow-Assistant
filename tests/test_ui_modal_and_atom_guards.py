@@ -422,10 +422,18 @@ UiDialog {
             conv_loader = find('shellLoader_project_convert')
             wait(lambda: conv_loader and conv_loader.isVisible() and conv_loader.property('item'), 'project_convert')
             pump(app, 150)
-            # Empty ProjectConvertPage must not display an empty floating glass dock pill.
+            # Empty ProjectConvertPage must not display an empty floating glass dock pill:
+            # when LibreSVIP runtime is available the dock & notice stay hidden; when absent
+            # (e.g. headless CI without bundled runtime) the notice must show real text.
+            conv_page = conv_loader.property('item')
+            conv_view = conv_page.property('view') or {}
             conv_notice = find('convertFooterNotice')
             self.assertIsNotNone(conv_notice)
-            self.assertFalse(conv_notice.isVisible())
+            if conv_view.get('runtimeAvailable'):
+                self.assertFalse(conv_notice.isVisible())
+            else:
+                self.assertTrue(conv_notice.isVisible())
+                self.assertTrue(bool(str(conv_notice.property('text') or '').strip()))
             QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
             spot = opened('shellSpotlight')
             check_count(1)
