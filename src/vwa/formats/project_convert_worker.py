@@ -253,6 +253,9 @@ class _LegacySvipConverter:
 
     @staticmethod
     def dump(path, project, options):
+        from vwa.formats.libresvip_compat import apply_svip_compat_patches
+
+        apply_svip_compat_patches()
         converter_class('svip').dump(path, project, options)
 
 
@@ -353,6 +356,7 @@ def _verify_legacy_svip_channels(path, draft):
     from libresvip.model.base import SingingTrack
     from libresvip.plugins.svip.msnrbf.svip_reader import SvipReader
     from libresvip.plugins.svip.msnrbf.xstudio_models import XSSingingTrack
+    from vwa.formats.libresvip_compat import svip_continuation_marker
 
     # Read the two raw fields separately. A symmetrical import/export bug
     # cannot accidentally pass this check through the common curve parser.
@@ -365,6 +369,14 @@ def _verify_legacy_svip_channels(path, draft):
         if len(source_tracks) != len(output_tracks):
             raise ValueError(error)
         for source, output in zip(source_tracks, output_tracks, strict=True):
+            expected_notes = [n for n in source.note_list if n.lyric or n.pronunciation]
+            actual_notes = list(output.note_list.buf.items)
+            if len(expected_notes) != len(actual_notes):
+                raise ValueError('旧版 SVIP 音符数量回读不一致，未写出文件。')
+            for src_note, out_note in zip(expected_notes, actual_notes, strict=True):
+                if svip_continuation_marker(src_note.lyric) == '-':
+                    if out_note.lyric != '-' or out_note.pronouncing != '':
+                        raise ValueError('旧版 SVIP 连音歌词回读不一致，未写出文件。')
             for field in ('volume', 'breath'):
                 expected = [(p.x, p.y) for p in getattr(source.edited_params, field).points.root]
                 line = getattr(output, f'edited_{field}_line')

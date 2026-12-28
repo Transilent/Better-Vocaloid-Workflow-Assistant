@@ -302,7 +302,7 @@ class Wave2BCacheKeyTests(unittest.TestCase):
             request = {
                 'voice_mode': 'single',
                 'language': 'zh',
-                'project_formats': ['svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep'],
+                'project_formats': ['svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep', 'svip'],
                 'export_pitch': True,
                 'stabilize_pitch_intonation': True,
                 'expression_tier': 'full_reference',
@@ -345,6 +345,8 @@ class Wave2BCacheKeyTests(unittest.TestCase):
                 self.assertNotEqual(export_receipts.project_input(job, request), inp_sig)
             with patch.object(export_receipts, 'VPRX_ADAPTER_VERSION', export_receipts.VPRX_ADAPTER_VERSION + 1):
                 self.assertNotEqual(export_receipts.project_signatures(job, request)['vprx'], sigs['vprx'])
+            with patch.object(export_receipts, 'SVIP_COMPAT_VERSION', export_receipts.SVIP_COMPAT_VERSION + 1):
+                self.assertNotEqual(export_receipts.project_signatures(job, request)['svip'], sigs['svip'])
             with patch.object(export_receipts, 'VOCALOID_PITCH_VERSION', export_receipts.VOCALOID_PITCH_VERSION + 1):
                 self.assertNotEqual(export_receipts.project_signatures(job, request)['vsqx'], sigs['vsqx'])
             with patch.object(vocal_expression, 'ALGORITHM_VERSION', vocal_expression.ALGORITHM_VERSION + 1):

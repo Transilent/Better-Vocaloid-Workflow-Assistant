@@ -82,6 +82,10 @@ def library():
     prev_local = os.environ.get('LOCALAPPDATA')
     os.environ['APPDATA'] = os.environ['LOCALAPPDATA'] = str(settings)
     try:
+        from vwa.formats.libresvip_compat import apply_svip_compat_patches, apply_vsqx_compat_patches
+
+        apply_vsqx_compat_patches()
+        apply_svip_compat_patches()
         from libresvip.model.base import Project, SingingTrack, InstrumentalTrack
         from libresvip.plugins.mid.midi_converter import MidiConverter
         converters = {name: (MidiConverter if name == 'mid' else converter_class(name)) for name in PROJECT_FORMATS}

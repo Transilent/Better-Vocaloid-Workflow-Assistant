@@ -57,6 +57,115 @@ class XStudioFormatsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'音量或气息'):
             worker._verify_legacy_svip_channels(bad,p)
 
+    def test_binary_svip_preserves_melisma_continuations_across_export_and_convert(self):
+        import json
+        from libresvip.model.base import Note, Project, SingingTrack, SongTempo, TimeSignature
+        from libresvip.plugins.svip.msnrbf.svip_reader import SvipReader
+        from vwa.formats import project_exports
+        from vwa.formats.libresvip_compat import svip_continuation_marker
+        from vwa.formats.project_io import library
+
+        # 1. Continuation marker classifier
+        for token in ('-', '－', '−', '—', '―', '–', 'ー', '+', '++', '+~', '+*', '+2', ' - '):
+            self.assertEqual(svip_continuation_marker(token), '-', msg=f'token={token!r}')
+        for token in ('你', '啦', 'a', 'hello', '', None):
+            self.assertIsNone(svip_continuation_marker(token), msg=f'token={token!r}')
+
+        # 2. Direct binary SVIP dump + readback via both worker converter and project_io.library()
+        notes = [
+            Note(start_pos=0, length=480, key_number=60, lyric='你'),
+            Note(start_pos=480, length=480, key_number=62, lyric='-', pronunciation='-'),
+            Note(start_pos=960, length=480, key_number=64, lyric='爱'),
+            Note(start_pos=1440, length=480, key_number=65, lyric='+', pronunciation='ai'),
+            Note(start_pos=1920, length=480, key_number=67, lyric='心'),
+            Note(start_pos=2400, length=480, key_number=69, lyric='+~'),
+            Note(start_pos=2880, length=480, key_number=67, lyric='梦'),
+            Note(start_pos=3360, length=480, key_number=64, lyric='ー'),
+        ]
+        proj = Project(
+            version='SVIP6.0.0',
+            song_tempo_list=[SongTempo(position=0, bpm=120.0)],
+            time_signature_list=[TimeSignature(bar_index=0, numerator=4, denominator=4)],
+            track_list=[SingingTrack(title='Lead', note_list=notes)],
+        )
+        direct_svip = self.root / 'direct-melisma.svip'
+        converters, _, _, _ = library()
+        converters['svip'].dump(direct_svip, proj, {'version': '6.0.0'})
+        with SvipReader() as reader:
+            _, native = reader.read(direct_svip)
+            xs_notes = native.track_list.items[0].note_list.buf.items
+        self.assertEqual([n.lyric for n in xs_notes], ['你', '-', '爱', '-', '心', '-', '梦', '-'])
+        self.assertEqual([n.pronouncing for n in xs_notes if n.lyric == '-'], ['', '', '', ''])
+
+        # 3. Project Convert: OpenUtau .ustx (+ / +~ / +*) -> .svip
+        ustx_src = self.root / 'openutau-melisma.ustx'
+        ustx_doc = {
+            'name': 'melisma',
+            'ustx_version': '0.6',
+            'bpm': 120.0,
+            'beat_per_bar': 4,
+            'beat_unit': 4,
+            'resolution': 480,
+            'time_signatures': [{'bar_position': 0, 'beat_per_bar': 4, 'beat_unit': 4}],
+            'tempos': [{'position': 0, 'bpm': 120.0}],
+            'tracks': [{'phonemizer': 'OpenUtau.Core.DefaultPhonemizer', 'mute': False, 'solo': False, 'volume': 0}],
+            'voice_parts': [{
+                'name': 'Lead',
+                'track_no': 0,
+                'position': 0,
+                'notes': [
+                    {'position': 0, 'duration': 480, 'tone': 60, 'lyric': '花'},
+                    {'position': 480, 'duration': 480, 'tone': 62, 'lyric': '+'},
+                    {'position': 960, 'duration': 480, 'tone': 64, 'lyric': '开'},
+                    {'position': 1440, 'duration': 480, 'tone': 65, 'lyric': '+~'},
+                    {'position': 1920, 'duration': 480, 'tone': 67, 'lyric': '落'},
+                    {'position': 2400, 'duration': 480, 'tone': 64, 'lyric': '+*'},
+                ],
+                'curves': [],
+            }],
+            'wave_parts': [],
+        }
+        ustx_src.write_text(yaml.safe_dump(ustx_doc, allow_unicode=True, sort_keys=False), encoding='utf-8')
+        converted = svc.convert_project_file(ustx_src, 'svip', self.root / 'from-ustx')
+        with SvipReader() as reader:
+            _, native = reader.read(Path(converted['outputs'][0]['path']))
+            xs_notes = native.track_list.items[0].note_list.buf.items
+        self.assertEqual([n.lyric for n in xs_notes], ['花', '-', '开', '-', '落', '-'])
+        self.assertNotIn('啦', [n.lyric for n in xs_notes])
+
+        # 4. Preparation export_projects(): Chinese job -> exports/voices.svip
+        job = self.root / 'prep-job'
+        (job / 'midi').mkdir(parents=True)
+        (job / 'audio').mkdir(parents=True)
+        (job / 'midi/vocals.ustx').write_text(
+            yaml.safe_dump(ustx_doc, allow_unicode=True, sort_keys=False), encoding='utf-8'
+        )
+        (job / 'midi/report.json').write_text(json.dumps({}), encoding='utf-8')
+        req = {
+            'language': 'zh',
+            'voice_mode': 'single',
+            'project_formats': ['svip'],
+            'export_pitch': False,
+            'include_instrumental': False,
+            'expression_tier': 'notes_only',
+            'stabilize_pitch_intonation': True,
+        }
+        report = project_exports.export_projects(job, req)
+        exported_svip = job / report['outputs'][0]['file']
+        with SvipReader() as reader:
+            _, native = reader.read(exported_svip)
+            xs_notes = native.track_list.items[0].note_list.buf.items
+        self.assertEqual([n.lyric for n in xs_notes], ['花', '-', '开', '-', '落', '-'])
+        self.assertEqual([n.pronouncing for n in xs_notes if n.lyric == '-'], ['', '', ''])
+
+        # 5. Readback guard catches a corrupted slur degraded to '啦'
+        corrupted = proj.model_copy(deep=True)
+        corrupted.track_list[0].note_list[1].lyric = '啦'
+        bad_slur = self.root / 'bad-slur.svip'
+        worker._get_converter('svip').dump(bad_slur, corrupted, {'version': '6.0.0'})
+        with self.assertRaisesRegex(ValueError, '连音歌词'):
+            worker._verify_legacy_svip_channels(bad_slur, proj)
+
     def _write_svip3(self):
         from protobuf.wkt import Any
         from libresvip.plugins.svip3.model import (Svip3BeatSize,Svip3LineParamNode,Svip3Note,Svip3Project,

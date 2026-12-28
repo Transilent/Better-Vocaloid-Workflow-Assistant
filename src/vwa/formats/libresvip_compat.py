@@ -25,6 +25,94 @@ class LibreSvipRuntimeInfo:
     settings_dir: Path
     version: str
     vsqx_patch_applied: bool
+    svip_patch_applied: bool = False
+
+
+def svp_continuation_marker(text: str | None) -> str | None:
+    """Recognize standalone holds and syllable markers without changing words."""
+    token = str(text or "").strip()
+    if token in ("-", "－", "−", "—", "―", "–"):
+        return "-"
+    return "+" if token == "+" else None
+
+
+def protect_svp_continuations() -> None:
+    """Preserve tied notes when LibreSVIP serializes a Synthesizer V project."""
+    from libresvip.plugins.svp import phoneme_utils, synthv_generator
+    from libresvip.plugins.svp.model import SVNote
+
+    if getattr(phoneme_utils.sv_g2p, "_vwa_preserves_continuations", False):
+        return
+    base_g2p = phoneme_utils.sv_g2p
+    base_normalize = SVNote.normalize_phoneme
+
+    def normalize_phoneme(cls, note):
+        marker = svp_continuation_marker(note.lyric)
+        return marker if marker and not note.pronunciation else base_normalize(note)
+
+    def sv_g2p(lyrics, languages):
+        # Feed the original converter contiguous sung words. A tied note has
+        # no new syllable or phoneme timing of its own.
+        phonemes, words, locales = [], [], []
+        for lyric, language in zip(lyrics, languages):
+            if svp_continuation_marker(lyric):
+                phonemes.extend(base_g2p(words, locales))
+                words.clear()
+                locales.clear()
+                phonemes.append("-")
+            else:
+                words.append(lyric)
+                locales.append(language)
+        phonemes.extend(base_g2p(words, locales))
+        return phonemes
+
+    sv_g2p._vwa_preserves_continuations = True
+    phoneme_utils.sv_g2p = synthv_generator.sv_g2p = sv_g2p
+    SVNote.normalize_phoneme = classmethod(normalize_phoneme)
+
+
+def svip_continuation_marker(text: str | None) -> str | None:
+    """Recognize cross-editor slur/melisma continuation markers for X Studio SVIP."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    if raw in ("-", "－", "−", "—", "―", "–"):
+        return "-"
+    from vwa.preparation.preparation_languages import lyric_continuation
+
+    if lyric_continuation(raw) is not None:
+        return "-"
+    return None
+
+
+def apply_svip_compat_patches() -> tuple[str, bool]:
+    """Preserve slur/continuation notes as '-' when LibreSVIP 2.9.x writes binary SVIP."""
+    try:
+        import libresvip
+        version = str(getattr(libresvip, "__version__", "unknown"))
+    except ImportError:
+        return "missing", False
+
+    try:
+        from libresvip.plugins.svip.binsvip_generator import BinarySvipGenerator
+    except ImportError:
+        return version, False
+
+    if getattr(BinarySvipGenerator.generate_note, "_vwa_preserves_continuations", False):
+        return version, True
+
+    base_generate_note = BinarySvipGenerator.generate_note
+
+    def _patched_generate_note(self, note):
+        xs_note = base_generate_note(self, note)
+        if xs_note is not None and svip_continuation_marker(note.lyric) == "-":
+            xs_note.lyric = "-"
+            xs_note.pronouncing = ""
+        return xs_note
+
+    _patched_generate_note._vwa_preserves_continuations = True
+    BinarySvipGenerator.generate_note = _patched_generate_note
+    return version, True
 
 
 def apply_vsqx_compat_patches() -> tuple[str, bool]:
@@ -98,15 +186,15 @@ def bootstrap_libresvip(
     if str(runtime) not in sys.path:
         sys.path.insert(0, str(runtime))
     if protect_svp:
-        from vwa.formats.project_exports import protect_svp_continuations
-
         protect_svp_continuations()
     version, patched = apply_vsqx_compat_patches()
+    _, svip_patched = apply_svip_compat_patches()
     return LibreSvipRuntimeInfo(
         runtime_dir=runtime,
         settings_dir=settings,
         version=version,
         vsqx_patch_applied=patched,
+        svip_patch_applied=svip_patched,
     )
 
 
@@ -137,6 +225,10 @@ __all__ = (
     "LibreSvipRuntimeInfo",
     "LibreSvipSession",
     "SUPPORTED_LIBRESVIP_PREFIX",
+    "apply_svip_compat_patches",
     "apply_vsqx_compat_patches",
     "bootstrap_libresvip",
+    "protect_svp_continuations",
+    "svip_continuation_marker",
+    "svp_continuation_marker",
 )

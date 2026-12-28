@@ -408,47 +408,10 @@ def verify_vsqx_export_lyrics(path, project, language, *, adapt_continuations=Tr
                 raise ValueError('VSQX 歌词或延音音素回读不一致。')
 
 
-def svp_continuation_marker(text):
-    """Recognize standalone holds and syllable markers without changing words."""
-    token = text.strip()
-    if token in ('-', '－', '−', '—', '―', '–'):
-        return '-'
-    return '+' if token == '+' else None
-
-
-def protect_svp_continuations():
-    """Preserve tied notes when LibreSVIP serializes a Synthesizer V project."""
-    from libresvip.plugins.svp import phoneme_utils, synthv_generator
-    from libresvip.plugins.svp.model import SVNote
-
-    if getattr(phoneme_utils.sv_g2p, '_vwa_preserves_continuations', False):
-        return
-    base_g2p = phoneme_utils.sv_g2p
-    base_normalize = SVNote.normalize_phoneme
-
-    def normalize_phoneme(cls, note):
-        marker = svp_continuation_marker(note.lyric)
-        return marker if marker and not note.pronunciation else base_normalize(note)
-
-    def sv_g2p(lyrics, languages):
-        # Feed the original converter contiguous sung words. A tied note has
-        # no new syllable or phoneme timing of its own.
-        phonemes, words, locales = [], [], []
-        for lyric, language in zip(lyrics, languages):
-            if svp_continuation_marker(lyric):
-                phonemes.extend(base_g2p(words, locales))
-                words.clear()
-                locales.clear()
-                phonemes.append('-')
-            else:
-                words.append(lyric)
-                locales.append(language)
-        phonemes.extend(base_g2p(words, locales))
-        return phonemes
-
-    sv_g2p._vwa_preserves_continuations = True
-    phoneme_utils.sv_g2p = synthv_generator.sv_g2p = sv_g2p
-    SVNote.normalize_phoneme = classmethod(normalize_phoneme)
+from vwa.formats.libresvip_compat import (
+    protect_svp_continuations as protect_svp_continuations,
+    svp_continuation_marker as svp_continuation_marker,
+)
 
 
 def adapt_midi_svp_lyrics(project):
@@ -1147,6 +1110,20 @@ def export_projects(job, request):
                 verify_vsqx_export_lyrics(pending, merged, request['language'])
                 if project_signatures(job, check_request)[fmt] != signature:
                     raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
+            elif fmt == 'svip':
+                from vwa.formats.libresvip_compat import svip_continuation_marker
+                expected_tracks = [track for track in draft.track_list if isinstance(track, SingingTrack)]
+                actual_tracks = [track for track in loaded.track_list if isinstance(track, SingingTrack)]
+                if len(expected_tracks) != len(actual_tracks):
+                    raise ValueError('SVIP 导出声部数量回读不一致，请重新导出。')
+                for exp_track, act_track in zip(expected_tracks, actual_tracks, strict=True):
+                    exp_notes = [n for n in exp_track.note_list if n.lyric or n.pronunciation]
+                    if len(exp_notes) != len(act_track.note_list):
+                        raise ValueError('SVIP 导出音符数量回读不一致，请重新导出。')
+                    for exp_note, act_note in zip(exp_notes, act_track.note_list, strict=True):
+                        if svip_continuation_marker(exp_note.lyric) == '-':
+                            if act_note.lyric != '-' or act_note.pronunciation:
+                                raise ValueError('SVIP 连音歌词回读与来源不一致，请重新导出。')
             elif english and fmt in ('ustx', 'svp'):
                 if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
                 else: read_english_svp_lyrics(pending, loaded, inserted_breaths=inserted_breaths)

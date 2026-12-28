@@ -15,6 +15,7 @@ PREPARATION_NATIVE_REFERENCE_FORMATS = frozenset(('ustx', 'acep', 'vpr', 'vprx',
 EXPORT_RECEIPT_SCHEMA_VERSION = 6  # Bump when export receipt cache-key structure or exporter adapters change.
 PROJECT_EXPORTS_VERSION = 2
 VPRX_ADAPTER_VERSION = 1
+SVIP_COMPAT_VERSION = 1
 VOCALOID_PITCH_VERSION = 1
 VOCALOID_ENGLISH_VERSION = 1
 STYLE_ADAPTER_VERSIONS = {'svp': 1, 'ustx': 1, 'acep': 1, 'vpr': 1, 'vsqx': 1, 'vprx': 1}
@@ -74,6 +75,8 @@ def project_signatures(job, request):
     for fmt in ('vpr', 'vprx'):
         if fmt in signatures:
             signatures[fmt] = fingerprint([signatures[fmt], VPRX_ADAPTER_VERSION])
+    if 'svip' in signatures:
+        signatures['svip'] = fingerprint([signatures['svip'], SVIP_COMPAT_VERSION])
     if 'vsqx' in signatures and request.get('export_pitch'):
         signatures['vsqx'] = fingerprint([signatures['vsqx'], VOCALOID_PITCH_VERSION])
     if 'vsqx' in signatures and request['language'] == 'en':
