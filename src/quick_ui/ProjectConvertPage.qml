@@ -50,6 +50,9 @@ Rectangle {
         theme: page.theme
         maxContentWidth: 1060
         dockWidth: 1076
+        dockVisible: !!(page.view.busy || page.view.notice
+            || (!page.view.runtimeAvailable && !page.view.nativeFormat)
+            || page.view.canSaveCopy || page.view.hasSource)
         headerContent: Item {
             RowLayout {
                 anchors.fill: parent
@@ -81,6 +84,7 @@ Rectangle {
         dockContent: RowLayout {
             ProjectConvertControls.Caption {
                 Layout.fillWidth: true
+                visible: !!text
                 color: page.view.error ? page.theme.error : page.theme.muted
                 font.pixelSize: 12; elide: Text.ElideRight
                 textFormat: Text.PlainText

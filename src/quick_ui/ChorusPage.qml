@@ -225,6 +225,7 @@ Rectangle {
         bannerContent: UiDivider { theme: page.theme; Layout.fillWidth: true }
         dockBottomMargin: 8
         dockWidth: width - 24
+        dockVisible: page.ready
         dockContent: ChorusTransportDock { page: daw.host }
         inspectorVisible: page.ready
         inspectorWidth: page.width < 760 ? 220 : 276

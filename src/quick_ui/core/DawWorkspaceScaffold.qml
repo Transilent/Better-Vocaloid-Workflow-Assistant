@@ -13,7 +13,7 @@ Item {
     property bool inspectorVisible: !!rightInspectorContent
     property bool dividersVisible: true
     property real dockBottomMargin: Math.round(16 * theme.scale)
-    property real canvasBottomMargin: dockVisible ? dock.height + dockBottomMargin + 4 : 0
+    property real canvasBottomMargin: _showDock ? dock.height + dockBottomMargin + 4 : 0
     property Item leftRailContent: null
     property Item canvasContent: null
     property Item rightInspectorContent: null
@@ -25,6 +25,7 @@ Item {
     property real inspectorWidth: 320
     property Item dockContent: null
     property bool dockVisible: !!dockContent
+    readonly property bool _showDock: scaffold.dockVisible && !!scaffold.dockContent && dock.implicitContentHeight > 0
     property real dockWidth: dock.implicitWidth
 
     ColumnLayout {
@@ -111,7 +112,7 @@ Item {
         theme: scaffold.theme
         dockToParent: true
         anchors.bottomMargin: scaffold.dockBottomMargin
-        visible: scaffold.dockVisible
+        visible: scaffold._showDock
         width: Math.max(0, Math.min(scaffold.width - 24, scaffold.dockWidth))
     }
 }

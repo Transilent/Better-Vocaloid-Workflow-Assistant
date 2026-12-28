@@ -12,14 +12,17 @@ Control {
     anchors.horizontalCenter: dockToParent && parent ? parent.horizontalCenter : undefined
     anchors.bottom: dockToParent && parent ? parent.bottom : undefined
     anchors.bottomMargin: dockToParent ? Math.round(16 * theme.scale) : 0
-    padding: Math.round(8 * theme.scale)
+    topPadding: Math.round(8 * theme.scale)
+    bottomPadding: Math.round(8 * theme.scale)
+    leftPadding: Math.round(14 * theme.scale)
+    rightPadding: Math.round(14 * theme.scale)
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
     implicitHeight: implicitContentHeight + topPadding + bottomPadding
     background: UiSurface {
         theme: dock.theme
         tier: "glass"
         elevated: true
-        radius: height / 2
+        radius: Math.min(height / 2, Math.round(24 * dock.theme.scale))
         blurSource: dock.visible ? dock.blurSource : null
         blurOffsetX: dock.blurOffsetX
         blurOffsetY: dock.blurOffsetY

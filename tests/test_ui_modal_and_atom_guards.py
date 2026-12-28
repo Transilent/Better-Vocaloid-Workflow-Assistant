@@ -422,6 +422,10 @@ UiDialog {
             conv_loader = find('shellLoader_project_convert')
             wait(lambda: conv_loader and conv_loader.isVisible() and conv_loader.property('item'), 'project_convert')
             pump(app, 150)
+            # Empty ProjectConvertPage must not display an empty floating glass dock pill.
+            conv_notice = find('convertFooterNotice')
+            self.assertIsNotNone(conv_notice)
+            self.assertFalse(conv_notice.isVisible())
             QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
             spot = opened('shellSpotlight')
             check_count(1)
