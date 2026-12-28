@@ -82,17 +82,83 @@ Rectangle {
                 opacity: 0.85
                 color: topBar.theme.glassSpecular
             }
+            property real activePillX: 0
+            property real activePillW: 0
+            property bool activePillReady: false
+            function syncPipelinePill() {
+                let target = null
+                for (let i = 0; i < pipelineRepeater.count; ++i) {
+                    const rowItem = pipelineRepeater.itemAt(i)
+                    if (!rowItem || !rowItem.nodeItem) continue
+                    if (rowItem.nodeItem.selected) {
+                        target = rowItem.nodeItem
+                        break
+                    }
+                }
+                if (!target || target.width <= 0) {
+                    activePillReady = false
+                    return
+                }
+                const pt = target.mapToItem(pipelineCapsule, 0, 0)
+                if (!isFinite(pt.x)) return
+                activePillX = pt.x
+                activePillW = target.width
+                activePillReady = true
+            }
+            onWidthChanged: Qt.callLater(syncPipelinePill)
+
+            // Horizontal sliding Liquid Glass indicator pill behind active pipeline stage
+            Rectangle {
+                id: pipelineActivePill
+                objectName: "shellPipelineActivePill"
+                z: 0
+                visible: pipelineCapsule.activePillReady && pipelineCapsule.activePillW > 8
+                x: pipelineCapsule.activePillX
+                y: 3
+                width: pipelineCapsule.activePillW
+                height: pipelineCapsule.height - 6
+                radius: height / 2
+                color: topBar.theme.glassSelected
+                border.width: 1
+                border.color: topBar.theme.dark && topBar.theme.prismFrost
+                    ? Qt.rgba(1, 1, 1, 0.22)
+                    : Qt.rgba(topBar.theme.accent.r, topBar.theme.accent.g, topBar.theme.accent.b, 0.36)
+                Behavior on x {
+                    enabled: pipelineCapsule.activePillReady && !topBar.theme.reduceMotion
+                    NumberAnimation { duration: 175; easing.type: Easing.OutBack; easing.overshoot: 1.06 }
+                }
+                Behavior on width {
+                    enabled: pipelineCapsule.activePillReady && !topBar.theme.reduceMotion
+                    NumberAnimation { duration: 155; easing.type: Easing.OutCubic }
+                }
+                Rectangle {
+                    visible: topBar.theme.dark && topBar.theme.glassEnabled && topBar.theme.prismFrost
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: Math.max(0, parent.radius - 1)
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.rgba(0.74, 0.66, 1.0, 0.12) }
+                        GradientStop { position: 0.55; color: Qt.rgba(1.0, 1.0, 1.0, 0.07) }
+                        GradientStop { position: 1.0; color: Qt.rgba(0.42, 0.85, 1.0, 0.11) }
+                    }
+                }
+            }
             RowLayout {
                 id: pipelineRow
                 objectName: "shellPipeline"
+                z: 1
                 anchors.centerIn: parent
                 spacing: 0
                 Repeater {
+                    id: pipelineRepeater
                     model: topBar.shell.pipeline
+                    onCountChanged: Qt.callLater(pipelineCapsule.syncPipelinePill)
                     delegate: RowLayout {
                         id: pipeItem
                         required property var modelData
                         required property int index
+                        readonly property alias nodeItem: pipeNode
                         readonly property var prevStep: index > 0 ? topBar.shell.pipeline[index - 1] : null
                         readonly property var prevRow: prevStep ? (topBar.controller.songs.pipeline[prevStep.stage] || ({})) : ({})
                         readonly property bool prevReady: prevRow.state === "ready" || (prevRow.count || 0) > 0
@@ -117,6 +183,7 @@ Rectangle {
                                 ? String(topBar.shell.issue.hint || topBar.shell.issue.title || "") : ""
                             objectName: "pipeline_" + step.stage
                             theme: topBar.theme
+                            managedPill: true
                             active: topBar.peekOpen && topBar.activePeekStage === step.stage
                             currentStage: topBar.shell.sameSection(topBar.shell.workPage, step.route)
                             text: step.label
@@ -125,6 +192,9 @@ Rectangle {
                             fraction: task.total ? task.fraction : -1
                             summary: task.id ? [task.label, task.remaining || task.timing].filter(Boolean).join(" · ")
                                 : failure || topBar.shell.pipelineFiles(step.stage) || topBar.shell.t("查看这一阶段的文件")
+                            onSelectedChanged: Qt.callLater(pipelineCapsule.syncPipelinePill)
+                            onWidthChanged: if (selected) Qt.callLater(pipelineCapsule.syncPipelinePill)
+                            onXChanged: if (selected) Qt.callLater(pipelineCapsule.syncPipelinePill)
                             onClicked: topBar.stagePeekRequested(step, pipeNode)
                         }
                     }

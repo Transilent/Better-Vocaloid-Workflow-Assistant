@@ -23,6 +23,37 @@ Item {
     width: Math.min(stageWidth - 24, Math.max(0, ...shownRows.map(row => row.implicitWidth)) + 26)
     height: 18 + shownRows.reduce((sum, row) => sum + row.height, 0)
         + Math.max(0, shownRows.length - 1) * islandBody.spacing
+    transformOrigin: Item.Top
+    property real _enterDrop: 0
+    transform: Translate { y: island._enterDrop }
+
+    Behavior on width {
+        enabled: island.visible && !island.theme.reduceMotion && island.width > 0
+        NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
+    }
+    Behavior on height {
+        enabled: island.visible && !island.theme.reduceMotion && island.height > 0
+        NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
+    }
+    ParallelAnimation {
+        id: islandReveal
+        NumberAnimation { target: island; property: "opacity"; from: 0.0; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+        NumberAnimation { target: island; property: "scale"; from: 0.93; to: 1.0; duration: 185; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
+        NumberAnimation { target: island; property: "_enterDrop"; from: -10; to: 0; duration: 175; easing.type: Easing.OutCubic }
+    }
+    onVisibleChanged: {
+        islandReveal.stop()
+        if (visible && !island.theme.reduceMotion) {
+            opacity = 0.0
+            scale = 0.93
+            _enterDrop = -10
+            islandReveal.start()
+        } else {
+            opacity = 1.0
+            scale = 1.0
+            _enterDrop = 0
+        }
+    }
 
     UiSurface {
         anchors.fill: parent
@@ -30,7 +61,7 @@ Item {
         tier: "glass"
         elevated: true
         highlighted: true
-        radius: 16
+        radius: 18
         blurSource: island.visible ? island.backdropSource : null
         blurOffsetX: island.x
         blurOffsetY: island.y

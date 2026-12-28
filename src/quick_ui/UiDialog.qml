@@ -103,12 +103,17 @@ Dialog {
 
     enter: Transition {
         enabled: !dialog.theme.reduceMotion
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 130; easing.type: Easing.OutCubic }
-        NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 165; easing.type: Easing.OutBack; easing.overshoot: 1.08 }
+        }
     }
     exit: Transition {
         enabled: !dialog.theme.reduceMotion
-        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 90; easing.type: Easing.InCubic }
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 100; easing.type: Easing.InCubic }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 100; easing.type: Easing.InCubic }
+        }
     }
 
     background: UiGlassSurface {

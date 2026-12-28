@@ -28,11 +28,22 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 46
             visible: !!contentItem
+            readonly property bool scrolled: scroll.contentY > 4
             background: Rectangle {
-                color: scaffold.theme.glassChrome
+                color: header.scrolled || !scaffold.theme.glassEnabled
+                    ? scaffold.theme.glassChrome : "transparent"
+                Behavior on color {
+                    enabled: !scaffold.theme.reduceMotion
+                    ColorAnimation { duration: 140 }
+                }
                 Rectangle {
                     anchors.fill: parent
                     visible: scaffold.theme.glassEnabled
+                    opacity: header.scrolled ? 1.0 : 0.0
+                    Behavior on opacity {
+                        enabled: !scaffold.theme.reduceMotion
+                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    }
                     gradient: Gradient {
                         GradientStop { position: 0; color: scaffold.theme.glassSheenTop }
                         GradientStop { position: 1; color: "transparent" }
@@ -43,6 +54,11 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
+                    opacity: header.scrolled || !scaffold.theme.glassEnabled ? 0.78 : 0.0
+                    Behavior on opacity {
+                        enabled: !scaffold.theme.reduceMotion
+                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    }
                 }
             }
         }

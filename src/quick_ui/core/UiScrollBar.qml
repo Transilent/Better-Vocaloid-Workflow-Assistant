@@ -12,12 +12,24 @@ ScrollBar {
     hoverEnabled: true
 
     contentItem: Rectangle {
-        implicitWidth: Math.round((bar.hovered || bar.pressed ? 6 : 4) * bar.theme.scale)
-        implicitHeight: Math.round((bar.hovered || bar.pressed ? 6 : 4) * bar.theme.scale)
+        implicitWidth: Math.round((bar.hovered || bar.pressed ? 7 : 4) * bar.theme.scale)
+        implicitHeight: Math.round((bar.hovered || bar.pressed ? 7 : 4) * bar.theme.scale)
         radius: Math.min(width, height) / 2
         color: bar.pressed ? bar.theme.accent : bar.theme.muted
         opacity: (bar.policy === ScrollBar.AlwaysOn || bar.active || bar.hovered || bar.pressed)
-            ? (bar.pressed ? 0.85 : bar.hovered ? 0.62 : 0.36) : 0.0
+            ? (bar.pressed ? 0.88 : bar.hovered ? 0.66 : 0.34) : 0.0
+        Behavior on implicitWidth {
+            enabled: !bar.theme.reduceMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
+        Behavior on implicitHeight {
+            enabled: !bar.theme.reduceMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
+        Behavior on color {
+            enabled: !bar.theme.reduceMotion
+            ColorAnimation { duration: 120 }
+        }
         Behavior on opacity {
             enabled: !bar.theme.reduceMotion
             NumberAnimation { duration: 150 }

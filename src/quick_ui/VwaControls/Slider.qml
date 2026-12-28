@@ -75,10 +75,28 @@ T.Slider {
             border.width: control.visualFocus ? 2 : 1
             border.color: control.visualFocus ? VwaTheme.accent
                 : (VwaTheme.dark ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(0.12, 0.15, 0.28, 0.16))
-            scale: control.hovered && control.enabled && !VwaTheme.reduceMotion ? 1.07 : 1.0
+            scale: !control.enabled || VwaTheme.reduceMotion ? 1.0
+                : control.pressed ? 1.14 : control.hovered ? 1.07 : 1.0
             Behavior on scale {
                 enabled: !VwaTheme.reduceMotion
-                NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+                NumberAnimation {
+                    duration: control.pressed ? 85 : 140
+                    easing.type: control.pressed ? Easing.OutCubic : Easing.OutBack
+                    easing.overshoot: 1.12
+                }
+            }
+            Rectangle {
+                z: -1
+                anchors.fill: parent
+                anchors.margins: -3
+                radius: parent.radius + 3
+                color: Qt.rgba(VwaTheme.accent.r, VwaTheme.accent.g, VwaTheme.accent.b, 0.24)
+                opacity: (control.pressed || control.hovered) && control.enabled ? (control.pressed ? 1.0 : 0.55) : 0.0
+                visible: opacity > 0.01
+                Behavior on opacity {
+                    enabled: !VwaTheme.reduceMotion
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
             }
             Rectangle {
                 z: -1

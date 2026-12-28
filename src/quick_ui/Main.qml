@@ -971,8 +971,8 @@ ApplicationWindow {
     ShellActivityIsland {
         id: island
         z: 40
-        anchors.bottom: shellBackdropProxy.bottom
-        anchors.bottomMargin: window.transportPage ? 52 : 14
+        anchors.top: shellBackdropProxy.top
+        anchors.topMargin: topBar.height + Math.round(10 * window.tokens.scale)
         x: sidebar.width + (stage.width - width) / 2
         theme: window.tokens
         shell: window

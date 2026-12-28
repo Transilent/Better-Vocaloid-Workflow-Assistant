@@ -118,12 +118,17 @@ Popup {
 
     enter: Transition {
         enabled: !popover.theme.reduceMotion
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutCubic }
-        NumberAnimation { property: "scale"; from: 0.98; to: 1.0; duration: 130; easing.type: Easing.OutCubic }
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 130; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 155; easing.type: Easing.OutBack; easing.overshoot: 1.08 }
+        }
     }
     exit: Transition {
         enabled: !popover.theme.reduceMotion
-        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 85; easing.type: Easing.InCubic }
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 95; easing.type: Easing.InCubic }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 95; easing.type: Easing.InCubic }
+        }
     }
 
     readonly property ColumnLayout headerBar: ColumnLayout {

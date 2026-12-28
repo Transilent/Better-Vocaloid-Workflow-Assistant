@@ -44,7 +44,9 @@ Item {
             kind: tone,
             actionLabel: actionLabel || "",
             actionId: actionId || "",
-            expiresAt: Date.now() + (isAlert ? alertDurationMs : defaultDurationMs)
+            durationMs: isAlert ? alertDurationMs : defaultDurationMs,
+            expiresAt: Date.now() + (isAlert ? alertDurationMs : defaultDurationMs),
+            hovered: false
         })
         sweepTimer.restart()
     }
@@ -76,8 +78,12 @@ Item {
         onTriggered: {
             const now = Date.now()
             for (let i = toastModel.count - 1; i >= 0; --i) {
-                if (toastModel.get(i).expiresAt <= now)
+                const entry = toastModel.get(i)
+                if (entry.hovered) {
+                    toastModel.setProperty(i, "expiresAt", now + 900)
+                } else if (entry.expiresAt <= now) {
                     toastModel.remove(i)
+                }
             }
         }
     }
@@ -99,21 +105,43 @@ Item {
         id: column
         width: parent.width
         spacing: Math.round(8 * stack.theme.scale)
+        move: Transition {
+            enabled: !stack.theme.reduceMotion
+            NumberAnimation { properties: "y"; duration: 160; easing.type: Easing.OutCubic }
+        }
 
         Repeater {
             model: toastModel
             delegate: Item {
                 id: toastItem
+                required property int index
                 required property int toastId
                 required property string message
                 required property string kind
                 required property string actionLabel
                 required property string actionId
+                required property int durationMs
                 width: column.width
                 height: row.implicitHeight + Math.round(18 * stack.theme.scale)
                 opacity: 1
                 scale: 1
+                property real _dropY: 0
+                transform: Translate { y: toastItem._dropY }
 
+                HoverHandler {
+                    id: toastHover
+                    onHoveredChanged: {
+                        if (toastItem.index >= 0 && toastItem.index < toastModel.count)
+                            toastModel.setProperty(toastItem.index, "hovered", hovered)
+                    }
+                }
+
+                NumberAnimation on _dropY {
+                    from: -10; to: 0
+                    duration: stack.theme.reduceMotion ? 0 : 165
+                    easing.type: Easing.OutCubic
+                    running: !stack.theme.reduceMotion
+                }
                 NumberAnimation on opacity {
                     from: 0; to: 1
                     duration: stack.theme.reduceMotion ? 0 : 140
@@ -121,9 +149,10 @@ Item {
                     running: !stack.theme.reduceMotion
                 }
                 NumberAnimation on scale {
-                    from: 0.95; to: 1.0
-                    duration: stack.theme.reduceMotion ? 0 : 180
+                    from: 0.94; to: 1.0
+                    duration: stack.theme.reduceMotion ? 0 : 185
                     easing.type: Easing.OutBack
+                    easing.overshoot: 1.12
                     running: !stack.theme.reduceMotion
                 }
 
@@ -133,6 +162,27 @@ Item {
                     elevated: true
                     highlighted: kind === "error" || kind === "warning"
                     radius: stack.theme.radiusLg
+                }
+
+                // Subtle bottom countdown light filament (pauses while hovered)
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: Math.round(12 * stack.theme.scale)
+                    anchors.bottomMargin: 1.5
+                    height: 1.5
+                    radius: 0.75
+                    opacity: toastHover.hovered ? 0.85 : 0.55
+                    color: stack.accentFor(kind)
+                    property real remainingFrac: 1.0
+                    width: Math.max(0, (parent.width - Math.round(24 * stack.theme.scale)) * remainingFrac)
+                    NumberAnimation on remainingFrac {
+                        id: countdownAnim
+                        from: 1.0; to: 0.0
+                        duration: Math.max(800, toastItem.durationMs)
+                        running: !stack.theme.reduceMotion
+                        paused: toastHover.hovered
+                    }
                 }
 
                 Rectangle {

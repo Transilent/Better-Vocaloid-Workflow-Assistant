@@ -78,6 +78,16 @@ class NavigationTests(unittest.TestCase):
         from PySide6.QtCore import QObject, Qt, QUrl, qInstallMessageHandler
         from PySide6.QtGui import QGuiApplication
         from PySide6.QtTest import QTest
+
+        data_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(data_tmp.cleanup)
+        env_patch = patch.dict(os.environ, {'VWA_DATA_DIR': data_tmp.name})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        import vwa.app.vwa_paths as vwa_paths
+        data_root_patch = patch.object(vwa_paths, 'DATA_ROOT', Path(data_tmp.name))
+        data_root_patch.start()
+        self.addCleanup(data_root_patch.stop)
         from vwa.ui.quick_app import create_workspace
 
         app = QGuiApplication.instance() or QGuiApplication([])

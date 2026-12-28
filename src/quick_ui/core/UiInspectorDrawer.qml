@@ -83,17 +83,18 @@ Drawer {
     closePolicy: Popup.CloseOnEscape
     readonly property int insetX: Math.round(20 * theme.scale)
     readonly property int insetY: Math.round(16 * theme.scale)
+    readonly property int floatInset: Math.round(10 * theme.scale)
     leftPadding: insetX
-    rightPadding: insetX
-    bottomPadding: insetY
+    rightPadding: insetX + floatInset
+    bottomPadding: insetY + floatInset
     readonly property int headerGap: headerBar.visible ? Math.round(12 * theme.scale) : 0
-    topPadding: insetY + (headerBar.visible ? headerBar.implicitHeight + headerGap : 0)
+    topPadding: insetY + floatInset + (headerBar.visible ? headerBar.implicitHeight + headerGap : 0)
 
     readonly property int topOffset: parent && parent.height >= Math.round(480 * theme.scale) ? Math.round(44 * theme.scale) : 0
     y: topOffset
     width: Math.min(
         parent ? Math.max(280, parent.width - Math.round(48 * theme.scale)) : Math.round(preferredWidth * theme.scale),
-        Math.round(preferredWidth * theme.scale)
+        Math.round(preferredWidth * theme.scale) + floatInset
     )
     height: parent ? Math.max(0, parent.height - topOffset) : 0
 
@@ -101,7 +102,7 @@ Drawer {
         parent: sheet.background
         visible: sheet.title.length > 0 || sheet.subtitle.length > 0
         x: sheet.leftPadding
-        y: sheet.insetY
+        y: sheet.insetY + sheet.floatInset
         width: sheet.availableWidth
         spacing: Math.round(4 * sheet.theme.scale)
         RowLayout {
@@ -154,13 +155,20 @@ Drawer {
         }
     }
 
-    background: UiSurface {
-        theme: sheet.theme
-        tier: "glass"
-        elevated: true
-        radius: 0
-        blurSource: sheet.visible ? sheet.blurSource : null
-        blurOffsetX: sheet.x
-        blurOffsetY: sheet.y
+    // Floating iPadOS-style rounded inspector glass sheet (inset off top/right/bottom edges)
+    background: Item {
+        UiSurface {
+            anchors.fill: parent
+            anchors.topMargin: sheet.floatInset
+            anchors.rightMargin: sheet.floatInset
+            anchors.bottomMargin: sheet.floatInset
+            theme: sheet.theme
+            tier: "glass"
+            elevated: true
+            radius: sheet.theme.radiusXl !== undefined ? sheet.theme.radiusXl : Math.round(18 * sheet.theme.scale)
+            blurSource: sheet.visible ? sheet.blurSource : null
+            blurOffsetX: sheet.x
+            blurOffsetY: sheet.y + sheet.floatInset
+        }
     }
 }

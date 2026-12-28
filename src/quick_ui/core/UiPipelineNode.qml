@@ -10,8 +10,10 @@ UiButton {
     property real fraction: -1
     property bool active: false
     property bool currentStage: false
+    property bool managedPill: false
     property string summary: ""
     selected: active || currentStage
+    liquidSelected: managedPill
     borderlessSelected: true
     quiet: true
     leftPadding: 8
