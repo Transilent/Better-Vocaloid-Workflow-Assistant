@@ -16,15 +16,16 @@ Item {
     ToolTip.delay: 500
     ToolTip.text: row.helpText || (row.explainTruncation && (heading.truncated || description.truncated)
         ? [row.title, row.detail].filter(Boolean).join("\n") : "")
-    implicitHeight: Math.max((row.title || row.action) ? 48 : 28, line.implicitHeight + 16)
+    implicitHeight: Math.max((row.title || row.action) ? 54 : 28, line.implicitHeight + 20)
     implicitWidth: 260
 
     RowLayout {
         id: line
         anchors.fill: parent
-        anchors.margins: 12
-        anchors.topMargin: 8
-        anchors.bottomMargin: 8
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.topMargin: 10
+        anchors.bottomMargin: 10
         spacing: 12
         ColumnLayout {
             Layout.fillWidth: true

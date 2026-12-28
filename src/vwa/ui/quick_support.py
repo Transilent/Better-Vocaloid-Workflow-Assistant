@@ -1168,7 +1168,7 @@ class QuickSupport(QObject):
             self.startupChanged.emit()
             return
         try:
-            persist = self._appearance_writes.schedule if name in ('theme', 'material', 'reduce_motion', 'show_chorus_workspace') else None
+            persist = self._appearance_writes.schedule if name in ('theme', 'material', 'accent_palette', 'reduce_motion', 'show_chorus_workspace') else None
             if self.state.save(name, value, persist=persist):
                 if name == 'auto_restart_updates' and value is False and self.state.auto_restart_active:
                     self._restart_timer.stop()

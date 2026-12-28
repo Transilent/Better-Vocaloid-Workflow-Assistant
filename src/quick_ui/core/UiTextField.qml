@@ -22,10 +22,14 @@ TextField {
     TextEditContextMenu { editor: field; theme: field.theme }
 
     background: Rectangle {
-        color: field.theme.glassEnabled ? field.theme.glassControl : field.theme.bgRaised
+        color: field.theme.dark && field.theme.glassEnabled
+            ? Qt.rgba(0.095, 0.114, 0.162, 0.62)
+            : (field.theme.glassEnabled ? field.theme.glassControl : field.theme.bgRaised)
         radius: field.theme.radiusMd
         border.width: field.activeFocus ? 2 : 1
-        border.color: field.activeFocus ? field.theme.accent : field.theme.glassBorder
+        border.color: field.activeFocus ? field.theme.accent
+            : (field.theme.dark && field.theme.glassEnabled
+                ? Qt.rgba(1, 1, 1, field.hovered ? 0.16 : 0.10) : field.theme.glassBorder)
         Rectangle {
             x: parent.radius; y: 1
             width: Math.max(0, parent.width - 2 * x); height: 1

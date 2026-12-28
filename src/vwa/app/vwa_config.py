@@ -82,6 +82,7 @@ _STRING_KEYS = (
 
 _SECTIONS = {
     'general': {'language': 'zh_CN', 'theme': 'dark', 'material': 'auto',
+                'accent_palette': 'prism_frost',
                 'ui_scale': 1.0, 'reduced_motion': False, 'show_chorus_workspace': True},
     'hardware': {'audio_device_id': 'auto', 'audio_buffer_profile': 'balanced',
                  'audio_exclusive_mode': False, 'gpu_backend': 'auto', 'cpu_threads': 0,
@@ -94,7 +95,8 @@ _SECTIONS = {
 }
 _ALIASES = {
     'ui_language': ('general', 'language'), 'theme': ('general', 'theme'),
-    'material': ('general', 'material'), 'ui_scale': ('general', 'ui_scale'),
+    'material': ('general', 'material'), 'accent_palette': ('general', 'accent_palette'),
+    'ui_scale': ('general', 'ui_scale'),
     'show_chorus_workspace': ('general', 'show_chorus_workspace'),
     'reduce_motion': ('general', 'reduced_motion'), 'render_backend': ('hardware', 'qt_graphics_api'),
     'audio_output_device': ('hardware', 'audio_device_id'),
@@ -422,6 +424,7 @@ APPEARANCE_DEFAULTS = {
     'theme': 'dark',
     'ui_scale': 100,
     'material': 'auto',
+    'accent_palette': 'prism_frost',
     'reduce_motion': False,
     'show_chorus_workspace': True,
     'ui_language': 'zh-CN',
@@ -439,6 +442,8 @@ def normalize_appearance(values):
         result['ui_scale'] = values['ui_scale']
     if values.get('material') in ('auto', 'glass', 'solid'):
         result['material'] = values['material']
+    if values.get('accent_palette') in ('prism_frost', 'iris'):
+        result['accent_palette'] = values['accent_palette']
     for key in ('reduce_motion', 'show_chorus_workspace'):
         if type(values.get(key)) is bool:
             result[key] = values[key]

@@ -53,9 +53,11 @@ QtObject {
     property bool reduceMotion: false
     property bool showArtwork: false
     property string materialMode: "auto"
+    property string accentPalette: "prism_frost"
     property bool hardwareEffects: true
     property var translator: null
     property Item backdropSource: null
+    readonly property bool prismFrost: accentPalette !== "iris"
 
     // Canonical QML i18n helper (falls back cleanly in standalone component tests).
     function t(message) {
@@ -91,16 +93,44 @@ QtObject {
     readonly property color highlightTop: dark ? "#22ffffff" : "#d8ffffff"
     readonly property color disabledBg: dark ? "#212430" : "#dde1ec"
 
-    // Brand Accent (Restrained Studio Iris-Violet)
-    readonly property color accent: dark ? "#a78bfa" : "#6344d4"
-    readonly property color accentDeep: dark ? "#8c6cf2" : "#5133bf"
-    readonly property color accentHover: dark ? "#bca6ff" : "#5335c2"
-    readonly property color accentInk: dark ? "#110d1f" : "#ffffff"
-    readonly property color accentPressed: dark ? "#8e6ef0" : "#4328a6"
-    readonly property color selected: dark ? "#241f3a" : "#efeafd"
-    readonly property color selectedLine: dark ? "#6b56a8" : "#9982e6"
+    // Brand Accent (Prism Frost default / Classic Studio Iris-Violet)
+    readonly property color accent: prismFrost
+        ? (dark ? "#74d8ff" : "#0ea5e9")
+        : (dark ? "#a78bfa" : "#6344d4")
+    readonly property color accentDeep: prismFrost
+        ? (dark ? "#4ebeed" : "#0284c7")
+        : (dark ? "#8c6cf2" : "#5133bf")
+    readonly property color accentHover: prismFrost
+        ? (dark ? "#96e3ff" : "#0b96d6")
+        : (dark ? "#bca6ff" : "#5335c2")
+    readonly property color accentInk: prismFrost
+        ? (dark ? "#081420" : "#ffffff")
+        : (dark ? "#110d1f" : "#ffffff")
+    readonly property color accentPressed: prismFrost
+        ? (dark ? "#3fb2e3" : "#0369a1")
+        : (dark ? "#8e6ef0" : "#4328a6")
+    readonly property color selected: prismFrost
+        ? (dark ? "#1c2638" : "#e6f5fd")
+        : (dark ? "#241f3a" : "#efeafd")
+    readonly property color selectedLine: prismFrost
+        ? (dark ? Qt.rgba(1, 1, 1, 0.22) : "#60bef0")
+        : (dark ? "#6b56a8" : "#9982e6")
     readonly property color hover: dark ? "#242938" : "#e8ebf4"
     readonly property color pressed: dark ? "#2c3144" : "#dce0ed"
+
+    // Prism rim & atmospheric radial glow tokens
+    readonly property color rimPrismStart: prismFrost ? "#d2a2ff" : "#c4a8ff"
+    readonly property color rimPrismMid: prismFrost ? "#7ce4ff" : "#9ab8ff"
+    readonly property color rimPrismEnd: prismFrost ? "#8fa2ff" : "#8e7ef7"
+    readonly property color ambientGlowA: prismFrost
+        ? Qt.rgba(0.56, 0.42, 0.96, 1.0)
+        : Qt.rgba(0.47, 0.34, 0.94, 1.0)
+    readonly property color ambientGlowB: prismFrost
+        ? Qt.rgba(0.24, 0.78, 0.96, 1.0)
+        : Qt.rgba(0.20, 0.58, 0.94, 1.0)
+    readonly property color ambientGlowC: prismFrost
+        ? Qt.rgba(0.48, 0.50, 0.96, 1.0)
+        : Qt.rgba(0.42, 0.30, 0.88, 1.0)
 
     // Glass Optical Tokens (Luminous translucent glass that lets ambient light breathe through)
     readonly property color glassSurface: glassEnabled
@@ -120,15 +150,15 @@ QtObject {
                 : Qt.rgba(0.96, 0.97, 0.99, richGlass ? 0.66 : 0.82))
         : sidebar
     readonly property color glassControl: glassEnabled
-        ? (dark ? Qt.rgba(0.22, 0.25, 0.35, richGlass ? 0.48 : 0.62)
+        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, richGlass ? 0.058 : 0.062)
                 : Qt.rgba(1, 1, 1, richGlass ? 0.74 : 0.88))
         : bgRaised
     readonly property color glassControlHover: glassEnabled
-        ? (dark ? Qt.rgba(0.28, 0.31, 0.43, richGlass ? 0.66 : 0.78)
+        ? (dark ? Qt.rgba(1.0, 1.0, 1.0, richGlass ? 0.115 : 0.11)
                 : Qt.rgba(1, 1, 1, 0.96))
         : hover
     readonly property color glassControlPressed: glassEnabled
-        ? (dark ? Qt.rgba(0.16, 0.19, 0.27, 0.82)
+        ? (dark ? Qt.rgba(0.08, 0.10, 0.15, 0.58)
                 : Qt.rgba(0.92, 0.94, 0.98, 0.94))
         : pressed
     readonly property color glassPill: glassEnabled
@@ -136,8 +166,10 @@ QtObject {
                 : Qt.rgba(1, 1, 1, richGlass ? 0.64 : 0.78))
         : bgRaised
     readonly property color glassSelected: glassEnabled
-        ? (dark ? Qt.rgba(0.58, 0.46, 0.96, richGlass ? 0.24 : 0.19)
-                : Qt.rgba(0.39, 0.27, 0.83, richGlass ? 0.14 : 0.11))
+        ? (dark ? (prismFrost ? Qt.rgba(1.0, 1.0, 1.0, 0.105)
+                              : Qt.rgba(0.58, 0.46, 0.96, richGlass ? 0.24 : 0.19))
+                : (prismFrost ? Qt.rgba(0.06, 0.56, 0.88, richGlass ? 0.14 : 0.11)
+                              : Qt.rgba(0.39, 0.27, 0.83, richGlass ? 0.14 : 0.11)))
         : selected
     readonly property color glassBorder: glassEnabled
         ? (dark ? Qt.rgba(1, 1, 1, richGlass ? 0.11 : 0.085)
@@ -160,25 +192,25 @@ QtObject {
         : "transparent"
     readonly property color glassShadow: dark ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(0.10, 0.13, 0.24, 0.085)
     readonly property color glassShadowSoft: dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0.10, 0.13, 0.24, 0.05)
-    readonly property color glassAccentGlow: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.24) : Qt.rgba(0.39, 0.27, 0.83, 0.16)
+    readonly property color glassAccentGlow: Qt.rgba(accent.r, accent.g, accent.b, dark ? 0.22 : 0.16)
 
-    // Layer 1 Calm Content Surface Tokens (Matte Studio Slate — zero heavy bevel noise)
+    // Layer 1 Clear Frosted Surface Ladder (luminous cool-slate glass in dark mode)
     readonly property color surfaceRecessed: dark
-        ? Qt.rgba(0.055, 0.065, 0.095, glassEnabled ? 0.58 : 0.90)
+        ? Qt.rgba(0.095, 0.112, 0.158, glassEnabled ? 0.54 : 0.88)
         : Qt.rgba(0.08, 0.11, 0.22, glassEnabled ? 0.04 : 0.055)
     readonly property color surfaceCard: glassEnabled
-        ? (dark ? Qt.rgba(0.115, 0.132, 0.178, richGlass ? 0.72 : 0.80)
+        ? (dark ? Qt.rgba(0.160, 0.184, 0.246, richGlass ? 0.54 : 0.58)
                 : Qt.rgba(1.0, 1.0, 1.0, richGlass ? 0.84 : 0.92))
         : bgSurface
     readonly property color surfaceElevated: glassEnabled
-        ? (dark ? Qt.rgba(0.145, 0.168, 0.226, richGlass ? 0.80 : 0.88)
+        ? (dark ? Qt.rgba(0.175, 0.200, 0.266, richGlass ? 0.72 : 0.78)
                 : Qt.rgba(1.0, 1.0, 1.0, richGlass ? 0.92 : 0.96))
         : bgRaised
     readonly property color surfaceBorder: dark
-        ? Qt.rgba(1, 1, 1, glassEnabled ? 0.08 : 0.10)
+        ? Qt.rgba(1, 1, 1, glassEnabled ? 0.14 : 0.10)
         : Qt.rgba(0.10, 0.13, 0.25, glassEnabled ? 0.09 : 0.12)
     readonly property color surfaceBorderSubtle: dark
-        ? Qt.rgba(1, 1, 1, glassEnabled ? 0.052 : 0.07)
+        ? Qt.rgba(1, 1, 1, glassEnabled ? 0.11 : 0.07)
         : Qt.rgba(0.10, 0.13, 0.25, glassEnabled ? 0.06 : 0.08)
 
     // Unified Liquid Glass Optical Tokens (shared light direction & refraction profile)
@@ -216,7 +248,9 @@ QtObject {
         : (dark ? "#2b2f3d" : "#ffffff")
     readonly property color accompaniment: dark ? "#6d99cc" : "#3b6ea5"
     readonly property color leadVocal: accent
-    readonly property color harmony: dark ? "#4cc9b0" : "#168f78"
+    readonly property color harmony: prismFrost
+        ? (dark ? "#b38bfa" : "#6b46c1")
+        : (dark ? "#4cc9b0" : "#168f78")
     readonly property color pianoWhite: dark ? "#323643" : "#ffffff"
     readonly property color pianoBlack: dark ? "#1d2029" : "#dbe0ec"
     readonly property color pitchWhite: bgBase
@@ -232,7 +266,7 @@ QtObject {
     readonly property color menuBorder: dark ? "#38405a" : "#cfd5e4"
     readonly property color menuHighlight: dark ? "#2d3348" : selected
     readonly property color menuHighlightText: dark ? "#ffffff" : accentDeep
-    readonly property color menuHighlightBorder: dark ? Qt.rgba(0.65, 0.55, 1.0, 0.35) : Qt.rgba(0.39, 0.27, 0.83, 0.28)
+    readonly property color menuHighlightBorder: Qt.rgba(accent.r, accent.g, accent.b, dark ? 0.35 : 0.28)
     readonly property color menuShadow: dark ? Qt.rgba(0, 0, 0, 0.56) : Qt.rgba(0.10, 0.13, 0.24, 0.14)
     readonly property color menuSeparator: dark ? "#2f3548" : "#d9dde8"
     readonly property color modalScrim: dark ? "#7606080e" : "#3c121626"
@@ -249,7 +283,9 @@ QtObject {
     readonly property color curveReference: dark ? "#ead59d" : "#896424"
     readonly property color curveOriginal: dark ? "#b9bfd1" : "#666d80"
     readonly property color curveCurrent: accent
-    readonly property color curveDrawn: dark ? "#5cebdd" : "#007c75"
+    readonly property color curveDrawn: prismFrost
+        ? (dark ? "#d59cff" : "#8b46d9")
+        : (dark ? "#5cebdd" : "#007c75")
     readonly property color curveMidi: dark ? "#57dca1" : "#167a53"
     readonly property color eqPreSpectrum: dark ? "#e7b671" : "#925318"
     readonly property color eqPostSpectrum: dark ? "#63d5d9" : "#00747d"

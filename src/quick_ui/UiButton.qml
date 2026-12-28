@@ -84,16 +84,25 @@ Button {
             : control.primary ? (control.theme.dark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.28))
             : control.destructive ? Qt.rgba(1, 1, 1, 0.16)
             : control.selected && control.selectedTint.a > 0 ? control.selectedTint
-            : control.selected ? (control.borderlessSelected ? (control.theme.dark ? Qt.rgba(0.68, 0.56, 1.0, 0.28) : Qt.rgba(0.39, 0.27, 0.83, 0.20)) : control.theme.selectedLine)
-            : (isGlassSurface && control.theme.glassBorder !== undefined ? control.theme.glassBorder : control.theme.line)
+            : control.selected ? (control.borderlessSelected
+                ? (control.theme.dark
+                    ? (control.theme.prismFrost ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0.68, 0.56, 1.0, 0.28))
+                    : Qt.rgba(control.theme.accent.r, control.theme.accent.g, control.theme.accent.b, 0.22))
+                : (control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost
+                    ? Qt.rgba(1, 1, 1, 0.22) : control.theme.selectedLine))
+            : (control.theme.dark && btnBg.isGlassSurface
+                ? Qt.rgba(1, 1, 1, control.hovered ? 0.16 : 0.10)
+                : (isGlassSurface && control.theme.glassBorder !== undefined ? control.theme.glassBorder : control.theme.line))
         opacity: control.enabled ? 1 : (control.primary || control.warning ? 0.72 : 0.55)
         Behavior on color {
             enabled: !control.theme.reduceMotion && !control.down
             ColorAnimation { duration: 100 }
         }
-        // Subtle outer soft glow for primary/warning buttons & light-mode glass contact shadow
+        // Subtle outer soft glow for primary/warning/selected buttons & light-mode glass contact shadow
         Rectangle {
-            visible: control.enabled && !control.down && (control.primary || control.warning || (!control.quiet && !control.selected && btnBg.isGlassSurface))
+            visible: control.enabled && !control.down && (control.primary || control.warning
+                || (control.theme.dark && btnBg.isGlassSurface && control.selected && !control.liquidSelected)
+                || (!control.theme.dark && !control.quiet && !control.selected && btnBg.isGlassSurface))
             z: -1
             anchors.fill: parent
             anchors.leftMargin: (control.primary || control.warning) ? -1 : 0
@@ -105,8 +114,45 @@ Button {
                 ? (control.theme.warningGlow !== undefined ? control.theme.warningGlow : Qt.rgba(0.96, 0.72, 0.25, 0.24))
                 : control.primary
                 ? (control.theme.glassAccentGlow !== undefined ? control.theme.glassAccentGlow : Qt.rgba(control.theme.accent.r, control.theme.accent.g, control.theme.accent.b, 0.18))
+                : control.selected
+                ? (control.theme.prismFrost ? Qt.rgba(0.48, 0.84, 1.0, 0.10)
+                    : Qt.rgba(control.theme.accent.r, control.theme.accent.g, control.theme.accent.b, 0.15))
                 : (control.theme.glassShadowSoft !== undefined ? control.theme.glassShadowSoft : "transparent")
             opacity: control.hovered ? 1.0 : 0.72
+        }
+        // Prism Frost selected glass wash (clean white frost + soft violet/cyan refraction)
+        Rectangle {
+            visible: control.enabled && control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost
+                && control.selected && !control.liquidSelected && !control.primary && !control.warning
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: Math.max(0, parent.radius - 1)
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Qt.rgba(0.74, 0.66, 1.0, 0.11) }
+                GradientStop { position: 0.55; color: Qt.rgba(1.0, 1.0, 1.0, 0.07) }
+                GradientStop { position: 1.0; color: Qt.rgba(0.42, 0.85, 1.0, 0.10) }
+            }
+        }
+        // Tapered specular top catch-light on Prism Frost selected buttons
+        Rectangle {
+            visible: control.enabled && control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost
+                && control.selected && !control.liquidSelected && !control.primary && !control.warning
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Math.max(8, parent.radius)
+            anchors.rightMargin: Math.max(8, parent.radius)
+            anchors.topMargin: 1
+            height: 1.2
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.25; color: Qt.rgba(0.84, 0.72, 1.0, 0.60) }
+                GradientStop { position: 0.55; color: Qt.rgba(1, 1, 1, 0.65) }
+                GradientStop { position: 0.82; color: Qt.rgba(0.48, 0.88, 1.0, 0.60) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
         }
         // Subtle vertical optical glass sheen
         Rectangle {
@@ -130,16 +176,35 @@ Button {
         }
         Rectangle {
             visible: control.navIndicator && control.selected
-            x: 2
+            x: 3
             anchors.verticalCenter: parent.verticalCenter
             width: 3
             height: Math.max(10, parent.height - 16)
             radius: 1.5
             color: control.theme.accent
+            Rectangle {
+                visible: control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost
+                anchors.fill: parent
+                radius: parent.radius
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "#c89eff" }
+                    GradientStop { position: 0.55; color: "#6ee2ff" }
+                    GradientStop { position: 1.0; color: "#809cff" }
+                }
+            }
+            Rectangle {
+                visible: control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost
+                z: -1
+                anchors.centerIn: parent
+                width: 9; height: parent.height + 6; radius: 4.5
+                color: Qt.rgba(0.48, 0.86, 1.0, 0.24)
+            }
         }
         // Crisp 1px top specular highlight
         Rectangle {
-            visible: control.enabled && !control.down && !(control.selected && control.liquidSelected) && (control.primary || control.warning || (!control.quiet && !control.selected) || (control.selected && btnBg.isGlassSurface))
+            visible: control.enabled && !control.down && !(control.selected && control.liquidSelected)
+                && !(control.selected && control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost)
+                && (control.primary || control.warning || (!control.quiet && !control.selected) || (control.selected && btnBg.isGlassSurface))
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top

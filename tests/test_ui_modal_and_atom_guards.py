@@ -469,6 +469,22 @@ UiDialog {
             dummy_prompt.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
             theme.setProperty('reduceMotion', True)
+
+            # 8. Accent palette defaults to 'prism_frost' and switches cleanly to 'iris' at runtime.
+            from vwa.app.vwa_config import normalize_appearance
+            self.assertEqual(normalize_appearance({})['accent_palette'], 'prism_frost')
+            self.assertEqual(normalize_appearance({'accent_palette': 'invalid'})['accent_palette'], 'prism_frost')
+            self.assertEqual(normalize_appearance({'accent_palette': 'iris'})['accent_palette'], 'iris')
+            self.assertEqual(theme.property('accentPalette'), 'prism_frost')
+            self.assertTrue(bool(theme.property('prismFrost')))
+            controller.support.setSetting('accent_palette', 'iris')
+            pump(app, 80)
+            self.assertEqual(theme.property('accentPalette'), 'iris')
+            self.assertFalse(bool(theme.property('prismFrost')))
+            controller.support.setSetting('accent_palette', 'prism_frost')
+            pump(app, 80)
+            self.assertEqual(theme.property('accentPalette'), 'prism_frost')
+            self.assertTrue(bool(theme.property('prismFrost')))
         finally:
             window.hide()
             modes.close()

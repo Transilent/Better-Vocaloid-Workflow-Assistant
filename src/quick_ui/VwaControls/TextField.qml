@@ -39,8 +39,11 @@ T.TextField {
         implicitWidth: Math.round(140 * VwaTheme.scale)
         implicitHeight: Math.round(34 * VwaTheme.scale)
         radius: VwaTheme.radiusMd
-        color: control.enabled ? VwaTheme.bgBase : VwaTheme.disabledBg
+        color: !control.enabled ? VwaTheme.disabledBg
+            : (VwaTheme.dark && VwaTheme.glassEnabled ? Qt.rgba(0.095, 0.114, 0.162, 0.62) : VwaTheme.bgBase)
         border.width: control.activeFocus ? 2 : 1
-        border.color: control.activeFocus ? VwaTheme.accent : VwaTheme.line
+        border.color: control.activeFocus ? VwaTheme.accent
+            : (VwaTheme.dark && VwaTheme.glassEnabled
+                ? Qt.rgba(1, 1, 1, control.hovered ? 0.16 : 0.10) : VwaTheme.line)
     }
 }

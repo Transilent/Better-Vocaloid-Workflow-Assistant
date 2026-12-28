@@ -186,7 +186,9 @@ internal sealed class SplashWindow : Form
         "正在读取配置与工程索引", "正在加载工作区", "工作区已就绪"
     };
     private static readonly int[] Milestones = { 5, 18, 35, 58, 80, 100 };
-    private static readonly Color Violet = Color.FromArgb(167, 139, 250);
+    private static readonly Color SilverStart = Color.FromArgb(207, 217, 234);
+    private static readonly Color IceCyan = Color.FromArgb(125, 218, 245);
+    private static readonly Color PeriwinkleEnd = Color.FromArgb(154, 168, 232);
     private static readonly Color Muted = Color.FromArgb(148, 163, 184);
     private readonly Dictionary<string, string> translations;
     private readonly string statusFont;
@@ -424,40 +426,145 @@ internal sealed class SplashWindow : Form
         return new ColorBlend { Colors = new[] { first, middle, end }, Positions = new[] { 0f, 0.6f, 1f } };
     }
 
+    private static void DrawSkylineMotif(Graphics g)
+    {
+        var gradBounds = new RectangleF(28f, 40f, 484f, 196f);
+        using (var strokeBrush = new LinearGradientBrush(gradBounds, SilverStart, PeriwinkleEnd, 0f))
+        using (var fillBrush = new LinearGradientBrush(gradBounds,
+            Color.FromArgb(26, SilverStart), Color.FromArgb(26, PeriwinkleEnd), 0f))
+        {
+            strokeBrush.InterpolationColors = new ColorBlend
+            {
+                Colors = new[] {
+                    Color.FromArgb(72, SilverStart),
+                    Color.FromArgb(92, IceCyan),
+                    Color.FromArgb(76, PeriwinkleEnd),
+                },
+                Positions = new[] { 0f, 0.48f, 1f }
+            };
+            fillBrush.InterpolationColors = new ColorBlend
+            {
+                Colors = new[] {
+                    Color.FromArgb(22, SilverStart),
+                    Color.FromArgb(28, IceCyan),
+                    Color.FromArgb(22, PeriwinkleEnd),
+                },
+                Positions = new[] { 0f, 0.48f, 1f }
+            };
+            using (var pen = new Pen(strokeBrush, 1f))
+            {
+                // Horizontal piano-roll note segments above footer
+                float[][] bars = {
+                    new[] { 30f, 200f, 76f, 1f }, new[] { 118f, 200f, 96f, 0f }, new[] { 228f, 200f, 64f, 1f },
+                    new[] { 306f, 200f, 88f, 0f }, new[] { 408f, 200f, 96f, 0f },
+                    new[] { 48f, 211f, 58f, 0f }, new[] { 120f, 211f, 74f, 1f }, new[] { 208f, 211f, 108f, 0f },
+                    new[] { 330f, 211f, 72f, 1f }, new[] { 416f, 211f, 84f, 0f },
+                    new[] { 34f, 222f, 92f, 0f }, new[] { 140f, 222f, 82f, 0f }, new[] { 236f, 222f, 76f, 1f },
+                    new[] { 326f, 222f, 112f, 0f }
+                };
+                for (int i = 0; i < bars.Length; i++)
+                {
+                    var b = bars[i];
+                    if (b[3] > 0.5f) g.FillRectangle(fillBrush, b[0], b[1], b[2], 4.5f);
+                    g.DrawRectangle(pen, b[0], b[1], b[2], 4.5f);
+                }
+
+                // Minimalist right-side spectral wireframe towers
+                int[][] towers = {
+                    new[] { 290, 30, 82, 2, 7, 0 },
+                    new[] { 330, 40, 126, 3, 10, 1 },
+                    new[] { 380, 28, 76, 2, 6, 0 },
+                    new[] { 418, 36, 96, 3, 8, 0 },
+                    new[] { 464, 30, 64, 2, 5, 0 }
+                };
+                const float floorY = 190f;
+                for (int t = 0; t < towers.Length; t++)
+                {
+                    int[] tw = towers[t];
+                    float tx = tw[0], bw = tw[1], bh = tw[2];
+                    int cols = tw[3], rows = tw[4];
+                    float topY = floorY - bh;
+                    float cw = bw / cols, ch = bh / rows;
+                    if (tw[5] == 1)
+                    {
+                        g.DrawLine(pen, tx + bw * 0.5f, topY, tx + bw * 0.5f, topY - 18f);
+                        g.DrawLine(pen, tx + bw * 0.35f, topY - 3f, tx + bw * 0.35f, topY - 10f);
+                        g.DrawLine(pen, tx + bw * 0.65f, topY - 3f, tx + bw * 0.65f, topY - 10f);
+                    }
+                    for (int r = 0; r < rows; r++)
+                    {
+                        for (int c = 0; c < cols; c++)
+                        {
+                            if (((t * 5 + r * 3 + c) % 4) == 0) continue;
+                            g.DrawRectangle(pen, tx + c * cw + 2f, topY + r * ch + 2f, cw - 4f, ch - 4f);
+                        }
+                    }
+                }
+            }
+        }
+        // Soft left fade so the brand title stays crystal-clear (TileFlipXY avoids GDI+ right-edge wrap seam)
+        using (var fade = new LinearGradientBrush(new RectangleF(-1, 0, 292, 242),
+            Color.FromArgb(148, 17, 21, 32), Color.FromArgb(0, 17, 21, 32), 0f))
+        {
+            fade.WrapMode = WrapMode.TileFlipXY;
+            g.FillRectangle(fade, 0, 0, 290, 242);
+        }
+    }
+
     private static void DrawCard(Graphics g, string assets)
     {
-        var surface = Color.FromArgb(14, 16, 21);
+        var surface = Color.FromArgb(17, 21, 32);
         g.Clear(surface);
-        Glow(g, new RectangleF(40, -300, 900, 650), Color.FromArgb(43, 31, 84));
-        Glow(g, new RectangleF(-320, 40, 700, 490), Color.FromArgb(22, 32, 56));
-        Artwork(g, Path.Combine(assets, "moonlight-background.png"), new Rectangle(0, 0, 540, 300), 0.16f);
-        using (var sheen = new LinearGradientBrush(new Rectangle(0, 0, 540, 126), Color.White, Color.Transparent, 90f))
+        // Scheme C: restrained Studio Graphite cool silver-blue radial washes
+        Glow(g, new RectangleF(-140, -180, 560, 440), Color.FromArgb(52, 88, 136, 184));
+        Glow(g, new RectangleF(190, -150, 540, 430), Color.FromArgb(46, 120, 136, 168));
+        Artwork(g, Path.Combine(assets, "moonlight-background.png"), new Rectangle(0, 0, 540, 300), 0.08f);
+        DrawSkylineMotif(g);
+
+        using (var sheen = new LinearGradientBrush(new Rectangle(0, 0, 540, 118), Color.White, Color.Transparent, 90f))
         {
-            sheen.InterpolationColors = Spectrum(Color.FromArgb(23, Color.White), Color.FromArgb(8, Violet),
-                Color.FromArgb(0, Violet));
-            g.FillEllipse(sheen, -180, -164, 900, 290);
+            sheen.InterpolationColors = Spectrum(Color.FromArgb(20, Color.White), Color.FromArgb(7, IceCyan),
+                Color.FromArgb(0, IceCyan));
+            g.FillEllipse(sheen, -180, -168, 900, 286);
         }
-        Glow(g, new RectangleF(4, 57, 128, 128), Color.FromArgb(64, Violet));
-        Glass(g, new RectangleF(36, 89, 64, 64), 18, Color.FromArgb(18, Color.White), Color.FromArgb(66, Color.White));
+        Glow(g, new RectangleF(4, 57, 128, 128), Color.FromArgb(42, IceCyan));
+        Glass(g, new RectangleF(36, 89, 64, 64), 18, Color.FromArgb(20, Color.White), Color.FromArgb(74, Color.White));
         Artwork(g, Path.Combine(assets, "app.png"), new Rectangle(46, 99, 44, 44), 1f);
-        Label(g, "VWA", "Segoe UI Semibold", 26, Color.FromArgb(248, 250, 252), new RectangleF(114, 85, 102, 46));
+        Label(g, "VWA", "Segoe UI Semibold", 26, Color.FromArgb(244, 247, 252), new RectangleF(114, 85, 102, 46));
         string version = "v" + Application.ProductVersion.Split('+')[0];
         float width = Math.Min(270, Math.Max(58, 20 + version.Length * 7));
         var pill = new RectangleF(211, 99, width, 22);
-        Glass(g, pill, 11, Color.FromArgb(46, Violet), Color.FromArgb(97, Violet));
-        Label(g, version, "Segoe UI Semibold", 9, Color.FromArgb(221, 214, 254), pill, StringAlignment.Center);
+        Glass(g, pill, 11, Color.FromArgb(24, SilverStart), Color.FromArgb(74, SilverStart));
+        Label(g, version, "Segoe UI Semibold", 9, Color.FromArgb(216, 226, 242), pill, StringAlignment.Center);
         Label(g, "Vocaloid Workflow Assistant", "Segoe UI", 10, Muted, new RectangleF(117, 130, 350, 24));
-        using (var footer = new SolidBrush(Color.FromArgb(122, surface)))
-        using (var line = new Pen(Color.FromArgb(23, Color.White)))
+        using (var footer = new SolidBrush(Color.FromArgb(148, 13, 16, 25)))
+        using (var line = new Pen(Color.FromArgb(24, Color.White)))
         {
             g.FillRectangle(footer, 0, 242, 540, 58);
             g.DrawLine(line, 0, 242, 540, 242);
         }
-        using (var rim = new LinearGradientBrush(new Rectangle(0, 0, 540, 300), Color.White, Violet, 30f))
+        // Outer glass hairline frame
+        using (var rim = new LinearGradientBrush(new Rectangle(0, 0, 540, 300), Color.White, SilverStart, 30f))
         {
-            rim.InterpolationColors = Spectrum(Color.FromArgb(61, Color.White), Color.FromArgb(41, Violet),
-                Color.FromArgb(13, Color.White));
+            rim.InterpolationColors = Spectrum(Color.FromArgb(48, Color.White), Color.FromArgb(30, SilverStart),
+                Color.FromArgb(14, Color.White));
             using (var pen = new Pen(rim)) g.DrawRectangle(pen, 0.5f, 0.5f, 539, 299);
+        }
+        // Signature tapered prism top edge catch-light
+        using (var topRim = new LinearGradientBrush(new RectangleF(24, 0, 492, 2), Color.Transparent, Color.Transparent, 0f))
+        {
+            topRim.InterpolationColors = new ColorBlend
+            {
+                Colors = new[] {
+                    Color.FromArgb(0, SilverStart),
+                    Color.FromArgb(150, SilverStart),
+                    Color.FromArgb(210, IceCyan),
+                    Color.FromArgb(135, PeriwinkleEnd),
+                    Color.FromArgb(0, PeriwinkleEnd),
+                },
+                Positions = new[] { 0f, 0.24f, 0.54f, 0.84f, 1f }
+            };
+            using (var topPen = new Pen(topRim, 1.5f)) g.DrawLine(topPen, 24f, 1f, 516f, 1f);
         }
     }
 
@@ -467,20 +574,20 @@ internal sealed class SplashWindow : Form
     {
         g.DrawImageUnscaled(card, 0, 0);
         Configure(g);
-        Glow(g, new RectangleF(29, 260, 20, 20), Color.FromArgb((int)(96 * pulse), Violet));
-        using (var dot = new SolidBrush(Color.FromArgb((int)(255 * pulse), Violet)))
+        Glow(g, new RectangleF(29, 260, 20, 20), Color.FromArgb((int)(88 * pulse), IceCyan));
+        using (var dot = new SolidBrush(Color.FromArgb((int)(255 * pulse), IceCyan)))
             g.FillEllipse(dot, 36, 267, 6, 6);
         string translated;
         string text = translations != null && translations.TryGetValue(status, out translated) ? translated : status;
-        Label(g, text, statusFont, 9.5f, Color.FromArgb(203, 213, 225), new RectangleF(51, 255, 392, 30));
+        Label(g, text, statusFont, 9.5f, Color.FromArgb(212, 220, 235), new RectangleF(51, 255, 392, 30));
         Label(g, Math.Round(progress) + "%", "Consolas", 9, Muted,
             new RectangleF(445, 255, 60, 30), StringAlignment.Far);
-        using (var track = new SolidBrush(Color.FromArgb(15, Color.White))) g.FillRectangle(track, 0, 297, 540, 3);
+        using (var track = new SolidBrush(Color.FromArgb(24, Color.White))) g.FillRectangle(track, 0, 297, 540, 3);
         float length = progress * 5.4f;
         if (length <= 0) return;
-        using (var bar = new LinearGradientBrush(new PointF(0, 0), new PointF(length, 0), Violet, Color.White))
+        using (var bar = new LinearGradientBrush(new PointF(0, 0), new PointF(Math.Max(4f, length), 0), SilverStart, PeriwinkleEnd))
         {
-            bar.InterpolationColors = Spectrum(Color.FromArgb(124, 58, 237), Violet, Color.FromArgb(224, 231, 255));
+            bar.InterpolationColors = Spectrum(SilverStart, IceCyan, PeriwinkleEnd);
             g.FillRectangle(bar, 0, 297, length, 3);
         }
     }

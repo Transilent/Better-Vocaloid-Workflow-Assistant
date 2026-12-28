@@ -14,8 +14,8 @@ Control {
     anchors.bottomMargin: dockToParent ? Math.round(16 * theme.scale) : 0
     topPadding: Math.round(8 * theme.scale)
     bottomPadding: Math.round(8 * theme.scale)
-    leftPadding: Math.round(14 * theme.scale)
-    rightPadding: Math.round(14 * theme.scale)
+    leftPadding: Math.round(18 * theme.scale)
+    rightPadding: Math.round(18 * theme.scale)
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
     implicitHeight: implicitContentHeight + topPadding + bottomPadding
     background: UiSurface {

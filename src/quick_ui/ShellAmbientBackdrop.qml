@@ -23,47 +23,26 @@ Item {
                     centerY: ambientField.height * 0.04
                     focalX: centerX
                     focalY: centerY
-                    centerRadius: Math.max(480, ambientField.width * 0.58)
+                    centerRadius: Math.max(520, ambientField.width * 0.62)
                     GradientStop {
                         position: 0.0
-                        color: root.theme.dark
-                            ? Qt.rgba(0.47, 0.34, 0.94, root.theme.richGlass ? 0.30 : 0.19)
-                            : Qt.rgba(0.46, 0.36, 0.94, root.theme.richGlass ? 0.21 : 0.125)
-                    }
-                    GradientStop {
-                        position: 0.50
-                        color: root.theme.dark
-                            ? Qt.rgba(0.33, 0.26, 0.76, root.theme.richGlass ? 0.11 : 0.06)
-                            : Qt.rgba(0.38, 0.32, 0.86, root.theme.richGlass ? 0.075 : 0.04)
-                    }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-                startX: 0; startY: 0
-                PathLine { x: ambientField.width; y: 0 }
-                PathLine { x: ambientField.width; y: ambientField.height }
-                PathLine { x: 0; y: ambientField.height }
-                PathLine { x: 0; y: 0 }
-            }
-            ShapePath {
-                strokeColor: "transparent"
-                strokeWidth: 0
-                fillGradient: RadialGradient {
-                    centerX: ambientField.width * 0.84
-                    centerY: ambientField.height * 0.08
-                    focalX: centerX
-                    focalY: centerY
-                    centerRadius: Math.max(420, ambientField.width * 0.50)
-                    GradientStop {
-                        position: 0.0
-                        color: root.theme.dark
-                            ? Qt.rgba(0.20, 0.58, 0.94, root.theme.richGlass ? 0.26 : 0.16)
-                            : Qt.rgba(0.22, 0.60, 0.96, root.theme.richGlass ? 0.175 : 0.105)
+                        color: Qt.rgba(
+                            root.theme.ambientGlowA.r,
+                            root.theme.ambientGlowA.g,
+                            root.theme.ambientGlowA.b,
+                            root.theme.dark ? (root.theme.richGlass ? 0.30 : 0.24)
+                                            : (root.theme.richGlass ? 0.21 : 0.125)
+                        )
                     }
                     GradientStop {
                         position: 0.54
-                        color: root.theme.dark
-                            ? Qt.rgba(0.18, 0.44, 0.82, root.theme.richGlass ? 0.085 : 0.045)
-                            : Qt.rgba(0.22, 0.52, 0.90, root.theme.richGlass ? 0.06 : 0.032)
+                        color: Qt.rgba(
+                            root.theme.ambientGlowA.r,
+                            root.theme.ambientGlowA.g,
+                            root.theme.ambientGlowA.b,
+                            root.theme.dark ? (root.theme.richGlass ? 0.11 : 0.085)
+                                            : (root.theme.richGlass ? 0.075 : 0.04)
+                        )
                     }
                     GradientStop { position: 1.0; color: "transparent" }
                 }
@@ -77,16 +56,57 @@ Item {
                 strokeColor: "transparent"
                 strokeWidth: 0
                 fillGradient: RadialGradient {
-                    centerX: ambientField.width * 0.62
-                    centerY: ambientField.height * 0.96
+                    centerX: ambientField.width * 0.82
+                    centerY: ambientField.height * 0.10
                     focalX: centerX
                     focalY: centerY
-                    centerRadius: Math.max(380, ambientField.width * 0.44)
+                    centerRadius: Math.max(480, ambientField.width * 0.58)
                     GradientStop {
                         position: 0.0
-                        color: root.theme.dark
-                            ? Qt.rgba(0.42, 0.30, 0.88, root.theme.richGlass ? 0.17 : 0.085)
-                            : Qt.rgba(0.46, 0.36, 0.92, root.theme.richGlass ? 0.115 : 0.055)
+                        color: Qt.rgba(
+                            root.theme.ambientGlowB.r,
+                            root.theme.ambientGlowB.g,
+                            root.theme.ambientGlowB.b,
+                            root.theme.dark ? (root.theme.richGlass ? 0.28 : 0.22)
+                                            : (root.theme.richGlass ? 0.175 : 0.105)
+                        )
+                    }
+                    GradientStop {
+                        position: 0.55
+                        color: Qt.rgba(
+                            root.theme.ambientGlowB.r,
+                            root.theme.ambientGlowB.g,
+                            root.theme.ambientGlowB.b,
+                            root.theme.dark ? (root.theme.richGlass ? 0.10 : 0.075)
+                                            : (root.theme.richGlass ? 0.06 : 0.032)
+                        )
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                startX: 0; startY: 0
+                PathLine { x: ambientField.width; y: 0 }
+                PathLine { x: ambientField.width; y: ambientField.height }
+                PathLine { x: 0; y: ambientField.height }
+                PathLine { x: 0; y: 0 }
+            }
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: ambientField.width * 0.58
+                    centerY: ambientField.height * 0.92
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(440, ambientField.width * 0.50)
+                    GradientStop {
+                        position: 0.0
+                        color: Qt.rgba(
+                            root.theme.ambientGlowC.r,
+                            root.theme.ambientGlowC.g,
+                            root.theme.ambientGlowC.b,
+                            root.theme.dark ? (root.theme.richGlass ? 0.19 : 0.14)
+                                            : (root.theme.richGlass ? 0.115 : 0.055)
+                        )
                     }
                     GradientStop { position: 1.0; color: "transparent" }
                 }

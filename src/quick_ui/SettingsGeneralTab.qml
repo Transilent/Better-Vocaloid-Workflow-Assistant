@@ -25,6 +25,16 @@ ColumnLayout {
             title: page.t("窗口材质")
             action: SettingsControls.Segments { settingsPage: page; key: "material"; labels: ["自动", "纯色", "半透明"].map(page.t); values: ["auto", "solid", "glass"] }
         }
+        SettingsControls.Setting {
+            title: page.t("主题色板")
+            action: SettingsControls.Segments {
+                objectName: "settingsAccentPalette"
+                settingsPage: page
+                key: "accent_palette"
+                labels: ["冰晶棱镜", "经典鸢尾紫"].map(page.t)
+                values: ["prism_frost", "iris"]
+            }
+        }
     }
     SettingsControls.Group {
         title: page.t("创作工具")

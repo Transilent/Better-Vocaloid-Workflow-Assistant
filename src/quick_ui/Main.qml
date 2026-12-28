@@ -211,6 +211,7 @@ ApplicationWindow {
 
     Binding { target: VwaTheme; property: "showArtwork"; value: window.useArtwork }
     Binding { target: VwaTheme; property: "materialMode"; value: String(window.preferences.material || "auto") }
+    Binding { target: VwaTheme; property: "accentPalette"; value: String(window.preferences.accent_palette || "prism_frost") }
     Binding { target: VwaTheme; property: "hardwareEffects"; value: window.hardwareEffects }
     Binding { target: VwaTheme; property: "translator"; value: window.controller }
     Binding { target: VwaTheme; property: "backdropSource"; value: shellBackdropProxy }

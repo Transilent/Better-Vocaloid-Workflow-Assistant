@@ -45,8 +45,8 @@ Item {
             // so crisp underlying page text never bleeds through and degrades legibility.
             if (theme.dark) {
                 return isElevatedTone
-                    ? Qt.rgba(0.105, 0.122, 0.168, theme.glassEnabled ? 0.94 : 1.0)
-                    : Qt.rgba(0.118, 0.136, 0.186, theme.glassEnabled ? 0.88 : 1.0)
+                    ? Qt.rgba(0.148, 0.172, 0.232, theme.glassEnabled ? 0.94 : 1.0)
+                    : Qt.rgba(0.155, 0.178, 0.242, theme.glassEnabled ? 0.86 : 1.0)
             }
             return isElevatedTone
                 ? Qt.rgba(0.992, 0.994, 1.0, theme.glassEnabled ? 0.97 : 1.0)
@@ -90,13 +90,13 @@ Item {
         return Qt.rgba(1.0, 1.0, 1.0, lightAlpha)
     }
 
-    // Soft outer contact + ambient shadow (zero GPU shader overhead)
+    // Soft outer contact shadow (zero GPU shader overhead)
     Rectangle {
-        visible: surface.showShadow && !surface.isRecessedTier
+        visible: (surface.showShadow || (surface.theme.dark && surface.theme.glassEnabled)) && !surface.isRecessedTier
         anchors.fill: parent
-        anchors.leftMargin: surface.isElevatedTone ? 0 : 0
-        anchors.rightMargin: surface.isElevatedTone ? 0 : 0
-        anchors.topMargin: surface.isElevatedTone ? 3 : 2
+        anchors.leftMargin: surface.isElevatedTone ? 0 : 2
+        anchors.rightMargin: surface.isElevatedTone ? 0 : 2
+        anchors.topMargin: surface.isElevatedTone ? 4 : 3
         anchors.bottomMargin: surface.isElevatedTone ? -5 : -3
         radius: surface.radius + (surface.isElevatedTone ? 1 : 0)
         color: surface.isElevatedTone ? surface.theme.glassShadow : surface.theme.glassShadowSoft
@@ -175,22 +175,68 @@ Item {
         border.width: (surface.useFresnelBevel && surface.borderColor.a === 0) ? 0 : 1
         border.color: surface.resolvedBorderColor
 
-        // Subtle optical sheen reserved for L2 glass surfaces
+        // Luminous frosted glass sheen: dark-mode clear frosted gradient (zero muddy black bottom)
         Rectangle {
-            visible: surface.isGlassTier && surface.theme.glassEnabled
+            visible: !surface.isRecessedTier && surface.theme.glassEnabled
+                && (surface.isGlassTier || surface.theme.dark)
             anchors.fill: parent
             anchors.margins: 1
             radius: Math.max(0, parent.radius - 1)
             gradient: Gradient {
-                GradientStop { position: 0.0; color: surface.theme.glassSheenTop }
-                GradientStop { position: 0.45; color: "transparent" }
-                GradientStop { position: 1.0; color: surface.theme.glassSheenBottom }
+                GradientStop {
+                    position: 0.0
+                    color: surface.theme.dark
+                        ? Qt.rgba(0.88, 0.93, 1.0, surface.isGlassTier ? 0.095 : 0.068)
+                        : surface.theme.glassSheenTop
+                }
+                GradientStop {
+                    position: 0.42
+                    color: surface.theme.dark
+                        ? Qt.rgba(0.86, 0.92, 1.0, surface.isGlassTier ? 0.030 : 0.022)
+                        : "transparent"
+                }
+                GradientStop {
+                    position: 1.0
+                    color: surface.theme.dark
+                        ? Qt.rgba(0.82, 0.88, 1.0, 0.012)
+                        : surface.theme.glassSheenBottom
+                }
             }
         }
 
-        // Restrained 1px top catch-light: whisper-quiet on L1 cards, crisp on L2 fallback
+        // Tapered specular/prism top catch-light in dark glass mode
         Rectangle {
             visible: !surface.useFresnelBevel && !surface.isRecessedTier
+                && surface.theme.dark && surface.theme.glassEnabled
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: Math.max(12, parent.radius)
+            anchors.rightMargin: Math.max(12, parent.radius)
+            anchors.topMargin: 1
+            height: surface.isGlassTier ? 1.5 : 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop {
+                    position: 0.22
+                    color: Qt.rgba(surface.theme.rimPrismStart.r, surface.theme.rimPrismStart.g,
+                        surface.theme.rimPrismStart.b, surface.isGlassTier ? 0.50 : 0.28)
+                }
+                GradientStop { position: 0.52; color: Qt.rgba(1, 1, 1, surface.isGlassTier ? 0.46 : 0.30) }
+                GradientStop {
+                    position: 0.80
+                    color: Qt.rgba(surface.theme.rimPrismMid.r, surface.theme.rimPrismMid.g,
+                        surface.theme.rimPrismMid.b, surface.isGlassTier ? 0.46 : 0.26)
+                }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+
+        // Light-mode / solid-mode restrained 1px top catch-light
+        Rectangle {
+            visible: !surface.useFresnelBevel && !surface.isRecessedTier
+                && !(surface.theme.dark && surface.theme.glassEnabled)
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top

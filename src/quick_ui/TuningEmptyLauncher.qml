@@ -18,6 +18,111 @@ Item {
     function t(value) { return controller.text(value) }
     component Button: UiButton { theme: launcher.theme; font.pixelSize: 12 }
 
+    // Subtle architectural piano-roll wireframe skyline backdrop (dark glass mode only)
+    Canvas {
+        id: skylineBackdrop
+        objectName: "tuningEmptySkyline"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: Math.min(340, parent.height * 0.48)
+        visible: launcher.theme.dark && launcher.theme.glassEnabled
+        opacity: 0.24
+        onVisibleChanged: if (visible) requestPaint()
+        onWidthChanged: if (visible) requestPaint()
+        onHeightChanged: if (visible) requestPaint()
+        Connections {
+            target: launcher.theme
+            function onAccentPaletteChanged() {
+                if (skylineBackdrop.visible) skylineBackdrop.requestPaint()
+            }
+        }
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            const w = width
+            const h = height
+            if (w < 40 || h < 40) return
+            const grad = ctx.createLinearGradient(w * 0.06, 0, w * 0.94, 0)
+            if (launcher.theme.prismFrost) {
+                grad.addColorStop(0.0, "#e6a8f8")
+                grad.addColorStop(0.38, "#7ae4ff")
+                grad.addColorStop(0.70, "#72b4ff")
+                grad.addColorStop(1.0, "#8392ff")
+            } else {
+                grad.addColorStop(0.0, "#c8a8ff")
+                grad.addColorStop(0.50, "#9b84f7")
+                grad.addColorStop(1.0, "#7698f8")
+            }
+            ctx.strokeStyle = grad
+            ctx.fillStyle = grad
+            ctx.lineWidth = 1.0
+
+            const baseY = h - 18
+            const rows = [
+                [0.06, 0.14, true], [0.22, 0.18, false], [0.43, 0.11, true], [0.58, 0.16, false], [0.77, 0.14, false],
+                [0.10, 0.11, false], [0.24, 0.14, true], [0.40, 0.20, false], [0.64, 0.12, true], [0.80, 0.10, false],
+                [0.05, 0.09, false], [0.18, 0.16, false], [0.37, 0.15, true], [0.55, 0.14, false], [0.72, 0.16, true],
+                [0.14, 0.12, true], [0.30, 0.18, false], [0.51, 0.12, false], [0.66, 0.18, false]
+            ]
+            for (let i = 0; i < rows.length; i++) {
+                const r = rows[i]
+                const ry = baseY - (i % 4) * 9
+                if (r[2]) {
+                    ctx.globalAlpha = 0.26
+                    ctx.fillRect(w * r[0], ry, w * r[1], 4.5)
+                    ctx.globalAlpha = 1.0
+                }
+                ctx.strokeRect(w * r[0] + 0.5, ry + 0.5, w * r[1], 4.5)
+            }
+
+            const towers = [
+                {x: 0.08, bw: 0.065, bh: 0.52, cols: 3, rows: 10},
+                {x: 0.17, bw: 0.075, bh: 0.36, cols: 4, rows: 7},
+                {x: 0.31, bw: 0.060, bh: 0.58, cols: 3, rows: 12},
+                {x: 0.39, bw: 0.070, bh: 0.48, cols: 4, rows: 10},
+                {x: 0.48, bw: 0.062, bh: 0.74, cols: 3, rows: 15},
+                {x: 0.56, bw: 0.052, bh: 0.44, cols: 3, rows: 9},
+                {x: 0.68, bw: 0.072, bh: 0.50, cols: 4, rows: 11},
+                {x: 0.78, bw: 0.064, bh: 0.42, cols: 3, rows: 9},
+                {x: 0.87, bw: 0.048, bh: 0.28, cols: 2, rows: 6}
+            ]
+            const floorY = h - 54
+            for (let t = 0; t < towers.length; t++) {
+                const tw = towers[t]
+                const tx = w * tw.x
+                const twW = w * tw.bw
+                const twH = (h - 72) * tw.bh
+                const topY = floorY - twH
+                const cw = twW / tw.cols
+                const ch = twH / tw.rows
+                if (tw.bh > 0.65) {
+                    ctx.beginPath()
+                    ctx.moveTo(tx + twW * 0.5, topY)
+                    ctx.lineTo(tx + twW * 0.5, topY - 22)
+                    ctx.moveTo(tx + twW * 0.35, topY - 4)
+                    ctx.lineTo(tx + twW * 0.35, topY - 12)
+                    ctx.moveTo(tx + twW * 0.65, topY - 4)
+                    ctx.lineTo(tx + twW * 0.65, topY - 12)
+                    ctx.stroke()
+                }
+                for (let ry2 = 0; ry2 < tw.rows; ry2++) {
+                    for (let cx2 = 0; cx2 < tw.cols; cx2++) {
+                        if (((t * 7 + ry2 * 5 + cx2 * 3) % 4) === 0) continue
+                        ctx.strokeRect(tx + cx2 * cw + 2.5, topY + ry2 * ch + 2.0,
+                                       Math.max(4, cw - 5), Math.max(3, ch - 4.5))
+                    }
+                }
+            }
+            const mask = ctx.createLinearGradient(0, 0, 0, h)
+            mask.addColorStop(0.0, "rgba(14, 16, 21, 0.92)")
+            mask.addColorStop(0.32, "rgba(14, 16, 21, 0.15)")
+            mask.addColorStop(1.0, "rgba(14, 16, 21, 0.0)")
+            ctx.fillStyle = mask
+            ctx.fillRect(0, 0, w, h)
+        }
+    }
+
     ScrollView {
         id: emptyScroll
         anchors.fill: parent

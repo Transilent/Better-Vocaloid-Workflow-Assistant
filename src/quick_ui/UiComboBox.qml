@@ -56,7 +56,9 @@ ComboBox {
             : (combo.theme.glassControl !== undefined ? combo.theme.glassControl : combo.theme.raised)
         border.width: combo.visualFocus || combo.popup.visible ? 2 : 1
         border.color: combo.activeFocus || combo.popup.visible ? combo.theme.accent
-            : (combo.theme.glassBorder !== undefined ? combo.theme.glassBorder : combo.theme.line)
+            : (combo.theme.dark && combo.theme.glassEnabled
+                ? Qt.rgba(1, 1, 1, combo.hovered ? 0.18 : 0.11)
+                : (combo.theme.glassBorder !== undefined ? combo.theme.glassBorder : combo.theme.line))
         Behavior on color {
             enabled: !combo.theme.reduceMotion
             ColorAnimation { duration: 90 }

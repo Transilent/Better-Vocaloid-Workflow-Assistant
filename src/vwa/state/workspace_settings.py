@@ -20,6 +20,7 @@ from vwa.app.updater_errors import classify_update_error, format_update_error, n
 _CHOICES = {
     'theme': ('light', 'dark', 'system'),
     'material': ('auto', 'solid', 'glass'),
+    'accent_palette': ('prism_frost', 'iris'),
     'ui_scale': (100, 110, 115, 125, 130),
     'ui_language': ('zh-CN', 'en', 'ja'),
     'render_backend': ('auto', 'd3d11', 'opengl', 'software'),
