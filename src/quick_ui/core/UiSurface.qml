@@ -174,6 +174,10 @@ Item {
         color: surface.resolvedFillColor
         border.width: (surface.useFresnelBevel && surface.borderColor.a === 0) ? 0 : 1
         border.color: surface.resolvedBorderColor
+        Behavior on border.color {
+            enabled: !surface.theme.reduceMotion
+            ColorAnimation { duration: 120 }
+        }
 
         // Luminous frosted glass sheen: dark-mode clear frosted gradient (zero muddy black bottom)
         Rectangle {

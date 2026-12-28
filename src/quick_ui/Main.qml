@@ -806,14 +806,21 @@ ApplicationWindow {
         visible: (selected && status === Loader.Ready && pages.visibleRoute === route)
             || (!selected && route === pages.retainedRoute && pages.visibleRoute === route
                 && status === Loader.Ready && route !== pages.displayed)
-        NumberAnimation {
+        ParallelAnimation {
             id: pageReveal
-            target: pageLoader; property: "y"
-            from: pageLoader.revealShift; to: 0
-            duration: 140; easing.type: Easing.OutCubic
+            NumberAnimation {
+                target: pageLoader; property: "y"
+                from: pageLoader.revealShift; to: 0
+                duration: 145; easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: pageLoader; property: "opacity"
+                from: 0.78; to: 1.0
+                duration: 135; easing.type: Easing.OutCubic
+            }
         }
-        function prepareReveal() { pageReveal.stop(); opacity = 1; y = revealShift }
-        function startReveal() { pageReveal.stop(); opacity = 1; y = revealShift; pageReveal.start() }
+        function prepareReveal() { pageReveal.stop(); opacity = 0.78; y = revealShift }
+        function startReveal() { pageReveal.stop(); opacity = 0.78; y = revealShift; pageReveal.start() }
         function finishRevealVisual() { pageReveal.stop(); opacity = 1; y = 0 }
         function prefetch() {
             if (prefetched || !completed) return

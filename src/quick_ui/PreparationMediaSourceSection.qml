@@ -218,13 +218,35 @@ ColumnLayout {
             Layout.margins: 12
             spacing: 9
             Rectangle {
+                id: mediaDropWell
                 Layout.fillWidth: true
                 Layout.preferredHeight: 74
                 radius: page.theme.radiusLg
                 color: mediaDrop.containsDrag ? page.theme.glassSelected
+                    : mediaDropHover.hovered && page.theme.glassEnabled ? page.theme.glassControlHover
                     : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
                 border.width: mediaDrop.containsDrag ? 1.5 : 1
-                border.color: mediaDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                border.color: mediaDrop.containsDrag ? page.theme.accent
+                    : (mediaDropHover.hovered && page.theme.dark && page.theme.glassEnabled
+                        ? Qt.rgba(1, 1, 1, 0.17) : page.theme.glassBorder)
+                scale: mediaDrop.containsDrag && !page.theme.reduceMotion ? 1.012 : 1.0
+                Behavior on scale {
+                    enabled: !page.theme.reduceMotion
+                    NumberAnimation {
+                        duration: mediaDrop.containsDrag ? 130 : 165
+                        easing.type: mediaDrop.containsDrag ? Easing.OutCubic : Easing.OutBack
+                        easing.overshoot: 1.12
+                    }
+                }
+                Behavior on color {
+                    enabled: !page.theme.reduceMotion
+                    ColorAnimation { duration: 120 }
+                }
+                Behavior on border.color {
+                    enabled: !page.theme.reduceMotion
+                    ColorAnimation { duration: 120 }
+                }
+                HoverHandler { id: mediaDropHover }
                 Rectangle {
                     visible: page.theme.glassEnabled
                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -243,6 +265,11 @@ ColumnLayout {
                         border.color: page.theme.dark ? Qt.rgba(0.68, 0.56, 1.0, 0.25) : Qt.rgba(0.39, 0.27, 0.83, 0.18)
                         UiIcon {
                             anchors.centerIn: parent
+                            anchors.verticalCenterOffset: (mediaDrop.containsDrag || mediaDropHover.hovered) && !page.theme.reduceMotion ? -1.5 : 0
+                            Behavior on anchors.verticalCenterOffset {
+                                enabled: !page.theme.reduceMotion
+                                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                            }
                             width: 20; height: 20
                             glyph: "music_note"; tint: page.theme.accent
                         }

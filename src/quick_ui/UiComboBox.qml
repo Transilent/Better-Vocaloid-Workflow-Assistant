@@ -63,6 +63,10 @@ ComboBox {
             enabled: !combo.theme.reduceMotion
             ColorAnimation { duration: 90 }
         }
+        Behavior on border.color {
+            enabled: !combo.theme.reduceMotion
+            ColorAnimation { duration: 110 }
+        }
         Rectangle {
             visible: combo.enabled
             anchors.left: parent.left
@@ -80,6 +84,18 @@ ComboBox {
         width: combo.width
         implicitHeight: Math.min(contentItem.implicitHeight + Math.round(10 * combo.theme.scale), Math.round(256 * combo.theme.scale))
         padding: Math.round(4 * combo.theme.scale)
+        transformOrigin: Item.Top
+        enter: Transition {
+            enabled: !combo.theme.reduceMotion
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: 120; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            enabled: !combo.theme.reduceMotion
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 80; easing.type: Easing.InCubic }
+        }
         contentItem: ListView {
             clip: true
             implicitHeight: contentHeight

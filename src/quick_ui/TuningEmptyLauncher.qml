@@ -192,8 +192,25 @@ Item {
                             color: launcher.dragging
                                 ? Qt.alpha(launcher.theme.accent, 0.12)
                                 : Qt.alpha(launcher.theme.bgRaised, 0.65)
-                            border.width: 1
+                            border.width: launcher.dragging ? 1.5 : 1
                             border.color: launcher.dragging ? launcher.theme.accent : launcher.theme.line
+                            scale: launcher.dragging && !launcher.theme.reduceMotion ? 1.01 : 1.0
+                            Behavior on scale {
+                                enabled: !launcher.theme.reduceMotion
+                                NumberAnimation {
+                                    duration: launcher.dragging ? 130 : 165
+                                    easing.type: launcher.dragging ? Easing.OutCubic : Easing.OutBack
+                                    easing.overshoot: 1.12
+                                }
+                            }
+                            Behavior on color {
+                                enabled: !launcher.theme.reduceMotion
+                                ColorAnimation { duration: 120 }
+                            }
+                            Behavior on border.color {
+                                enabled: !launcher.theme.reduceMotion
+                                ColorAnimation { duration: 120 }
+                            }
                             RowLayout {
                                 id: dropRow
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -261,10 +278,20 @@ Item {
                     rowSpacing: 10
 
                     UiCard {
+                        id: prepQuickCard
                         theme: launcher.theme
+                        highlighted: prepQuickHover.hovered
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         implicitHeight: prepCardCol.implicitHeight + 24
+                        transform: Translate {
+                            y: prepQuickHover.hovered && !launcher.theme.reduceMotion ? -2 : 0
+                            Behavior on y {
+                                enabled: !launcher.theme.reduceMotion
+                                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                            }
+                        }
+                        HoverHandler { id: prepQuickHover }
                         ColumnLayout {
                             id: prepCardCol
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -292,10 +319,20 @@ Item {
                     }
 
                     UiCard {
+                        id: styleQuickCard
                         theme: launcher.theme
+                        highlighted: styleQuickHover.hovered
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         implicitHeight: styleCardCol.implicitHeight + 24
+                        transform: Translate {
+                            y: styleQuickHover.hovered && !launcher.theme.reduceMotion ? -2 : 0
+                            Behavior on y {
+                                enabled: !launcher.theme.reduceMotion
+                                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                            }
+                        }
+                        HoverHandler { id: styleQuickHover }
                         ColumnLayout {
                             id: styleCardCol
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -324,10 +361,20 @@ Item {
                     }
 
                     UiCard {
+                        id: chorusQuickCard
                         theme: launcher.theme
+                        highlighted: chorusQuickHover.hovered
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         implicitHeight: chorusCardCol.implicitHeight + 24
+                        transform: Translate {
+                            y: chorusQuickHover.hovered && !launcher.theme.reduceMotion ? -2 : 0
+                            Behavior on y {
+                                enabled: !launcher.theme.reduceMotion
+                                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                            }
+                        }
+                        HoverHandler { id: chorusQuickHover }
                         ColumnLayout {
                             id: chorusCardCol
                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top

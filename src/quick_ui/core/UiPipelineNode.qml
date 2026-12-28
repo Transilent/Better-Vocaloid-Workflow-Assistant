@@ -71,7 +71,13 @@ UiButton {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: node.text
-            color: (node.active || node.currentStage) ? node.theme.accent : node.status === "idle" ? node.theme.muted : node.theme.text
+            color: (node.active || node.currentStage) ? node.theme.accent
+                : node.hovered ? node.theme.text
+                : node.status === "idle" ? node.theme.muted : node.theme.text
+            Behavior on color {
+                enabled: !node.theme.reduceMotion
+                ColorAnimation { duration: 110 }
+            }
             font.family: node.theme.uiFont
             font.pixelSize: 12
             font.weight: (node.active || node.currentStage) ? Font.DemiBold : Font.Medium

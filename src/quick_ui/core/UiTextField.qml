@@ -30,6 +30,23 @@ TextField {
         border.color: field.activeFocus ? field.theme.accent
             : (field.theme.dark && field.theme.glassEnabled
                 ? Qt.rgba(1, 1, 1, field.hovered ? 0.16 : 0.10) : field.theme.glassBorder)
+        Behavior on border.color {
+            enabled: !field.theme.reduceMotion
+            ColorAnimation { duration: 120 }
+        }
+        Rectangle {
+            z: -1
+            anchors.fill: parent
+            anchors.margins: -2
+            radius: parent.radius + 2
+            color: Qt.rgba(field.theme.accent.r, field.theme.accent.g, field.theme.accent.b, 0.18)
+            opacity: field.activeFocus && field.enabled ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity {
+                enabled: !field.theme.reduceMotion
+                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+            }
+        }
         Rectangle {
             x: parent.radius; y: 1
             width: Math.max(0, parent.width - 2 * x); height: 1

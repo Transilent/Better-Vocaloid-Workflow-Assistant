@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 import VwaTheme
 
 Button {
@@ -47,10 +48,14 @@ Button {
     ToolTip.delay: 500
     ToolTip.text: helpText || (glyph ? text
         : explainTruncation && (label.truncated || sublabel.truncated) ? [text, detail].filter(Boolean).join("\n") : "")
-    scale: down && !theme.reduceMotion ? 0.985 : 1.0
+    scale: down && !theme.reduceMotion ? 0.975 : 1.0
     Behavior on scale {
         enabled: !control.theme.reduceMotion
-        NumberAnimation { duration: 60; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: control.down ? 65 : 165
+            easing.type: control.down ? Easing.OutCubic : Easing.OutBack
+            easing.overshoot: 1.18
+        }
     }
 
     background: Rectangle {
@@ -96,7 +101,11 @@ Button {
         opacity: control.enabled ? 1 : (control.primary || control.warning ? 0.72 : 0.55)
         Behavior on color {
             enabled: !control.theme.reduceMotion && !control.down
-            ColorAnimation { duration: 100 }
+            ColorAnimation { duration: 110 }
+        }
+        Behavior on border.color {
+            enabled: !control.theme.reduceMotion && !control.down
+            ColorAnimation { duration: 120 }
         }
         // Subtle outer soft glow for primary/warning/selected buttons & light-mode glass contact shadow
         Rectangle {
@@ -119,11 +128,22 @@ Button {
                     : Qt.rgba(control.theme.accent.r, control.theme.accent.g, control.theme.accent.b, 0.15))
                 : (control.theme.glassShadowSoft !== undefined ? control.theme.glassShadowSoft : "transparent")
             opacity: control.hovered ? 1.0 : 0.72
+            Behavior on opacity {
+                enabled: !control.theme.reduceMotion
+                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+            }
         }
-        // Prism Frost selected glass wash (clean white frost + soft violet/cyan refraction)
+        // Prism Frost selected glass wash (smooth opacity fade on chip/nav selection)
         Rectangle {
-            visible: control.enabled && control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost
-                && control.selected && !control.liquidSelected && !control.primary && !control.warning
+            readonly property bool activeWash: control.enabled && control.theme.dark && btnBg.isGlassSurface
+                && control.theme.prismFrost && control.selected && !control.liquidSelected
+                && !control.primary && !control.warning
+            opacity: activeWash ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity {
+                enabled: !control.theme.reduceMotion
+                NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+            }
             anchors.fill: parent
             anchors.margins: 1
             radius: Math.max(0, parent.radius - 1)
@@ -134,10 +154,50 @@ Button {
                 GradientStop { position: 1.0; color: Qt.rgba(0.42, 0.85, 1.0, 0.10) }
             }
         }
+        // Pointer-following subtle glass specular shimmer (zero idle cost: active only while hovered)
+        Shape {
+            id: pointerSpecular
+            anchors.fill: parent
+            visible: control.enabled && pointerHover.hovered && btnBg.isGlassSurface
+                && !control.theme.reduceMotion && !control.down
+                && (control.primary || control.selected || !control.quiet)
+                && width > 20 && height > 12
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: 0
+                fillGradient: RadialGradient {
+                    centerX: pointerHover.point.position.x
+                    centerY: pointerHover.point.position.y
+                    focalX: centerX
+                    focalY: centerY
+                    centerRadius: Math.max(46, Math.min(btnBg.width * 0.65, 120))
+                    GradientStop {
+                        position: 0.0
+                        color: control.theme.dark
+                            ? Qt.rgba(0.92, 0.96, 1.0, control.primary ? 0.14 : 0.085)
+                            : Qt.rgba(1.0, 1.0, 1.0, control.primary ? 0.22 : 0.34)
+                    }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                PathRectangle {
+                    x: 1; y: 1
+                    width: Math.max(0, btnBg.width - 2)
+                    height: Math.max(0, btnBg.height - 2)
+                    radius: Math.max(0, btnBg.radius - 1)
+                }
+            }
+        }
         // Tapered specular top catch-light on Prism Frost selected buttons
         Rectangle {
-            visible: control.enabled && control.theme.dark && btnBg.isGlassSurface && control.theme.prismFrost
-                && control.selected && !control.liquidSelected && !control.primary && !control.warning
+            readonly property bool activeRim: control.enabled && control.theme.dark && btnBg.isGlassSurface
+                && control.theme.prismFrost && control.selected && !control.liquidSelected
+                && !control.primary && !control.warning
+            opacity: activeRim ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity {
+                enabled: !control.theme.reduceMotion
+                NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+            }
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
@@ -252,7 +312,12 @@ Button {
             id: leadingIcon
             objectName: control.leadingGlyph.length > 0 ? "leadingIcon_" + control.leadingGlyph : ""
             active: parent.hasLeading
-            x: control.stackedIcon ? Math.round((parent.width - width) / 2) : parent.centeredGroupLeft
+            x: (control.stackedIcon ? Math.round((parent.width - width) / 2) : parent.centeredGroupLeft)
+                + (control.navIndicator && control.hovered && !control.selected && !control.theme.reduceMotion ? 1.5 : 0)
+            Behavior on x {
+                enabled: control.navIndicator && !control.theme.reduceMotion
+                NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+            }
             y: control.stackedIcon ? Math.round((parent.height - (parent.leadingSize + Math.round(2 * control.theme.scale) + label.implicitHeight)) / 2)
                 : Math.round((parent.height - height) / 2)
             width: parent.leadingSize
@@ -333,6 +398,7 @@ Button {
         }
     }
     HoverHandler {
+        id: pointerHover
         enabled: control.enabled
         cursorShape: Qt.PointingHandCursor
     }

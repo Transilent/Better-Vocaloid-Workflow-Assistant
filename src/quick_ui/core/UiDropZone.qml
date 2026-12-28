@@ -10,10 +10,28 @@ UiSurface {
     implicitHeight: hint.implicitHeight + Math.round(32 * theme.scale)
     implicitWidth: hint.implicitWidth + Math.round(32 * theme.scale)
     tintColor: dragActive ? theme.selected : "transparent"
+    scale: dragActive && !theme.reduceMotion ? 1.012 : 1.0
+    Behavior on scale {
+        enabled: !zone.theme.reduceMotion
+        NumberAnimation {
+            duration: zone.dragActive ? 130 : 165
+            easing.type: zone.dragActive ? Easing.OutCubic : Easing.OutBack
+            easing.overshoot: 1.12
+        }
+    }
+    Behavior on tintColor {
+        enabled: !zone.theme.reduceMotion
+        ColorAnimation { duration: 120 }
+    }
 
     Shape {
         anchors.fill: parent
-        visible: zone.dragActive
+        opacity: zone.dragActive ? 1.0 : 0.0
+        visible: opacity > 0.01
+        Behavior on opacity {
+            enabled: !zone.theme.reduceMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
         ShapePath {
             strokeColor: zone.theme.accent
             strokeWidth: 2

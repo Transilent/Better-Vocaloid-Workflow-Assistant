@@ -45,5 +45,22 @@ T.TextField {
         border.color: control.activeFocus ? VwaTheme.accent
             : (VwaTheme.dark && VwaTheme.glassEnabled
                 ? Qt.rgba(1, 1, 1, control.hovered ? 0.16 : 0.10) : VwaTheme.line)
+        Behavior on border.color {
+            enabled: !VwaTheme.reduceMotion
+            ColorAnimation { duration: 120 }
+        }
+        Rectangle {
+            z: -1
+            anchors.fill: parent
+            anchors.margins: -2
+            radius: parent.radius + 2
+            color: Qt.rgba(VwaTheme.accent.r, VwaTheme.accent.g, VwaTheme.accent.b, 0.16)
+            opacity: control.activeFocus && control.enabled ? 1.0 : 0.0
+            visible: opacity > 0.01
+            Behavior on opacity {
+                enabled: !VwaTheme.reduceMotion
+                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+            }
+        }
     }
 }
