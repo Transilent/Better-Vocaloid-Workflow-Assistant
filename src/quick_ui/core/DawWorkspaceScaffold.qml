@@ -13,7 +13,9 @@ Item {
     property bool inspectorVisible: !!rightInspectorContent
     property bool dividersVisible: true
     property real dockBottomMargin: Math.round(16 * theme.scale)
-    property real canvasBottomMargin: _showDock ? dock.height + dockBottomMargin + 4 : 0
+    property real canvasBottomMargin: dock.isHostedActive
+        ? (scaffold.theme.shellDockOccupiedHeight + 4)
+        : (dock.shellHosted ? 0 : (_showDock ? dock.height + dockBottomMargin + 4 : 0))
     property Item leftRailContent: null
     property Item canvasContent: null
     property Item rightInspectorContent: null
@@ -111,8 +113,13 @@ Item {
         contentItem: scaffold.dockContent
         theme: scaffold.theme
         dockToParent: true
+        dockActive: scaffold.enabled && scaffold.visible
+        dockRequested: scaffold._showDock
+        preferredWidth: scaffold.dockWidth
+        preferredBottomMargin: scaffold.dockBottomMargin
         anchors.bottomMargin: scaffold.dockBottomMargin
-        visible: scaffold._showDock
-        width: Math.max(0, Math.min(scaffold.width - 24, scaffold.dockWidth))
+        width: dock.isHostedActive && dock.parent
+            ? dock.parent.width
+            : Math.max(0, Math.min(scaffold.width - 24, scaffold.dockWidth))
     }
 }

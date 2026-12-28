@@ -11,6 +11,10 @@ QtObject {
     property int activeOverlayCount: 0
     readonly property bool hasActiveOverlay: activeOverlayCount > 0
     property var _activeOverlays: []
+    property Item shellDockSlot: null
+    property Item activeBottomDock: null
+    property var _bottomDocks: []
+    property real shellDockOccupiedHeight: 0
     signal closePageModalsRequested()
 
     function _syncModalCounts() {
@@ -45,6 +49,34 @@ QtObject {
         if (index >= 0) {
             _activeOverlays.splice(index, 1)
             activeOverlayCount = _activeOverlays.length
+        }
+    }
+
+    function _syncActiveBottomDock() {
+        let picked = null
+        for (let i = _bottomDocks.length - 1; i >= 0; --i) {
+            const candidate = _bottomDocks[i]
+            if (candidate) {
+                picked = candidate
+                break
+            }
+        }
+        activeBottomDock = picked
+    }
+
+    function registerBottomDock(dock) {
+        if (!dock) return
+        const index = _bottomDocks.indexOf(dock)
+        if (index >= 0) _bottomDocks.splice(index, 1)
+        _bottomDocks.push(dock)
+        _syncActiveBottomDock()
+    }
+
+    function unregisterBottomDock(dock) {
+        const index = _bottomDocks.indexOf(dock)
+        if (index >= 0) {
+            _bottomDocks.splice(index, 1)
+            _syncActiveBottomDock()
         }
     }
 

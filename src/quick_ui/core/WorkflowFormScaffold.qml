@@ -14,6 +14,9 @@ Item {
     property Item dockContent: null
     property bool dockVisible: !!dockContent
     readonly property bool _showDock: scaffold.dockVisible && !!scaffold.dockContent && dock.implicitContentHeight > 0
+    readonly property real _dockClearance: dock.shellHosted
+        ? scaffold.theme.shellDockOccupiedHeight
+        : (scaffold._showDock ? dock.height + dock.anchors.bottomMargin : 0)
     property real dockWidth: dock.implicitWidth
     property Item headerContent: null
     property alias bannerContent: banners.data
@@ -76,7 +79,7 @@ Item {
             Layout.bottomMargin: scaffold.bottomClearance
             clip: true
             contentWidth: width
-            contentHeight: form.height + 36 + (scaffold._showDock ? dock.height + dock.anchors.bottomMargin : 0)
+            contentHeight: form.height + 36 + Math.max(scaffold.bottomClearance, scaffold._dockClearance)
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: UiScrollBar { theme: scaffold.theme; policy: ScrollBar.AsNeeded }
 
@@ -96,7 +99,12 @@ Item {
         contentItem: scaffold.dockContent
         theme: scaffold.theme
         dockToParent: true
-        visible: scaffold._showDock
-        width: Math.max(0, Math.min(scaffold.width - 24, scaffold.dockWidth))
+        dockActive: scaffold.enabled && scaffold.visible
+        dockRequested: scaffold._showDock
+        preferredWidth: scaffold.dockWidth
+        preferredBottomMargin: Math.round(14 * scaffold.theme.scale)
+        width: dock.isHostedActive && dock.parent
+            ? dock.parent.width
+            : Math.max(0, Math.min(scaffold.width - 24, scaffold.dockWidth))
     }
 }

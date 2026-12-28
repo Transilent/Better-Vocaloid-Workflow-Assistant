@@ -50,7 +50,7 @@ Rectangle {
         theme: page.theme
         maxContentWidth: 1060
         dockWidth: 1076
-        dockVisible: !!(page.view.busy || page.view.notice
+        dockVisible: !page.view.busy && !!(page.view.notice
             || (!page.view.runtimeAvailable && !page.view.nativeFormat)
             || page.view.canSaveCopy || page.view.hasSource)
         headerContent: Item {
