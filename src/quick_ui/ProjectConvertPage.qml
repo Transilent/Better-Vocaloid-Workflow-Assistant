@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 Rectangle {
@@ -39,7 +40,7 @@ Rectangle {
         id: drop
         anchors.fill: parent
         anchors.topMargin: 46
-        enabled: !page.view.busy
+        enabled: !VwaTheme.hasActiveModal && !page.view.busy
         onDropped: event => {
             if (event.hasUrls && event.urls.length) page.controller.loadSource(event.urls[0])
         }

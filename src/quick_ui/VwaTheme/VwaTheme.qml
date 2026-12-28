@@ -5,16 +5,23 @@ import QtQuick
 QtObject {
     property int activeModalCount: 0
     readonly property bool hasActiveModal: activeModalCount > 0
+    property int activePageModalCount: 0
+    readonly property bool hasPageScopedModal: activePageModalCount > 0
     property var _activeModals: []
     property int activeOverlayCount: 0
     readonly property bool hasActiveOverlay: activeOverlayCount > 0
     property var _activeOverlays: []
     signal closePageModalsRequested()
 
+    function _syncModalCounts() {
+        activeModalCount = _activeModals.length
+        activePageModalCount = _activeModals.filter(m => m && m.pageScoped === true).length
+    }
+
     function registerModal(owner) {
         if (owner && !_activeModals.includes(owner)) {
             _activeModals.push(owner)
-            activeModalCount = _activeModals.length
+            _syncModalCounts()
         }
     }
 
@@ -22,7 +29,7 @@ QtObject {
         const index = _activeModals.indexOf(owner)
         if (index >= 0) {
             _activeModals.splice(index, 1)
-            activeModalCount = _activeModals.length
+            _syncModalCounts()
         }
     }
 

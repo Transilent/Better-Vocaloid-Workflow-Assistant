@@ -206,7 +206,7 @@ void main() {
         vec3 rimColor = uDark > 0.5 ? vec3(0.95, 0.97, 1.0) : vec3(1.0, 1.0, 1.0);
         glassBody = clamp(glassBody + rimColor * rim, 0.0, 1.0);
 
-        float outerEdge = smoothstep(1.3, 0.08, depth) * smoothstep(-0.35, 0.25, depth);
+        float outerEdge = (1.0 - smoothstep(0.08, 1.3, depth)) * smoothstep(-0.35, 0.25, depth);
         if (uDark < 0.5) {
             glassBody = mix(glassBody, vec3(0.70, 0.74, 0.84), outerEdge * 0.24);
         } else {

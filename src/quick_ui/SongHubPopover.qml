@@ -101,6 +101,12 @@ Popup {
         blurLive: popup.opened
     }
 
+    onVisibleChanged: {
+        if (visible) VwaTheme.registerOverlay(popup)
+        else VwaTheme.unregisterOverlay(popup)
+    }
+    Component.onDestruction: VwaTheme.unregisterOverlay(popup)
+
     onAboutToShow: {
         closeOtherOverlays()
         song.refreshRecent()
@@ -111,8 +117,10 @@ Popup {
         reposition()
         if (currentTab === 0)
             songSearch.forceActiveFocus()
-        else
+        else {
+            modeSwitch.forceActiveFocus()
             Qt.callLater(goToFocus)
+        }
     }
     onClosed: {
         _closedAtMs = Date.now()
@@ -122,6 +130,7 @@ Popup {
     onCurrentTabChanged: {
         if (visible) {
             if (currentTab === 1) {
+                if (songSearch.activeFocus) modeSwitch.forceActiveFocus()
                 song.refreshFiles()
                 Qt.callLater(goToFocus)
             } else {
@@ -179,6 +188,7 @@ Popup {
             UiTextField {
                 id: songSearch
                 objectName: "shellSongSearch"
+                enabled: popup.currentTab === 0
                 theme: popup.theme
                 leadingGlyph: "search"
                 Layout.fillWidth: true

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 ColumnLayout {
@@ -51,6 +52,7 @@ ColumnLayout {
                 DropArea {
                     id: trackDrop
                     anchors.fill: parent
+                    enabled: !VwaTheme.hasActiveModal
                     onDropped: drop => {
                         if (drop.hasUrls) {
                             page.select(strip.trackId)

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 ColumnLayout {
@@ -104,7 +105,7 @@ ColumnLayout {
             id: projectDrop
             objectName: "tuningProjectDrop"
             anchors.fill: parent
-            enabled: !page.hasProject && !page.view.busy
+            enabled: !VwaTheme.hasActiveModal && !page.hasProject && !page.view.busy
             onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropProject(drag.urls)
             onDropped: drop => {
                 if (drop.hasUrls && page.controller.canDropProject(drop.urls)) {

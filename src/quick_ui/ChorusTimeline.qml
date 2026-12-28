@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import VwaTheme
 import Vwa.AudioGraphs 1.0
 import "core"
 import "ChorusWaveform.js" as Wave
@@ -395,7 +396,7 @@ Rectangle {
     }
     DropArea {
         anchors.fill: parent
-        enabled: !editor.view.busy
+        enabled: !VwaTheme.hasActiveModal && !editor.view.busy
         onEntered: drag => {
             if (!drag.hasUrls)
                 drag.accepted = false

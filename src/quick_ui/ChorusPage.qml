@@ -265,6 +265,7 @@ Rectangle {
             DropArea {
                 id: emptyDrop
                 anchors.fill: parent
+                enabled: !VwaTheme.hasActiveModal
                 onDropped: drop => { if (drop.hasUrls) page.controller.importAudio("vocal", drop.urls) }
             }
         }

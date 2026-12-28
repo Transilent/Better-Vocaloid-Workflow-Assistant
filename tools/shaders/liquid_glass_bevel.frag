@@ -78,8 +78,8 @@ void main() {
     float directional = 0.14 + 0.86 * (primaryFacing + bounceFacing);
 
     float band = highlightBand(depth, 0.65, 1.85) * insideMask;
-    float innerChamfer = smoothstep(6.5, 1.0, depth) * smoothstep(0.15, 1.3, depth) * insideMask;
-    float outerHairline = smoothstep(1.25, 0.05, depth) * insideMask;
+    float innerChamfer = (1.0 - smoothstep(1.0, 6.5, depth)) * smoothstep(0.15, 1.3, depth) * insideMask;
+    float outerHairline = (1.0 - smoothstep(0.05, 1.25, depth)) * insideMask;
 
     float rimFactor = directional * band * uRimStrength;
     float chamferFactor = (0.22 + 0.78 * primaryFacing) * innerChamfer * uRimStrength * (uDark > 0.5 ? 0.15 : 0.22);

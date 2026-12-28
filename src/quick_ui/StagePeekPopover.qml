@@ -67,6 +67,12 @@ Popup {
         y = Math.max(48, Math.min(Math.round(pt.y), maxY))
     }
 
+    onVisibleChanged: {
+        if (visible) VwaTheme.registerOverlay(popup)
+        else VwaTheme.unregisterOverlay(popup)
+    }
+    Component.onDestruction: VwaTheme.unregisterOverlay(popup)
+
     onClosed: {
         _closedAtMs = Date.now()
         _closedStage = stageKey

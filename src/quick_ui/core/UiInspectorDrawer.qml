@@ -54,6 +54,14 @@ Drawer {
         }
     }
 
+    // Qt Quick Drawer ignores Popup.CloseOnEscape when interactive is false;
+    // handle Escape explicitly while honoring Popup.NoAutoClose and modal ownership.
+    readonly property Shortcut escapeShortcut: Shortcut {
+        sequence: "Esc"
+        enabled: !VwaTheme.hasActiveModal && sheet.visible && (sheet.closePolicy & Popup.CloseOnEscape) !== 0
+        onActivated: sheet.reject()
+    }
+
     onClosed: {
         if (!_settled) {
             _settled = true

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -31,6 +32,21 @@ class ShaderPipelineAndSurfaceTests(unittest.TestCase):
             # CI runners without Qt ShaderTools still validate artifact presence above.
             return
         self.assertEqual(compile_shaders.main(['--check']), 0)
+
+    def test_glsl_smoothstep_edges_are_strictly_ascending(self):
+        # GLSL 4.40 spec: smoothstep(edge0, edge1, x) is undefined when edge0 >= edge1 (PM-053).
+        numeric_smoothstep = re.compile(
+            r'\bsmoothstep\s*\(\s*([-+]?(?:\d+\.\d*|\.\d+|\d+))\s*,\s*([-+]?(?:\d+\.\d*|\.\d+|\d+))\s*,'
+        )
+        violations = []
+        for src in sorted((ROOT / 'tools' / 'shaders').glob('*.frag')):
+            text = src.read_text(encoding='utf-8')
+            for match in numeric_smoothstep.finditer(text):
+                edge0, edge1 = float(match.group(1)), float(match.group(2))
+                if edge0 >= edge1:
+                    line = text[:match.start()].count('\n') + 1
+                    violations.append(f'{src.name}:{line}: smoothstep({edge0}, {edge1}, ...)')
+        self.assertEqual(violations, [], f'Undefined reversed GLSL smoothstep edges: {violations}')
 
     def test_surface_primitive_consolidation_and_calm_l1_cards(self):
         ui_surface = (ROOT / 'src/quick_ui/core/UiSurface.qml').read_text(encoding='utf-8')

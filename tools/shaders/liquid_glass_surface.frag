@@ -124,7 +124,7 @@ void main() {
     float bounceFacing = pow(max(0.0, dot(grad, -lightDir)), 2.35) * 0.36;
     float directional = 0.16 + 0.84 * (primaryFacing + bounceFacing);
     float band = highlightBand(depth, 0.65, 1.9);
-    float innerChamfer = smoothstep(7.0, 1.0, depth) * smoothstep(0.15, 1.3, depth);
+    float innerChamfer = (1.0 - smoothstep(1.0, 7.0, depth)) * smoothstep(0.15, 1.3, depth);
 
     vec3 rimCol = uDark > 0.5 ? vec3(0.95, 0.97, 1.0) : vec3(1.0, 1.0, 1.0);
     if (uHighlighted > 0.5) {
@@ -138,7 +138,7 @@ void main() {
     if (uDark > 0.5) {
         bodyCol = clamp(bodyCol + rimCol * (rimAmt + chamferAmt), 0.0, 1.0);
     } else {
-        float outerHairline = smoothstep(1.25, 0.05, depth);
+        float outerHairline = 1.0 - smoothstep(0.05, 1.25, depth);
         float darkContour = outerHairline * (1.0 - primaryFacing * 0.72) * 0.11;
         bodyCol = mix(bodyCol, vec3(0.40, 0.45, 0.58), darkContour);
         bodyCol = mix(bodyCol, rimCol, clamp(rimAmt * 0.85 + chamferAmt, 0.0, 0.90));

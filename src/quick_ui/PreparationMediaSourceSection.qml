@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 ColumnLayout {
@@ -192,7 +193,7 @@ ColumnLayout {
                 }
                 DropArea {
                     anchors.fill: parent
-                    enabled: !page.locked && !page.controller.handoffBusy
+                    enabled: !VwaTheme.hasActiveModal && !page.locked && !page.controller.handoffBusy
                     onDropped: drop => {
                         if (drop.hasUrls && drop.urls.length === 1) {
                             page.controller.chooseInjectionScore(drop.urls[0])
@@ -283,7 +284,7 @@ ColumnLayout {
                 DropArea {
                     id: mediaDrop
                     anchors.fill: parent
-                    enabled: !page.locked
+                    enabled: !VwaTheme.hasActiveModal && !page.locked
                     onDropped: event => { if (event.hasUrls) page.controller.acceptPreparationFiles(event.urls) }
                 }
             }

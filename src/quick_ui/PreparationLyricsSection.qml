@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 PreparationControls.Group {
@@ -77,7 +78,7 @@ PreparationControls.Group {
         parent: referenceSection.surface
         objectName: "preparationLrcDrop"
         anchors.fill: parent
-        enabled: referenceSection.visible && !page.locked
+        enabled: !VwaTheme.hasActiveModal && referenceSection.visible && !page.locked
         onEntered: drag => {
             drag.accepted = drag.hasUrls && drag.urls.length === 1
                 && page.sources.isLocalLrc(drag.urls[0])

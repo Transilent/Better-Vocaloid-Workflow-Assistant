@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 Item {
@@ -147,6 +148,7 @@ Item {
                     DropArea {
                         id: refDrop
                         anchors.fill: parent
+                        enabled: !VwaTheme.hasActiveModal
                         onDropped: event => { if (event.hasUrls) board.addPendingFiles(event.urls) }
                     }
                     RowLayout {

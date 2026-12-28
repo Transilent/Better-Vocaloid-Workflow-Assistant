@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 Item {
@@ -530,7 +531,7 @@ Item {
                             id: referenceDrop
                             objectName: "tuningReferenceDrop"
                             anchors.fill: parent
-                            enabled: page.hasProject && !page.view.busy && !page.referenceReason
+                            enabled: !VwaTheme.hasActiveModal && page.hasProject && !page.view.busy && !page.referenceReason
                             onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropStudioReference(drag.urls)
                             onDropped: drop => {
                                 if (drop.hasUrls && page.controller.canDropStudioReference(drop.urls)) {

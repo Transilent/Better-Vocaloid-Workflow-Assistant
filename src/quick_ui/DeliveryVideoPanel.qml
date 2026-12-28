@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import VwaTheme
 import "core"
 
 UiCard {
@@ -599,7 +600,7 @@ UiCard {
     component MediaDrop: DropArea {
         required property string purpose
         keys: ["text/uri-list"]
-        enabled: !page.busy
+        enabled: !VwaTheme.hasActiveModal && !page.busy
         onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropMedia(purpose, drag.urls)
         onDropped: event => {
             if (event.hasUrls && page.controller.canDropMedia(purpose, event.urls)) {

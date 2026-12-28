@@ -1138,16 +1138,17 @@ ApplicationWindow {
         songPopover.close()
         stagePeekPopover.close()
         spotlight.close()
-        const hadModalsBefore = VwaTheme.activeModalCount
+        const hadOnlyPageModals = VwaTheme.hasPageScopedModal && VwaTheme.activeModalCount === VwaTheme.activePageModalCount
         VwaTheme.closePageModalsRequested()
         if (!VwaTheme.hasActiveModal) {
             pendingExitConfirmation = false
             prompt.open()
-        } else if (VwaTheme.activeModalCount < hadModalsBefore) {
-            // A page-scoped modal is finishing its exit transition; re-enter once cleared.
+        } else if (hadOnlyPageModals) {
+            // One or more page-scoped modals are finishing their async exit transition;
+            // re-enter window.close() as soon as activeModalCount drops to 0.
             pendingExitConfirmation = true
         } else {
-            // A shell-scoped dialog (e.g. Diagnostics/Feedback/SafeExit) is open; do not arm
+            // A shell-scoped dialog (e.g. Feedback/SafeExit) is open; do not arm
             // a surprise delayed close when the user later dismisses or cancels that dialog.
             pendingExitConfirmation = false
         }

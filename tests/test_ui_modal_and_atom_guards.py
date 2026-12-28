@@ -103,7 +103,7 @@ class ModalGuards(unittest.TestCase):
         for drawer_file in ('ShortcutSheetDialog.qml', 'DiagnosticsDialog.qml',
                             'TuningHarmonyDialog.qml', 'PreparationRecommendationDialog.qml'):
             self.assertIn('UiInspectorDrawer {', (QML / drawer_file).read_text(encoding='utf-8'), drawer_file)
-        # Wave U3-U4 forensic audit regression guards (PM-052):
+        # Wave U3-U4 forensic audit regression guards (PM-052 / PM-053):
         mixdown_page = (QML / 'MixdownPage.qml').read_text(encoding='utf-8')
         self.assertNotIn('trackList.', mixdown_page, 'MixdownPage must scroll via trackDeck.scrollToEnd()')
         self.assertIn('trackDeck.scrollToEnd()', mixdown_page)
@@ -115,12 +115,26 @@ class ModalGuards(unittest.TestCase):
             self.assertIn('VwaTheme.registerOverlay', overlay_src, overlay_name)
             self.assertIn('if (!_settled)', overlay_src, overlay_name)
             self.assertIn('implicitHeight: 1', overlay_src, overlay_name)
+        drawer_src = (QML / 'core/UiInspectorDrawer.qml').read_text(encoding='utf-8')
+        self.assertIn('sequence: "Esc"', drawer_src, 'UiInspectorDrawer must handle Escape while interactive: false')
+        # Every DropArea in src/quick_ui/ must gate on !VwaTheme.hasActiveModal (PM-053).
+        unguarded_drops = []
+        for path in sorted(QML.rglob('*.qml')):
+            text = path.read_text(encoding='utf-8')
+            for match in re.finditer(r'\bDropArea\s*\{', text):
+                brace = text.find('{', match.start())
+                block = text[brace:_find_matching_brace(text, brace) + 1]
+                if '!VwaTheme.hasActiveModal' not in block:
+                    line = text[:match.start()].count('\n') + 1
+                    unguarded_drops.append(f'{path.relative_to(QML).as_posix()}:{line}')
+        self.assertEqual(unguarded_drops, [], f'DropArea missing !VwaTheme.hasActiveModal gate: {unguarded_drops}')
         shortcut_sheet = (QML / 'ShortcutSheetDialog.qml').read_text(encoding='utf-8')
         self.assertIn('closePolicy: recording ? Popup.NoAutoClose : Popup.CloseOnEscape', shortcut_sheet)
         master_detail = (QML / 'core/MasterDetailScaffold.qml').read_text(encoding='utf-8')
         self.assertIn('Layout.topMargin: scaffold.paneMargin', master_detail)
         main = (QML / 'Main.qml').read_text(encoding='utf-8')
         self.assertIn('!VwaTheme.hasActiveOverlay', main)
+        self.assertIn('VwaTheme.hasPageScopedModal', main)
         self.assertIn('pageScoped: false', main)
         self.assertRegex(main, r'userManualDialog\.openAfterClosed\(\(\) => .*openFeedbackDialog')
         # Wave U2 shell extraction & right-drawer retirement guards
@@ -150,9 +164,12 @@ class ModalGuards(unittest.TestCase):
         song_hub = (QML / 'SongHubPopover.qml').read_text(encoding='utf-8')
         self.assertIn('Popup.CloseOnPressOutside', song_hub)
         self.assertNotIn('CloseOnPressOutsideParent', song_hub)
+        self.assertIn('VwaTheme.registerOverlay', song_hub)
+        self.assertIn('enabled: popup.currentTab === 0', song_hub)
         stage_peek = (QML / 'StagePeekPopover.qml').read_text(encoding='utf-8')
         self.assertIn('_closedAtMs', stage_peek)
         self.assertIn('onCompactChanged', stage_peek)
+        self.assertIn('VwaTheme.registerOverlay', stage_peek)
         exit_dialogs = (QML / 'ShellExitDialogs.qml').read_text(encoding='utf-8')
         self.assertGreaterEqual(exit_dialogs.count('onRejected:'), 3)
         floating_dock = (QML / 'core/UiFloatingDock.qml').read_text(encoding='utf-8')
@@ -253,14 +270,30 @@ class ModalGuards(unittest.TestCase):
             check_count(0)
             theme.activeModalCountChanged.connect(lambda: counts.append(theme.property('activeModalCount')))
 
-            # 1. Non-blocking UiInspectorDrawer (ShortcutSheetDialog) stays off the modal lock
-            #    while registering on hasActiveOverlay to block background canvas/Esc shortcuts.
+            # 1. Non-blocking UiInspectorDrawer (ShortcutSheetDialog) stays off the modal lock,
+            #    registers on hasActiveOverlay, and closes cleanly via real Escape key (PM-053).
             window.showShortcutSheet(False)
             sheet = opened('shortcutSheetDialog')
             check_count(0)
             self.assertTrue(theme.property('hasActiveOverlay'))
-            sheet.close()
-            wait(lambda: not sheet.property('visible'), 'shortcut drawer closed')
+            drawer_rejects = []
+            sheet.rejected.connect(lambda: drawer_rejects.append(True))
+            QTest.keyClick(window, Qt.Key_Escape)
+            wait(lambda: not sheet.property('visible'), 'shortcut drawer closed by Escape')
+            self.assertEqual(drawer_rejects, [True])
+            self.assertFalse(theme.property('hasActiveOverlay'))
+
+            # 1a. SongHubPopover registers on hasActiveOverlay and does not type into hidden search on Files tab (PM-053).
+            find('shellSongButton').clicked.emit()
+            hub = opened('shellSongPopover')
+            self.assertTrue(theme.property('hasActiveOverlay'))
+            find('songHubModeSwitch').activated.emit(1)
+            pump(app, 120)
+            QTest.keyClick(window, Qt.Key_X)
+            pump(app, 80)
+            self.assertEqual(find('shellSongSearch').property('text'), '')
+            hub.close()
+            wait(lambda: not hub.property('visible'), 'song hub closed')
             self.assertFalse(theme.property('hasActiveOverlay'))
 
             # 1b. Passive Escape on UiPopover must emit rejected() and clear hasActiveOverlay (PM-052).
@@ -381,6 +414,49 @@ UiDialog {
             mix_page.add()
             pump(app, 200)
             self.assertGreater(len(controller.mixdown.tracks), before_tracks)
+
+            # 6. Modal dialog (Spotlight) blocks page-local DropArea on ProjectConvertPage (PM-053).
+            from PySide6.QtCore import QMimeData, QPoint
+            from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent
+            controller.navigate('project_convert', skip_song_apply=True)
+            conv_loader = find('shellLoader_project_convert')
+            wait(lambda: conv_loader and conv_loader.isVisible() and conv_loader.property('item'), 'project_convert')
+            pump(app, 150)
+            QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
+            spot = opened('shellSpotlight')
+            check_count(1)
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(str(Path(tmp) / 'blocked.svp'))])
+            drag_ev = QDragEnterEvent(QPoint(420, 300), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            app.sendEvent(window, drag_ev)
+            self.assertFalse(drag_ev.isAccepted())
+            app.sendEvent(window, QDragLeaveEvent())
+            spot.close()
+            wait(lambda: not theme.property('hasActiveModal'), 'spotlight closed after drag check')
+            check_count(0)
+
+            # 7. confirmExit() arms pendingExitConfirmation during page-scoped modal async fade-out (PM-053).
+            theme.setProperty('reduceMotion', False)
+            exit_modal = modal_comp.create()
+            self.assertIsNotNone(exit_modal)
+            exit_modal.setParent(window)
+            exit_modal.setProperty('parent', window.contentItem())
+            exit_modal.open()
+            opened('testModalDialog')
+            self.assertTrue(theme.property('hasPageScopedModal'))
+            dummy_prompt = modal_comp.create()
+            dummy_prompt.setParent(window)
+            dummy_prompt.setProperty('parent', window.contentItem())
+            window.confirmExit(dummy_prompt)
+            self.assertTrue(bool(window.property('pendingExitConfirmation')) or bool(dummy_prompt.property('visible')))
+            window.setProperty('pendingExitConfirmation', False)
+            if dummy_prompt.property('visible'):
+                dummy_prompt.close()
+            wait(lambda: not theme.property('hasActiveModal'), 'exit handoff modals cleared')
+            exit_modal.deleteLater()
+            dummy_prompt.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            theme.setProperty('reduceMotion', True)
         finally:
             window.hide()
             modes.close()
