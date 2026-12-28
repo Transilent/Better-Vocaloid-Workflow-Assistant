@@ -13,15 +13,26 @@ Drawer {
     property Item blurSource: null
     property real preferredWidth: 460
     property var _afterClosedAction: null
+    property bool _settled: false
 
     signal accepted()
     signal rejected()
 
+    onVisibleChanged: {
+        if (visible) VwaTheme.registerOverlay(sheet)
+        else VwaTheme.unregisterOverlay(sheet)
+    }
+    Component.onDestruction: VwaTheme.unregisterOverlay(sheet)
+
+    onAboutToShow: _settled = false
+
     function accept() {
+        _settled = true
         accepted()
         close()
     }
     function reject() {
+        _settled = true
         rejected()
         close()
     }
@@ -44,6 +55,10 @@ Drawer {
     }
 
     onClosed: {
+        if (!_settled) {
+            _settled = true
+            rejected()
+        }
         if (_afterClosedAction) {
             const action = _afterClosedAction
             _afterClosedAction = null
@@ -125,7 +140,8 @@ Drawer {
         Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: Math.round(6 * sheet.theme.scale)
-            height: 1
+            implicitHeight: 1
+            Layout.preferredHeight: 1
             color: sheet.theme.lineSubtle !== undefined ? sheet.theme.lineSubtle : sheet.theme.line
         }
     }

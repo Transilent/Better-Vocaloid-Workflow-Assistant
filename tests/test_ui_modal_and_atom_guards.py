@@ -103,7 +103,25 @@ class ModalGuards(unittest.TestCase):
         for drawer_file in ('ShortcutSheetDialog.qml', 'DiagnosticsDialog.qml',
                             'TuningHarmonyDialog.qml', 'PreparationRecommendationDialog.qml'):
             self.assertIn('UiInspectorDrawer {', (QML / drawer_file).read_text(encoding='utf-8'), drawer_file)
+        # Wave U3-U4 forensic audit regression guards (PM-052):
+        mixdown_page = (QML / 'MixdownPage.qml').read_text(encoding='utf-8')
+        self.assertNotIn('trackList.', mixdown_page, 'MixdownPage must scroll via trackDeck.scrollToEnd()')
+        self.assertIn('trackDeck.scrollToEnd()', mixdown_page)
+        results_page = (QML / 'ResultsPage.qml').read_text(encoding='utf-8')
+        self.assertNotIn('color: page.theme.warningFill', results_page,
+                         'resultsCleanupInlineError must not paint warning text on solid warningFill')
+        for overlay_name in ('UiPopover.qml', 'UiInspectorDrawer.qml'):
+            overlay_src = (QML / 'core' / overlay_name).read_text(encoding='utf-8')
+            self.assertIn('VwaTheme.registerOverlay', overlay_src, overlay_name)
+            self.assertIn('if (!_settled)', overlay_src, overlay_name)
+            self.assertIn('implicitHeight: 1', overlay_src, overlay_name)
+        shortcut_sheet = (QML / 'ShortcutSheetDialog.qml').read_text(encoding='utf-8')
+        self.assertIn('closePolicy: recording ? Popup.NoAutoClose : Popup.CloseOnEscape', shortcut_sheet)
+        master_detail = (QML / 'core/MasterDetailScaffold.qml').read_text(encoding='utf-8')
+        self.assertIn('Layout.topMargin: scaffold.paneMargin', master_detail)
         main = (QML / 'Main.qml').read_text(encoding='utf-8')
+        self.assertIn('!VwaTheme.hasActiveOverlay', main)
+        self.assertIn('pageScoped: false', main)
         self.assertRegex(main, r'userManualDialog\.openAfterClosed\(\(\) => .*openFeedbackDialog')
         # Wave U2 shell extraction & right-drawer retirement guards
         self.assertFalse((QML / 'core/ArtifactDrawer.qml').exists(), 'Legacy push ArtifactDrawer must stay removed')
@@ -235,12 +253,45 @@ class ModalGuards(unittest.TestCase):
             check_count(0)
             theme.activeModalCountChanged.connect(lambda: counts.append(theme.property('activeModalCount')))
 
-            # 1. Non-blocking UiInspectorDrawer (ShortcutSheetDialog) stays off the modal lock.
+            # 1. Non-blocking UiInspectorDrawer (ShortcutSheetDialog) stays off the modal lock
+            #    while registering on hasActiveOverlay to block background canvas/Esc shortcuts.
             window.showShortcutSheet(False)
             sheet = opened('shortcutSheetDialog')
             check_count(0)
+            self.assertTrue(theme.property('hasActiveOverlay'))
             sheet.close()
             wait(lambda: not sheet.property('visible'), 'shortcut drawer closed')
+            self.assertFalse(theme.property('hasActiveOverlay'))
+
+            # 1b. Passive Escape on UiPopover must emit rejected() and clear hasActiveOverlay (PM-052).
+            pop_comp = QQmlComponent(engine)
+            pop_comp.setData(b'''
+import QtQuick
+import "core"
+UiPopover {
+    objectName: "testEscPopover"
+    width: 300
+    title: "Esc Popover"
+    contentItem: Item { implicitHeight: 60 }
+}
+''', QUrl.fromLocalFile(str(QML / 'PopoverEscSmoke.qml')))
+            self.assertFalse(pop_comp.isError(), pop_comp.errorString())
+            pop = pop_comp.create()
+            self.assertIsNotNone(pop)
+            pop.setParent(window)
+            pop.setProperty('parent', window.contentItem())
+            pop_rejects = []
+            pop.rejected.connect(lambda: pop_rejects.append(True))
+            pop.open()
+            opened('testEscPopover')
+            check_count(0)
+            self.assertTrue(theme.property('hasActiveOverlay'))
+            QTest.keyClick(window, Qt.Key_Escape)
+            wait(lambda: not pop.property('visible'), 'popover escaped')
+            self.assertEqual(pop_rejects, [True])
+            self.assertFalse(theme.property('hasActiveOverlay'))
+            pop.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
             # 2. Blocking page-scoped UiDialog enforces inlineError, primary actions, shortcut lock,
             #    route auto-dismiss, and destruction lock cleanup.
@@ -319,6 +370,17 @@ UiDialog {
                 wait(lambda: not theme.property('hasActiveModal'), 'feedback closed')
                 check_count(0)
             self.assertEqual(counts, [1, 0] * 5)
+
+            # 5. MixdownPage.add() scrolls via trackDeck.scrollToEnd() with zero ReferenceError (PM-052).
+            controller.navigate('audio_mixdown', skip_song_apply=True)
+            mix_loader = find('shellLoader_audio_mixdown')
+            wait(lambda: mix_loader and mix_loader.isVisible() and mix_loader.property('item'), 'mixdown')
+            pump(app, 150)
+            mix_page = mix_loader.property('item')
+            before_tracks = len(controller.mixdown.tracks)
+            mix_page.add()
+            pump(app, 200)
+            self.assertGreater(len(controller.mixdown.tracks), before_tracks)
         finally:
             window.hide()
             modes.close()

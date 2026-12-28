@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtQuick.Shapes
 import Vwa.AudioGraphs 1.0
 import Vwa.Tuning 1.0
@@ -253,27 +254,27 @@ CoreTimelineCanvas {
     UiPopover {
         id: precise
         theme: lane.theme
-        width: 280
+        width: Math.round(296 * lane.theme.scale)
         title: lane.t("精确调整音符")
         secondaryText: lane.t("取消")
         primaryText: lane.t("完成")
         primaryEnabled: cents.acceptableInput && startMs.acceptableInput && endMs.acceptableInput
         onSecondaryTriggered: precise.reject()
         onPrimaryTriggered: precise.accept()
-        contentItem: Column {
+        contentItem: ColumnLayout {
             spacing: 6
             UiTextField {
-                id: cents; width: 236; theme: lane.theme; placeholderText: lane.t("音高偏移（音分）"); Accessible.name: placeholderText
+                id: cents; Layout.fillWidth: true; theme: lane.theme; placeholderText: lane.t("音高偏移（音分）"); Accessible.name: placeholderText
                 validator: DoubleValidator { bottom: -1200; top: 1200 }
                 onAccepted: if (precise.primaryEnabled) precise.accept()
             }
             UiTextField {
-                id: startMs; width: 236; theme: lane.theme; placeholderText: lane.t("起点移动（毫秒）"); Accessible.name: placeholderText
+                id: startMs; Layout.fillWidth: true; theme: lane.theme; placeholderText: lane.t("起点移动（毫秒）"); Accessible.name: placeholderText
                 validator: DoubleValidator { bottom: -1000; top: 1000 }
                 onAccepted: if (precise.primaryEnabled) precise.accept()
             }
             UiTextField {
-                id: endMs; width: 236; theme: lane.theme; placeholderText: lane.t("终点移动（毫秒）"); Accessible.name: placeholderText
+                id: endMs; Layout.fillWidth: true; theme: lane.theme; placeholderText: lane.t("终点移动（毫秒）"); Accessible.name: placeholderText
                 validator: DoubleValidator { bottom: -1000; top: 1000 }
                 onAccepted: if (precise.primaryEnabled) precise.accept()
             }

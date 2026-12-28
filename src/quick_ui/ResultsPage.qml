@@ -221,6 +221,11 @@ Item {
             theme: page.theme
             width: 390
             title: qsTr("重命名工程")
+            secondaryText: qsTr("取消")
+            primaryText: qsTr("保存歌名")
+            primaryEnabled: !page.busy && !!renameField.text.trim() && page.selected === rename.job
+            onSecondaryTriggered: rename.close()
+            onPrimaryTriggered: rename.save()
             function openFor(targetJob, initialTitle) {
                 job = targetJob
                 inlineError = ""
@@ -245,32 +250,17 @@ Item {
                 }
                 if (page.history.rename(job, nextName)) {
                     inlineError = ""
-                    close()
+                    accept()
                 } else {
                     inlineError = qsTr("当前有后台处理正在进行，请等待完成后再重命名。")
                 }
             }
-            contentItem: ColumnLayout {
-                spacing: 10
-                UiTextField {
-                    id: renameField
-                    Layout.fillWidth: true
-                    theme: page.theme
-                    maximumLength: 120
-                    placeholderText: qsTr("歌名")
-                    onAccepted: rename.save()
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    ResultsControls.Action { text: qsTr("取消"); onClicked: rename.close() }
-                    ResultsControls.Action {
-                        text: qsTr("保存歌名")
-                        primary: true
-                        enabled: !page.busy && !!renameField.text.trim() && page.selected === rename.job
-                        onClicked: rename.save()
-                    }
-                }
+            contentItem: UiTextField {
+                id: renameField
+                theme: page.theme
+                maximumLength: 120
+                placeholderText: qsTr("歌名")
+                onAccepted: rename.save()
             }
         }
     }
@@ -405,7 +395,9 @@ Item {
                     visible: !!cleanup.preflightError
                     implicitHeight: cleanupErrLabel.implicitHeight + 14
                     radius: page.theme.radiusMd
-                    color: page.theme.warningFill
+                    color: Qt.alpha(page.theme.warning, 0.14)
+                    border.width: 1
+                    border.color: Qt.alpha(page.theme.warning, 0.45)
                     Label {
                         id: cleanupErrLabel
                         anchors.fill: parent

@@ -13,20 +13,24 @@ Item {
             && !!(cards.update.can_update || cards.update.can_full_migrate))
     property bool updateQueued: false
     property bool openingManual: false
+    function drainQueuedUpdate() {
+        if (cards.updateQueued && !cards.openingManual && !cards.theme.hasActiveModal && !cards.theme.hasActiveOverlay && !guide.visible) {
+            cards.updateQueued = false
+            Qt.callLater(cards.openUpdate)
+        }
+    }
     Connections {
         target: cards.theme
-        function onHasActiveModalChanged() {
-            if (cards.updateQueued && !cards.openingManual && !cards.theme.hasActiveModal) {
-                cards.updateQueued = false
-                Qt.callLater(cards.openUpdate)
-            }
-        }
+        function onHasActiveModalChanged() { cards.drainQueuedUpdate() }
+        function onHasActiveOverlayChanged() { cards.drainQueuedUpdate() }
     }
     function t(value) { return controller.text(value) }
     function openGuide() { if (!guide.visible) guide.open() }
     function openUpdate() {
-        if (cards.theme.hasActiveModal && !updateCard.visible) updateQueued = true
-        else if (!updateCard.visible) updateCard.open()
+        if ((cards.theme.hasActiveModal || cards.theme.hasActiveOverlay || guide.visible || cards.openingManual) && !updateCard.visible)
+            updateQueued = true
+        else if (!updateCard.visible)
+            updateCard.open()
     }
 
     UiPopover {
@@ -37,10 +41,15 @@ Item {
         width: Math.min(720, parent ? parent.width - 48 : 720)
         title: cards.t("欢迎使用 VWA")
         property bool choseScene: false
-        onAboutToShow: choseScene = false
+        property bool handoffToManual: false
+        onAboutToShow: {
+            choseScene = false
+            handoffToManual = false
+        }
         onClosed: {
-            if (!guide._afterClosedAction) cards.openingManual = false
+            if (!handoffToManual) cards.openingManual = false
             cards.controller.finishQuickGuide(choseScene)
+            if (!handoffToManual) cards.drainQueuedUpdate()
         }
         contentItem: ColumnLayout {
             spacing: 12
@@ -94,6 +103,7 @@ Item {
                     leadingGlyph: "help_circle"
                     text: cards.t("查看使用指南")
                     onClicked: {
+                        guide.handoffToManual = true
                         cards.openingManual = true
                         guide.openAfterClosed(() => {
                             cards.controller.showUserManual()

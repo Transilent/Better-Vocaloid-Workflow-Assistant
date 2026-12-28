@@ -21,6 +21,7 @@ UiPopover {
     ]
     width: Math.min(600, parent ? parent.width - 40 : 600)
     title: qsTr("收藏原唱风格…")
+    pageScoped: !busy
     closePolicy: busy ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
     showCloseButton: !busy
 

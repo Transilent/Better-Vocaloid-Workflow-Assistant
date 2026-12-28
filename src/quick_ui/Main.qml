@@ -412,7 +412,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !VwaTheme.hasActiveModal && !!window.stageTool
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && !window.keyboard.shortcutRecording && !!window.stageTool
             && !(songPopover.item && songPopover.item.visible)
             && !exitDialogs.anyExitDialogVisible
             && !(spotlight.item && spotlight.item.visible)
@@ -979,7 +979,7 @@ ApplicationWindow {
         objectName: "shellShortcutSheetLoader"
         active: false
         Component.onCompleted: setSource(Qt.resolvedUrl("ShortcutSheetDialog.qml"), {
-            theme: window.tokens, controller: window.keyboard, blurSource: shellBackdropProxy
+            theme: window.tokens, controller: window.keyboard, blurSource: shellBackdropProxy, pageScoped: false
         })
         onLoaded: item.open()
     }

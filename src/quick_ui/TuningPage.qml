@@ -268,12 +268,12 @@ Rectangle {
         onTriggered: page.directory.action("merge")
     }
 
-    Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: projectPicker.open() }
-    Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
-    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
-    Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.hasProject; onActivated: page.search() }
-    Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && page.visible && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
-    Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && page.visible && lyrics.opened; onActivated: lyrics.close() }
+    Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible; onActivated: projectPicker.open() }
+    Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
+    Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
+    Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject; onActivated: page.search() }
+    Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
+    Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && lyrics.opened; onActivated: lyrics.close() }
 
     DawWorkspaceScaffold {
         id: daw
@@ -452,12 +452,12 @@ Rectangle {
 
     readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
     readonly property bool shortcutReady: page.visible && !page.textFocus
-        && !lyrics.opened && !draftDialog.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
+        && !VwaTheme.hasActiveOverlay && !lyrics.opened && !draftDialog.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
     Shortcut { sequence: "A"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
     Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && redoAction.enabled; onActivated: redoAction.trigger() }
-    Shortcut { sequence: "Alt+Down"; enabled: !VwaTheme.hasActiveModal && page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
-    Shortcut { sequence: "Alt+Up"; enabled: !VwaTheme.hasActiveModal && page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
+    Shortcut { sequence: "Alt+Down"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
+    Shortcut { sequence: "Alt+Up"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(-1) }
     Shortcut {
         sequences: page.shortcut("tuning_delete", ["Delete", "Backspace"])
         enabled: !VwaTheme.hasActiveModal && page.shortcutReady && deleteAction.enabled

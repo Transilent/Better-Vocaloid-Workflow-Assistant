@@ -132,6 +132,7 @@ Item {
             spacing: 10
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 visible: !clipRange.opened
                 spacing: 10
                 Hint {
@@ -173,7 +174,8 @@ Item {
                 }
                 ScrollView {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(220, Math.max(76, board.pendingPairs.length * 36 + 16))
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 76
                     clip: true
                     contentWidth: availableWidth
                     ColumnLayout {
@@ -260,6 +262,7 @@ Item {
                 id: clipRange
                 objectName: "styleAudioRangeDialog"
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 property bool opened: false
                 visible: opened
                 function open() {
@@ -309,6 +312,7 @@ Item {
                           ? board.t("填写同一个音节在工程和参考音频里的位置。")
                           : board.t("片段长度需为 0.24 至 120 秒。试听将在系统播放器中打开。"))
                 }
+                Item { Layout.fillHeight: true }
                 RowLayout {
                     Layout.fillWidth: true
                     Action {

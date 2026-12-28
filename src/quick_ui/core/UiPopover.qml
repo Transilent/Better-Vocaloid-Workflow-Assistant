@@ -18,17 +18,31 @@ Popup {
     property string secondaryText: ""
     property bool primaryEnabled: true
     property var _afterClosedAction: null
+    property bool _settled: false
+    property bool _useAnchor: false
+    property real _anchorX: 0
+    property real _anchorY: 0
 
     signal primaryTriggered()
     signal secondaryTriggered()
     signal accepted()
     signal rejected()
 
+    onVisibleChanged: {
+        if (visible) VwaTheme.registerOverlay(popover)
+        else VwaTheme.unregisterOverlay(popover)
+    }
+    Component.onDestruction: VwaTheme.unregisterOverlay(popover)
+
+    onAboutToShow: _settled = false
+
     function accept() {
+        _settled = true
         accepted()
         close()
     }
     function reject() {
+        _settled = true
         rejected()
         close()
     }
@@ -51,6 +65,11 @@ Popup {
     }
 
     onClosed: {
+        _useAnchor = false
+        if (!_settled) {
+            _settled = true
+            rejected()
+        }
         if (inlineError) inlineError = ""
         if (_afterClosedAction) {
             const action = _afterClosedAction
@@ -67,8 +86,15 @@ Popup {
     padding: Math.round(16 * theme.scale)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    x: parent ? Math.max(margins, Math.min(Math.round((parent.width - width) / 2), parent.width - width - margins)) : 0
-    y: parent ? Math.max(margins, Math.min(Math.round((parent.height - height) / 2), parent.height - height - margins)) : 0
+    readonly property real _centeredX: parent
+        ? Math.max(margins, Math.min(Math.round((parent.width - width) / 2), parent.width - width - margins))
+        : 0
+    readonly property real _centeredY: parent
+        ? Math.max(margins, Math.min(Math.round((parent.height - height) / 2), parent.height - height - margins))
+        : 0
+    x: _useAnchor ? _anchorX : _centeredX
+    y: _useAnchor ? _anchorY : _centeredY
+    height: parent ? Math.min(implicitHeight, Math.max(120, parent.height - 2 * margins)) : implicitHeight
 
     readonly property int headerGap: headerBar.visible ? Math.round(10 * theme.scale) : 0
     topPadding: padding + (headerBar.visible ? headerBar.implicitHeight + headerGap : 0)
@@ -77,14 +103,16 @@ Popup {
 
     function openAt(anchor, dx, dy) {
         if (!anchor || !parent) {
+            _useAnchor = false
             open()
             return
         }
         const point = anchor.mapToItem(parent, dx || 0, dy === undefined ? anchor.height : dy)
         const w = Math.max(width, implicitWidth)
         const h = Math.max(height, implicitHeight)
-        x = Math.max(margins, Math.min(point.x, parent.width - w - margins))
-        y = Math.max(margins, Math.min(point.y, parent.height - h - margins))
+        _anchorX = Math.max(margins, Math.min(point.x, parent.width - w - margins))
+        _anchorY = Math.max(margins, Math.min(point.y, parent.height - h - margins))
+        _useAnchor = true
         open()
     }
 
@@ -149,7 +177,8 @@ Popup {
         Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: Math.round(4 * popover.theme.scale)
-            height: 1
+            implicitHeight: 1
+            Layout.preferredHeight: 1
             color: popover.theme.lineSubtle !== undefined ? popover.theme.lineSubtle : popover.theme.line
         }
     }

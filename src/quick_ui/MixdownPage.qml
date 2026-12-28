@@ -70,7 +70,7 @@ Rectangle {
         const id = controller.addTrack()
         if (id) {
             select(id)
-            Qt.callLater(() => trackList.positionViewAtIndex(trackList.count - 1, ListView.End))
+            Qt.callLater(() => trackDeck.scrollToEnd())
         }
     }
 
@@ -97,14 +97,14 @@ Rectangle {
         }
     }
 
-    Shortcut { sequences: page.shortcut("mix_eq", ["Ctrl+1"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(0) }
-    Shortcut { sequences: page.shortcut("mix_dynamics", ["Ctrl+2"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(1) }
-    Shortcut { sequences: page.shortcut("mix_reverb", ["Ctrl+3"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(2) }
-    Shortcut { sequences: page.shortcut("mix_alignment", ["Ctrl+4"]); enabled: !VwaTheme.hasActiveModal && page.visible; onActivated: page.setTab(3) }
-    Shortcut { sequences: page.shortcut("mix_play", ["Space"]); enabled: !VwaTheme.hasActiveModal && page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
-    Shortcut { sequence: "Home"; enabled: !VwaTheme.hasActiveModal && page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.commitSeek(0) }
-    Shortcut { sequences: page.shortcut("mix_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.visible && !page.textFocus && page.view.canUndoPreset && !page.view.busy; onActivated: page.controller.undoPreset() }
-    Shortcut { sequences: page.shortcut("mix_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.view.canExport; onActivated: page.exportDialog() }
+    Shortcut { sequences: page.shortcut("mix_eq", ["Ctrl+1"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible; onActivated: page.setTab(0) }
+    Shortcut { sequences: page.shortcut("mix_dynamics", ["Ctrl+2"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible; onActivated: page.setTab(1) }
+    Shortcut { sequences: page.shortcut("mix_reverb", ["Ctrl+3"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible; onActivated: page.setTab(2) }
+    Shortcut { sequences: page.shortcut("mix_alignment", ["Ctrl+4"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible; onActivated: page.setTab(3) }
+    Shortcut { sequences: page.shortcut("mix_play", ["Space"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.togglePlay() }
+    Shortcut { sequence: "Home"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && !page.textFocus && page.view.canPlay; onActivated: page.controller.commitSeek(0) }
+    Shortcut { sequences: page.shortcut("mix_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && !page.textFocus && page.view.canUndoPreset && !page.view.busy; onActivated: page.controller.undoPreset() }
+    Shortcut { sequences: page.shortcut("mix_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.view.canExport; onActivated: page.exportDialog() }
 
     DawWorkspaceScaffold {
         id: daw
@@ -119,6 +119,7 @@ Rectangle {
         railWidth: 382
         leftRailContent: Item {
             MixdownTrackDeck {
+                id: trackDeck
                 page: daw.host
                 anchors.fill: parent
                 anchors.leftMargin: 12

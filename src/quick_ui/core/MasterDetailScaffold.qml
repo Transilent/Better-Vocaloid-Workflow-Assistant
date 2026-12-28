@@ -55,6 +55,7 @@ Item {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: scaffold.paneMargin
             Layout.leftMargin: scaffold.paneMargin
             Layout.rightMargin: scaffold.paneMargin
             Layout.bottomMargin: scaffold.paneMargin

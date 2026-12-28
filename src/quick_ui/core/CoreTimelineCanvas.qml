@@ -355,36 +355,36 @@ Item {
         objectName: "timelineUndoShortcut"
         sequences: timeline.undoKeys
         autoRepeat: false
-        enabled: !VwaTheme.hasActiveModal && timeline.undoEnabled
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && timeline.undoEnabled
         onActivated: timeline.undoRequested()
     }
     Shortcut {
         objectName: "timelineRedoShortcut"
         sequences: timeline.redoKeys
         autoRepeat: false
-        enabled: !VwaTheme.hasActiveModal && timeline.redoEnabled
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && timeline.redoEnabled
         onActivated: timeline.redoRequested()
     }
     Shortcut {
         sequences: timeline.findKeys
-        enabled: !VwaTheme.hasActiveModal && timeline.findEnabled
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && timeline.findEnabled
         onActivated: timeline.findRequested()
     }
     Shortcut {
         sequences: timeline.deleteKeys
         autoRepeat: false
-        enabled: !VwaTheme.hasActiveModal && timeline.deleteEnabled
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && timeline.deleteEnabled
         onActivated: timeline.deleteRequested()
     }
     Shortcut {
         sequence: "Esc"
         autoRepeat: false
-        enabled: !VwaTheme.hasActiveModal && timeline.escapeEnabled
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && timeline.escapeEnabled
         onActivated: timeline.escapeRequested()
     }
     Shortcut {
         sequences: timeline.transportKeys
-        enabled: !VwaTheme.hasActiveModal && timeline.enableAudioTransport && timeline.transportEnabled
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && timeline.enableAudioTransport && timeline.transportEnabled
         onActivated: timeline.transportRequested()
     }
 }

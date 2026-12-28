@@ -6,6 +6,9 @@ QtObject {
     property int activeModalCount: 0
     readonly property bool hasActiveModal: activeModalCount > 0
     property var _activeModals: []
+    property int activeOverlayCount: 0
+    readonly property bool hasActiveOverlay: activeOverlayCount > 0
+    property var _activeOverlays: []
     signal closePageModalsRequested()
 
     function registerModal(owner) {
@@ -20,6 +23,21 @@ QtObject {
         if (index >= 0) {
             _activeModals.splice(index, 1)
             activeModalCount = _activeModals.length
+        }
+    }
+
+    function registerOverlay(owner) {
+        if (owner && !_activeOverlays.includes(owner)) {
+            _activeOverlays.push(owner)
+            activeOverlayCount = _activeOverlays.length
+        }
+    }
+
+    function unregisterOverlay(owner) {
+        const index = _activeOverlays.indexOf(owner)
+        if (index >= 0) {
+            _activeOverlays.splice(index, 1)
+            activeOverlayCount = _activeOverlays.length
         }
     }
 

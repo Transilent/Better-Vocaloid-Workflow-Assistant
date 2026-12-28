@@ -31,7 +31,7 @@ Rectangle {
     readonly property var editedTrack: controller.tracks.find(row => row.id === settingsTrack) || ({})
     readonly property bool shortcutReady: {
         const focus = Window.activeFocusItem
-        return visible && !(keyboard && keyboard.shortcutRecording) && (!focus || focus.cursorPosition === undefined || focus.selectedText === undefined)
+        return visible && !VwaTheme.hasActiveOverlay && !(keyboard && keyboard.shortcutRecording) && (!focus || focus.cursorPosition === undefined || focus.selectedText === undefined)
     }
     property int currentLayer: 0
     property int timingTool: 0
@@ -164,8 +164,8 @@ Rectangle {
     Shortcut { sequences: page.shortcut("chorus_pitch", ["Alt+Q"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady; onActivated: page.setLayer(0) }
     Shortcut { sequences: page.shortcut("chorus_timing", ["Alt+W"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady; onActivated: page.setLayer(1) }
     Shortcut { sequences: page.shortcut("chorus_gain", ["Alt+E"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady; onActivated: page.setLayer(2) }
-    Shortcut { sequences: page.shortcut("chorus_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.canProcess; onActivated: exportOptions.open() }
-    Shortcut { sequences: page.shortcut("chorus_save", ["Ctrl+S"]); enabled: !VwaTheme.hasActiveModal && page.visible && page.ready; onActivated: page.view.path ? page.controller.saveProject() : projectSave.open() }
+    Shortcut { sequences: page.shortcut("chorus_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.canProcess; onActivated: exportOptions.open() }
+    Shortcut { sequences: page.shortcut("chorus_save", ["Ctrl+S"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.ready; onActivated: page.view.path ? page.controller.saveProject() : projectSave.open() }
     Shortcut { sequences: page.shortcut("chorus_tool_1", ["1"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.chooseTool(0) }
     Shortcut { sequences: page.shortcut("chorus_tool_2", ["2"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.chooseTool(1) }
     Shortcut { sequences: page.shortcut("chorus_tool_3", ["3"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.ready; onActivated: page.chooseTool(2) }

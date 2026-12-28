@@ -615,39 +615,51 @@ UiCard {
         preferredWidth: 440
         contentItem: ColumnLayout {
             spacing: 12
-            Image {
+            ScrollView {
+                id: framePickerScroll
                 Layout.fillWidth: true
-                Layout.preferredHeight: 218
-                fillMode: Image.PreserveAspectFit
-                source: page.draft.cover_preview || ""
-                cache: false
-                asynchronous: true
-            }
-            UiSlider {
-                id: frameTime
-                theme: page.theme
-                Layout.fillWidth: true
-                fieldLabel: qsTr("取帧时间")
-                hoverEnabled: true
-                ToolTip.visible: hovered || activeFocus
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("拖动选择要用作封面的视频画面。")
-                from: 0
-                to: Math.max(0.01, ((page.draft.video_info || {}).duration || 1) - 0.05)
-                stepSize: 0.01
-                valueText: value.toFixed(2) + " s"
-                onMoved: if (!pressed && framePicker.visible && !page.busy)
-                    page.controller.frame(value, false)
-                onPressedChanged: if (!pressed && framePicker.visible && !page.busy)
-                    page.controller.frame(value, false)
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: !!page.draft.frame_error && !page.busy
-                text: page.draft.frame_error || ""
-                color: page.theme.error
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ColumnLayout {
+                    width: framePickerScroll.availableWidth
+                    spacing: 12
+                    Image {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 218
+                        fillMode: Image.PreserveAspectFit
+                        source: page.draft.cover_preview || ""
+                        cache: false
+                        asynchronous: true
+                    }
+                    UiSlider {
+                        id: frameTime
+                        theme: page.theme
+                        Layout.fillWidth: true
+                        fieldLabel: qsTr("取帧时间")
+                        hoverEnabled: true
+                        ToolTip.visible: hovered || activeFocus
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("拖动选择要用作封面的视频画面。")
+                        from: 0
+                        to: Math.max(0.01, ((page.draft.video_info || {}).duration || 1) - 0.05)
+                        stepSize: 0.01
+                        valueText: value.toFixed(2) + " s"
+                        onMoved: if (!pressed && framePicker.visible && !page.busy)
+                            page.controller.frame(value, false)
+                        onPressedChanged: if (!pressed && framePicker.visible && !page.busy)
+                            page.controller.frame(value, false)
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !!page.draft.frame_error && !page.busy
+                        text: page.draft.frame_error || ""
+                        color: page.theme.error
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true

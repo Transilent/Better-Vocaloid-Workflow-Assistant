@@ -21,7 +21,6 @@ UiInspectorDrawer {
 
     title: ({lyrics:dialog.vwaTr("核对网易云版本"), download:dialog.vwaTr("B站下载与账号"), check:dialog.vwaTr("检查准备组件")})[pane]
     preferredWidth: 640
-    padding: Math.round(15 * theme.scale)
 
     function openPane(name, initialQuery) {
         pane = name

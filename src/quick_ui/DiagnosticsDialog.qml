@@ -12,7 +12,6 @@ UiInspectorDrawer {
     readonly property var diagnostic: controller.diagnostics
     preferredWidth: 660
     title: dialog.tr("问题排查与反馈")
-    padding: Math.round(16 * theme.scale)
 
     function tr(message) { return controller.text(message) }
     function sync() {

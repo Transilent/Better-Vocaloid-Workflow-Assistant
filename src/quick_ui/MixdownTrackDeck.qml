@@ -6,6 +6,11 @@ import "core"
 ColumnLayout {
     required property Item page
 
+    function scrollToEnd() {
+        if (trackList.count > 0)
+            trackList.positionViewAtIndex(trackList.count - 1, ListView.End)
+    }
+
     spacing: 6
     DawControls.Small {
         Layout.topMargin: 10

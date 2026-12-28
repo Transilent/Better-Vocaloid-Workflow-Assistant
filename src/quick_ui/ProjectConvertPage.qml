@@ -128,6 +128,7 @@ Rectangle {
         visible: !!(page.view.aceOpen && page.visible)
         title: page.t("发送到 ACE Studio · 实验性")
         preferredWidth: 500
+        pageScoped: !page.view.busy
         showCloseButton: !page.view.busy
         closePolicy: Popup.NoAutoClose
         onClosed: if (page.view.aceOpen && !page.view.busy) page.controller.closeAce()
@@ -140,59 +141,71 @@ Rectangle {
         }
         contentItem: ColumnLayout {
             spacing: 12
-            Label {
+            ScrollView {
+                id: aceScroll
                 Layout.fillWidth: true
-                text: (page.source.fileName || "") + "  ·  " + page.t("已选 {0} 轨").replace("{0}", page.view.selectedVocalCount)
-                color: page.theme.text
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: !page.view.aceSent
-                text: page.t("请打开并保存目标工程。仅新增人声轨，不带伴奏或音色参数。发送时请勿切换工程或编辑音轨。")
-                color: page.theme.muted
-                wrapMode: Text.Wrap
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: !page.view.aceSent && page.view.pitchMode !== "keep"
-                text: page.t("已关闭保留音高。需要音高线时，请返回互转选项开启。")
-                color: page.theme.warning
-                wrapMode: Text.Wrap
-            }
-            UiTextField {
-                id: position
-                objectName: "acePosition"
-                theme: page.theme
-                Layout.fillWidth: true
-                visible: !!page.view.aceReady
-                placeholderText: page.t("位置如 4.1.0，多轨留空从 1.1.0 开始")
-            }
-            Flow {
-                visible: !!page.view.aceReady
-                Layout.fillWidth: true
-                Layout.preferredHeight: childrenRect.height
-                spacing: 12
-                ProjectConvertControls.Toggle { id: tempo; theme: page.theme; text: page.t("导入速度表") }
-                ProjectConvertControls.Toggle { id: meter; theme: page.theme; text: page.t("导入拍号") }
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: !!page.view.aceReady && (tempo.checked || meter.checked)
-                text: page.t("更改速度或拍号可能影响已有音轨的同步。")
-                color: page.theme.warning
-                wrapMode: Text.Wrap
-            }
-            Label {
-                objectName: "aceStatus"
-                Layout.fillWidth: true
-                text: String(page.view.notice || "")
-                textFormat: Text.PlainText
-                color: page.view.error ? page.theme.error : page.theme.text
-                wrapMode: Text.WrapAnywhere
-                maximumLineCount: 7
-                elide: Text.ElideRight
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ColumnLayout {
+                    width: aceScroll.availableWidth
+                    spacing: 12
+                    Label {
+                        Layout.fillWidth: true
+                        text: (page.source.fileName || "") + "  ·  " + page.t("已选 {0} 轨").replace("{0}", page.view.selectedVocalCount)
+                        color: page.theme.text
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !page.view.aceSent
+                        text: page.t("请打开并保存目标工程。仅新增人声轨，不带伴奏或音色参数。发送时请勿切换工程或编辑音轨。")
+                        color: page.theme.muted
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !page.view.aceSent && page.view.pitchMode !== "keep"
+                        text: page.t("已关闭保留音高。需要音高线时，请返回互转选项开启。")
+                        color: page.theme.warning
+                        wrapMode: Text.Wrap
+                    }
+                    UiTextField {
+                        id: position
+                        objectName: "acePosition"
+                        theme: page.theme
+                        Layout.fillWidth: true
+                        visible: !!page.view.aceReady
+                        placeholderText: page.t("位置如 4.1.0，多轨留空从 1.1.0 开始")
+                    }
+                    Flow {
+                        visible: !!page.view.aceReady
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: childrenRect.height
+                        spacing: 12
+                        ProjectConvertControls.Toggle { id: tempo; theme: page.theme; text: page.t("导入速度表") }
+                        ProjectConvertControls.Toggle { id: meter; theme: page.theme; text: page.t("导入拍号") }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !!page.view.aceReady && (tempo.checked || meter.checked)
+                        text: page.t("更改速度或拍号可能影响已有音轨的同步。")
+                        color: page.theme.warning
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        objectName: "aceStatus"
+                        Layout.fillWidth: true
+                        text: String(page.view.notice || "")
+                        textFormat: Text.PlainText
+                        color: page.view.error ? page.theme.error : page.theme.text
+                        wrapMode: Text.WrapAnywhere
+                        maximumLineCount: 7
+                        elide: Text.ElideRight
+                    }
+                }
             }
             Flow {
                 Layout.fillWidth: true

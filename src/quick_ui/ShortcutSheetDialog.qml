@@ -11,6 +11,7 @@ UiInspectorDrawer {
     property string recording: ""
     property string feedback: ""
     preferredWidth: 560
+    closePolicy: recording ? Popup.NoAutoClose : Popup.CloseOnEscape
     title: controller.text(editable ? "键盘快捷键" : "快捷键速查")
 
     function stopRecording() {
