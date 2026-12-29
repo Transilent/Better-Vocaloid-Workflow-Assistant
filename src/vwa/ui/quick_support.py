@@ -1965,6 +1965,16 @@ class QuickSupport(QObject):
                                               else '无法访问剪贴板，可选中摘要手动复制。')
             self.diagnosticsChanged.emit()
 
+    def _failed_job_hint(self) -> str:
+        owner = getattr(self, 'owner', None)
+        state = getattr(owner, 'state', None)
+        prep = getattr(state, 'preparation_task', None)
+        if isinstance(prep, dict):
+            job = str(prep.get('job') or '').strip()
+            if job:
+                return job
+        return ''
+
     @Slot(QUrl, result=bool)
     def exportDiagnosticsBundle(self, url):
         if self._diagnostic_lane.kind:
@@ -2015,6 +2025,7 @@ class QuickSupport(QObject):
             'ui_language': str(self.state.values.get('ui_language') or ''),
             'latest_failure': latest_failure,
         }
+        failed_job_dir = self._failed_job_hint()
 
         def _export(_stop, _send):
             from vwa.preparation import check_dependencies
@@ -2024,6 +2035,7 @@ class QuickSupport(QObject):
                 root=DATA_ROOT,
                 dependency_check=check_dependencies.check,
                 bundle_meta=bundle_meta,
+                failed_job_dir=failed_job_dir,
             )
 
         return self._diagnostic_lane.start('diagnostics-export', _export, finish)

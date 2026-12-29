@@ -303,6 +303,132 @@ class LocalJournal(unittest.TestCase):
             'invalid_input',
         )
 
+    def test_failed_job_discovered_from_registered_paths_ui_state_and_explicit_hint(self):
+        import zipfile
+
+        def _make_failed_job(job_dir: Path, step: str, log_name: str, exc_line: str) -> None:
+            job_dir.mkdir(parents=True, exist_ok=True)
+            processor = {
+                'state': 'failed',
+                'current_step': step,
+                'error': f'{log_name[:-4]} 失败（退出码 1）: {job_dir}\\audio\\lead.wav',
+            }
+            (job_dir / 'project.vwa.json').write_text(
+                json.dumps({'preparation': {'status': 'error', 'processor': processor}}, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            (job_dir / log_name).write_text(
+                f'{PRIVATE}\n'
+                f'Traceback (most recent call last):\n'
+                f'  File "{job_dir}\\midi.py", line 42, in run\n'
+                f'{exc_line}\n',
+                encoding='utf-8',
+            )
+
+        # 1) Single custom folder in config.json network_storage.registered_jobs (outside root/jobs)
+        ext_root = Path(tempfile.mkdtemp(prefix='vwa-ext-job-', dir=APP / 'work'))
+        try:
+            secret_song = 'SecretTitle_20261229'
+            reg_job = ext_root / 'single_parent' / secret_song
+            _make_failed_job(reg_job, 'midi', 'midi_lead.log', 'RuntimeError: midi decode failed')
+            (self.root / 'config.json').write_text(
+                json.dumps({'network_storage': {'registered_jobs': [str(reg_job)]}}, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            out_zip = self.root / 'bundle-reg-job.zip'
+            diag.export_diagnostic_bundle(out_zip, 'VWA: 4.2.4', root=self.root)
+            with zipfile.ZipFile(out_zip, 'r') as zf:
+                manifest = json.loads(zf.read('manifest.json').decode('utf-8'))
+                status_text = zf.read('last-failed-job/status.json').decode('utf-8')
+                trace_text = zf.read('last-failed-job/failure-trace.txt').decode('utf-8')
+            self.assertTrue(manifest['has_failed_job_trace'])
+            self.assertIn('RuntimeError: midi decode failed', trace_text)
+            for payload in (json.dumps(manifest), status_text, trace_text):
+                self.assertNotIn(PRIVATE, payload)
+                self.assertNotIn(secret_song, payload)
+                self.assertNotIn(str(reg_job), payload)
+
+            # 2) Custom root in config.json network_storage.registered_job_roots
+            roots_dir = ext_root / 'custom_roots'
+            root_job = roots_dir / 'AnotherSecretSong'
+            _make_failed_job(root_job, 'midi', 'midi_backing.log', 'ValueError: empty backing notes')
+            (self.root / 'config.json').write_text(
+                json.dumps({'network_storage': {'registered_job_roots': [str(roots_dir)]}}, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            files_roots = diag._recent_failed_job_bundle_entries(self.root, str(self.root))
+            trace_roots = files_roots['last-failed-job/failure-trace.txt'].decode('utf-8')
+            self.assertIn('ValueError: empty backing notes', trace_roots)
+            self.assertNotIn('AnotherSecretSong', trace_roots)
+            self.assertNotIn(PRIVATE, trace_roots)
+
+            # 3) cache/ui-state.json last_song_path when config.json has no registered roots
+            (self.root / 'config.json').unlink()
+            ui_job = ext_root / 'ui_state_parent' / 'UiStateSecretSong'
+            _make_failed_job(ui_job, 'separation', 'separation.log', 'MemoryError: allocation failed')
+            ui_state = self.root / 'cache' / 'ui-state.json'
+            ui_state.parent.mkdir(parents=True, exist_ok=True)
+            ui_state.write_text(json.dumps({'last_song_path': str(ui_job)}, ensure_ascii=False), encoding='utf-8')
+            files_ui = diag._recent_failed_job_bundle_entries(self.root, str(self.root))
+            trace_ui = files_ui['last-failed-job/failure-trace.txt'].decode('utf-8')
+            self.assertIn('MemoryError: allocation failed', trace_ui)
+            self.assertNotIn('UiStateSecretSong', trace_ui)
+
+            # 4) Explicit failed_job_dir hint (e.g., redirected Documents\VWA Jobs / in-memory task)
+            ui_state.unlink()
+            hint_job = ext_root / 'redirected_docs' / 'RedirectedSecretSong'
+            _make_failed_job(hint_job, 'midi', 'midi_lead.log', 'KeyError: missing_track')
+            hint_zip = self.root / 'bundle-hint.zip'
+            diag.export_diagnostic_bundle(hint_zip, 'VWA: 4.2.4', root=self.root, failed_job_dir=hint_job)
+            with zipfile.ZipFile(hint_zip, 'r') as zf:
+                manifest_hint = json.loads(zf.read('manifest.json').decode('utf-8'))
+                trace_hint = zf.read('last-failed-job/failure-trace.txt').decode('utf-8')
+            self.assertTrue(manifest_hint['has_failed_job_trace'])
+            self.assertIn('KeyError: missing_track', trace_hint)
+            self.assertNotIn('RedirectedSecretSong', trace_hint)
+
+            # 5) Implicit DEFAULT_JOBS_ROOT only activates when root == DATA_ROOT (never leaks into temp tests)
+            docs_jobs = ext_root / 'docs_vwa_jobs'
+            docs_job = docs_jobs / 'DocsSecretSong'
+            _make_failed_job(docs_job, 'midi', 'midi_lead.log', 'IndexError: frame out of range')
+            with patch.object(diag, 'DEFAULT_JOBS_ROOT', docs_jobs):
+                # Isolated temp root != DATA_ROOT must NOT pick up DEFAULT_JOBS_ROOT
+                self.assertEqual(diag._recent_failed_job_bundle_entries(self.root, str(self.root)), {})
+                # When root == DATA_ROOT, DEFAULT_JOBS_ROOT IS discovered and redacted
+                with patch.object(diag, 'DATA_ROOT', self.root):
+                    files_docs = diag._recent_failed_job_bundle_entries(self.root, str(self.root))
+                    trace_docs = files_docs['last-failed-job/failure-trace.txt'].decode('utf-8')
+                    self.assertIn('IndexError: frame out of range', trace_docs)
+                    self.assertNotIn('DocsSecretSong', trace_docs)
+        finally:
+            import shutil
+            shutil.rmtree(ext_root, ignore_errors=True)
+
+    def test_child_exit_extracts_allowlisted_exception_and_exit_code_only(self):
+        fields = diag.failure_fields(
+            raw=f'ValueError: bad pitch frame for {PRIVATE}\nmidi_lead 失败（退出码 1）'
+        )
+        self.assertEqual(fields['code'], 'child_exit')
+        self.assertEqual(fields['exit_code'], 1)
+        self.assertEqual(fields['exception'], 'ValueError')
+        self.assertNotIn(PRIVATE, json.dumps(fields))
+
+        ort_fields = diag.failure_fields(
+            raw='onnxruntime.capi.onnxruntime_pybind11_state.RuntimeException: dml error\nmidi_backing 失败（退出码 1）'
+        )
+        self.assertEqual(ort_fields['code'], 'child_exit')
+        self.assertEqual(ort_fields['exit_code'], 1)
+        self.assertEqual(ort_fields['exception'], 'RuntimeException')
+
+        custom_fields = diag.failure_fields(
+            raw=f'PrivateSongCustomError: {PRIVATE}\nmidi_lead 失败（退出码 1）'
+        )
+        self.assertEqual(custom_fields['code'], 'child_exit')
+        self.assertEqual(custom_fields['exit_code'], 1)
+        self.assertNotIn('exception', custom_fields)
+        self.assertNotIn('PrivateSongCustomError', json.dumps(custom_fields))
+        self.assertNotIn(PRIVATE, json.dumps(custom_fields))
+
 
 class IssuePackageTests(unittest.TestCase):
     def test_strict_projection_drops_free_form_values_and_identifiers(self):

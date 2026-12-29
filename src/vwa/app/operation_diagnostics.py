@@ -17,7 +17,17 @@ from unicodedata import category, normalize
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from vwa.app.common import COMPONENTS_ROOT, DATA_ROOT, ROOT, direct_urlopen, exclusive_sidecar
+from vwa.app.common import (
+    COMPONENTS_ROOT,
+    DATA_ROOT,
+    DEFAULT_JOBS_ROOT,
+    ROOT,
+    direct_urlopen,
+    exclusive_sidecar,
+    is_device_or_drive_relative,
+    is_unc_path,
+    strip_extended_prefix,
+)
 from vwa.app import vwa_net
 
 LOG_DIR = Path('cache/diagnostics')
@@ -193,10 +203,43 @@ def is_asr_timeout(message):
         'timed out' in text or 'timeout' in text or 'failed to start within' in text)
 
 
+_SAFE_RAW_EXCEPTIONS = frozenset((
+    'Vocal2MidiError', 'NativeOutputError', 'NativeDeviceError',
+    'ServiceStartError', 'ServiceUnavailable', 'ChecksumMismatch',
+    'RangeUnsupported', 'RuntimeException', 'InvalidArgument',
+    'NoSuchFile', 'NotesOverlappedError', 'CalledProcessError',
+    'JSONDecodeError', 'URLError', 'HTTPError', 'SSLError',
+))
+_RAW_EXCEPTION_RE = re.compile(r'(?m)^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*(?:Error|Exception))\b(?=:|$)')
+_RAW_EXIT_CODE_RE = re.compile(r'(?:失败（退出码|进程退出（)\s*(-?\d+)\s*）')
+
+
+def _safe_raw_exception(raw: str) -> str:
+    """Return an allowlisted exception class name from raw failure text (never arbitrary user text)."""
+    text = str(raw or '')[:4096]
+    if not text:
+        return ''
+    for match in _RAW_EXCEPTION_RE.finditer(text):
+        name = match.group(1)
+        if name in _SAFE_RAW_EXCEPTIONS:
+            return name
+        builtin_cls = getattr(builtins, name, None)
+        if isinstance(builtin_cls, type) and issubclass(builtin_cls, BaseException):
+            return name
+    return ''
+
+
 def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', stderr_tail=None):
     # Raw text is used only to classify known failure patterns. It is never
     # written to the shareable journal or added to an exported report.
     exit_code = getattr(error, 'returncode', None) if exit_code is None else exit_code
+    if exit_code is None and raw:
+        found_exit = _RAW_EXIT_CODE_RE.search(str(raw)[:4096])
+        if found_exit:
+            try:
+                exit_code = int(found_exit.group(1))
+            except ValueError:
+                exit_code = None
     reason = getattr(error, 'reason', error)
     cause = reason if isinstance(reason, BaseException) else error
     win = getattr(cause, 'winerror', None)
@@ -285,6 +328,10 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             tb = tb.tb_next
         if frames:
             fields['frames'] = frames[-5:]
+    elif raw:
+        raw_exc = _safe_raw_exception(raw)
+        if raw_exc:
+            fields['exception'] = raw_exc
     for key, value, low, high in (('http', http, 400, 599), ('winerror', win, 1, 65535),
                                    ('errno', os_error, 1, 65535)):
         if type(value) is int and low <= value <= high:
@@ -887,33 +934,162 @@ def _read_job_status_doc(job_dir: Path) -> dict | None:
     return None
 
 
-def _recent_failed_job_bundle_entries(root: Path, raw_root: str) -> dict[str, bytes]:
-    """Collect strictly redacted status and traceback excerpts from the latest failed job."""
-    job_roots: list[Path] = []
-    default_jobs = root / 'jobs'
-    if default_jobs.is_dir() and not default_jobs.is_symlink():
-        job_roots.append(default_jobs)
+def _safe_diag_dir(path: Path) -> bool:
     try:
-        cfg_file = root / 'config.json'
-        if cfg_file.is_file() and not cfg_file.is_symlink():
-            cfg_data = json.loads(cfg_file.read_text(encoding='utf-8-sig'))
-            if isinstance(cfg_data, dict):
-                raw_out = (
-                    (cfg_data.get('network_storage') or {}).get('default_jobs_dir')
-                    if isinstance(cfg_data.get('network_storage'), dict)
-                    else None
-                ) or cfg_data.get('output_directory')
-                if isinstance(raw_out, str) and raw_out.strip():
-                    cand = Path(raw_out.strip())
-                    if not cand.is_absolute():
-                        cand = root / cand
-                    if cand.is_dir() and not cand.is_symlink():
-                        job_roots.append(cand)
+        return path.is_dir() and not path.is_symlink() and not _reparse(path)
+    except OSError:
+        return False
+
+
+def _resolve_diag_job_paths(raw: object, root: Path, *, allow_app_roots: bool) -> list[Path]:
+    if not isinstance(raw, (str, Path)):
+        return []
+    text = str(raw).strip().strip('"').strip()
+    if not text or is_device_or_drive_relative(text) or is_unc_path(text):
+        return []
+    text = strip_extended_prefix(text)
+    candidates: list[Path] = []
+    if text == '@jobs':
+        candidates.append(root / 'jobs')
+        if allow_app_roots:
+            candidates.append(DEFAULT_JOBS_ROOT)
+    elif text.startswith(('@jobs/', '@jobs\\')):
+        suffix = text[6:].lstrip('/\\')
+        if suffix:
+            candidates.append(root / 'jobs' / suffix)
+            if allow_app_roots:
+                candidates.append(DEFAULT_JOBS_ROOT / suffix)
+    elif text.startswith(('@/', '@\\')):
+        suffix = text[2:].lstrip('/\\')
+        if suffix:
+            candidates.append(root / suffix)
+            if allow_app_roots:
+                candidates.append(ROOT / suffix)
+    else:
+        try:
+            cand = Path(text).expanduser()
+        except RuntimeError:
+            return []
+        if not cand.is_absolute():
+            cand = root / cand
+        candidates.append(cand)
+    return [cand for cand in candidates if _safe_diag_dir(cand)]
+
+
+def _read_diag_json_dict(path: Path) -> dict:
+    try:
+        if not path.is_file() or path.is_symlink() or _reparse(path):
+            return {}
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _recent_failed_job_bundle_entries(
+    root: Path,
+    raw_root: str,
+    *,
+    failed_job_dir=None,
+    extra_job_roots=(),
+) -> dict[str, bytes]:
+    """Collect strictly redacted status and traceback excerpts from the latest failed job."""
+    try:
+        allow_app_roots = root.resolve() == Path(DATA_ROOT).resolve()
+    except OSError:
+        allow_app_roots = False
+
+    job_roots: list[Path] = []
+    direct_jobs: list[tuple[Path, bool]] = []
+
+    def add_root(value):
+        for cand in _resolve_diag_job_paths(value, root, allow_app_roots=allow_app_roots):
+            job_roots.append(cand)
+
+    def add_direct_job(value, *, explicit: bool = False):
+        for cand in _resolve_diag_job_paths(value, root, allow_app_roots=allow_app_roots):
+            direct_jobs.append((cand, explicit))
+
+    if failed_job_dir:
+        add_direct_job(failed_job_dir, explicit=True)
+
+    default_jobs = root / 'jobs'
+    if _safe_diag_dir(default_jobs):
+        job_roots.append(default_jobs)
+    if allow_app_roots and _safe_diag_dir(DEFAULT_JOBS_ROOT):
+        job_roots.append(DEFAULT_JOBS_ROOT)
+    for extra in (extra_job_roots or ()):
+        add_root(extra)
+
+    cfg_data = _read_diag_json_dict(root / 'config.json')
+    if cfg_data:
+        net = cfg_data.get('network_storage') if isinstance(cfg_data.get('network_storage'), dict) else {}
+        add_root(net.get('default_jobs_dir'))
+        add_root(cfg_data.get('output_directory'))
+        for raw_roots in (net.get('registered_job_roots'), cfg_data.get('registered_job_roots')):
+            if isinstance(raw_roots, list):
+                for item in raw_roots:
+                    add_root(item)
+        for raw_jobs in (net.get('registered_jobs'), cfg_data.get('registered_jobs')):
+            if isinstance(raw_jobs, list):
+                for item in raw_jobs:
+                    add_direct_job(item)
+
+    for rel_state in ('cache/ui-state.json', 'cache/workspace.json'):
+        state_data = _read_diag_json_dict(root / rel_state)
+        if not state_data:
+            continue
+        if isinstance(state_data.get('job_roots'), list):
+            for item in state_data['job_roots']:
+                add_root(item)
+        add_direct_job(state_data.get('last_song_path'))
+
+    last_job_file = root / 'last_job.txt'
+    try:
+        if last_job_file.is_file() and not last_job_file.is_symlink() and not _reparse(last_job_file):
+            raw_last = last_job_file.read_bytes()[:4096].decode('utf-8-sig', errors='replace').splitlines()
+            if raw_last:
+                add_direct_job(raw_last[0])
+    except OSError:
         pass
 
+    seen_jobs: set[str] = set()
+    best_job: tuple[float, int, Path, dict] | None = None
+
+    def consider_job(entry: Path, *, explicit: bool = False):
+        nonlocal best_job
+        if not _safe_diag_dir(entry):
+            return
+        try:
+            key = str(entry.resolve()).casefold()
+        except OSError:
+            return
+        if key in seen_jobs:
+            return
+        seen_jobs.add(key)
+        status = _read_job_status_doc(entry)
+        if not isinstance(status, dict) or status.get('state') != 'failed':
+            return
+        mtime = 0.0
+        markers = ['project.vwa.json', 'vwa-project.json', 'status.json', 'pipeline.log']
+        err_match = re.search(r'([a-zA-Z_][a-zA-Z_0-9]*)\s*失败（退出码', str(status.get('error') or ''))
+        if err_match:
+            markers.append(err_match.group(1) + '.log')
+        for marker in markers:
+            mp = entry / marker
+            try:
+                if mp.is_file() and not mp.is_symlink():
+                    mtime = max(mtime, mp.stat().st_mtime)
+            except OSError:
+                pass
+        rank = (mtime, 1 if explicit else 0)
+        if best_job is None or rank > (best_job[0], best_job[1]):
+            best_job = (mtime, 1 if explicit else 0, entry, status)
+
+    for entry, is_explicit in direct_jobs:
+        consider_job(entry, explicit=is_explicit)
+
     seen_roots: set[str] = set()
-    best_job: tuple[float, Path, dict] | None = None
     for base in job_roots:
         try:
             key = str(base.resolve()).casefold()
@@ -923,31 +1099,22 @@ def _recent_failed_job_bundle_entries(root: Path, raw_root: str) -> dict[str, by
             continue
         seen_roots.add(key)
         try:
-            entries = list(base.iterdir())
+            entries = list(base.iterdir())[:2000]
         except OSError:
             continue
         for entry in entries:
-            if not entry.is_dir() or entry.is_symlink():
-                continue
-            status = _read_job_status_doc(entry)
-            if not isinstance(status, dict) or status.get('state') != 'failed':
-                continue
-            mtime = 0.0
-            for marker in ('project.vwa.json', 'vwa-project.json', 'status.json', 'pipeline.log'):
-                mp = entry / marker
-                try:
-                    if mp.is_file() and not mp.is_symlink():
-                        mtime = max(mtime, mp.stat().st_mtime)
-                except OSError:
-                    pass
-            if best_job is None or mtime > best_job[0]:
-                best_job = (mtime, entry, status)
+            consider_job(entry, explicit=False)
 
     if best_job is None:
         return {}
 
-    _, job_dir, status = best_job
-    extra_roots = (raw_root, str(job_dir), str(job_dir.parent))
+    _, _, job_dir, status = best_job
+    extra_roots = [raw_root, str(job_dir), str(job_dir.parent)]
+    if allow_app_roots:
+        extra_roots.append(str(DEFAULT_JOBS_ROOT))
+    if job_dir.name:
+        extra_roots.append(f'jobs/{job_dir.name}')
+        extra_roots.append(f'jobs\\{job_dir.name}')
     raw_error = str(status.get('error') or '')
     steps_raw = status.get('steps') if isinstance(status.get('steps'), dict) else {}
     safe_steps = {
@@ -973,6 +1140,7 @@ def _recent_failed_job_bundle_entries(root: Path, raw_root: str) -> dict[str, by
     if match:
         log_names.append(match.group(1) + '.log')
     stage_logs = {
+        'separation': ('separation.log', 'roformer.log', 'duality.log'),
         'midi': ('midi_voices.log', 'midi_backing.log', 'midi_lead.log', 'midi.log'),
         'audio': ('extract_audio.log', 'cover.log'),
         'exports': ('exports.log',),
@@ -1021,6 +1189,8 @@ def export_diagnostic_bundle(
     root=DATA_ROOT,
     dependency_check=None,
     bundle_meta: dict | None = None,
+    failed_job_dir=None,
+    extra_job_roots=(),
 ) -> dict:
     """Write a strictly redacted diagnostic ZIP bundle without user media, lyrics or tokens."""
     import zipfile
@@ -1118,7 +1288,12 @@ def export_diagnostic_bundle(
 
         failed_entries = {}
         try:
-            failed_entries = _recent_failed_job_bundle_entries(root, raw_root)
+            failed_entries = _recent_failed_job_bundle_entries(
+                root,
+                raw_root,
+                failed_job_dir=failed_job_dir,
+                extra_job_roots=extra_job_roots,
+            )
             for rel_name, payload in failed_entries.items():
                 zf.writestr(rel_name, payload)
                 included.append(rel_name)

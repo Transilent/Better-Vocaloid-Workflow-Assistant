@@ -302,6 +302,8 @@ class QuickFeedbackBridge(QObject):
             'ui_language': self._dialog['lang'],
             'latest_failure': latest_failure,
         }
+        hint_fn = getattr(self._support, '_failed_job_hint', None)
+        failed_job_dir = hint_fn() if callable(hint_fn) else ''
         self._dialog.update(bundleBusy=True, bundleReady=False, error='')
         self.dialogChanged.emit()
 
@@ -313,6 +315,7 @@ class QuickFeedbackBridge(QObject):
                 root=DATA_ROOT,
                 dependency_check=check_dependencies.check,
                 bundle_meta=bundle_meta,
+                failed_job_dir=failed_job_dir,
             )
             return inspect_bundle_preview(target)
 
