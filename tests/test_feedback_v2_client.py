@@ -339,6 +339,27 @@ class FeedbackV2ClientTests(unittest.TestCase):
         self.assertTrue(caught.exception.should_fallback)
         self.assertEqual(opener.call_count, 3)
 
+    @patch('vwa.app.feedback_client.time.sleep')
+    @patch('vwa.app.vwa_net.network_proxy_mode', return_value='custom')
+    @patch('vwa.app.vwa_net.direct_urlopen')
+    def test_status_ok_false_and_custom_proxy_error(self, opener, _mode, sleep):
+        from io import BytesIO
+
+        opener.return_value = BytesIO(b'{"ok":false,"message":"not available"}')
+        with self.assertRaises(fc.FeedbackSubmitError) as caught:
+            fc.fetch_ticket_statuses([{'ticket_id': 'X', 'status_token': 'T'}])
+        self.assertIn('not available', str(caught.exception))
+        self.assertEqual(opener.call_count, 1)
+
+        opener.reset_mock()
+        opener.side_effect = ValueError('请在设置中填写代理地址。')
+        with self.assertRaises(fc.FeedbackSubmitError) as caught:
+            fc.request_challenge()
+        self.assertEqual(caught.exception.error_code, 'proxy_config_error')
+        self.assertFalse(caught.exception.should_fallback)
+        self.assertEqual(opener.call_count, 1)
+        self.assertFalse(sleep.called)
+
     def test_disabled_direct_submit_triggers_graceful_fallback(self):
         with _MockFeedbackServer(direct_enabled=False) as srv:
             with self.assertRaises(fc.FeedbackSubmitError) as ctx:

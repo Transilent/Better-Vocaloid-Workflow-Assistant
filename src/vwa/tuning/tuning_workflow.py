@@ -206,11 +206,12 @@ def prepared_reference_handoff(job, source, indices=()):
         tracks = []
     sources, applied, note_details = {}, {}, {}
     controls_for_format = PREPARED_REFERENCE_CONTROLS if fmt == 'svp' else RETAINED_CHANNELS.get(fmt, ())
+    from vwa.analysis.voice_roles import EXTRA_VOICE_RE
     for row in tracks:
         if not isinstance(row, dict) or type(row.get('track_index')) is not int or row['track_index'] < 0:
             continue
         index, voice = row['track_index'], row.get('voice')
-        if voice not in ('lead', 'backing', 'vocals'):
+        if not isinstance(voice, str) or (voice not in ('lead', 'backing', 'vocals') and not EXTRA_VOICE_RE.fullmatch(voice)):
             continue
         controls = row.get('applied_controls', [])
         if isinstance(controls, list):
@@ -254,7 +255,15 @@ def prepared_reference_handoff(job, source, indices=()):
         applied = {index: tuple(sorted(names)) for index, names in applied.items()}
 
     vocals = job / 'audio/vocals.wav'
-    voices = ('vocals',) if len(indices) == 1 and _isfile(vocals) else ('lead', 'backing')
+    if len(indices) == 1 and _isfile(vocals):
+        voices = ('vocals',)
+    else:
+        request = _object(job / 'request.json') or {}
+        if isinstance(request, dict) and request.get('imported_stems'):
+            from vwa.formats.project_io import voices_for
+            voices = tuple(voices_for(request))
+        else:
+            voices = ('lead', 'backing', *(f'vocal_{i}' for i in range(3, len(indices) + 1)))
     for index, voice in zip(indices, voices):
         path = job / 'audio' / (voice + '.wav')
         if index not in sources and path.resolve() == path and _isfile(path):

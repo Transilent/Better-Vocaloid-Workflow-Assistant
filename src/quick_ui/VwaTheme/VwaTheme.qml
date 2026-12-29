@@ -127,25 +127,25 @@ QtObject {
 
     // Brand Accent (Prism Frost default / Classic Studio Iris-Violet)
     readonly property color accent: prismFrost
-        ? (dark ? "#74d8ff" : "#0ea5e9")
+        ? (dark ? "#74d8ff" : "#0369a1")
         : (dark ? "#a78bfa" : "#6344d4")
     readonly property color accentDeep: prismFrost
-        ? (dark ? "#4ebeed" : "#0284c7")
+        ? (dark ? "#4ebeed" : "#075985")
         : (dark ? "#8c6cf2" : "#5133bf")
     readonly property color accentHover: prismFrost
-        ? (dark ? "#96e3ff" : "#0b96d6")
+        ? (dark ? "#96e3ff" : "#025b8c")
         : (dark ? "#bca6ff" : "#5335c2")
     readonly property color accentInk: prismFrost
         ? (dark ? "#081420" : "#ffffff")
         : (dark ? "#110d1f" : "#ffffff")
     readonly property color accentPressed: prismFrost
-        ? (dark ? "#3fb2e3" : "#0369a1")
+        ? (dark ? "#3fb2e3" : "#0c4a6e")
         : (dark ? "#8e6ef0" : "#4328a6")
     readonly property color selected: prismFrost
-        ? (dark ? "#1c2638" : "#e6f5fd")
+        ? (dark ? "#1c2638" : "#e0f2fe")
         : (dark ? "#241f3a" : "#efeafd")
     readonly property color selectedLine: prismFrost
-        ? (dark ? Qt.rgba(1, 1, 1, 0.22) : "#60bef0")
+        ? (dark ? Qt.rgba(1, 1, 1, 0.22) : "#38a3d8")
         : (dark ? "#6b56a8" : "#9982e6")
     readonly property color hover: dark ? "#242938" : "#e8ebf4"
     readonly property color pressed: dark ? "#2c3144" : "#dce0ed"

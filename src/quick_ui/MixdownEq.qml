@@ -33,6 +33,7 @@ Item {
     property bool showSpectrumStatus: true
     property string spectrumWaitingText: root.vwaTr("等待真实频谱")
     property int minimumPlotHeight: Math.round(230 * theme.scale)
+    implicitHeight: eqLayout.implicitHeight
 
     property int selectedBand: 0
     readonly property int activeBand: availableBands > 0 ? clamp(selectedBand, 0, availableBands - 1) : -1
@@ -300,6 +301,7 @@ Item {
     }
 
     ColumnLayout {
+        id: eqLayout
         anchors.fill: parent
         spacing: Math.round(9 * root.theme.scale)
 

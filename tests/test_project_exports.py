@@ -62,9 +62,22 @@ class ProjectExportsTests(unittest.TestCase):
                     self.assertEqual(src.read_bytes(), original[src])
                 with patch('vwa.app.process_control.run_process', side_effect=AssertionError('Cache missed')):
                     self.assertEqual(export_audio(job, request), rows)
+            from vwa.state import task_contract as tc
+            from vwa.ui.quick_results import _delivery
+            (job / 'request.json').write_text(json.dumps({
+                'voice_mode': 'single', 'audio_formats': ['wav'], 'wav_bit_depth': 'pcm24',
+            }), encoding='utf-8')
+            tc.index_stage(job, 'separation', ['audio/vocals.wav', 'audio/instrumental.wav'], replace=True)
+            tc.reconcile(job)
+            delivered, _ = _delivery(job, 'audio_ready', tc.inspect(job))
+            self.assertEqual([Path(r['path']).relative_to(job).as_posix() for r in delivered],
+                             ['exports/audio/vocals.wav', 'exports/audio/instrumental.wav'])
             request['wav_bit_depth'] = 'float32'
+            self.assertFalse(outputs_intact(job, request))
             self.assertEqual(export_audio(job, request), raw)
             self.assertTrue(outputs_intact(job, request))
+            self.assertFalse((job / 'exports/audio/vocals.wav').exists())
+            self.assertFalse((job / 'exports/audio/instrumental.wav').exists())
 
     def test_ccs_lyrics_and_companions_in_both_export_paths(self):
         import xml.etree.ElementTree as ET

@@ -76,10 +76,10 @@ Item {
             objectName: scaffold.flickableObjectName
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.bottomMargin: scaffold.bottomClearance
+            Layout.bottomMargin: Math.max(scaffold.bottomClearance, scaffold._dockClearance)
             clip: true
             contentWidth: width
-            contentHeight: form.height + 36 + Math.max(scaffold.bottomClearance, scaffold._dockClearance)
+            contentHeight: form.height + 36
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: UiScrollBar { theme: scaffold.theme; policy: ScrollBar.AsNeeded }
 

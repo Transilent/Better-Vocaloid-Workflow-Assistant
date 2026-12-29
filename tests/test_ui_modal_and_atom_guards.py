@@ -132,6 +132,15 @@ class ModalGuards(unittest.TestCase):
         self.assertIn('closePolicy: recording ? Popup.NoAutoClose : Popup.CloseOnEscape', shortcut_sheet)
         master_detail = (QML / 'core/MasterDetailScaffold.qml').read_text(encoding='utf-8')
         self.assertIn('Layout.topMargin: scaffold.paneMargin', master_detail)
+        self.assertIn('shellDockOccupiedHeight', master_detail)
+        mixdown_inspector = (QML / 'MixdownInspectorPane.qml').read_text(encoding='utf-8')
+        self.assertIn('id: eqScroll', mixdown_inspector)
+        prep_page = (QML / 'PreparationPage.qml').read_text(encoding='utf-8')
+        self.assertIn('readonly property bool locked: !!controller.workBusy', prep_page)
+        prep_lyrics = (QML / 'PreparationLyricsSection.qml').read_text(encoding='utf-8')
+        self.assertIn('function flushBacking()', prep_lyrics)
+        vwa_theme = (QML / 'VwaTheme/VwaTheme.qml').read_text(encoding='utf-8')
+        self.assertNotIn('"#0ea5e9"', vwa_theme)
         main = (QML / 'Main.qml').read_text(encoding='utf-8')
         self.assertIn('!VwaTheme.hasActiveOverlay', main)
         self.assertIn('VwaTheme.hasPageScopedModal', main)
@@ -515,6 +524,22 @@ UiDialog {
             controller.activityChanged.emit()
             wait(lambda: not bool(island.property('visible')), 'settings hidden dock')
             self.assertEqual(float(theme.property('shellDockOccupiedHeight')), 0.0)
+
+            # 10. Resetting audio output sessions emits Chorus changed signal to clear UI playing state.
+            from unittest.mock import Mock
+            controller.navigate('chorus', skip_song_apply=True)
+            chorus_loader = find('shellLoader_chorus')
+            wait(lambda: chorus_loader and chorus_loader.isVisible() and chorus_loader.property('item'), 'chorus audio reset')
+            chorus_panel = controller.chorus
+            chorus_panel._session = Mock()
+            chorus_panel._intent = True
+            chorus_panel.changed.emit()
+            pump(app, 60)
+            self.assertTrue(bool(controller.shellStatus.get('chorusPlaying')))
+            controller.reset_audio_output_sessions()
+            pump(app, 60)
+            self.assertFalse(bool(chorus_panel._intent))
+            self.assertFalse(bool(controller.shellStatus.get('chorusPlaying')))
         finally:
             window.hide()
             modes.close()

@@ -619,7 +619,14 @@ def _delivery(job, action, rows):
         return exports + midi, Path(selected['path']) if selected else None
     if action == 'audio_ready':
         request = task_store.read_json(job / 'request.json')
-        stems = [job / name for name in task_contract.requirements('separation', request) if name.startswith('audio/')]
+        depth = request.get('wav_bit_depth', 'float32') if isinstance(request, dict) else 'float32'
+        audio_formats = request.get('audio_formats', ['wav']) if isinstance(request, dict) else ['wav']
+        stem_names = [name for name in task_contract.requirements('separation', request) if name.startswith('audio/')]
+        if depth != 'float32' and 'wav' in audio_formats and stem_names:
+            exported = [job / 'exports' / name for name in stem_names]
+            if all(path in by_path and by_path[path]['role'] == 'audio' for path in exported):
+                return [by_path[path] for path in exported], None
+        stems = [job / name for name in stem_names]
         if all(path in by_path and by_path[path]['role'] == 'audio' for path in stems):
             return [by_path[path] for path in stems], None
     return [], None

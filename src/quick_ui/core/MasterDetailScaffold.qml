@@ -20,6 +20,8 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
+        anchors.bottomMargin: scaffold.theme.shellDockOccupiedHeight > 0
+            ? (scaffold.theme.shellDockOccupiedHeight + 4) : 0
         spacing: 0
 
         Control {

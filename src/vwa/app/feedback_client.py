@@ -284,7 +284,15 @@ def _request_json(req, timeout, message, cancel_check, progress, *, fallback=FEE
                 raise error from None
         except InterruptedError:
             raise
-        except (OSError, IncompleteRead, ValueError) as exc:
+        except ValueError as exc:
+            # Invalid custom proxy config or non-JSON payload: fail fast without retry.
+            is_proxy_cfg = (vwa_net.network_proxy_mode() == 'custom' and not isinstance(exc, json.JSONDecodeError))
+            raise FeedbackSubmitError(
+                f'{message}：{exc}',
+                error_code='proxy_config_error' if is_proxy_cfg else 'network_error',
+                fallback_url='' if is_proxy_cfg else fallback,
+            ) from None
+        except (OSError, IncompleteRead) as exc:
             # URLError, TLS failures and socket timeouts are OSError subclasses.
             error = FeedbackSubmitError(f'{message}：{exc}', error_code='network_error', fallback_url=fallback)
             if isinstance(getattr(exc, 'reason', exc), (ValueError, ssl.SSLCertVerificationError)):
@@ -443,8 +451,12 @@ def fetch_ticket_statuses(
             },
         )
         doc = _request_json(req, timeout, '刷新反馈进度失败', cancel_check, progress, fallback='')
-        if isinstance(doc, dict) and isinstance(doc.get('items'), list):
-            results.extend(item for item in doc['items'] if isinstance(item, dict))
+        if not isinstance(doc, dict) or doc.get('ok') is False or not isinstance(doc.get('items'), list):
+            raise FeedbackSubmitError(
+                str((doc or {}).get('message') or '刷新反馈进度失败：服务端返回异常。'),
+                error_code=str((doc or {}).get('error_code') or 'unexpected'),
+            )
+        results.extend(item for item in doc['items'] if isinstance(item, dict))
     return results
 
 

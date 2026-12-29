@@ -2,6 +2,7 @@
 
 import math
 from pathlib import Path
+import re
 from time import monotonic
 from PySide6.QtCore import QUrl, Slot
 from vwa.app.i18n import tr
@@ -234,22 +235,30 @@ class QuickTuningReviewMixin:
     def _review_tracks(self):
         if not self.project:
             return {}
+        from vwa.analysis.voice_roles import EXTRA_VOICE_RE
         tracks = sorted(self.project.tracks.values(), key=lambda row: row['index'])
         voices = {}
         for track in tracks:
             binding = self._prepared_reference.get('sources', {}).get(track['index'], {})
             name = track['name'].casefold()
-            voice = next((key for key, labels in (
+            bound_voice = binding.get('voice') if isinstance(binding, dict) else ''
+            extra_match = re.search(r'\bvocal[_\s]+([3-9]|[1-9]\d+)\b', name)
+            inferred_extra = f'vocal_{extra_match.group(1)}' if extra_match else ''
+            voice = (bound_voice if isinstance(bound_voice, str) and (
+                bound_voice in ('lead', 'backing', 'vocals') or EXTRA_VOICE_RE.fullmatch(bound_voice)
+            ) else '') or next((key for key, labels in (
                 ('backing', ('backing', 'harmony', '和声', 'コーラス')),
                 ('lead', ('lead', '主唱', 'メイン')),
                 ('vocals', ('vocals', '人声')),
-            ) if any(label in name for label in labels)), '') or binding.get('voice')
+            ) if any(label in name for label in labels)), '') or inferred_extra
             if voice:
                 voices.setdefault(voice, track['id'])
         unassigned = [track['id'] for track in tracks if track['id'] not in voices.values()]
         for voice in ('lead', 'backing'):
             if voice not in voices and unassigned:
                 voices[voice] = unassigned.pop(0)
+        for index, track_id in enumerate(unassigned, start=3):
+            voices.setdefault(f'vocal_{index}', track_id)
         if len(tracks) == 1:
             voices.setdefault('vocals', tracks[0]['id'])
             if 'vocals' in voices and 'backing' not in voices:
@@ -292,8 +301,11 @@ class QuickTuningReviewMixin:
                     continue
                 if not (0 <= start < end < math.inf and 0 <= pitch <= 127):
                     continue
+                from vwa.analysis.voice_roles import EXTRA_VOICE_RE
                 voice = row.get('voice')
-                voice = voice if voice in ('lead', 'backing', 'vocals') else 'lead'
+                if not isinstance(voice, str) or (
+                        voice not in ('lead', 'backing', 'vocals') and not EXTRA_VOICE_RE.fullmatch(voice)):
+                    voice = 'lead'
                 track_id = voices.get(voice, '')
                 category = str(row.get('category') or 'legacy')
                 action = row.get('suggested_action')

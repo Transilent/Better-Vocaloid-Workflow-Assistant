@@ -102,45 +102,57 @@ ColumnLayout {
         StackLayout {
             anchors.fill: parent; anchors.margins: 12
             currentIndex: page.tab
-            ColumnLayout {
-                spacing: 4
-                RowLayout {
-                    visible: page.selectedId !== "instrumental"
-                    DawControls.Small { text: page.t("人声起点") }
-                    Repeater {
-                        model: [
-                            {label: page.t("清澈"), tip: page.t("减少闷感，提亮人声细节")},
-                            {label: page.t("贴耳"), tip: page.t("突出人声存在感，更靠前")},
-                            {label: page.t("温暖"), tip: page.t("柔和顺滑，减少尖锐刺耳")}
-                        ]
-                        delegate: DawControls.Tool {
-                            required property int index; required property var modelData
-                            text: modelData.label
-                            helpText: modelData.tip
-                            onClicked: page.controller.startStudioEq(page.selectedId, index)
+            Flickable {
+                id: eqScroll
+                Layout.fillWidth: true; Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: eqTabCol.height
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: UiScrollBar { theme: page.theme; policy: ScrollBar.AsNeeded }
+                ColumnLayout {
+                    id: eqTabCol
+                    width: eqScroll.width
+                    height: Math.max(eqScroll.height, implicitHeight)
+                    spacing: 4
+                    RowLayout {
+                        visible: page.selectedId !== "instrumental"
+                        DawControls.Small { text: page.t("人声起点") }
+                        Repeater {
+                            model: [
+                                {label: page.t("清澈"), tip: page.t("减少闷感，提亮人声细节")},
+                                {label: page.t("贴耳"), tip: page.t("突出人声存在感，更靠前")},
+                                {label: page.t("温暖"), tip: page.t("柔和顺滑，减少尖锐刺耳")}
+                            ]
+                            delegate: DawControls.Tool {
+                                required property int index; required property var modelData
+                                text: modelData.label
+                                helpText: modelData.tip
+                                onClicked: page.controller.startStudioEq(page.selectedId, index)
+                            }
                         }
+                        Item { Layout.fillWidth: true }
                     }
-                    Item { Layout.fillWidth: true }
-                }
-                MixdownEq {
-                    pageActive: page.pageActive
-                    Layout.fillWidth: true; Layout.fillHeight: true
-                    theme: page.theme; controller: page.controller; trackId: page.selectedId
-                    selectedBand: page.view.activeEqBand !== undefined ? page.view.activeEqBand : 0
-                    bands: page.controller.studioEq.bands
-                    eqCurve: page.controller.studioEq.curve
-                    spectrum: page.drawingActive ? page.controller.spectrum : ({})
-                    spectrumWaitingText: !page.view.hasMedia ? page.t("添加音轨后可查看实测频谱。")
-                        : page.view.state === "error" ? page.t(page.view.message || "实时试听未能启动。")
-                        : page.view.supportVisible && page.view.supportMessage ? page.t(page.view.supportMessage)
-                        : page.view.loading || (page.view.canPlay && !page.view.canSeek) ? page.t("正在准备实时试听…")
-                        : page.view.playing ? page.t("正在等待音频信号…")
-                        : page.t("播放后显示实测频谱。")
-                    maxHz: page.view.maxHz || 20000
-                    minimumPlotHeight: 120
-                    showPlotHeader: true
-                    showSpectrumStatus: true
-                    showBandDetails: true
+                    MixdownEq {
+                        pageActive: page.pageActive
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        theme: page.theme; controller: page.controller; trackId: page.selectedId
+                        selectedBand: page.view.activeEqBand !== undefined ? page.view.activeEqBand : 0
+                        bands: page.controller.studioEq.bands
+                        eqCurve: page.controller.studioEq.curve
+                        spectrum: page.drawingActive ? page.controller.spectrum : ({})
+                        spectrumWaitingText: !page.view.hasMedia ? page.t("添加音轨后可查看实测频谱。")
+                            : page.view.state === "error" ? page.t(page.view.message || "实时试听未能启动。")
+                            : page.view.supportVisible && page.view.supportMessage ? page.t(page.view.supportMessage)
+                            : page.view.loading || (page.view.canPlay && !page.view.canSeek) ? page.t("正在准备实时试听…")
+                            : page.view.playing ? page.t("正在等待音频信号…")
+                            : page.t("播放后显示实测频谱。")
+                        maxHz: page.view.maxHz || 20000
+                        minimumPlotHeight: 120
+                        showPlotHeader: true
+                        showSpectrumStatus: true
+                        showBandDetails: true
+                    }
                 }
             }
             Loader {

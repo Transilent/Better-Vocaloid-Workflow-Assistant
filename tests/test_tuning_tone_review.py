@@ -277,6 +277,74 @@ class DualTrackMidiOnlyHandoffTests(unittest.TestCase):
             healed_targets = [healed_by_id[i] for i in studio_targets(job, healed_rows).get('tuning', ())]
             self.assertEqual(healed_targets, [voices_ustx.resolve()])
 
+    def test_three_vocal_tracks_map_extra_voice_review_items_to_own_track(self):
+        import json
+        import tempfile
+        from unittest.mock import Mock
+        import numpy as np
+        import soundfile as sf
+        from vwa.formats.midi_io import merge_voice_review_items
+        from vwa.preparation.pipeline import ensure_merged_review_ustx
+        from vwa.tuning.tuning_timeline import ProjectNotes
+        from vwa.tuning.tuning_workflow import prepared_reference_handoff
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            job = Path(tmp)
+            voices = ('lead', 'backing', 'vocal_3')
+            (job / 'audio').mkdir()
+            (job / 'request.json').write_text(json.dumps({
+                'voice_mode': 'import',
+                'project_formats': ['mid'],
+                'imported_stems': {v: str(job / 'audio' / f'{v}.wav') for v in voices},
+            }), encoding='utf-8')
+            for idx, voice in enumerate(voices):
+                sf.write(job / 'audio' / f'{voice}.wav', np.zeros((4800, 2)), 44100)
+                self._write_single_ustx(job / 'midi' / voice / f'{voice}.ustx', pitch=60 + idx, lyric='la')
+
+            merged = ensure_merged_review_ustx(job)
+            self.assertIsNotNone(merged)
+            handoff = prepared_reference_handoff(job, merged, (0, 1, 2))
+            self.assertEqual([(i, handoff['sources'][i]['voice']) for i in (0, 1, 2)],
+                             [(0, 'lead'), (1, 'backing'), (2, 'vocal_3')])
+
+            try:
+                from vwa.ui.quick_tuning_review import QuickTuningReviewMixin
+            except ImportError:
+                return
+
+            class _FakeReview(QuickTuningReviewMixin):
+                stopReviewAudio = Mock()
+                _phrases = Mock()
+                _append_tone_review_items = Mock()
+                reviewChanged = reviewFocusChanged = reviewAudioChanged = Mock()
+                _review_draft_resolutions = Mock(return_value={})
+
+            rev = _FakeReview()
+            rev.project = ProjectNotes.load(merged)
+            rev._prepared_reference = handoff
+            track_map = rev._review_tracks()
+            self.assertEqual(set(track_map), {'lead', 'backing', 'vocal_3'})
+            self.assertEqual(len(set(track_map.values())), 3)
+
+            notes_by_track = {n['trackId']: n for n in rev.project.notes.values()}
+            raw_by_voice = {
+                v: {'review_items': [{
+                    'id': f'item_{v}',
+                    'start': notes_by_track[track_map[v]]['start'],
+                    'end': notes_by_track[track_map[v]]['start'] + 0.2,
+                    'pitch': notes_by_track[track_map[v]]['pitch'],
+                    'category': 'ghost_note',
+                }]}
+                for v in voices
+            }
+            items, _ = merge_voice_review_items(raw_by_voice)
+            rev._install_review({'review_items': items}, {})
+            for v in voices:
+                row = rev._review_items[f'item_{v}']
+                self.assertEqual(row['voice'], v)
+                self.assertEqual(row['trackId'], track_map[v])
+                self.assertEqual(row['note_id'], notes_by_track[track_map[v]]['id'])
+
 
 if __name__ == '__main__':
     unittest.main()

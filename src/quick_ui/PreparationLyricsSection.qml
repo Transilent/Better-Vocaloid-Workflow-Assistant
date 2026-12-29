@@ -27,6 +27,10 @@ PreparationControls.Group {
         if (leadLyrics.text !== (page.draft.lyrics || "")) page.set("lyrics", leadLyrics.text)
         return leadLyrics.text === (page.draft.lyrics || "")
     }
+    function flushBacking() {
+        if (backingLyrics.text !== (page.draft.backing_lyrics || "")) page.set("backing_lyrics", backingLyrics.text)
+        return backingLyrics.text === (page.draft.backing_lyrics || "")
+    }
     Component.onCompleted: syncLyrics()
     Connections {
         target: page.controller
@@ -219,7 +223,11 @@ PreparationControls.Group {
             visible: page.showHarmony
             text: page.t("导入本地和声歌词…")
             enabled: !page.locked
-            onClicked: { page.localLyrics.voice = "backing"; page.localLyrics.open() }
+            onClicked: {
+                if (!referenceSection.flushBacking()) return
+                page.localLyrics.voice = "backing"
+                page.localLyrics.open()
+            }
         }
         ScrollView {
             visible: page.showHarmony
@@ -234,7 +242,7 @@ PreparationControls.Group {
                 placeholderText: page.t("粘贴和声参考歌词…")
                 enabled: !page.locked
                 textFormat: TextEdit.PlainText
-                onActiveFocusChanged: if (!activeFocus && text !== page.draft.backing_lyrics) page.set("backing_lyrics", text)
+                onActiveFocusChanged: if (!activeFocus) referenceSection.flushBacking()
             }
         }
     }

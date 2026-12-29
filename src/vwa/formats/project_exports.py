@@ -226,6 +226,11 @@ def outputs_intact(job, request):
         if not request.get('audio_formats', ['wav']):
             return True
         depth = request.get('wav_bit_depth', 'float32')
+        if 'wav' in request.get('audio_formats', ['wav']) and (job / 'exports/report.json').is_file():
+            report = json.loads((job / 'exports/report.json').read_text(encoding='utf-8'))
+            encoding = report.get('audio_encoding') if isinstance(report, dict) else None
+            if isinstance(encoding, dict) and 'wav_bit_depth' in encoding and encoding['wav_bit_depth'] != depth:
+                return False
         hashes, gain, _ = audio_inputs(job, request, receipts)
         for voice in _audio_voices(job, request):
             source = job / 'audio' / (voice + '.wav')
@@ -1284,6 +1289,25 @@ def export_audio(job, request):
             if not path.is_file() or path.stat().st_size==0:
                 raise ValueError('音频导出未生成有效文件：'+path.name)
             outputs.append(selected[fmt])
+        if 'wav' in formats:
+            retired = []
+            if depth == 'float32':
+                stale_path = destination / (voice + '.wav')
+                stale_rel = stale_path.relative_to(job).as_posix()
+                if stale_path.is_file():
+                    stale_path.unlink(missing_ok=True)
+                if isinstance(receipts.get(stale_rel), dict) and receipts[stale_rel].get('active', True):
+                    receipts[stale_rel]['active'] = False
+                    retired.append(stale_rel)
+            else:
+                internal_rel = source.relative_to(job).as_posix()
+                if isinstance(receipts.get(internal_rel), dict) and receipts[internal_rel].get('active', True):
+                    receipts[internal_rel]['active'] = False
+                    retired.append(internal_rel)
+            if retired:
+                atomic_json(job / 'exports/receipts.json', receipts)
+                from vwa.state.task_contract import retire_exports
+                retire_exports(job, retired)
     return outputs
 
 

@@ -107,15 +107,35 @@ def _song_files(job, project):
                                'glyph': glyph, 'sizeText': format_size(size) if size is not None else '',
                                'actions': _file_handoff_actions(path) if size is not None else []})
 
+    request_doc = legacy_reader.read_object(job / 'request.json')
+    wav_depth = str(request_doc.get('wav_bit_depth') or 'float32') if isinstance(request_doc, dict) else 'float32'
+    exported_wav_names = set()
+    if wav_depth != 'float32' and (job / 'exports/audio').is_dir():
+        for wav in sorted((job / 'exports/audio').glob('*.wav')):
+            if wav.is_file():
+                exported_wav_names.add(wav.name.casefold())
+                add('preparation', wav)
+
+    def _superseded_internal_wav(raw_path):
+        if not exported_wav_names:
+            return False
+        try:
+            rel = Path(raw_path).resolve().relative_to(job_root).parts
+        except (OSError, TypeError, ValueError):
+            return False
+        return len(rel) == 2 and rel[0].casefold() == 'audio' and rel[1].casefold() in exported_wav_names
+
     for stage, _label in STAGE_LABELS[:-1]:
         for value in _paths(project.get(stage)):
+            if stage == 'preparation' and _superseded_internal_wav(value):
+                continue
             add(stage, value)
     for value in project.get('linked_external_files') or ():
         if isinstance(value, dict) and value.get('path'):
             add('external', value['path'], True)
     entries = legacy_reader.read_object(job / 'artifacts.json').get('entries', {})
     for entry in entries.values() if isinstance(entries, dict) else ():
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or entry.get('active') is False:
             continue
         location = entry.get('location') or {}
         if not isinstance(location, dict) or not location.get('path'):
@@ -124,7 +144,10 @@ def _song_files(job, project):
         candidate = value if value.is_absolute() else job / value
         if not value.is_absolute() and not candidate.resolve().is_relative_to(job):
             continue
-        add(INDEX_STAGES.get(entry.get('producer'), 'preparation'), candidate)
+        stage = INDEX_STAGES.get(entry.get('producer'), 'preparation')
+        if stage == 'preparation' and _superseded_internal_wav(candidate):
+            continue
+        add(stage, candidate)
     return [{'stage': key, 'title': tr(label), 'files': grouped[key]}
             for key, label in STAGE_LABELS if grouped[key] or key in PIPELINE_STAGES]
 

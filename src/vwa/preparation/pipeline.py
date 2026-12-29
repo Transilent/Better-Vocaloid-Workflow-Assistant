@@ -1836,7 +1836,14 @@ def _run(job, until):
     read_contract(job)
     request = load_preparation_request(job)
     from vwa.state.progress_state import publish
+    requested_until = until
     steps, target, until = planned_steps(request, until)
+    if (requested_until is None and target == 'separation'
+            and 'exports' not in {item[0] for item in steps}
+            and (job / 'exports/report.json').is_file()):
+        export_step = next(item for item in STEPS if item[0] == 'exports')
+        steps = [*steps, export_step]
+        target = until = 'exports'
     enabled = {item[0] for item in steps}
     config = resolve_tools(request["tools"])
     keys = (['python', 'ffmpeg'] if enabled - {'metadata'} else []) + (['vocal2midi'] if 'midi' in enabled else [])

@@ -332,10 +332,12 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def reset_audio_output_sessions(self):
         """Release open WASAPI sessions so device/buffer/exclusive changes apply immediately."""
         chorus = self.loaded_panel('chorus')
-        if chorus is not None and getattr(chorus, '_session', None) is not None:
+        if chorus is not None and (getattr(chorus, '_session', None) is not None or getattr(chorus, '_intent', False)):
             stop = getattr(chorus, '_stop_session', None)
             if callable(stop):
                 stop()
+                if hasattr(chorus, 'changed'):
+                    chorus.changed.emit()
         mixdown = self.loaded_panel('mixdown')
         if mixdown is not None and getattr(mixdown, '_player', None) is not None:
             release = getattr(mixdown, 'release_audio_output', None)
@@ -1649,6 +1651,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self.audio_focus.close()
         self.piano_tone.stop()
         deadline = monotonic() + max(0.0, float(timeout))
+        warm = self._warm_thread
+        if warm is not None and warm.is_alive():
+            warm.join(timeout=max(0.0, min(2.0, deadline - monotonic())))
         self._task_safety_timer.stop()
         self._route_refresh_timer.stop()
         self._operation_timer.stop()

@@ -34,7 +34,7 @@ Rectangle {
     readonly property bool draftChangedAfterDone: done
         && Number(task.completed_draft_revision ?? -1) >= 0
         && Number(task.completed_draft_revision) !== Number(draft.revision || 0)
-    readonly property bool locked: controller.workBusy
+    readonly property bool locked: !!controller.workBusy
     readonly property bool canRetryCpu: !locked && task.can_retry
         && ["failed", "interrupted", "partial"].includes(task.state)
     readonly property var stages: task.stages || []
