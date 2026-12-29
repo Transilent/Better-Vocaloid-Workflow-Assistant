@@ -238,7 +238,6 @@ Rectangle {
         anchors.fill: parent
         theme: page.theme
         maxContentWidth: 820
-        bottomClearance: page.busy ? 116 : 0
         dockVisible: !page.busy
         dockWidth: page.done ? 1096 : 856
         headerContent: Item {

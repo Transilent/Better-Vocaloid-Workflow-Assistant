@@ -1011,7 +1011,7 @@ ApplicationWindow {
         theme: window.tokens; controller: window.controller
         z: window.sameSection(window.controller.route, "video_mixdown") || window.controller.route === "tuning" ? -1 : 0
     }
-    UiToastStack { theme: window.tokens; controller: window.controller; blurSource: shellBody }
+    UiToastStack { theme: window.tokens; controller: window.controller; blurSource: shellBackdropProxy }
 
     Loader {
         id: userManualLoader

@@ -53,6 +53,7 @@ def _texts(root):
 def _descendant(root, target):
     stack = [root]
     seen = set()
+    refs = []
     while stack:
         node = stack.pop()
         if node is None or id(node) in seen:
@@ -60,6 +61,7 @@ def _descendant(root, target):
         if node is target:
             return True
         seen.add(id(node))
+        refs.append(node)
         try:
             stack.extend(node.childItems())
         except (AttributeError, TypeError):

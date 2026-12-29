@@ -140,8 +140,8 @@ class LoaderMatrix(unittest.TestCase):
                         separate('deliveryVideoPanel', 'deliveryPublicationPanel')
                         separate('deliveryPvMode', 'deliveryAudioDrop')
                     elif route == 'updates':
-                        separate('settingsTabs', 'settingsContentFlickable')
                         wait(lambda: find('settingsPresetLibraryButton'), 'general tab')
+                        separate('settingsTabs', 'settingsFormContent')
                         find('settingsPresetLibraryButton').clicked.emit()
                         wait(lambda: (
                             find('settingsPresetEntries')

@@ -28,6 +28,7 @@ UiCard {
         ScrollView {
             Layout.fillWidth: true; Layout.fillHeight: true
             contentWidth: availableWidth
+            bottomPadding: page.theme.shellDockOccupiedHeight
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             ColumnLayout {

@@ -19,6 +19,7 @@ Item {
         visible: !!page.current.id
         clip: true
         contentWidth: availableWidth
+        bottomPadding: page.theme.shellDockOccupiedHeight
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
             width: details.availableWidth - 5

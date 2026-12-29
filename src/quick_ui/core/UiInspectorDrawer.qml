@@ -151,7 +151,20 @@ Drawer {
             Layout.topMargin: Math.round(6 * sheet.theme.scale)
             implicitHeight: 1
             Layout.preferredHeight: 1
-            color: sheet.theme.lineSubtle !== undefined ? sheet.theme.lineSubtle : sheet.theme.line
+            color: sheet.theme.glassEnabled ? "transparent"
+                : (sheet.theme.lineSubtle !== undefined ? sheet.theme.lineSubtle : sheet.theme.line)
+            Rectangle {
+                anchors.fill: parent
+                visible: sheet.theme.glassEnabled
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.00; color: "transparent" }
+                    GradientStop { position: 0.12; color: sheet.theme.glassDivider }
+                    GradientStop { position: 0.50; color: sheet.theme.glassBorderSubtle }
+                    GradientStop { position: 0.88; color: sheet.theme.glassDivider }
+                    GradientStop { position: 1.00; color: "transparent" }
+                }
+            }
         }
     }
 

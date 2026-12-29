@@ -57,6 +57,7 @@ ColumnLayout {
             boundsBehavior: Flickable.StopAtBounds
             model: page.history ? page.history.model : null
             reuseItems: true
+            footer: Item { width: 1; height: page.theme.shellDockOccupiedHeight }
             ScrollBar.vertical: UiScrollBar { theme: page.theme }
             delegate: UiCard {
                 id: entry

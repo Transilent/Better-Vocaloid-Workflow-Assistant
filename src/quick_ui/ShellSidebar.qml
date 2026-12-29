@@ -51,13 +51,27 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        visible: sidebar.theme.glassEnabled
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        width: 1
+        gradient: Gradient {
+            GradientStop { position: 0.00; color: "transparent" }
+            GradientStop { position: 0.10; color: sidebar.theme.glassDivider }
+            GradientStop { position: 0.50; color: sidebar.theme.glassBorderSubtle }
+            GradientStop { position: 0.90; color: sidebar.theme.glassDivider }
+            GradientStop { position: 1.00; color: "transparent" }
+        }
+    }
     UiDivider {
+        visible: !sidebar.theme.glassEnabled
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.right: parent.right
         theme: sidebar.theme
         vertical: true
-        opacity: sidebar.theme.glassEnabled ? 0.65 : 1.0
     }
 
     // Vertical Liquid Glass sliding navigation capsule state (declarative rest lock, zero idle GPU)

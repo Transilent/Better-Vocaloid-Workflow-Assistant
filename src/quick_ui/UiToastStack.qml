@@ -162,6 +162,10 @@ Item {
                     elevated: true
                     highlighted: kind === "error" || kind === "warning"
                     radius: stack.theme.radiusLg
+                    blurSource: toastItem.visible ? stack.blurSource : null
+                    blurOffsetX: stack.x + toastItem.x
+                    blurOffsetY: stack.y + toastItem.y
+                    blurLive: toastItem.visible
                 }
 
                 // Subtle bottom countdown light filament (pauses while hovered)

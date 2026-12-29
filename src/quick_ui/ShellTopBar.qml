@@ -328,11 +328,26 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        visible: topBar.theme.glassEnabled
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 1
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.00; color: "transparent" }
+            GradientStop { position: 0.14; color: topBar.theme.glassDivider }
+            GradientStop { position: 0.50; color: topBar.theme.glassBorderSubtle }
+            GradientStop { position: 0.86; color: topBar.theme.glassDivider }
+            GradientStop { position: 1.00; color: "transparent" }
+        }
+    }
     UiDivider {
+        visible: !topBar.theme.glassEnabled
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         theme: topBar.theme
-        opacity: topBar.theme.glassEnabled ? 0.55 : 1.0
     }
 }

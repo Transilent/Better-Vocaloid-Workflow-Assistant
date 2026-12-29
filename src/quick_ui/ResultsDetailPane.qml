@@ -305,6 +305,7 @@ Item {
             Flow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: implicitHeight
+                Layout.bottomMargin: page.theme.shellDockOccupiedHeight
                 spacing: 6
                 ResultsControls.Action {
                     text: qsTr("添加外部文件到此歌…")

@@ -114,12 +114,15 @@ Item {
                     }
                 }
             }
-            const mask = ctx.createLinearGradient(0, 0, 0, h)
-            mask.addColorStop(0.0, "rgba(14, 16, 21, 0.92)")
-            mask.addColorStop(0.32, "rgba(14, 16, 21, 0.15)")
-            mask.addColorStop(1.0, "rgba(14, 16, 21, 0.0)")
+            ctx.save()
+            ctx.globalCompositeOperation = "destination-out"
+            const mask = ctx.createLinearGradient(0, 0, 0, h * 0.56)
+            mask.addColorStop(0.0, "rgba(0, 0, 0, 1.0)")
+            mask.addColorStop(0.38, "rgba(0, 0, 0, 0.52)")
+            mask.addColorStop(1.0, "rgba(0, 0, 0, 0.0)")
             ctx.fillStyle = mask
-            ctx.fillRect(0, 0, w, h)
+            ctx.fillRect(0, 0, w, h * 0.56)
+            ctx.restore()
         }
     }
 

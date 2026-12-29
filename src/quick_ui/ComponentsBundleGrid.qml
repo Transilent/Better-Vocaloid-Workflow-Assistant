@@ -9,7 +9,7 @@ Flickable {
     objectName: "componentBundlesSection"
     clip: true
     contentWidth: width
-    contentHeight: bundleGrid.implicitHeight + 12
+    contentHeight: bundleGrid.implicitHeight + 12 + page.theme.shellDockOccupiedHeight
     ScrollBar.vertical: UiScrollBar { theme: page.theme }
     GridLayout {
         id: bundleGrid

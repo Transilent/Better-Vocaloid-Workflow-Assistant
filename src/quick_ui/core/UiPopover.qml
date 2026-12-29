@@ -184,7 +184,20 @@ Popup {
             Layout.topMargin: Math.round(4 * popover.theme.scale)
             implicitHeight: 1
             Layout.preferredHeight: 1
-            color: popover.theme.lineSubtle !== undefined ? popover.theme.lineSubtle : popover.theme.line
+            color: popover.theme.glassEnabled ? "transparent"
+                : (popover.theme.lineSubtle !== undefined ? popover.theme.lineSubtle : popover.theme.line)
+            Rectangle {
+                anchors.fill: parent
+                visible: popover.theme.glassEnabled
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.00; color: "transparent" }
+                    GradientStop { position: 0.12; color: popover.theme.glassDivider }
+                    GradientStop { position: 0.50; color: popover.theme.glassBorderSubtle }
+                    GradientStop { position: 0.88; color: popover.theme.glassDivider }
+                    GradientStop { position: 1.00; color: "transparent" }
+                }
+            }
         }
     }
 
@@ -216,12 +229,38 @@ Popup {
                 topPadding: Math.round(6 * popover.theme.scale)
                 bottomPadding: Math.round(6 * popover.theme.scale)
                 implicitHeight: Math.round(32 * popover.theme.scale)
+                scale: down && !popover.theme.reduceMotion ? 0.975 : 1.0
+                Behavior on scale {
+                    enabled: !popover.theme.reduceMotion
+                    NumberAnimation {
+                        duration: secondaryBtn.down ? 65 : 155
+                        easing.type: secondaryBtn.down ? Easing.OutCubic : Easing.OutBack
+                        easing.overshoot: 1.15
+                    }
+                }
                 background: Rectangle {
                     radius: popover.theme.radiusMd
-                    color: secondaryBtn.down ? popover.theme.pressed
-                        : secondaryBtn.hovered ? popover.theme.hover : popover.theme.surface
+                    color: secondaryBtn.down
+                        ? (popover.theme.glassEnabled ? popover.theme.glassControlPressed : popover.theme.pressed)
+                        : secondaryBtn.hovered
+                        ? (popover.theme.glassEnabled ? popover.theme.glassControlHover : popover.theme.hover)
+                        : (popover.theme.glassEnabled ? popover.theme.glassControl : popover.theme.surface)
                     border.width: 1
-                    border.color: popover.theme.line
+                    border.color: popover.theme.glassEnabled
+                        ? (popover.theme.dark ? Qt.rgba(1, 1, 1, secondaryBtn.hovered ? 0.16 : 0.10) : popover.theme.glassBorder)
+                        : popover.theme.line
+                    Behavior on color {
+                        enabled: !popover.theme.reduceMotion && !secondaryBtn.down
+                        ColorAnimation { duration: 110 }
+                    }
+                    Rectangle {
+                        visible: popover.theme.glassEnabled
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                        anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                        height: 1
+                        opacity: popover.theme.dark ? 0.45 : 0.85
+                        color: popover.theme.glassSpecular
+                    }
                 }
                 contentItem: UiText {
                     theme: popover.theme
@@ -242,11 +281,44 @@ Popup {
                 topPadding: Math.round(6 * popover.theme.scale)
                 bottomPadding: Math.round(6 * popover.theme.scale)
                 implicitHeight: Math.round(32 * popover.theme.scale)
-                opacity: enabled ? 1.0 : 0.45
+                opacity: enabled ? 1.0 : 0.48
+                scale: down && !popover.theme.reduceMotion ? 0.975 : 1.0
+                Behavior on scale {
+                    enabled: !popover.theme.reduceMotion
+                    NumberAnimation {
+                        duration: primaryBtn.down ? 65 : 155
+                        easing.type: primaryBtn.down ? Easing.OutCubic : Easing.OutBack
+                        easing.overshoot: 1.15
+                    }
+                }
                 background: Rectangle {
                     radius: popover.theme.radiusMd
                     color: primaryBtn.down ? popover.theme.accentPressed
                         : primaryBtn.hovered ? popover.theme.accentHover : popover.theme.accent
+                    border.width: popover.theme.glassEnabled ? 1 : 0
+                    border.color: popover.theme.dark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.28)
+                    Behavior on color {
+                        enabled: !popover.theme.reduceMotion && !primaryBtn.down
+                        ColorAnimation { duration: 110 }
+                    }
+                    Rectangle {
+                        visible: primaryBtn.enabled && !primaryBtn.down && popover.theme.glassEnabled
+                        z: -1
+                        anchors.fill: parent
+                        anchors.leftMargin: -1; anchors.rightMargin: -1
+                        anchors.topMargin: 1; anchors.bottomMargin: -2
+                        radius: parent.radius + 1
+                        color: popover.theme.glassAccentGlow
+                        opacity: primaryBtn.hovered ? 1.0 : 0.72
+                    }
+                    Rectangle {
+                        visible: popover.theme.glassEnabled
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                        anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                        height: 1
+                        opacity: popover.theme.dark ? 0.65 : 0.85
+                        color: popover.theme.glassSpecular
+                    }
                 }
                 contentItem: UiText {
                     theme: popover.theme

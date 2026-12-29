@@ -65,6 +65,7 @@ Rectangle {
             }
         }
         formContent: ColumnLayout {
+            objectName: "settingsFormContent"
             spacing: 0
             TabPane { key: "general"; sourceComponent: SettingsGeneralTab { page: workflow.parent } }
             TabPane { key: "hardware"; sourceComponent: SettingsHardwareTab { page: workflow.parent } }

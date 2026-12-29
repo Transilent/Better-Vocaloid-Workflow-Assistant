@@ -22,11 +22,15 @@ def visual_items(item, name=None):
 def _visual_walk(root, name=None):
     stack = [root]
     seen = set()
+    # Keep temporary PySide6 wrappers alive during traversal so pymalloc cannot
+    # recycle a popped item's id() for a later childItems() wrapper.
+    refs = []
     while stack:
         node = stack.pop()
         if node is None or id(node) in seen:
             continue
         seen.add(id(node))
+        refs.append(node)
         try:
             if name is None or node.objectName() == name:
                 yield node
