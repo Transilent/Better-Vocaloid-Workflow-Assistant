@@ -1185,7 +1185,37 @@ def detect_rearticulation_splits(note, energy, pitch_result=None, *, min_duratio
     return chosen
 
 
-def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, reference_text='', *, confirmed_boundaries=(), merge_aligned_continuations=False, unvoiced=()):
+def _unvoiced_overlap_ratio(start, end, unvoiced):
+    dur = end - start
+    if dur <= 1e-9 or not unvoiced:
+        return 0.0
+    covered = 0.0
+    for span in unvoiced:
+        lo = float(span['start'])
+        hi = float(span['end'])
+        if hi <= start or lo >= end:
+            continue
+        covered += max(0.0, min(end, hi) - max(start, lo))
+    return covered / dur
+
+
+def _pitch_evidence_on_grid(times, result):
+    import numpy as np
+
+    if result is None or len(times) == 0:
+        return None
+    voiced = np.asarray(result.voiced_mask, dtype=bool)
+    midi = np.asarray(result.midi_pitch, dtype=np.float64)
+    step = float(getattr(result, 'time_step_seconds', 0.01) or 0.01)
+    if voiced.size == 0 or step <= 0:
+        return None
+    idx = np.clip(np.round(np.asarray(times, dtype=np.float64) / step).astype(np.int64), 0, voiced.size - 1)
+    return voiced[idx] & np.isfinite(midi[idx])
+
+
+def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, reference_text='', *,
+                 confirmed_boundaries=(), merge_aligned_continuations=False, unvoiced=(),
+                 energy_gate_policy='conservative', voice=None):
     """Preserve raw notes in the report; never guess missing lyric characters."""
     import numpy as np
     report = {'algorithm_version': ALGORITHM_VERSION, 'input_notes': len(notes),
@@ -1194,6 +1224,8 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
               'aligned_continuations': [],
               'aligned_continuation_policy': 'experimental_extend' if merge_aligned_continuations else 'separate'}
     output = []
+    local_gate = None
+    rescued_notes = []
     if energy is not None:
         times, db = energy
         anchors = np.zeros(len(times), dtype=bool)
@@ -1202,6 +1234,18 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
         baseline = float(np.percentile(db[anchors], 80)) if anchors.any() else float(np.percentile(db, 90))
         floor = max(-55., baseline - 26)
         report['fallback_energy_floor_db'] = round(floor, 2)
+        if energy_gate_policy == 'conservative' and voice != 'backing' and result is not None:
+            from vwa.analysis.vocal_analyzer import local_energy_gate
+            evidence_mask = _pitch_evidence_on_grid(times, result)
+            local_gate, gate_summary = local_energy_gate(
+                times, db, baseline_db=floor, evidence_mask=evidence_mask,
+            )
+            report['local_energy_gate'] = {**gate_summary, 'rescued_notes': rescued_notes}
+        elif voice == 'backing' and energy_gate_policy == 'conservative':
+            report['local_energy_gate'] = {
+                'applied': False, 'policy': 'deferred_backing',
+                'baseline_db': round(floor, 2), 'rescued_notes': rescued_notes,
+            }
     else:
         floor = -math.inf
     for original in sorted(notes, key=lambda n: n.onset):
@@ -1227,8 +1271,34 @@ def refine_notes(notes, result, syllables=(), energy=None, verify_pitch=None, re
             unsupported = summary['fraction'] < .2
             unstable = summary.get('spread', 0) > 4 and summary['fraction'] < .85
             if level < floor or unsupported or unstable:
-                report['removed'].append({**vars(original), 'reason': 'unsupported_pitch_only', 'level_db': round(level, 2)})
-                continue
+                rescued = False
+                if (not unsupported and not unstable and level < floor
+                        and local_gate is not None and energy is not None):
+                    span = (times >= note.onset) & (times < note.offset)
+                    if span.any():
+                        margin = float(np.median(db[span] - local_gate[span]))
+                        short_note = (note.offset - note.onset) < 0.12
+                        strong_pitch = (
+                            summary['fraction'] >= (0.85 if short_note else 0.75)
+                            and summary.get('count', 0) >= (5 if short_note else 4)
+                            and summary.get('spread', 100.0) <= 1.2
+                            and abs(summary['median'] - round(note.pitch)) <= 1.5
+                            and _unvoiced_overlap_ratio(note.onset, note.offset, unvoiced) < 0.5
+                        )
+                        if margin >= 0.0 and strong_pitch:
+                            rescued = True
+                            rescued_notes.append({
+                                'start': round(note.onset, 4),
+                                'end': round(note.offset, 4),
+                                'pitch': int(round(note.pitch)),
+                                'level_db': round(level, 2),
+                                'local_gate_db': round(float(np.median(local_gate[span])), 2),
+                                'global_floor_db': round(floor, 2),
+                                'voiced_fraction': round(float(summary['fraction']), 3),
+                            })
+                if not rescued:
+                    report['removed'].append({**vars(original), 'reason': 'unsupported_pitch_only', 'level_db': round(level, 2)})
+                    continue
         # Timed lyric anchors can describe fast syllables shorter than 70 ms.
         # Keep their boundaries; pitch-only subdivisions remain more conservative.
         lyric_boundaries = [row['start'] for row in units
@@ -1386,14 +1456,14 @@ def english_alignment_fallback(chunks, sr, outcome):
     return fallback
 
 
-def install(language, audio_path, report_path, reference_text='', *, pitch_available=True, peer=None):
+def install(language, audio_path, report_path, reference_text='', *, pitch_available=True, peer=None, voice=None):
     global _state, _installed
     _state = {'language': language, 'audio': audio_path, 'report': report_path, 'syllables': [], 'unvoiced': [],
               'aligned_phonemes': [], 'tail_proposals': [],
               'reference':reference_text, 'alignment_retries': [], 'voiced_pause_retries': [],
               'alignment_retry':None, 'pitch_available':pitch_available, 'peer':peer,'write_pitch':False,
               'note_boundary_checks':[],'confirmed_boundaries':[],
-              'english_alignment': None}
+              'english_alignment': None, 'voice': voice}
     if _installed:
         return
     from inference.API import game_api, lfa_api
@@ -1571,7 +1641,8 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
             notes=keep
         result, report = refine_notes(notes, pitch, _state['syllables'], (times, db),
             lambda start,end,pitch: verify_acoustic_pitch(_state['audio'],start,end,pitch),_state['reference'],
-            confirmed_boundaries=_state['confirmed_boundaries'], unvoiced=_state['unvoiced'])
+            confirmed_boundaries=_state['confirmed_boundaries'], unvoiced=_state['unvoiced'],
+            voice=_state.get('voice'))
         report['cross_voice_exclusions']=[]
         if pitch is not None and _state['peer'] is not None:
             from vwa.tuning.vocal_partition import suppress_shared_notes

@@ -257,7 +257,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
             job/'temp/midi-output'/voice/(voice+'.quality.json'),
             reference_lyrics,
             pitch_available=True,
-            peer=lead_check_context(job,request) if voice=='backing' else None)
+            peer=lead_check_context(job,request) if voice=='backing' else None,
+            voice=voice)
     # ONNX and llama native libraries use the same locations as run.bat.
     os.environ["PATH"] = os.pathsep.join([str(root / "python"), str(root / "python/DLLs"),
                                          str(qwen_bin(root)), os.environ.get("PATH", "")])

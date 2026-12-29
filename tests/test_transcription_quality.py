@@ -481,6 +481,131 @@ class TranscriptionQualityTests(unittest.TestCase):
         assert Path(game_api.__file__).read_bytes()==old
         print('PASS: token consumption, phrase pauses, same-pitch syllables, missing notes, plateau/vibrato/slide preservation and weak fallback filtering')
 
+    def test_local_energy_gate_grid_consistency_and_evidence_fallback(self):
+        from vwa.analysis.vocal_analyzer import local_energy_gate
+
+        # 26 s track: 0.5-6.5s quiet verse (-42 dB, voiced), 6.5-16.5s silent rest (-68 dB, unvoiced),
+        # 16.5-25.5s loud chorus (-14 dB, voiced). Global baseline_db = -38 dB.
+        gates = {}
+        for dt in (0.02, 0.01):
+            t = np.arange(0.0, 26.0, dt, dtype=np.float64)
+            db = np.full_like(t, -68.0)
+            ev = np.zeros(len(t), dtype=bool)
+            verse = (t >= 0.5) & (t < 6.5)
+            chorus = (t >= 16.5) & (t < 25.5)
+            db[verse] = -42.0
+            ev[verse] = True
+            db[chorus] = -14.0
+            ev[chorus] = True
+            gate, summary = local_energy_gate(t, db, baseline_db=-38.0, evidence_mask=ev)
+            self.assertTrue(summary['applied'])
+            self.assertGreaterEqual(summary['fallback_windows'], 1)
+            # Never stricter than baseline_db, never relaxed beyond max_relax_db=10
+            self.assertTrue(np.all(gate <= -38.0 + 1e-9))
+            self.assertTrue(np.all(gate >= -48.0 - 1e-9))
+            # Quiet verse relaxed near -48 dB (capped by baseline - 10 dB)
+            verse_mid = gate[int(round(3.0 / dt))]
+            self.assertLessEqual(verse_mid, -47.0)
+            # Silent rest center (12.0s, window [9.0, 15.0]) falls back cleanly to baseline_db (-38 dB)
+            rest_mid = gate[int(round(12.0 / dt))]
+            self.assertAlmostEqual(rest_mid, -38.0, places=2)
+            # Loud chorus stays at baseline_db (-38 dB)
+            chorus_mid = gate[int(round(21.0 / dt))]
+            self.assertAlmostEqual(chorus_mid, -38.0, places=2)
+            gates[dt] = (verse_mid, rest_mid, chorus_mid)
+        # 20 ms and 10 ms time grids agree closely at matching physical times
+        for a, b in zip(gates[0.02], gates[0.01]):
+            self.assertAlmostEqual(a, b, delta=0.5)
+
+    def test_refine_notes_rescues_quiet_verse_and_preserves_guards(self):
+        from vwa.analysis.transcription_quality import refine_notes
+
+        def make_note(onset, offset, pitch, lyric):
+            return SimpleNamespace(onset=onset, offset=offset, pitch=pitch, lyric=lyric)
+
+        # 20 s audio: 1-5s quiet verse at -44 dB, 10-18s loud chorus at -14 dB.
+        # Global anchor baseline = -14 dB -> static floor = -40 dB.
+        times = np.arange(0.0, 20.0, 0.02, dtype=np.float64)
+        db = np.full_like(times, -68.0)
+        db[(times >= 1.0) & (times <= 5.0)] = -44.0
+        db[(times >= 10.0) & (times <= 18.0)] = -14.0
+
+        f0 = np.full(2000, np.nan, dtype=np.float32)
+        # Quiet verse note 1 (1.5-2.2s): stable pitch 60 -> MUST be rescued
+        f0[150:220] = 60.0
+        # Quiet verse note 2 (2.6-3.1s): wide jitter spread -> MUST NOT be rescued
+        f0[260:310] = np.linspace(55.0, 65.0, 50, dtype=np.float32)
+        # Quiet verse note 3 (3.5-4.0s): stable pitch 62 but covered by unvoiced consonant -> MUST NOT be rescued
+        f0[350:400] = 62.0
+        # Loud chorus anchor notes (11.0-11.8s, 13.0-13.8s)
+        f0[1100:1180] = 67.0
+        f0[1300:1380] = 69.0
+        pitch_res = SimpleNamespace(midi_pitch=f0, voiced_mask=np.isfinite(f0), time_step_seconds=0.01)
+
+        syllables = [
+            {'start': 11.0, 'end': 11.8, 'lyric': '副'},
+            {'start': 13.0, 'end': 13.8, 'lyric': '歌'},
+        ]
+        unvoiced = [{'start': 3.45, 'end': 4.05, 'phoneme': 's'}]
+        raw_notes = [
+            make_note(1.5, 2.2, 60, ''),
+            make_note(2.6, 3.1, 60, ''),
+            make_note(3.5, 4.0, 62, ''),
+            make_note(11.0, 11.8, 67, '副'),
+            make_note(13.0, 13.8, 69, '歌'),
+        ]
+
+        # Legacy policy removes all 3 quiet verse notes
+        out_legacy, rep_legacy = refine_notes(
+            raw_notes, pitch_res, syllables, (times, db),
+            unvoiced=unvoiced, energy_gate_policy='legacy', voice='lead',
+        )
+        self.assertEqual([n.lyric for n in out_legacy], ['副', '歌'])
+        self.assertNotIn('local_energy_gate', rep_legacy)
+
+        # Conservative policy rescues ONLY the stable voiced quiet verse note
+        out_cons, rep_cons = refine_notes(
+            raw_notes, pitch_res, syllables, (times, db),
+            unvoiced=unvoiced, energy_gate_policy='conservative', voice='lead',
+        )
+        self.assertEqual(len(out_cons), 3)
+        self.assertAlmostEqual(out_cons[0].onset, 1.5, places=3)
+        self.assertEqual(len(rep_cons['local_energy_gate']['rescued_notes']), 1)
+        self.assertEqual(rep_cons['local_energy_gate']['rescued_notes'][0]['pitch'], 60)
+
+        # Backing voice defers local gate relaxation in v1
+        out_backing, rep_backing = refine_notes(
+            raw_notes, pitch_res, syllables, (times, db),
+            unvoiced=unvoiced, energy_gate_policy='conservative', voice='backing',
+        )
+        self.assertEqual([n.lyric for n in out_backing], ['副', '歌'])
+        self.assertEqual(rep_backing['local_energy_gate']['policy'], 'deferred_backing')
+
+    def test_refine_notes_local_gate_preserves_phrase_rest_cuts(self):
+        from vwa.analysis.transcription_quality import refine_notes
+
+        # Ensure phrase_rests still uses static floor and cuts silent gap between aligned syllables
+        times = np.arange(0.0, 12.0, 0.02, dtype=np.float64)
+        db = np.full_like(times, -45.0)
+        db[(times >= 1.0) & (times <= 2.0)] = -15.0
+        db[(times >= 4.0) & (times <= 5.0)] = -15.0
+        f0 = np.full(1200, np.nan, dtype=np.float32)
+        f0[100:200] = 64.0
+        f0[400:500] = 64.0
+        pitch_res = SimpleNamespace(midi_pitch=f0, voiced_mask=np.isfinite(f0), time_step_seconds=0.01)
+        syllables = [
+            {'start': 1.0, 'end': 2.0, 'lyric': '前'},
+            {'start': 4.0, 'end': 5.0, 'lyric': '后'},
+        ]
+        # One raw note erroneously spanning the 2s quiet gap
+        raw_notes = [SimpleNamespace(onset=1.0, offset=5.0, pitch=64, lyric='前')]
+        out, rep = refine_notes(
+            raw_notes, pitch_res, syllables, (times, db),
+            energy_gate_policy='conservative', voice='lead',
+        )
+        self.assertEqual(len(rep['phrase_rests']), 1)
+        self.assertEqual([n.lyric for n in out], ['前', '后'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -621,6 +621,128 @@ def energy_frames(path, cancel=lambda: None, *, window=None):
                        'hop_seconds': hop / rate, 'window_seconds': (2 * half + 1) / rate}
 
 
+def local_energy_gate(
+    times,
+    db,
+    *,
+    baseline_db,
+    evidence_mask=None,
+    window_seconds=6.0,
+    stride_seconds=3.0,
+    smooth_seconds=0.058,
+    local_drop_db=20.0,
+    noise_margin_db=8.0,
+    max_relax_db=10.0,
+    absolute_floor_db=-60.0,
+):
+    """Compute a conservative, relax-only sliding-window energy floor.
+
+    Operates in physical seconds so 20 ms and 10 ms loudness grids produce
+    consistent thresholds. Windows without voiced evidence fall back to
+    ``baseline_db`` so quiet instrumental rests never inherit relaxed gates.
+    """
+    import numpy as np
+
+    t = np.asarray(times, dtype=np.float64)
+    y = np.asarray(db, dtype=np.float64)
+    n = min(len(t), len(y))
+    t = t[:n]
+    y = y[:n]
+    base = float(baseline_db)
+    summary = {
+        'applied': False,
+        'policy': 'conservative',
+        'baseline_db': round(base, 2) if math.isfinite(base) else None,
+        'max_relax_db': float(max_relax_db),
+        'window_seconds': float(window_seconds),
+        'stride_seconds': float(stride_seconds),
+        'window_count': 0,
+        'relaxed_windows': 0,
+        'fallback_windows': 0,
+        'min_gate_db': round(base, 2) if math.isfinite(base) else None,
+    }
+    if n < 3 or not math.isfinite(base) or window_seconds <= 0 or stride_seconds <= 0:
+        return np.full(n, base, dtype=np.float64), summary
+    finite = np.isfinite(y) & np.isfinite(t)
+    if int(finite.sum()) < 3:
+        return np.full(n, base, dtype=np.float64), summary
+
+    # Fill any non-finite samples with nearest finite value before edge-padded smoothing.
+    filled = y.copy()
+    if not finite.all():
+        valid_idx = np.flatnonzero(finite)
+        filled = np.interp(np.arange(n), valid_idx, y[valid_idx])
+
+    diffs = np.diff(t[finite])
+    pos_diffs = diffs[diffs > 1e-6]
+    dt = float(np.median(pos_diffs)) if pos_diffs.size else ENERGY_HOP
+    kernel_len = max(1, int(round(smooth_seconds / max(dt, 1e-4))))
+    if kernel_len % 2 == 0:
+        kernel_len += 1
+    if kernel_len >= 3:
+        # Use a raised Hann kernel (avoiding zero endpoints on tiny kernels).
+        kernel = np.hanning(kernel_len + 2)[1:-1]
+        kernel = kernel / float(np.sum(kernel))
+        pad = kernel_len // 2
+        smoothed = np.convolve(np.pad(filled, (pad, pad), mode='edge'), kernel, mode='valid')
+    else:
+        smoothed = filled
+
+    ev = None
+    if evidence_mask is not None:
+        ev = np.asarray(evidence_mask, dtype=bool)[:n]
+        if len(ev) != n:
+            ev = None
+
+    noise_floor = float(np.percentile(smoothed[finite], 2)) + float(noise_margin_db)
+    lower_bound = max(noise_floor, float(absolute_floor_db), base - float(max_relax_db))
+
+    t0 = float(t[finite][0])
+    t1 = float(t[finite][-1])
+    half = float(window_seconds) * 0.5
+    if t1 - t0 <= stride_seconds:
+        centers = np.asarray([0.5 * (t0 + t1)], dtype=np.float64)
+    else:
+        count = int(math.floor((t1 - t0) / stride_seconds)) + 1
+        centers = t0 + np.arange(count, dtype=np.float64) * float(stride_seconds)
+        if centers[-1] < t1 - 1e-6:
+            centers = np.append(centers, t1)
+
+    win_gates = np.full(len(centers), base, dtype=np.float64)
+    relaxed_windows = 0
+    fallback_windows = 0
+    for idx, center in enumerate(centers):
+        in_win = finite & (t >= center - half) & (t <= center + half)
+        if not in_win.any():
+            fallback_windows += 1
+            continue
+        if ev is not None:
+            ev_in_win = in_win & ev
+            if int(ev_in_win.sum()) < 3:
+                fallback_windows += 1
+                continue
+        local_p90 = float(np.percentile(smoothed[in_win], 90))
+        candidate = max(local_p90 - float(local_drop_db), lower_bound)
+        gated = min(base, candidate)
+        win_gates[idx] = gated
+        if gated < base - 1e-3:
+            relaxed_windows += 1
+
+    gate = np.interp(t, centers, win_gates)
+    gate = np.minimum(base, gate)
+    if ev is not None and not ev.any():
+        gate = np.full(n, base, dtype=np.float64)
+        relaxed_windows = 0
+    summary.update({
+        'applied': bool(relaxed_windows > 0),
+        'window_count': int(len(centers)),
+        'relaxed_windows': int(relaxed_windows),
+        'fallback_windows': int(fallback_windows),
+        'min_gate_db': round(float(np.min(gate)), 2) if n else round(base, 2),
+    })
+    return gate, summary
+
+
 def _unchanged(identity, check):
     if cached_file_hash(identity[0], check=lambda: (check(), False)[1]) != identity[2]:
         raise ValueError('分析期间音频文件发生变化，请重新选择。')
