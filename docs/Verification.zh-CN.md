@@ -50,7 +50,7 @@ Protocol v2 发行验证覆盖 RSA-SHA256 更新清单签名（纯 Python 标准
 
 打包前可运行 `tools/verify_portable_layout.py`，按精简清单建立临时测试目录，使用该目录的 Python 运行回归。被排除的依赖在该目录中确实不存在；大体积只读资产使用 NTFS 硬链接，可能写入的文件复制。验证完成后删除测试目录，不生成交付压缩包。另用短合成音频实际检查 MDX 的 CPU、DirectML、时间长度、分轨重建和结构化片段进度。固定推理结果及短合成音频不衡量歌词或歌曲准确率。
 
-将完整 ZIP 解压到独立目录，逐个核对 CRC、大小、SHA-256，并与固定依赖清单交叉检查。使用解压后的 Python 检查启动并运行回归。当前包的分卷与完整 ZIP 哈希保存在对应的 `portable-metadata-full.json` 或 `portable-metadata-jpn.json`；顶层 `release-assets.json` 的 `archive` 与 `parts` 仍是为固定 `Install-Runtime.ps1` 路径保留的 BVWA 根目录兼容元数据。
+将 Pure Core 归档（`VWA-Core-<ver>-x64.zip`）与 `VWA-Setup-<ver>-x64.exe` 在独立目录实测验证：逐个核对成员 CRC、大小、`app-manifest.json` SHA-256 以及 RSA-SHA256 签名，覆盖全新 Split Layout v2 安装与旧版 `v4.2.4` 扁平目录原地无损迁移（确认 `layout.json`、用户工程/配置/模型保留及 `data/migrated-unclassified/` 兜底，并启动安装后的 `VWA.exe` 验证运行库闭包）。（历史 v4.0–v4.2.4 分卷包哈希由旧版 `portable-metadata-*.json` 记录。）
 
 实际模型验证覆盖本地分离、歌词识别和双声部 MIDI。短素材测试不能证明任意歌曲的准确率。发行报告不包含账号、私人素材或本机安装路径。
 

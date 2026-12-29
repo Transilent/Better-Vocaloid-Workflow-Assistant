@@ -84,15 +84,15 @@ ctest --test-dir build/native --output-on-failure
 
 ---
 
-## 4. 接下来最值得做的方向（v4.2 实机收口 & v4.3 贡献路线速查）
+## 4. 接下来最值得做的方向（v4.3 收口 & v4.4 贡献路线速查）
 
-VWA 4.2 已完成白盒人声中枢转型（[ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)）：Phase A–D、真实素材 + 多 Agent 全链路联调 Wave 1–4（含 `audit_score` 与 `finalize_host_project`，共 25 项 `song_ops`）、**`vwa-mcp 4.3.2`** 与全仓体验根治均已落地（旧全屏 `StyleWorkshop.qml` 与原 Stage 5 均已退场）。想直接切入高价值贡献，可优先关注以下方向（完整计划见 [ROADMAP.md](ROADMAP.md) 与 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)）：
+VWA 4.3 已完成暗色 Prism Frost 液态玻璃全量重构（Wave U0–U4）、Split Layout v2 + `VWA-Setup` v2 WAL 事务引擎 + Protocol v2 RSA-SHA256 签名差量体系，以及白盒倒字协音、自动和声与 **`vwa-mcp 4.3.3`**。想直接切入高价值贡献，可优先关注以下方向（完整计划见 [ROADMAP.md](ROADMAP.md) 与 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)）：
 
 | 赛道 | 核心目标 | 关键代码触点 | 适合贡献的任务 |
 | :--- | :--- | :--- | :--- |
 | **真宿主回开与成品质检校准** | 提升稀疏工程在各商业/开源宿主内的真实编辑手感与诊断排序 | `src/vwa/analysis/vocal_render_diff.py`、`src/vwa/state/host_finalizer.py`、`src/vwa/formats/` | 提交真实宿主回开案例与渲染干声对比样本；细化 `finalize_host_project` 多宿主声库/伴奏规则与成品质检建议权重 |
-| **v4.3 声学研究与蓝海探索** | 基于严格定量门槛推进新能力 | `src/vwa/analysis/`、`src/vwa/preparation/`、`src/vwa/delivery/` | 官方伴奏亚采样反相提取（相关性门控）、中粤人工音素金标与 SOFA 对照、华语/粤语「倒字协音」质检、连续曲线驱动 PV |
-| **Wave T1–T5 completed** | Domain suites and isolated CI runners | `tests/run_tests.py`, `tools/verify_qml_bindings.py` | Maintain `--ci-l0`, `--ci-qt6` and the required qmllint gate when adding coverage. |
+| **v4.4 声学研究与蓝海探索** | 基于严格定量门槛推进新能力 | `src/vwa/analysis/`、`src/vwa/preparation/`、`src/vwa/delivery/` | 中粤人工音素金标与 SOFA 对照、声库响应先验、连续曲线驱动 PV 与个人手调风味轻量模型 |
+| **测试体系与发版门禁维护** | 保持隔离测试、签名协议与 QML 静态守卫零回归 | `tests/run_tests.py`、`tools/verify_qml_bindings.py`、`tools/release_gate.py` | 维护 `--ci-l0`、`--ci-qt6`、`qmllint` 与 Protocol v2 / Split Layout 回归用例 |
 | **横向专项** 质量与硬件 | 持续稳固跨平台与多硬件体验 | `src/vwa/formats/`、`src/vwa/preparation/separation_onnx.py`、`assets/i18n/` | 16+ 格式边界回开测试、AMD/Intel WebGPU/DirectML 实测基准与三语词库完善 |
 
 ---

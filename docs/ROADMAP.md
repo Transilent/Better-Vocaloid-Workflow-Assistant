@@ -1,6 +1,6 @@
 # VWA 路线图（Roadmap）
 
-> 最后更新：2026-12-27（已完成阶段一 v4.1、阶段二 v4.2 Stage 1–4B、[ADR-0007](adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md) 白盒人声转向 **Phase A–D**、真实素材 + 人类/多 Agent 全链路联调 **Wave 1–4**、应用内 **Feedback V2 工单闭环** 及 **测试与工程基建现代化 Wave T1–T5**，正式发布 **`v4.2.3` stable** 与 **`vwa-mcp 4.3.2`**；下一步进入 **`v4.3` 首次引导体验、白盒声学研究与社区分发基建阶段**）。本页记录 VWA 的产品定位、演进主线与取舍边界，不承诺固定发布日期。
+> 最后更新：2026-12-29（已完成阶段一 v4.1、阶段二 v4.2 白盒人声转向 Phase A–D、v4.2.4 倒字协音 + 自动和声 + `vwa-mcp 4.3.3`，以及 **`v4.3.0` 前端 Prism Frost 液态玻璃全量重构（Wave U0–U4 + 统一变形操作岛 + `PM-056` 稳定化）** 与 **安装更新体系大改（Split Layout v2 + `VWA-Setup` v2 WebView2 WAL 引擎 + Protocol v2 RSA-SHA256 签名差量更新 + Pure Core 689 MB 底座）**；下一步推进 v4.3.x 真机打磨、声库响应先验与多语种声学评测）。本页记录 VWA 的产品定位、演进主线与取舍边界，不承诺固定发布日期。
 >
 > **产品定位**：VWA 定位为以 **「白盒人声声学处理与跨引擎稀疏编译」** 为不可替代护城河的术力口与翻唱 **「全歌曲制片中枢（Song Production Hub）」**——聚焦外部专业编辑器与纯文本大模型都做不到的三层白盒能力：**音频物理层**（拆轨、音高/气口/响度/气声/张力/真假声/音素提取与修音）→ **表演语义与风格基因层**（权威分句骨架、稀疏控制点、可蒸馏复用的白盒风格卡片 JSON，让无音频多模态的大模型也能理解与编排唱腔）→ **宿主编译与成品质检层**（按目标软件能力透明协商生成可手修工程，并对编辑器渲染出的干声做逐字声学 Diff 成品质检）；并贯通混音/REAPER 导出与轻量 PV 交付。
 >
@@ -92,19 +92,26 @@
 
 ---
 
-## 实验与后续阶段（v4.3 / v5.0 · 经证据门槛后晋级）
+## 阶段三（v4.3 · 液态玻璃重塑与安装更新体系重构 — 已完成落地）
 
-- **前端 UI 重塑：暗色液态玻璃（Liquid Glass）与极简骨架体系（Wave U0–U4，详见 [UiRedesignLiquidGlassPlan.zh-CN.md](UiRedesignLiquidGlassPlan.zh-CN.md)）**：
-  - **视觉与光学体系**：围绕 [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces)（`glass.cndy.dev`）在 Qt 6 RHI 落地 G2 连续曲率角（Squircle）、双背景采样折射 + 暗色鲜活度提纯（`vibrancy`）、`core/halo` 锐利边缘高光、7-tap 边缘色散与 Lift-on-Press 弹簧物理；严守暗色优先（`ui.default_dark_theme_for_releases`）与“内容层沉静哑光、浮层液态玻璃、静止 0 GPU 开销”四层分工；
-  - **原子组件与统一骨架**：收敛唯一表面原语 `UiSurface` 与 `UiText` 原子（消除重复 bevel shader 拷贝与局部别名），将 `Main.qml`（3,351L）拆解至壳层子模块，全 9 页统一收敛至 `WorkflowFormScaffold` / `DawWorkspaceScaffold` / `MasterDetailScaffold` 三套骨架与统一悬浮液态玻璃底栏 `UiFloatingDock`；
-  - **弹窗降维、砍除冗余右侧栏与视觉减负**：建立全局唯一 `ModalHost` 模态锁消灭同屏叠弹窗与快捷键穿透，将 46 个阻塞模态框按内联/抽屉/锚定 Popover 降维至 ≤18 个（含将 `SettingsPresetLibrary` 升格为设置子 Tab）；移除低频挤压式全局右侧产物栏 `ArtifactDrawer`，将本曲文件无损融合进左上歌曲卡液态玻璃浮层（`SongHubPopover`）与增强版顶栏阶段快览（`StagePeekPopover`）；落地去说明书文案、零卡片套卡片、单卡徽章 ≤2 与进度单一真相源。
-- **首次上手引导与体验深化**：面向 Core 轻量版首次启动的「3 步场景引导向导」（按翻调 / 修音 / 仅分轨场景一键安装必要组件），配合原生 DAW 液态玻璃启动卡片、`Ctrl+K`、错误恢复直达与宿主桥接细节打磨。
+- **前端 UI 重塑：暗色优先 Prism Frost 液态玻璃与极简骨架体系（已完成 · Wave U0–U4 + `PM-056`）**：
+  - **视觉与光学体系**：围绕 [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces)（`glass.cndy.dev`）在 Qt 6 RHI 落地 G2 连续曲率角（Squircle）、清透磨砂与 Prism Frost 调色板、微交互指针镜面高光与弹簧反馈；严守默认暗色（`ui.default_dark_theme_for_releases`）与四层分工；
+  - **原子组件与统一骨架**：收敛唯一表面原语 `UiSurface` 与 `UiText` 原子，拆解 `Main.qml` 壳层子模块，全 9 页统一至 `WorkflowFormScaffold` / `DawWorkspaceScaffold` / `MasterDetailScaffold` 三套骨架，并将灵动岛与底部操作条合一为单行变形液态玻璃操作岛（`ShellActivityIsland` + `UiFloatingDock`）；
+  - **弹窗降维、砍除冗余右侧栏与稳定化**：建立全局集中模态管理（41 → 18 个模态窗），移除低频右侧栏 `ArtifactDrawer` 并无损融合至左上 `SongHubPopover` 与顶栏 `StagePeekPopover`；通过 `PM-056` 根治快切页/快滚导致的 Qt 6.10 异步孵化器 `0xc0000005` 崩溃与 FBO 重建风险。
+- **安装、打包与更新体系大改（已完成 · Wave 0–3 + `PM-057`–`PM-060`）**：
+  - **Split Layout v2 & Pure Core 底座**：程序（`app/`）、用户数据（`data/`）与模型组件（`components-data/`）三区分离 + 反遮蔽叶路径；声明式 `packaging/pack-policy.json` 将 Pure Core 收敛至 ~689 MB（剥离 5.55 GB 大模型为可勾选模型包），统一 `CapabilityRegistry` 消除前后端预检漂移；
+  - **`VWA-Setup` v2（WAL 事务 + WebView2 Prism Frost 向导）**：内置 SHA-256 锁定版官方 WebView2 3 步安装向导（无依赖 WPF 自动兜底）、WAL 崩溃可恢复事务与旧版 `v4.0–v4.2.4` 原地无损迁移（未归类文件安全留存 `data/migrated-unclassified/`）；
+  - **Protocol v2 RSA-SHA256 签名差量更新**：纯 Python + `.NET 4.8` 跨语言离线验签（拒止未签名回退）、`app-manifest.json`（`schema: 2`）文件级差量包 `VWA-Delta-*.zip` 与独立 `VWA-Setup.exe --apply-update` 引擎，彻底退役 Velopack 与旧版多卷包。
+- **核心功能与生态补齐（已完成 · v4.2.4–v4.3.0）**：
+  - 原生 DAW 液态玻璃启动卡片、Core 3 步场景引导卡、华语/粤语「倒字协音」质检与全 6 宿主稀疏抢救曲线、跨引擎白盒自动和声轨（同步开放至 **`vwa-mcp 4.3.3`**）、二进制 `.svip` 延音符 `-` 修复（`PM-054`）、CeVIO 日语假名与 16-bit 伴奏/可选分轨 WAV 位深、应用内反馈重试加固与脱敏诊断包全路径失败任务采集（`PM-061`）、实机演示视频（[BV1nmS3zCE4t](https://www.bilibili.com/video/BV1nmS3zCE4t/)）与 Winget 多文件规范清单。
+
+---
+
+## 实验与后续阶段（v4.4 / v5.0 · 经证据门槛后晋级）
+
 - **声库响应先验与跨发音导唱对齐（研究）**：以标准化多音区探针统计构建可信先验；在已知歌词 + `TiFA` 锚点单调约束对齐基础上，视许可核查结果评估受限跨发音特征对照。
-- **蓝海能力探索**：调教工程连续曲线直驱 PV 与口型、跨引擎白盒自动和声与差异化减参、个人手调风味轻量模型与华语/粤语「倒字协音」质检。
-- **社区与分发基建**：
-  - 实机全流程演示视频（已完成：[Bilibili · BV1nmS3zCE4t](https://www.bilibili.com/video/BV1nmS3zCE4t/)）；
-  - Winget 官方清单升级与提交（`microsoft/winget-pkgs` 多文件规范清单与 `winget validate` 门禁）；
-  - GitHub Actions `v*` tag 自动构建与溯源证明（CodeQL / Dependabot / 依赖与构建可复现治理）。
+- **蓝海能力探索**：调教工程连续曲线直驱 PV 与口型、个人手调风味轻量模型、以及中粤人工音素金标与 SOFA 外部对照评测。
+- **社区与分发基建深化**：提交正式 Winget 清单至 `microsoft/winget-pkgs`，探索 GitHub Actions `v*` tag 可复现构建与溯源证明。
 
 ---
 

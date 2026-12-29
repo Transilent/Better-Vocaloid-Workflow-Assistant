@@ -6,23 +6,23 @@
 
 ---
 
-## 最值得参与的贡献方向（v4.2 实机收口 & v4.3 研究赛道）
+## 最值得参与的贡献方向（v4.3 实机收口 & v4.4 研究赛道）
 
-VWA 4.2 已完成白盒人声中枢转型（[ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)）：包括共享 Chorus 纯声学/谱面匹配底座下沉、权威三档分句与拼音/汉字双层对照、准备页「已有工程注入原唱」、重构后的「校对与快速调教」三 Tab（核对与灌词 / 风格与导出 / 成品质检，旧全屏 `StyleWorkshop.qml` 已彻底退场）、**`vwa-mcp 4.3.2`**（25 项 `song_ops`，新增 `audit_score` 与 `finalize_host_project`）以及 P0+P1 冷启动/切页/内存优化。如果你打算为 VWA 写代码或贡献真实素材，以下赛道收益最高（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
+VWA 4.3 已完成暗色优先 Prism Frost 液态玻璃前端重构（Wave U0–U4 + 统一变形操作岛）、Split Layout v2 + `VWA-Setup` v2 WAL 事务引擎 + Protocol v2 RSA-SHA256 签名差量更新体系，以及白盒人声中枢（[ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)）、华语/粤语倒字协音、跨引擎自动和声与 **`vwa-mcp 4.3.3`**。如果你打算为 VWA 写代码或贡献真实素材，以下赛道收益最高（完整边界见 [路线图](docs/ROADMAP.md) 与 [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)）：
 
 1. **真实外部宿主回开与成品质检校准（高优先级）**
    - 在真实 Synthesizer V / VOCALOID / OpenUtau / TuneLab / ACE Studio 中打开 VWA 导出的稀疏工程并反馈手修观感（尤其是整曲 USTX 力度轨稀疏度、SV2 曲线与 VSQX/VPR 边界）；
    - 提供真实合成渲染干声 WAV 与对应原唱干声案例，持续打磨 `src/vwa/analysis/vocal_render_diff.py` 的诊断排序与宿主实操建议。
 2. **格式保真与跨软件生态互通**
-   - 16+ 工程格式边界案例修复与真实宿主回开验证（`SVP`、`USTX`、`VPR`/`VPRX`、`VSQX`、`ACEP`、`TLPX` 等）；
+   - 16+ 工程格式边界案例修复与真实宿主回开验证（`SVP`、`USTX`、`VPR`/`VPRX`、`VSQX`、`ACEP`、`TLPX`、`SVIP`、`CCS` 等）；
    - 扩展 `commonnote` 配套宿主脚本指南与 REAPER `.rpp` 导出选项。
 3. **跨厂商 GPU（AMD / Intel）与新 ONNX 分离模型评测**
    - 在已有 `separation_onnx.py` 声明式架构下提供真实 RDNA2/3/4 或 Intel Arc 的 WebGPU / DirectML 实机基准、Qwen3-ASR `llama.cpp` Vulkan 验证，或经许可证审查（拒 `CC BY-NC-SA`/GPL）与无 NaN 检验的高质 ONNX 候选模型（见 [AMD/Intel GPU 指南](docs/AmdGpuAdaptation.zh-CN.md) 与 [M4 实测报告](docs/SeparationM4QualificationReport.zh-CN.md)）。
-4. **中粤人工音素金标与 v4.3 白盒研究储备**
+4. **中粤人工音素金标与 v4.4 白盒研究储备**
    - 补齐 M6C 中粤人工音素金标与 SOFA 外部对照评测；
-   - 探索官方伴奏亚采样反相提取（严格相关性自检前提）、华语/粤语「倒字协音」声调质检、以及连续曲线直驱 PV/口型与跨引擎轻量自动和声。
+   - 探索声库响应先验、连续曲线直驱 PV/口型与个人手调风味轻量模型。
 5. **三语翻译、教程与真实评测素材**
-   - 完善 `en` / `ja` 界面文案与文档、制作 3–4 分钟闭环演示视频与脱敏多语种测试案例。
+   - 完善 `en` / `ja` 界面文案与文档、制作脱敏多语种测试案例。
 
 > **立项前必读（防反复造轮子门禁）**：新增功能、算法/模型、格式解析器或编辑器桥接前，请先按 [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) 完成 15 分钟上游调研，并在 Issue / PR 中写明 **Adopt / Wrap / Port Algorithm / Build** 决策。明确不做的边界（不做黑盒真人声纹克隆、不自研无发声闭环的重型内置钢琴卷帘/DAW、不做二道贩子 CRUD 代理、不把 PyTorch/CUDA 引入生产分离主线）见 [ROADMAP.md](docs/ROADMAP.md#明确不做wont)。
 

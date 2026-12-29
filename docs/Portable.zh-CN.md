@@ -18,24 +18,23 @@
 
 ## 版本与包型说明
 
-- **⭐ 一键安装与升级助手（`VWA-Setup-<版本>-x64.exe`）**：推荐从[发布页](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)下载，图形化自选 **Core 轻量版** 或 **Full 完整版**，自动国内魔搭镜像加速、断点续传并校验解压；指向真正的旧版 VWA 根目录即可原地升级并保留 `VWA.old-<进程号>` 安全备份。
-- **Core 轻量便携版（`VWA-Windows-x64-Core.zip`，约 512 MB）**：完整工作台开箱可用，中/粤/英/日语言包与新一代三轨分离、去混响分析等大模型可在应用内**模型与组件**按需一键补装。
-- **Full 完整便携版（`VWA-Windows-x64.zip.001`～`.003` + `portable-metadata-full.json` + `Merge-PortableParts.ps1`，合并约 4.67 GB）**：开箱内置全套核心识别与基础运行库，离线解压即用。
+- **⭐ 全新安装与升级助手（`VWA-Setup-<版本>-x64.exe`）**：推荐从[发布页](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)下载。采用 **Split Layout v2（程序 / 数据 / 组件三区分离）** 与 WAL 事务安装引擎，先安装轻量化 **Pure Core 底座**（解压约 689 MB），再在向导第 3 步按需勾选下载 **AI 基础包（分轨 + 扒谱 + 对齐）**、**日语词包** 与 **中文词包**；默认优先走国内魔搭镜像加速、支持断点续传与 RSA-SHA256 签名校验。
+- **纯净核心底座包（`VWA-Core-<版本>-x64.zip`）**：面向手动部署或离线场景的纯净底座压缩包，解压后双击 `VWA.exe` 启动，所需分离与多语种识别模型可在应用内 **模型与组件** 按需一键补装。
 
-> GitHub 自动生成的 Source code 源码包与增量更新包（`VWA-Program-Update.zip`）均不含完整运行库，不能直接当作完整绿色包单独解压启动。
+> GitHub 自动生成的 Source code 源码包以及增量更新包（`VWA-Program-Update.zip`、`VWA-Delta-*.zip`）均不含完整运行库，不能直接当作完整绿色包单独解压启动。
 
 ## 显卡加速、模型与下载源
 
 - **不挑显卡**：自动识别 NVIDIA（CUDA / DirectML）、AMD / Intel（WebGPU / DirectML）与纯 CPU 运行；可在**设置 → 硬件与引擎**自由切换。
 - **按需扩展模型**：在**模型与组件**中可按语言包和分离能力一键补齐（如 Mel-Band RoFormer 三轨高精度分离、BS-RoFormer WebGPU、FoxJoy 分析专用去混响等）。
-- **外观与多语言**：支持全新液态玻璃界面、浅/深色自适应以及简体中文 / English / 日本語随时切换。
+- **外观与多语言**：支持暗色优先 Prism Frost 液态玻璃界面、浅/深色切换以及简体中文 / English / 日本語随时切换。
 - **下载加速**：默认优先走已校验的国内魔搭镜像，可在设置或组件页切换线路，详见[下载来源](docs/DownloadSources.zh-CN.md)与[简易混音说明](docs/SimpleMixingComponent.zh-CN.md)。
 
 ## 更新、反馈与排错
 
-- **v4.x 旧版升级至最新版**：直接在应用内 **设置 → 更新与关于 → 检查更新** 即可一键增量热更（约 3.5 MB），安装后自动执行健康校验并在异常时自动回滚，无需重下完整包。
-- **旧主版本 / 内测版升级**：关闭旧版 VWA，运行 **`VWA-Setup-<版本>-x64.exe`** 并指向真正的旧版根目录（顶层需含 `VWA.exe` / `BVWA.exe` 或有效 `version.json`）即可原地升级，完整迁移 `jobs/`、个人设置、预设库、账号会话与已下载模型，并将旧程序及未迁移文件保留在 `VWA.old-<进程号>` 安全备份中（确认新版正常后可手动删除）。
+- **`v4.3.0+` 应用内增量更新**：在应用内 **设置 → 更新与关于 → 检查更新** 即可下载经 RSA-SHA256 验签的文件级差量更新（`VWA-Delta` / `VWA-Program-Update`），由独立事务引擎原子应用并在异常时自动回滚，已下载模型不受影响。
+- **从 `v4.0–v4.2.4` 或 `v3.x` 旧版迁移升级**：关闭旧版 VWA，运行 **`VWA-Setup-<版本>-x64.exe`** 并指向原旧版根目录（顶层需含 `VWA.exe` / `BVWA.exe` 或有效 `version.json`）即可原地无损迁移至 Split Layout v2，完整保留 `jobs/`、个人设置、预设库、反馈工单、账号会话与已下载模型，并将未归类旧文件安全留存于 `data/migrated-unclassified/`。
 - **可选 Agent / MCP**：兼容宿主可通过 [MCP 配置脚本](tools/Setup-AgentMCP.ps1) 接入本地 MCP 工具。
-- **故障排查与交流**：启动异常请查看程序目录 `launcher.log`；遇到处理报错请在应用内点击右上角常驻的 **本机诊断** 按钮导出脱敏诊断包（`.zip`）或复制 AI 排障提示词。用户 QQ 交流群：**`490619616`**。
+- **故障排查与交流**：启动异常请查看数据目录 `launcher.log`；遇到处理报错请在应用内点击常驻的 **本机诊断** / **在线反馈** 导出或直传脱敏诊断包（`.zip`）。用户 QQ 交流群：**`490619616`**。
 
 项目原创代码采用 [MIT 许可](LICENSE)，第三方组件与模型许可详见[授权说明](THIRD_PARTY_NOTICES.zh-CN.md)。[项目仓库](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant)。

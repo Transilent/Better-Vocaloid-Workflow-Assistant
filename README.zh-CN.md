@@ -87,9 +87,9 @@ VWA（Vocaloid Workflow Assistant）是一个以「单首歌曲」为中心组�
   - 支持读写与互转 **16+ 种常见格式**：`SVP`（SV1/SV2）、`USTX`、`VPR`、`VPRX`、`VSQX`、`ACEP`（含音高导入桥接）、`UFData`、`TLPX` / `TLP`（TuneLab）、`UST`、`SVIP`、`CCS`、`DS`、`DSPX`、`MusicXML`、`MIDI`，以及 `LRC` / `SRT` 歌词；
   - 针对 VOCALOID4 `.vsqx` 与 `.vpr`/`.vprx` 导出做了兼容性清洗与尾音时长余量处理。
 - **界面、硬件与组件管理**
-  - Qt 6 桌面界面，支持浅色 / 深色主题与中 / 英 / 日三语切换；支持 `Ctrl+K` 快捷命令、`F1` / `Ctrl+/` 快捷键列表以及侧栏「使用指南」；
+  - 全新 **暗色优先 Prism Frost 液态玻璃（Liquid Glass）** Qt 6 桌面界面，采用统一页面骨架、单行变形悬浮操作岛、集中模态管理（消除叠弹窗）与中 / 英 / 日三语切换；支持 `Ctrl+K` 快捷命令、`F1` / `Ctrl+/` 快捷键列表以及侧栏「使用指南」；
   - 自动识别本机算力（NVIDIA CUDA / DirectML、AMD/Intel DirectML / WebGPU 或 CPU），失败时可一键改用 CPU 重试并保留已完成分轨；
-  - 内置按能力与语言分类的模型/组件管理器（含离线 JIZURA 组件），支持国内魔搭镜像下载、断点续传、完整性校验，以及应用内热更新后的自动健康校验与失败回滚。
+  - 内置按能力与语言分类的模型/组件管理器（含离线 JIZURA 组件），支持国内魔搭镜像下载、断点续传、完整性校验，以及 RSA-SHA256 签名校验 + 独立 WAL 原子事务更新与失败自动回滚。
 
 ---
 
@@ -97,22 +97,21 @@ VWA（Vocaloid Workflow Assistant）是一个以「单首歌曲」为中心组�
 
 前往 [**VWA 发布页**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest)（国内用户优先使用发布页提供的魔搭镜像直链或 `VWA-Setup` 自动加速）：
 
-- **推荐：一键安装与升级助手 — `VWA-Setup-<版本>-x64.exe`**
-  - 可在界面中选择 **Core 轻量版**（约 512 MB，大模型在软件内按需补装）或 **Full 完整版**（约 4.67 GB，内置常用中/粤/英/日模型）；
-  - 支持国内镜像自动选择、断点续传与 SHA-256 校验，无需手动合并分卷。
-- **绿色便携版（解压即用）**
-  - **Core 轻量版**：下载单个 `VWA-Windows-x64-Core.zip`，解压后双击 `VWA.exe`；
-  - **Full 完整版**：下载基准版的 `VWA-Windows-x64.zip.001`～`.003`、`portable-metadata-full.json` 与 `Merge-PortableParts.ps1` 放同一目录，运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1` 合并解压。
-- **从 `v4.x` 旧版升级**：在应用内 **设置 → 更新与关于 → 检查更新** 即可下载约 3.5 MB 增量热更新包。小的新功能与修复直接发布至 `stable` 通道；大型新特性或运行库变动会先在 `beta` 通道试跑。
-- **从 `v3.0.0` / 更早版本升级**：关闭旧版 VWA，运行 **`VWA-Setup-<版本>-x64.exe`** 并指向**真正的旧版 VWA 根目录**（顶层需含 `VWA.exe` / `BVWA.exe` 或有效 `version.json`）即可原地升级；任务工程、设置、预设库、账号会话与已下载模型会迁移至新安装，旧版程序及未迁移文件会保留在旁的 `VWA.old-<进程号>` 备份中（确认正常后可手动删除）。
+- **推荐：全新安装与升级助手 — `VWA-Setup-<版本>-x64.exe`**
+  - 采用 **Split Layout v2（程序 / 用户数据 / 模型组件三区分离）** 与 WAL 原子事务安装引擎：默认快速安装 **Pure Core 底座**（解压约 689 MB，完整工作台与 16+ 格式转换/调音/修音/混音/PV 开箱即用），并在安装向导第 3 步按需勾选下载 **AI 基础包（分轨 + 扒谱 + 对齐）**、**日语词包** 或 **中文词包**；
+  - 支持国内魔搭镜像自动加速、断点续传、RSA-SHA256 清单验签与失败自动回滚；升级程序时无需重复下载大模型。
+- **纯净核心便携包（`VWA-Core-<版本>-x64.zip`）**
+  - 供手动部署或离线场景使用的 Pure Core 底座包，解压后双击 `VWA.exe` 启动，所需 AI 模型包可在软件内 **模型与组件** 按需一键补齐。
+- **从 `v4.3.0` 及以上版本升级**：在应用内 **设置 → 更新与关于 → 检查更新** 即可获取经过 RSA-SHA256 验签的文件级差量更新（`VWA-Delta` / `VWA-Program-Update`），由独立事务引擎原子替换并支持自动回滚。小的新功能与修复直接发布至 `stable` 通道；大型新特性或架构变动会先在 `beta` 通道试跑。
+- **从 `v4.0–v4.2.4` 或 `v3.x` 旧版升级**：关闭旧版 VWA，下载并运行 **`VWA-Setup-<版本>-x64.exe`**，指向**原旧版 VWA 根目录**（顶层需含 `VWA.exe` / `BVWA.exe` 或有效 `version.json`）即可原地无损迁移至 Split Layout v2；所有 `jobs/` 工程、设置、预设库、反馈工单、账号会话与已下载模型均会自动保留复用，未归类旧文件安全留存于 `data/migrated-unclassified/`。
 
-> 仅支持 Windows 10 / 11 x64。请勿将 `VWA-Program-Update.zip` 或 GitHub 自动生成的 Source code 源码包当作完整安装包手动解压。
+> 仅支持 Windows 10 / 11 x64。请勿将 `VWA-Program-Update.zip`、`VWA-Delta-*.zip` 或 GitHub 自动生成的 Source code 源码包当作完整安装包手动解压。
 
 ---
 
 ## 面向 AI Agent 与本地 MCP 接入
 
-VWA 提供 **跨平台纯 Python 轻量包 `vwa-mcp`**（已上架 [PyPI](https://pypi.org/project/vwa-mcp/) 与官方 MCP Registry `io.github.Transilent/vwa-mcp`，最新 `4.3.2`，支持 `uvx vwa-mcp` 零配置体验乐句检视、挂汉字对照、多风格稀疏编译、乐谱体检、宿主就绪打包与 16+ 格式互转）以及 Windows 桌面完整档位（`src/vwa/mcp/server.py`，稳定 10 工具、25 项 `song_ops` 动作，覆盖原唱注入、风格卡蒸馏、成品质检、宿主就绪打包、人声分离扒谱、人声修音 `chorus_ops`、多轨混音导出与检查点撤销）。Claude Code、Codex、Cursor、Antigravity 等支持 MCP 的 AI 助手可直接接入。
+VWA 提供 **跨平台纯 Python 轻量包 `vwa-mcp`**（已上架 [PyPI](https://pypi.org/project/vwa-mcp/) 与官方 MCP Registry `io.github.Transilent/vwa-mcp`，最新 `4.3.3`，支持 `uvx vwa-mcp` 零配置体验乐句检视、挂汉字对照、华语/粤语倒字协音质检、自动和声、多风格稀疏编译、乐谱体检、宿主就绪打包与 16+ 格式互转）以及 Windows 桌面完整档位（`src/vwa/mcp/server.py`，稳定 10 工具、25+ 项 `song_ops` 动作，覆盖原唱注入、风格卡蒸馏、成品质检、宿主就绪打包、人声分离扒谱、人声修音 `chorus_ops`、多轨混音导出与检查点撤销）。Claude Code、Codex、Cursor、Antigravity 等支持 MCP 的 AI 助手可直接接入。
 
 - **面向大模型的结构化索引**：[llms.txt](llms.txt)
 - **可安装的 Agent Skill 指南**：[skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)

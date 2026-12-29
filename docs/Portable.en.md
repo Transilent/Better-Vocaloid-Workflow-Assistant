@@ -18,24 +18,23 @@ A free, open-source all-in-one Windows 10/11 x64 desktop studio for singing-synt
 
 ## Editions & Packages
 
-- **⭐ Unified Setup & Upgrade Assistant (`VWA-Setup-<version>-x64.exe`)**: Recommended download from [Releases](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest). Pick **Core** or **Full** visually with automatic mirror acceleration, chunked resume, SHA-256 verification, and **non-destructive in-place upgrades** on existing folders.
-- **Portable Core (`VWA-Windows-x64-Core.zip`, ~512 MB)**: Complete studio ready to run; add language packs, next-gen 3-stem separation, or FoxJoy analysis-only de-reverb on demand under **Models & Components**.
-- **Portable Full (`VWA-Windows-x64.zip.001`–`.003` + `portable-metadata-full.json` + `Merge-PortableParts.ps1`, ~4.67 GB merged)**: Bundles core recognition models and portable runtime for offline extract-and-run use.
+- **⭐ Unified Setup & Upgrade Assistant (`VWA-Setup-<version>-x64.exe`)**: Recommended download from [Releases](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest). Installs **Split Layout v2** (`app/` + `data/` + `components-data/`) via a WAL transactional engine: lays down the lightweight **Pure Core** base (~689 MB unpacked), then lets you pick optional model packs (**AI Base Pack**, **Japanese Lyrics**, **Chinese Lyrics**) in Step 3 with automatic mirror acceleration, chunked resume, RSA-SHA256 manifest verification, and **non-destructive in-place upgrades** on existing folders.
+- **Standalone Core Archive (`VWA-Core-<version>-x64.zip`)**: Clean Pure Core archive for manual or offline staging; extract, launch `VWA.exe`, and install language packs, 3-stem separation, or FoxJoy de-reverb on demand under **Models & Components**.
 
-> GitHub auto-generated Source code archives and incremental update packages (`VWA-Program-Update.zip`) do not contain a full runtime and must not be extracted manually as standalone installations.
+> GitHub auto-generated Source code archives and incremental update packages (`VWA-Program-Update.zip`, `VWA-Delta-*.zip`) do not contain a full runtime and must not be extracted manually as standalone installations.
 
 ## GPU Acceleration, Models & Mirrors
 
 - **Runs on any hardware**: Automatically detects NVIDIA (CUDA / DirectML), AMD / Intel (WebGPU / DirectML), and pure CPU; customize anytime under **Settings → Hardware & Engine**.
 - **Modular AI Packs**: Install language bundles, Mel-Band RoFormer 3-stem separation, BS-RoFormer WebGPU, or FoxJoy analysis-only de-reverb with one click in **Models & Components**.
-- **Liquid Glass UI & Languages**: Adaptive Light/Dark Liquid Glass design with instant English / Simplified Chinese / Japanese UI switching.
+- **Liquid Glass UI & Languages**: Dark-first Prism Frost Liquid Glass design with Light/Dark theme switching and instant English / Simplified Chinese / Japanese UI switching.
 - **Accelerated Mirrors**: Verified mirrors enabled by default with automatic fallback; see [Download Sources](docs/DownloadSources.en.md) and [Simple Mixing](docs/SimpleMixingComponent.en.md).
 
 ## Updates & Diagnostics
 
-- **Upgrading from an earlier v4.x release**: Open **Settings → Updates & About → Check for updates** inside VWA for a fast ~3.5 MB in-place hotfix with automatic post-install health verification and rollback—no need to redownload the full package.
-- **Upgrading from older major / beta releases**: Close any running VWA instance, run **`VWA-Setup-<version>-x64.exe`**, and point it to your existing VWA folder for a non-destructive in-place upgrade that preserves `jobs/`, settings, presets, sign-in sessions, and downloaded models.
+- **Upgrading from `v4.3.0+`**: Open **Settings → Updates & About → Check for updates** inside VWA for RSA-SHA256 signed file-level delta updates (`VWA-Delta` / `VWA-Program-Update`) with atomic rollback—downloaded models remain untouched.
+- **Migrating from `v4.0–v4.2.4` or `v3.x`**: Close any running VWA instance, run **`VWA-Setup-<version>-x64.exe`**, and point it to your existing VWA folder for a non-destructive in-place migration to Split Layout v2 that preserves `jobs/`, settings, presets, feedback tickets, sign-in sessions, and downloaded models (with unrecognized files safely retained in `data/migrated-unclassified/`).
 - **Optional Agent / MCP**: Compatible hosts can connect to the local MCP server via [MCP setup](tools/Setup-AgentMCP.ps1).
-- **Troubleshooting & Community**: Check `launcher.log` for startup issues, or click the top-right **Local Diagnostics** button to export a privacy-redacted diagnostic `.zip` bundle or copy an AI troubleshooting prompt. QQ Community: **`490619616`**.
+- **Troubleshooting & Community**: Check `launcher.log` in your data folder for startup issues, or click **Local Diagnostics** / **Feedback** inside VWA to export or submit a privacy-redacted diagnostic `.zip` bundle. QQ Community: **`490619616`**.
 
 VWA's original code is licensed under [MIT](LICENSE). Third-party components retain their respective terms; see [notices](THIRD_PARTY_NOTICES.md). [Project repository](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant).

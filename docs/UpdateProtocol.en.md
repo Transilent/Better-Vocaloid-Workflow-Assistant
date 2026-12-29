@@ -28,15 +28,19 @@ Reused runtime files are checked by size and SHA-256 before staging and again be
 
 Private state schemas written by released clients remain readable. Compatibility identifiers remain where installed clients expect them, so the visible rename does not require a destructive reset of settings, tasks or sign-in profiles. Unchanged model files remain in place.
 
-## 4.0+ Editions, In-Place Hotfixes & `VWA-Setup`
+## 4.3.0+ Split Layout v2, Pure Core & Protocol v2 Signed Updates
 
-Starting with VWA 4.0, official releases ship **Core** (`VWA-Windows-x64-Core.zip`) and **Full** (`VWA-Windows-x64.zip.001`–`.003`) editions paired with the unified **`VWA-Setup-<version>-x64.exe`** assistant (retiring the legacy `VWA-Online-Installer-3.0.0-x64.exe` and `JPN` variant):
+Starting with VWA 4.3.0, official releases adopt **Split Layout v2 + Pure Core + Protocol v2 signed delta updates** (retiring legacy Velopack and multi-part `VWA-Windows-x64.zip.001`–`.003` archives):
 
-- **Same-runtime in-place hotfixes (e.g. `4.0.x` → `4.1.0`)**: When the `dependencies/manifest.json` SHA-256 is unchanged, the release includes a compact `VWA-Program-Update.zip` (~3.5 MB) applied directly in-app after SHA-256 verification.
-- **Post-apply health verification & automatic rollback (v4.1+)**: Before marking a program update or runtime patch as `passed`, `tools/update_apply.py` executes `verify_installed_health()` (verifying required entry files, written file sizes/SHA-256 digests, `version.json` version/Qt identity, runtime manifest digest, and core script syntax). Any failure automatically rolls back all modified/removed/added files and writes structured `error_code`, `reason`, `rolled_back`, and `installed_version` fields to `cache/updates/last-result.json`.
-- **Decoupled error codes & localized UI copy (v4.1+)**: `src/vwa/app/updater_errors.py` maps machine error codes to actionable zh-CN/en/ja UI copy without exposing raw OS tracebacks in Settings, while keeping exact error codes in `last-result.json` and Local Diagnostics.
-- **Cross-runtime or legacy upgrades (older major / `4.0.0-beta.*`)**: Run `VWA-Setup-<version>-x64.exe` pointed at the existing folder for a non-destructive in-place upgrade (or use its built-in **Offline Migration** tab), preserving all user data and cleaning obsolete runtime files per `migration-rules.json`.
-- **Two-stage pinned ModelScope mirrors**: Every release uploads binary payloads first to `Transilent/vwa-release-mirror/<tag>/` to lock an immutable commit hash, then stamps pinned `mirror_bases` into `release-assets.json`, `portable-metadata-*.json`, and `channels.json` so both in-app updates and `VWA-Setup` route to ModelScope first.
+- **Three-zone Split Layout (`layout.json`)**: Separates immutable application binaries (`app/`), mutable user data (`data/`: config, jobs, presets, caches, feedback tickets), and reusable AI model components (`components-data/`), with anti-shadowing leaf resolution so partial repairs never hide sibling code or weights.
+- **Pure Core + wizard model packs**: Releases ship a single **`VWA-Core-<version>-x64.zip`** (~689 MB unpacked, governed declaratively by `packaging/pack-policy.json` and `pack-manifest.json`) paired with the unified **`VWA-Setup-<version>-x64.exe`** assistant (embedded WebView2 Prism Frost wizard + zero-dependency WPF fallback + WAL crash-recoverable transactions). Users opt into `pack_ai_base`, `pack_ja_lyrics`, or `pack_zh_lyrics` in Step 3.
+- **Protocol v2 cross-language RSA-SHA256 signatures & file-level deltas**: `release-assets.json` is accompanied by `release-assets.json.sig` verified independently by pure Python stdlib and `.NET 4.8` `ManifestVerifier.cs` against pinned public keys in `packaging/release-signing-keys.json` (fail-closed `signature_invalid` with zero unsigned fallback). `v4.3.0+` in-app updates prefer `VWA-Delta-<from>-to-<to>.zip` (built from `app-manifest.json` `schema: 2`) or `VWA-Program-Update.zip`, applied atomically after exit by detached `VWA-Setup.exe --apply-update --transaction <uuid>` with automatic rollback while leaving downloaded models untouched.
+- **`v4.0–v4.2.4` cutover compatibility**: v4.3.0 retains `channels.json` `schema: 1` and sets top-level `full_package_required: true`, guiding legacy flat installs to download `VWA-Setup-<version>-x64.exe` and migrate in-place non-destructively (preserving jobs, settings, presets, tickets, sessions, models, and any unknown files under `data/migrated-unclassified/`).
+- **Two-stage pinned ModelScope mirrors**: `tools/release_orchestrator.py` uploads binary payloads first to lock a 40-hex `rev_payload` with anonymous SHA-256 / Range 206 verification, then uploads signed metadata to lock `rev_meta` and pins `channels.json` to `rev_meta`.
+
+## Historical: 4.0–4.2.4 Flat Editions & Same-Runtime Hotfixes
+
+VWA 4.0–4.2.4 shipped `VWA-Windows-x64-Core.zip` and split `VWA-Windows-x64.zip.001`–`.003` editions alongside same-runtime `VWA-Program-Update.zip` hotfixes applied by `tools/update_apply.py` with `verify_installed_health()`, `_rollback_files()`, and decoupled error mapping in `src/vwa/app/updater_errors.py`. Frozen cutover fixtures live under `tests/fixtures/legacy-update-clients/`.
 
 ## Historical: 3.0.0 2-Hop Full-Package Auto-Migrator & Online Installer
 

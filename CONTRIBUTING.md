@@ -6,22 +6,22 @@ Chinese, English, and Japanese are welcome in issues and pull requests.
 
 ---
 
-## High-Impact Contribution Tracks (v4.2 Real-Host Polish & v4.3 Research)
+## High-Impact Contribution Tracks (v4.3 Real-Host Polish & v4.4 Research)
 
-VWA 4.2 completed the White-Box Vocal Pivot ([ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)): shared Chorus acoustic/score-matching core in `src/vwa/analysis/`, 3-tier authoritative phrase segmentation with Hanzi-attachment & Pinyin spacing, dual-mode Preparation ("Inject Reference Vocal into Existing Score"), the 3-tab Review & Quick Tune workbench (Review & Lyrics / Style & Export / Render QA, retiring fullscreen `StyleWorkshop.qml`), **`vwa-mcp 4.3.2`** (25 `song_ops` incl. `audit_score` and `finalize_host_project`) on PyPI & Official MCP Registry, and P0+P1 cold-start/navigation/memory optimization. The highest-leverage tracks for contributors right now are (full context in [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)):
+VWA 4.3 completed the dark-first Prism Frost Liquid Glass UI overhaul (Waves U0–U4 + unified morphing glass dock), Split Layout v2 + `VWA-Setup` v2 WAL transaction engine + Protocol v2 RSA-SHA256 signed delta updates, and the White-Box Vocal Pivot ([ADR-0007](docs/adr/0007-whitebox-vocal-pivot-and-phrase-centric-editing.md)) including Mandarin/Cantonese tone-melody QA, cross-engine auto-harmony, and **`vwa-mcp 4.3.3`** on PyPI & Official MCP Registry. The highest-leverage tracks for contributors right now are (full context in [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-production-hub-anti-nih-and-declarative-backends.md)):
 
 1. **Real-Host Round-Trip Feedback & Render QA Calibration (Top Priority)**
    - Open VWA's sparse exports in Synthesizer V, VOCALOID, OpenUtau, TuneLab, or ACE Studio and report editing ergonomics (including whole-song USTX dynamics density, SV2 curve behavior, and VSQX/VPR edge cases);
    - Contribute real rendered-vocal vs reference-vocal pairs to refine `src/vwa/analysis/vocal_render_diff.py` issue ranking and host-aware suggestions.
 2. **Format Fidelity & Ecosystem Interop**
-   - Real-host round-trip verification and edge-case fixes across VWA's 16+ project formats (`SVP`, `USTX`, `VPR`/`VPRX`, `VSQX`, `ACEP`, `TLPX`, etc.), `commonnote` companion scripts, and REAPER `.rpp` workflows.
+   - Real-host round-trip verification and edge-case fixes across VWA's 16+ project formats (`SVP`, `USTX`, `VPR`/`VPRX`, `VSQX`, `ACEP`, `TLPX`, `SVIP`, `CCS`, etc.), `commonnote` companion scripts, and REAPER `.rpp` workflows.
 3. **Cross-Vendor GPU (AMD / Intel) & ONNX Model Qualification**
    - Real-hardware RDNA2/3/4 or Intel Arc WebGPU/DirectML benchmarks, `llama.cpp` Vulkan checks for Qwen3-ASR, or license-clean (no `CC BY-NC-SA` / GPL) ONNX separation candidates verified under `separation_onnx.py` (see [AMD/Intel GPU Guide](docs/AmdGpuAdaptation.zh-CN.md) & [M4 Report](docs/SeparationM4QualificationReport.zh-CN.md)).
-4. **Mandarin/Cantonese Phoneme Benchmarks & v4.3 White-Box Research**
+4. **Mandarin/Cantonese Phoneme Benchmarks & v4.4 White-Box Research**
    - Expand M6C Mandarin/Cantonese human phoneme gold benchmarks & external SOFA comparisons;
-   - Explore strict correlation-gated official-instrumental sub-sample inversion, Mandarin/Cantonese tone-melody ("倒字协音") QA, continuous curve-driven PV/mouth sync, and cross-engine auto-harmony.
-5. **Localization (EN / JA), Docs & Walkthrough Videos**
-   - Improve English/Japanese UI catalogs (`assets/i18n/{en,ja}/*.json`) and user docs, or create short end-to-end tutorials.
+   - Explore voicebank response priors, continuous curve-driven PV/mouth sync, and lightweight personal-style models.
+5. **Localization (EN / JA), Docs & Walkthrough Materials**
+   - Improve English/Japanese UI catalogs (`assets/i18n/{en,ja}/*.json`) and user docs, or contribute redacted multilingual test cases.
 
 > **Mandatory Scout-Before-Build Gate (`ADR-0006` & `ADR-0007`)**: Before building a new feature, algorithm/model, format parser, or editor bridge, follow [`.agents/skills/vwa-tech-scout/SKILL.md`](.agents/skills/vwa-tech-scout/SKILL.md) (15-minute upstream & license check) and record an explicit **Adopt / Wrap / Port Algorithm / Build** decision. Check the **Won't-Do** boundaries in [ROADMAP.md](docs/ROADMAP.md) (no black-box voice cloning, no silent full-featured DAW piano roll, no middleman editor-CRUD proxy, no PyTorch/CUDA in production separation).
 

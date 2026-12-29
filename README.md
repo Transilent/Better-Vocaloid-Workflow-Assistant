@@ -86,9 +86,9 @@ VWA (Vocaloid Workflow Assistant) is a song-centric Windows desktop tool that gr
   - Read and convert across **16+ formats**: `SVP` (SV1/SV2), `USTX`, `VPR`, `VPRX`, `VSQX`, `ACEP` (including pitch bridge), `UFData`, `TLPX` / `TLP` (TuneLab), `UST`, `SVIP`, `CCS`, `DS`, `DSPX`, `MusicXML`, `MIDI`, plus `LRC` / `SRT` lyrics.
   - Includes compatibility cleanup for VOCALOID4 `.vsqx` and `.vpr`/`.vprx` exports.
 - **UI, Hardware & Component Management**
-  - Qt 6 desktop interface with light/dark themes, Chinese/English/Japanese localization, `Ctrl+K` command palette, `F1` / `Ctrl+/` shortcut sheet, and a sidebar user guide button.
+  - Dark-first **Prism Frost Liquid Glass** Qt 6 desktop UI with unified page scaffolds, a morphing glass activity/action dock, centralized modal orchestration, Chinese/English/Japanese localization, `Ctrl+K` command palette, `F1` / `Ctrl+/` shortcut sheet, and a sidebar user guide button.
   - Automatic hardware detection (NVIDIA CUDA / DirectML, AMD/Intel DirectML / WebGPU, or CPU), with one-click CPU retry that preserves completed separation stems.
-  - Built-in component and model manager grouped by capability and language (including offline JIZURA), with mirror selection, resumable downloads, integrity checks, and post-update health verification with automatic rollback.
+  - Built-in component and model manager grouped by capability and language (including offline JIZURA), with mirror selection, resumable downloads, integrity checks, and RSA-SHA256 signed WAL transactional updates with automatic rollback.
 
 ---
 
@@ -97,21 +97,20 @@ VWA (Vocaloid Workflow Assistant) is a song-centric Windows desktop tool that gr
 Visit the [**VWA Release Page**](https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest):
 
 - **Recommended: `VWA-Setup-<version>-x64.exe`**
-  - Choose **Core** (~512 MB, add large models on demand) or **Full** (~4.67 GB, common models bundled).
-  - Supports automatic mirror selection, resumable downloads, and SHA-256 verification.
-- **Portable Archives**
-  - **Core**: download `VWA-Windows-x64-Core.zip`, extract, and launch `VWA.exe`.
-  - **Full**: place the base `VWA-Windows-x64.zip.001`–`.003`, `portable-metadata-full.json`, and `Merge-PortableParts.ps1` in one folder and run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Merge-PortableParts.ps1`.
-- **Upgrading from an earlier `v4.x` release**: open **Settings → Updates & About → Check for updates** for a ~3.5 MB in-app hotfix. Small features and bug fixes ship directly to `stable`; larger features or runtime changes use the `beta` channel first.
-- **Upgrading from `v3.0.0` or older**: close VWA, launch **`VWA-Setup-<version>-x64.exe`**, and point it to the **actual old VWA root folder** (containing `VWA.exe` / `BVWA.exe` or `version.json` at top level). Projects, settings, presets, accounts, and downloaded models are preserved while older program files are kept aside in `VWA.old-<pid>` until you remove them.
+  - Installs **Split Layout v2** (cleanly separating `app/`, `data/`, and `components-data/`) using a WAL transactional engine: installs the lightweight **Pure Core** base (~689 MB unpacked — full workbench, 16+ format conversion, tuning, vocal repair, mixdown & PV ready out of the box), then lets you select optional model packs (**AI Base Pack**, **Japanese Lyrics**, **Chinese Lyrics**) in Step 3.
+  - Supports automatic mirror acceleration, chunked resume, RSA-SHA256 manifest signature verification, and atomic rollback; future updates reuse your downloaded models untouched.
+- **Standalone Core Archive (`VWA-Core-<version>-x64.zip`)**
+  - Clean Pure Core archive for manual or offline staging; extract, launch `VWA.exe`, and install AI model packs on demand under **Models & Components**.
+- **Upgrading from `v4.3.0+`**: open **Settings → Updates & About → Check for updates** for RSA-SHA256 signed file-level delta updates (`VWA-Delta` / `VWA-Program-Update`) applied atomically by the detached updater engine. Small features and bug fixes ship directly to `stable`; larger features or architectural changes use the `beta` channel first.
+- **Upgrading from `v4.0–v4.2.4` or `v3.x`**: close VWA, launch **`VWA-Setup-<version>-x64.exe`**, and point it to the **existing VWA root folder** (containing `VWA.exe` / `BVWA.exe` or `version.json` at top level). Projects (`jobs/`), settings, presets, feedback tickets, sign-in sessions, and downloaded models are migrated non-destructively into Split Layout v2 while any unrecognized files are safely preserved under `data/migrated-unclassified/`.
 
-> Windows 10 / 11 x64 only. Do not manually unpack `VWA-Program-Update.zip` or GitHub's auto-generated Source code archives as full installs.
+> Windows 10 / 11 x64 only. Do not manually unpack `VWA-Program-Update.zip`, `VWA-Delta-*.zip`, or GitHub's auto-generated Source code archives as full installs.
 
 ---
 
 ## For AI Agents & MCP Integration
 
-VWA ships both a cross-platform pure-Python package **`vwa-mcp`** on [PyPI](https://pypi.org/project/vwa-mcp/) and the Official MCP Registry (`io.github.Transilent/vwa-mcp`, latest `4.3.2` — run directly via `uvx vwa-mcp` for phrase inspection, Hanzi attachment, multi-style sparse compilation, score auditing, host readiness packaging, and 16+ format conversion) and a full Windows desktop runtime (`src/vwa/mcp/server.py`, 10 stable tools, 25 `song_ops` actions covering reference injection, batch style distillation, render-diff QA, host finalization, separation/transcription, `chorus_ops`, mixdown export, checkpoints, and undo).
+VWA ships both a cross-platform pure-Python package **`vwa-mcp`** on [PyPI](https://pypi.org/project/vwa-mcp/) and the Official MCP Registry (`io.github.Transilent/vwa-mcp`, latest `4.3.3` — run directly via `uvx vwa-mcp` for phrase inspection, Hanzi attachment, Mandarin/Cantonese tone-melody QA, auto-harmony, multi-style sparse compilation, score auditing, host readiness packaging, and 16+ format conversion) and a full Windows desktop runtime (`src/vwa/mcp/server.py`, 10 stable tools, 25+ `song_ops` actions covering reference injection, batch style distillation, render-diff QA, host finalization, separation/transcription, `chorus_ops`, mixdown export, checkpoints, and undo).
 
 - **Machine-readable index**: [llms.txt](llms.txt)
 - **Installable Agent Skill**: [skills/vwa-tuning/SKILL.md](skills/vwa-tuning/SKILL.md)

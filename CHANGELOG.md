@@ -1,5 +1,38 @@
 # Changelog
 
+## 4.3.0 — 2026-12-29
+
+### 全新安装与签名更新体系（Split Layout v2 + `VWA-Setup` v2 + Protocol v2）与 Prism Frost 液态玻璃全量重构（v4.0–v4.2.4 用户请下载 `VWA-Setup-4.3.0-x64.exe` 指向原安装目录一键无损迁移，自动保留全部工程、设置与已下载模型）
+
+#### 1. 安装、打包与更新体系全面重构（Wave 0–3 · `PM-057`–`PM-060`）
+- **Split Layout v2 三区物理分离（`layout.json`）与反遮蔽路径**：
+  - 将程序二进制（`app/`）、用户数据（`data/`：配置、任务、预设、缓存、工单）与可复用模型组件（`components-data/`）彻底分离，更新程序不再重复下载或破坏已装大模型；
+  - 统一 `CapabilityRegistry` 消除前后端/准备/修音/调音/MCP 组件预检漂移，修复 `duality` 套件误检 `uvr_inst`、单组件修复遮蔽同级文件以及共享 `ort-webgpu` 归属问题。
+- **Pure Core 纯净底座（解压约 689 MB）+ 安装向导按需模型包**：
+  - 由声明式 `packaging/pack-policy.json` 严格划定 Pure Core 与可勾选模型包（`pack_ai_base` / `pack_ja_lyrics` / `pack_zh_lyrics`）边界，彻底告别 4.67 GB 多卷全量包与手动合并脚本。
+- **全新 `VWA-Setup` v2 安装与维护引擎**：
+  - 内置 SHA-256 锁定的官方 Microsoft WebView2（`1.0.4443.33`）Prism Frost 3 步安装向导（无 WebView2 环境自动优雅回退 WPF）；
+  - 全链路 WAL 事务日志与崩溃可恢复回滚，支持 `v4.0–v4.2.4` 旧版扁平目录原地无损迁移（完整保留 `jobs/`、`config.json`、预设、反馈工单、账号会话与模型，未归类旧文件安全归档至 `data/migrated-unclassified/`）；修复 `.NET 4.8` 超过 240 字符深路径 `\\?\` 前缀不对齐导致的移动失败。
+- **Protocol v2 跨语言 RSA-SHA256 签名差量热更与 Velopack 退役**：
+  - 实现纯 Python 与 `.NET 4.8` 零外部依赖双端离线 RSA-SHA256 验签（`release-assets.json` + `release-assets.json.sig`，公钥固定于 `packaging/release-signing-keys.json`，验签失败严格以 `signature_invalid` 拒止）；
+  - 后续 `4.3.x+` 应用内更新支持基于 `app-manifest.json`（`schema: 2`）的文件级差量包 `VWA-Delta-*.zip`，由独立 `VWA-Setup.exe --apply-update` WAL 引擎原子提交；修复图形界面检查更新绕过魔搭直链、Chorus 未保存编辑被更新退出吞掉及损坏 `.segments` 断点文件无法自愈的问题；正式退役 Velopack。
+
+#### 2. 暗色优先 Prism Frost 液态玻璃 UI 重塑与稳定性根治（Wave U0–U4 · `PM-049`–`PM-056`）
+- **视觉与光学体系**：围绕 `liquid-glass-surfaces` 在 Qt 6 RHI 落地 G2 连续曲率角（Squircle）、Prism Frost 调色板、清透磨砂卡片、天际线空状态底图、Scheme C 启动卡以及指针镜面高光/弹簧微交互。
+- **统一骨架、单行变形操作岛与弹窗降维**：
+  - 收敛 `UiSurface` / `UiText` 原子组件，拆解 `Main.qml` 壳层并将全 9 页统一至 `WorkflowFormScaffold` / `DawWorkspaceScaffold` / `MasterDetailScaffold` 三套骨架；
+  - 将顶部灵动岛与底部操作条合一为统一的底部变形液态玻璃操作岛；移除低频右侧栏 `ArtifactDrawer` 并融合至左上 `SongHubPopover` 与顶栏 `StagePeekPopover`；将阻塞模态弹窗由 41 个降维至 18 个并接入全局集中模态/快捷键与 `DropArea` 隔离。
+- **根治快切页/快滚 `0xc0000005` 崩溃（`PM-056`）**：
+  - 移除 `PageLoader` / `SettingsPage` 异步孵化器（`asynchronous: false`）消除 Qt 6.10.3 `QV4::Heap::Object::prototype` 空指针崩退；消除 `core/TextEditContextMenu.qml` 循环导入、滚动时动态重建 D3D11 FBO 与陈旧 `.qmlc` 缓存污染。
+
+#### 3. 格式保真、音频输出、反馈与工单根治（`PM-046`–`PM-055`、`PM-061`）
+- **工程格式与导出保真**：
+  - 修复二进制 `.svip` 导出把中文延音符 `-` 覆写为 `啦` 的缺陷（`PM-054`）；
+  - 修复 CeVIO `.ccs` 日语罗马字读音与伴奏 24-bit 杂音（强制核验 44.1 kHz 16-bit PCM 伴奏），新增分轨 WAV 位深切换（32-bit float / 24-bit / 16-bit PCM）并优先在结果页/歌曲工作区透出已核验成品；
+  - 修复非调音双轨工程丢失和声轨、重复导入 LRC 覆盖编辑态及 3+ 人声轨核对映射（`PM-048`、`PM-055`）。
+- **音频引擎与钢琴卷帘**：修复 WASAPI 独占模式 `GetCurrentPadding` 崩溃与设备变更后会话未释放，新增钢琴卷帘纵向缩放与 WASAPI 缓冲/独占设置（`PM-046`、`PM-047`）。
+- **反馈与诊断可靠性**：统一应用内反馈网络重试/代理策略并修复工单快捷跳转；修复诊断包在重定向 `Documents\VWA Jobs` 或自定义/单任务输出目录下漏采集失败任务日志的盲区（`has_failed_job_trace: false`），并在 `child_exit` 日志事件中安全记录白名单异常类与退出码（`PM-061`）。
+
 ## 4.2.4 — 2026-12-27
 
 ### 体验升级、白盒和声与倒字协音、工单热修（v4.0.0–v4.2.3 用户可在应用内一键增量热更，约 4 MB，同步更新新版启动器）

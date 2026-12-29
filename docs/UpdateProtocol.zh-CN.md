@@ -28,15 +28,19 @@ VWA 是产品和包名变更，远程仓库及其 Release 地址仍为 `Transile
 
 已发布客户端写入的私有状态格式仍可读取。兼容标识继续保留在安装客户端读取的位置，因此界面名称变更不要求清空设置、任务或登录信息。未变化的模型文件继续原地复用。
 
-## 4.0+ 发行包型、应用内增量热更与 `VWA-Setup`
+## 4.3.0+ Split Layout v2、Pure Core 底座与 Protocol v2 签名更新
 
-自 VWA 4.0 起，官方发行统一采用 **Core 轻量版**（`VWA-Windows-x64-Core.zip`）与 **Full 完整版**（`VWA-Windows-x64.zip.001`～`.003`）双包型，并配套统一安装与维护助手 **`VWA-Setup-<version>-x64.exe`**（取代旧版 `VWA-Online-Installer-3.0.0-x64.exe` 与 `JPN` 变体）：
+自 VWA 4.3.0 起，官方发行全面升级为 **Split Layout v2 + Pure Core + Protocol v2 签名差量体系**（正式退役旧版 Velopack 与 `VWA-Windows-x64.zip.001`～`.003` 多卷全量包）：
 
-- **同运行库增量热更（如 `4.0.x` → `4.1.0`）**：当 `dependencies/manifest.json` 摘要未变时，Release 提供轻量 `VWA-Program-Update.zip`（约 3.5 MB），应用内检查更新即可校验下载并原地无损热更，无需重新下载完整包。
-- **安装后健康检查与自动回滚（v4.1+）**：`tools/update_apply.py` 在程序更新与运行库增量补丁落盘后、提交 `passed` 前执行 `verify_installed_health()`（核验必选入口、写入文件字节数与 SHA-256、`version.json` 版本/Qt 标识、运行库清单摘要及核心脚本语法）；任一校验失败自动触发 `_rollback_files()` 恢复旧文件并清理新增文件，将结构化 `error_code`、`reason`、`rolled_back` 与 `installed_version` 写入 `cache/updates/last-result.json`。
-- **底层错误码与界面文案解耦（v4.1+）**：`src/vwa/app/updater_errors.py` 维护机器可读的错误码分类与三语界面文案映射，界面不再直接暴露底层 OS 异常或堆栈，原始错误码保留于 `last-result.json` 与本机诊断摘要中。
-- **跨运行库或旧版升级（旧主版本 / `4.0.0-beta.*` / 更早版本）**：运行 `VWA-Setup-<version>-x64.exe` 指向原目录执行原地无损覆盖升级（或在新目录使用「离线数据与模型迁移」），保留所有工程、设置、预设、会话与已下载模型，并按 `migration-rules.json` 自动清理旧版废弃运行库文件。
-- **两阶段魔搭镜像校验**：每次正式发版先上传二进制附件至 `Transilent/vwa-release-mirror/<tag>/` 锁固定提交哈希，再将固定哈希的 `mirror_bases` 写入 `release-assets.json`、`portable-metadata-*.json` 与 `channels.json`，确保应用内热更与 `VWA-Setup` 均默认优先命中已校验的魔搭直链。
+- **三区分离布局（`layout.json`）**：程序二进制（`app/`）、用户可变数据（`data/`：配置、任务、预设、缓存、工单）与可复用 AI 模型组件（`components-data/`）物理分离；组件路径反遮蔽（anti-shadowing）保证局部组件修复不会遮蔽同级代码或权重。
+- **纯净核心底座 + 向导可选模型包**：发行包提供单一 **`VWA-Core-<version>-x64.zip`**（Pure Core，解压约 689 MB，声明式边界由 `packaging/pack-policy.json` 与 `pack-manifest.json` 定义）与统一安装/维护引擎 **`VWA-Setup-<version>-x64.exe`**（内置官方 WebView2 Prism Frost 向导 + 无依赖 WPF 兜底 + WAL 原子事务与崩溃恢复）；用户可在安装第 3 步按需勾选下载 `pack_ai_base` / `pack_ja_lyrics` / `pack_zh_lyrics`。
+- **Protocol v2 跨语言 RSA-SHA256 签名与差量热更**：`release-assets.json` 配对 `release-assets.json.sig`（由纯 Python 标准库与 `.NET 4.8` `ManifestVerifier.cs` 双端离线验签，公钥固定于 `packaging/release-signing-keys.json`，验签失败严格以 `signature_invalid` 拒止）；`v4.3.0+` 客户端应用内更新优先拉取基于 `app-manifest.json`（`schema: 2`）生成的文件级差量包 `VWA-Delta-<from>-to-<to>.zip`（或 `VWA-Program-Update.zip`），退出后由独立的 `VWA-Setup.exe --apply-update --transaction <uuid>` WAL 引擎原子提交并支持自动回滚，已下载模型不受影响。
+- **`v4.0–v4.2.4` 旧版切口迁移（`cutover` 模式）**：v4.3.0 顶层维持 `channels.json` `schema: 1` 与 `full_package_required: true`，引导 `v4.0–v4.2.4` 旧版用户下载 `VWA-Setup-<version>-x64.exe` 指向原扁平根目录执行无损原地迁移（保留所有工程、设置、预设、工单、账号与模型，未归类文件安全留存于 `data/migrated-unclassified/`）。
+- **两阶段魔搭镜像与不可变修订锁定**：`tools/release_orchestrator.py` 先上传二进制附件至 `Transilent/vwa-release-mirror/<tag>/` 锁 40 位 `rev_payload` 并做匿名 SHA-256 / Range 206 核验，再上传元数据与签名锁 `rev_meta` 并将 `channels.json` 指向 `rev_meta`。
+
+## 历史：4.0–4.2.4 扁平包型与同运行库热更
+
+VWA 4.0–4.2.4 曾采用 `VWA-Windows-x64-Core.zip` 与 `VWA-Windows-x64.zip.001`～`.003` 双包型以及同运行库 `VWA-Program-Update.zip`（由 `tools/update_apply.py` 执行安装后 `verify_installed_health()` 健康校验与 `_rollback_files()` 回滚，错误码映射位于 `src/vwa/app/updater_errors.py`）。相关冻结兼容素材保存在 `tests/fixtures/legacy-update-clients/` 中持续回归。
 
 ## 历史：3.0.0 二跳全量迁移器与在线引导安装器
 

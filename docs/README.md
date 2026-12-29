@@ -1,6 +1,6 @@
 # VWA Documentation Index
 
-Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VWA 4.x · v4.2 stable baseline)**.
+Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VWA 4.x · v4.3 Split Layout & Liquid Glass baseline)**.
 
 ---
 
@@ -13,7 +13,7 @@ Welcome to the canonical documentation hub for **Vocaloid Workflow Assistant (VW
 - [Interface Languages (EN)](InterfaceLanguages.en.md) · [界面语言 (ZH)](InterfaceLanguages.zh-CN.md) · [Startup Experience (ZH)](StartupExperience.zh-CN.md)
 
 ## 2. Contributors & What to Build Next
-- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — Stage 1 (v4.1), Stage 1–4B, White-Box Vocal Pivot Phase A–D, real-material & multi-agent E2E Wave 1–4, **`v4.2.0` stable**, and **`vwa-mcp 4.3.2`** (25 `song_ops`, PyPI / Official MCP Registry) shipped; next: v4.3 testing/gates modernization & acoustic research
+- [Roadmap (`ROADMAP.md`)](ROADMAP.md) — Stage 1 (v4.1), Stage 2 (v4.2 White-Box Vocal Pivot), Stage 3 (v4.3 Prism Frost Liquid Glass UI, Split Layout v2, `VWA-Setup` v2 WAL & Protocol v2 signed delta updates), and **`vwa-mcp 4.3.3`** (PyPI / Official MCP Registry) shipped; next: v4.4 acoustic priors & benchmarks
 - [Contributing & Next Tracks (EN)](../CONTRIBUTING.md) · [贡献规范与推荐方向 (ZH)](../CONTRIBUTING.zh-CN.md)
 - [Developer Quickstart Guide (ZH)](DeveloperGuide.zh-CN.md)
 - [Agent & Contributor Constitution (`AGENTS.md`)](../AGENTS.md) · [Claude Code Entry (`CLAUDE.md`)](../CLAUDE.md) · [Scout-Before-Build Skill](../.agents/skills/vwa-tech-scout/SKILL.md)
