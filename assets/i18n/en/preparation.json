@@ -385,6 +385,8 @@
   "自定义准备预设已移除；本机历史文件仍保留。": "Removed the custom preparation preset; local history files are preserved.",
   "节点坐标无效。": "Invalid node coordinates.",
   "英文识别": "English recognition",
+  "未单独填写和声歌词时，按时间对齐从主唱参考歌词自动填充和声空白与语气占位。": "When harmony lyrics are left blank, time-align and fill unlyriced or filler harmony notes from the lead lyrics.",
+  "根据主唱歌词填充和声歌词（实验）": "Fill harmony lyrics from lead (Experimental)",
   "补充和声歌词": "Add harmony lyrics",
   "诊断与反馈": "Diagnose & Report",
   "请先放入歌曲或粘贴 B 站链接": "Drop a song or paste a Bilibili link first",

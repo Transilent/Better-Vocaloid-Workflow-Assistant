@@ -142,6 +142,39 @@ def lead_check_context(job, request):
             or receipt.get('output_sha256',{}).get('pitch.npz')!=file_hash(sidecar)):return None
     return {'pitch':load_pitch(sidecar),'audio':job/'audio/lead.wav','intervals':report['intervals']}
 
+
+def lead_lyric_context(job, request):
+    """Return hash-verified lead notes for experimental backing lyric filling."""
+    from vwa.app.common import completed_voice
+    from vwa.formats.midi_io import review_midi_notes
+
+    if not bool(request.get('backing_fill_from_lead', False)):
+        return None
+    if not request.get('recognize_lyrics', True):
+        return None
+    if str(request.get('backing_lyrics', '') or '').strip():
+        return None
+    lead_ref = clean_lyrics(request.get('lyrics', ''), language=request['language'])
+    if not lead_ref:
+        return None
+    if not completed_voice(job, request, 'lead'):
+        return None
+    lead_midi = job / 'midi/lead/lead.mid'
+    lead_report = job / 'midi/lead/report.json'
+    if not lead_midi.is_file() or not lead_report.is_file():
+        return None
+    try:
+        receipt = json.loads(lead_report.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    expected_hash = (receipt.get('output_sha256') or {}).get('mid')
+    if expected_hash and expected_hash != file_hash(lead_midi):
+        return None
+    lead_notes = review_midi_notes(lead_midi)
+    if not lead_notes:
+        return None
+    return {'lead_notes': lead_notes, 'lead_reference': lead_ref}
+
 # Windows spawn executes this module in each ASR/slicer worker. Apply the
 # runtime paths there too, before the worker target starts loading models.
 if os.environ.get("VOCALFLOW_V2M_ROOT"):
@@ -258,7 +291,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
             reference_lyrics,
             pitch_available=True,
             peer=lead_check_context(job,request) if voice=='backing' else None,
-            voice=voice)
+            voice=voice,
+            backing_lyric_context=lead_lyric_context(job,request) if voice=='backing' else None)
     # ONNX and llama native libraries use the same locations as run.bat.
     os.environ["PATH"] = os.pathsep.join([str(root / "python"), str(root / "python/DLLs"),
                                          str(qwen_bin(root)), os.environ.get("PATH", "")])

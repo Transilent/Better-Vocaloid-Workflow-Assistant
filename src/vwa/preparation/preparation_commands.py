@@ -41,7 +41,7 @@ _TEXT = {'score_path': 4096, 'source': 4096, 'lyrics': 65536, 'backing_lyrics': 
          'lyrics_lookup': 4096}
 _BOOL = {'injection_pitch', 'injection_backing', 'injection_standard_vpr',
          *('injection_' + key for key in workflow.REFERENCE_FLAGS),
-         'suppress_shared_notes', 'recognize_lyrics', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
+         'suppress_shared_notes', 'recognize_lyrics', 'backing_fill_from_lead', 'include_instrumental', 'export_pitch', 'analysis_dereverb', 'advanced_expanded',
          *workflow.REFERENCE_FLAGS, *workflow.REFERENCE_DETAIL_DEFAULTS}
 _FORMATS = {'project_formats': PROJECT_FORMATS, 'audio_formats': ('wav', 'flac', 'mp3', 'ogg')}
 _FIELDS = {'preparation_mode': 'transcribe', 'score_path': '', 'injection_density': 'editable',
@@ -53,7 +53,7 @@ _FIELDS = {'preparation_mode': 'transcribe', 'score_path': '', 'injection_densit
            'lyrics_lookup': '', 'advanced_expanded': False}
 _PERSIST_OPTION_KEYS = (
     'partition_policy', 'suppress_shared_notes',
-    'language', 'recognize_lyrics', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
+    'language', 'recognize_lyrics', 'backing_fill_from_lead', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version', 'auto_harmony_mode',
     'audio_formats', 'wav_bit_depth', 'project_export_enabled', 'audio_export_enabled', 'export_pitch', 'analysis_dereverb',
@@ -683,7 +683,8 @@ def _job_arguments(draft):
     execution = workflow.execution_options(options, midi_enabled=data['target'] != 'separation')
     if injection:
         execution.update(injection=injection, audio_formats=['wav'], wav_bit_depth='float32', audio_export_enabled=True,
-                         expression_tier='pitch_only', reference_mode='local', analysis_dereverb=False)
+                         expression_tier='pitch_only', reference_mode='local', analysis_dereverb=False,
+                         backing_fill_from_lead=False)
     single_sep = 'duality' if draft.separator_model == 'duality_karaoke' else draft.separator_model
     return dict(
         lyrics='' if injection else data['lyrics'], backing_lyrics='' if injection else data['backing_lyrics'],

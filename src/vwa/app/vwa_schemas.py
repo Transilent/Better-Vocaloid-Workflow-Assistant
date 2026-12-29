@@ -85,6 +85,7 @@ def _build_models():
         imported_stems: Any = None
         midi_steps: int = Field(default=8, ge=1, le=256)
         backing_lyrics: str = ""
+        backing_fill_from_lead: bool = False
         remember: bool = True
         local_music: Any = None
         roformer_device: str = "auto"

@@ -76,11 +76,13 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
                reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True,
                partition_policy=None, suppress_shared_notes=None, backing_reference=None, injection=None,
-               auto_harmony_mode='none', wav_bit_depth='float32'):
+               auto_harmony_mode='none', wav_bit_depth='float32', backing_fill_from_lead=False):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     if type(analysis_dereverb) is not bool:
         raise ValueError("分析去混响开关必须为布尔值。")
+    if type(backing_fill_from_lead) is not bool:
+        raise ValueError("和声主唱歌词填充开关必须为布尔值。")
     if partition_policy is not None:
         from vwa.preparation.separation_artifacts import normalize_partition_policy
         partition_policy = normalize_partition_policy(partition_policy)
@@ -274,6 +276,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         **({'suppress_shared_notes': suppress_shared_notes} if suppress_shared_notes is not None else {}),
         **({'reference_calibration':saved_path(reference_calibration)} if reference_calibration else {}),
         "midi_steps": int(midi_steps), "bpm": bpm, "backing_lyrics": clean_lyrics(backing_lyrics, language=language),
+        **({'backing_fill_from_lead': True} if backing_fill_from_lead else {}),
         'auto_harmony_mode': auto_harmony_mode,
         'project_formats':projects,'svp_version':svp_version,'audio_formats':audios,'wav_bit_depth':wav_bit_depth,'export_pitch':bool(export_pitch),
         'project_export_enabled':bool(projects),'audio_export_enabled':bool(audios),

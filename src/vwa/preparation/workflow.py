@@ -59,6 +59,7 @@ def requires_world(options):
 
 
 DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi', 'yue_lyric_mode': 'hanzi',
+                   'backing_fill_from_lead': False,
                    'voice_mode': 'dual', 'midi_steps': 8, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
                    'analysis_dereverb': True, 'partition_policy': DEFAULT_PARTITION_POLICY, 'suppress_shared_notes': True,
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
@@ -106,7 +107,7 @@ def validate_options(options):
                    svp_version=SVP_VERSIONS, wav_bit_depth=WAV_BIT_DEPTHS, auto_harmony_mode=AUTO_HARMONY_MODES,
                    performance_style=tuple(PRESETS),
                    style_scope=('lead','all_vocals'))
-    if any(result[key] not in values for key, values in choices.items()) or type(result['recognize_lyrics']) is not bool or type(result['analysis_dereverb']) is not bool:
+    if any(result[key] not in values for key, values in choices.items()) or type(result['recognize_lyrics']) is not bool or type(result['analysis_dereverb']) is not bool or type(result['backing_fill_from_lead']) is not bool:
         raise ValueError('预设中的语言、模型或设备参数无效。')
     single_sep = options.get('single_separator')
     if single_sep is not None:

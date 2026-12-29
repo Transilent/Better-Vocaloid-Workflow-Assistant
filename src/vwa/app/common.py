@@ -636,9 +636,24 @@ def inference_inputs(job, request, voice):
                     analysis_audio_hash = dry_hash
     except (OSError, ValueError, TypeError):
         pass
+    backing_fill = None
+    if (voice == 'backing' and recognize and bool(request.get('backing_fill_from_lead', False))
+            and not str(request.get('backing_lyrics', '') or '').strip()
+            and str(request.get('lyrics', '') or '').strip()):
+        from vwa.tuning.backing_lyric_alignment import ALGORITHM_VERSION as BACKING_LYRIC_ALIGN_VERSION
+        lead_midi_file = Path(job) / 'midi/lead/lead.mid'
+        lead_quality_file = Path(job) / 'midi/lead/lead.quality.json'
+        backing_fill = {
+            'enabled': True,
+            'algorithm_version': BACKING_LYRIC_ALIGN_VERSION,
+            'lead_lyrics': request.get('lyrics', ''),
+            'lead_midi': file_hash(lead_midi_file) if lead_midi_file.is_file() else None,
+            'lead_quality': file_hash(lead_quality_file) if lead_quality_file.is_file() else None,
+        }
     return {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'audio': audio_hash,
             **({'analysis_audio': analysis_audio_hash} if analysis_audio_hash else {}),
             **({'cross_voice': cross_voice} if cross_voice else {}),
+            **({'backing_fill_from_lead': backing_fill} if backing_fill else {}),
             'worker_code': {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'worker_version': MIDI_WORKER_VERSION},
             **({'pitch_adapter': MIDI_PITCH_ADAPTER_VERSION} if analyze_pitch and (backend / 'backend-version.json').is_file() else {}),
             **({'transcription_adapter': MIDI_TRANSCRIPTION_ADAPTER_VERSION}

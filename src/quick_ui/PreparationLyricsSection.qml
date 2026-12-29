@@ -214,6 +214,16 @@ PreparationControls.Group {
                 }
             }
         }
+        PreparationControls.Toggle {
+            objectName: "preparationBackingFillFromLead"
+            visible: !page.injecting && page.draft.voice_mode !== "single"
+            theme: page.theme
+            checked: !!page.draft.backing_fill_from_lead
+            enabled: !page.locked && !!page.draft.recognize_lyrics && !backingLyrics.text.trim().length
+            text: page.t("根据主唱歌词填充和声歌词（实验）")
+            helpText: page.t("未单独填写和声歌词时，按时间对齐从主唱参考歌词自动填充和声空白与语气占位。")
+            onToggled: page.set("backing_fill_from_lead", checked)
+        }
         PreparationControls.Action {
             quiet: true; leadingGlyph: "plus"
             text: page.t("补充和声歌词")

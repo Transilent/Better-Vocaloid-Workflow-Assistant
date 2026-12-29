@@ -1456,14 +1456,15 @@ def english_alignment_fallback(chunks, sr, outcome):
     return fallback
 
 
-def install(language, audio_path, report_path, reference_text='', *, pitch_available=True, peer=None, voice=None):
+def install(language, audio_path, report_path, reference_text='', *, pitch_available=True, peer=None, voice=None, backing_lyric_context=None):
     global _state, _installed
     _state = {'language': language, 'audio': audio_path, 'report': report_path, 'syllables': [], 'unvoiced': [],
               'aligned_phonemes': [], 'tail_proposals': [],
               'reference':reference_text, 'alignment_retries': [], 'voiced_pause_retries': [],
               'alignment_retry':None, 'pitch_available':pitch_available, 'peer':peer,'write_pitch':False,
               'note_boundary_checks':[],'confirmed_boundaries':[],
-              'english_alignment': None, 'voice': voice}
+              'english_alignment': None, 'voice': voice,
+              'backing_lyric_context': backing_lyric_context}
     if _installed:
         return
     from inference.API import game_api, lfa_api
@@ -1648,6 +1649,21 @@ def install(language, audio_path, report_path, reference_text='', *, pitch_avail
             from vwa.tuning.vocal_partition import suppress_shared_notes
             result,report['cross_voice_exclusions']=suppress_shared_notes(result,pitch,_state['peer'],_state['audio'])
             report['output_notes']=len(result)
+        backing_ctx = _state.get('backing_lyric_context')
+        if _state.get('voice') == 'backing' and backing_ctx is not None and result:
+            from vwa.tuning.backing_lyric_alignment import fill_backing_lyrics_from_lead
+            result, transfer_report = fill_backing_lyrics_from_lead(
+                result,
+                backing_ctx['lead_notes'],
+                language=_state['language'],
+                lead_reference=backing_ctx.get('lead_reference', ''),
+            )
+            report['backing_lyric_transfer'] = transfer_report
+            print(
+                f"和声歌词填充（实验）：根据主唱对齐写入 {transfer_report['filled_count']} 个和声音节"
+                f"（全局时偏 {transfer_report['shift_seconds']:+.3f}s，状态={transfer_report['shift_status']}）。",
+                flush=True,
+            )
         report['aligned_coverage']=aligned_coverage_gaps(result,_state['syllables'],pitch,
             report['removed']+report['cross_voice_exclusions'])
         report['syllables'] = _state['syllables']
