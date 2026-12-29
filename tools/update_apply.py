@@ -151,7 +151,7 @@ class _ApplicationLock:
 
 def application_lock(root, *, lock_class):
     """Interlock canonical and released launchers without moving a live lock."""
-    folder = Path(root) / 'cache'
+    folder = _update_data(root) / 'cache'
     folder.mkdir(parents=True, exist_ok=True)
     held = []
     for name in ('VWA.lock',):
@@ -348,6 +348,27 @@ def validate_destination(root, name):
     return path
 
 
+def _application_root():
+    # restart_to_apply launches the staged helper with the trusted app as cwd.
+    script = Path(__file__).resolve()
+    return Path.cwd().resolve() if script.name == 'apply_helper.py' else script.parents[1]
+
+
+def _update_layout(root):
+    app = _application_root()
+    if Path(root).resolve() != app or not (app / 'src/vwa/__init__.py').is_file():
+        return None
+    if str(app / 'src') not in sys.path:
+        sys.path.insert(0, str(app / 'src'))
+    from vwa import LAYOUT
+    return LAYOUT if LAYOUT.app_root.resolve() == app else None
+
+
+def _update_data(root):
+    layout = _update_layout(root)
+    return layout.data_root if layout else Path(root)
+
+
 def _plan_root(plan_path):
     """Derive the installation from its staging location, never from JSON."""
     plan_path = Path(plan_path).absolute()
@@ -357,7 +378,8 @@ def _plan_root(plan_path):
         raise ValueError('更新计划不属于助手的暂存目录。')
     root = updates.parent.parent.resolve()
     validate_destination(root, plan_path.relative_to(root).as_posix())
-    return root
+    app = _application_root()
+    return app if _update_data(app).resolve() == root else root
 
 
 def _read_plan(plan_path):
@@ -372,7 +394,7 @@ def _read_plan(plan_path):
 
 
 def _clear_pending(root, plan_path):
-    path = validate_destination(root, 'cache/updates/pending.json')
+    path = validate_destination(_update_data(root), 'cache/updates/pending.json')
     try:
         receipt = json.loads(path.read_text(encoding='utf-8-sig'))
     except FileNotFoundError:
@@ -387,7 +409,7 @@ def _clear_pending(root, plan_path):
 
 def _clear_bytecode_cache(root):
     try:
-        path = validate_destination(root, 'cache/pycache')
+        path = validate_destination(_update_data(root), 'cache/pycache')
         shutil.rmtree(_native(path), ignore_errors=True)
     except (OSError, ValueError, RuntimeError):
         pass
@@ -510,7 +532,7 @@ def _should_preserve_pending(code: str, *, rolled_back: bool = False, touched: b
 
 
 def _write_result(root, result):
-    path = validate_destination(root, 'cache/updates/last-result.json')
+    path = validate_destination(_update_data(root), 'cache/updates/last-result.json')
     name = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
@@ -555,7 +577,7 @@ def _mark_superseded(root, plan_path, plan, installed, message):
     except OSError:
         pass
     try:
-        diagnostic_path = validate_destination(root, 'cache/updates/pending-rejected.json')
+        diagnostic_path = validate_destination(_update_data(root), 'cache/updates/pending-rejected.json')
         payload = {
             'state': 'superseded', 'error_code': 'target_not_newer', 'reason': 'target_not_newer',
             'plan': str(plan_path), 'version': plan.get('version'),
@@ -879,11 +901,15 @@ def installation_busy(root):
                 msvcrt.locking(stream.fileno(),msvcrt.LK_UNLCK,1)
             return False
         except OSError: return True
+    layout = _update_layout(root)
+    components = layout.components_root if layout else root
+    jobs = layout.default_jobs_root if layout else root / 'jobs'
+    root = _update_data(root)
     if locked(root/'cache/updates'): return '另一个更新安装器正在运行。'
-    if locked(root/'dependencies/optional/bs-roformer'): return '分离组件仍在安装或使用中。'
+    if locked(components/'dependencies/optional/bs-roformer'): return '分离组件仍在安装或使用中。'
     for name in ('bilibili','xiaohongshu'):
         if locked(root/'cache/publish-browser'/name): return '请先关闭上传和登录窗口。'
-    roots = {root/'jobs'}
+    roots = {jobs}
     candidates = []
     for name in ('cache/workspace.json', 'cache/ui-state.json', 'config.json'):
         try:
@@ -899,6 +925,11 @@ def installation_busy(root):
         candidates.append(storage.get('default_jobs_dir') if isinstance(storage, dict) else state.get('output_directory'))
     for value in candidates:
         if not isinstance(value, str) or not value:
+            continue
+        if value == '@jobs' or value.startswith('@jobs/'):
+            path = (jobs / value[6:]).resolve()
+            if path.is_relative_to(jobs):
+                roots.add(path)
             continue
         path = (root/value[2:]).resolve() if value.startswith('@/') else Path(value)
         if value.startswith('@/') and not path.is_relative_to(root):
@@ -1004,9 +1035,9 @@ def prepare_program_update(version, item, root, progress=lambda *args: None, che
     runtime_sha = sha(root / 'dependencies/manifest.json')
     if item.get('runtime_sha256') != runtime_sha:
         raise ValueError('此更新包与当前运行库不匹配，请使用兼容更新工具。')
-    cache = validate_destination(root, 'cache/updates')
+    cache = validate_destination(_update_data(root), 'cache/updates')
     cache.mkdir(parents=True, exist_ok=True)
-    folder = validate_destination(root, 'cache/updates/downloads')
+    folder = validate_destination(_update_data(root), 'cache/updates/downloads')
     selected = dict(item, version=version)
     selected['url'] = ('https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v'
                        + quote(version, safe='') + '/' + quote(program_name(item), safe=''))
@@ -1092,7 +1123,7 @@ def _write_pending(root, plan, version):
     plan = Path(plan).resolve()
     plan_raw = plan.read_bytes()
     receipt = {'plan': str(plan), 'version': version, 'plan_sha256': hashlib.sha256(plan_raw).hexdigest()}
-    path = validate_destination(root, 'cache/updates/pending.json')
+    path = validate_destination(_update_data(root), 'cache/updates/pending.json')
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
@@ -1127,9 +1158,9 @@ def prepare_runtime_patch(version, item, root, progress=lambda *args: None, chec
     runtime_sha = sha(root / 'dependencies/manifest.json')
     if item['source_runtime_sha256'] != runtime_sha:
         raise ValueError('当前运行库与增量补丁的源版本不匹配，请使用完整便携包。')
-    cache = validate_destination(root, 'cache/updates')
+    cache = validate_destination(_update_data(root), 'cache/updates')
     cache.mkdir(parents=True, exist_ok=True)
-    folder = validate_destination(root, 'cache/updates/downloads')
+    folder = validate_destination(_update_data(root), 'cache/updates/downloads')
     selected = dict(item, version=version)
     selected['url'] = ('https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/download/v'
                        + quote(version, safe='') + '/' + quote(runtime_patch_name(item), safe=''))
@@ -1347,7 +1378,7 @@ def apply_runtime_patch(plan_path):
 def cleanup_stale_stages(root, *, keep_plan=None):
     """Prune old update staging directories and superseded downloads safely."""
     root = Path(root).resolve()
-    cache = root / 'cache/updates'
+    cache = _update_data(root) / 'cache/updates'
     if not cache.is_dir() or cache.is_symlink() or cache.is_junction():
         return 0
     keep_stage = None
@@ -1435,7 +1466,7 @@ def main():
         version = plan.get('version')
         if version is None:
             try:
-                pending = json.loads((root / 'cache/updates/pending.json').read_text(encoding='utf-8-sig'))
+                pending = json.loads((_update_data(root) / 'cache/updates/pending.json').read_text(encoding='utf-8-sig'))
                 if Path(pending['plan']).resolve() == args.plan.resolve():
                     version = pending.get('version')
             except (OSError, ValueError, KeyError, TypeError):
@@ -1449,7 +1480,7 @@ def main():
         version = plan.get('version')
         if version is None:
             try:
-                pending = json.loads((root / 'cache/updates/pending.json').read_text(encoding='utf-8-sig'))
+                pending = json.loads((_update_data(root) / 'cache/updates/pending.json').read_text(encoding='utf-8-sig'))
                 if Path(pending['plan']).resolve() == args.plan.resolve():
                     version = pending.get('version')
             except (OSError, ValueError, KeyError, TypeError):
@@ -1477,7 +1508,8 @@ def main():
     if not preserve_pending:
         _clear_pending(root, args.plan)
     _write_result(root, result)
-    launcher = root / 'VWA.exe'
+    layout = _update_layout(root)
+    launcher = (layout.install_root if layout and layout.mode.startswith('split_') else root) / 'VWA.exe'
     if parents_exited and launcher.is_file():
         subprocess.Popen([str(launcher)], cwd=root, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     return 0 if result['state'] == 'passed' else 1

@@ -3,11 +3,25 @@ setlocal
 cd /d "%~dp0"
 
 set "VWA_ROOT=%CD%"
+if exist "%VWA_ROOT%\layout.json" set "VWA_ROOT=%CD%\app"
+if not exist "%CD%\layout.json" if not exist "%VWA_ROOT%\src\launch.py" if exist "%CD%\current\src\launch.py" set "VWA_ROOT=%CD%\current"
+if not exist "%VWA_ROOT%\src\launch.py" if exist "%CD%\app\src\launch.py" set "VWA_ROOT=%CD%\app"
+set "VWA_LOG_ROOT=%VWA_ROOT%"
+if exist "%VWA_ROOT%\..\Update.exe" set "VWA_LOG_ROOT=%LOCALAPPDATA%\VWA-Data"
+if exist "%VWA_ROOT%\..\Update.exe" if exist "%VWA_ROOT%\..\.portable" set "VWA_LOG_ROOT=%VWA_ROOT%\..\data"
+if exist "%VWA_ROOT%\..\layout.json" (
+    "%VWA_ROOT%\dependencies\vocal2midi\python\python.exe" -B -c "import os,sys; sys.path.insert(0,os.path.join(os.environ['VWA_ROOT'],'src')); import vwa"
+    if errorlevel 1 exit /b 1
+    set "VWA_LOG_ROOT=%VWA_ROOT%\..\data"
+)
+if defined BVWA_DATA_DIR set "VWA_LOG_ROOT=%BVWA_DATA_DIR"
+if defined VWA_DATA_DIR set "VWA_LOG_ROOT=%VWA_DATA_DIR"
+if not exist "%VWA_LOG_ROOT%" mkdir "%VWA_LOG_ROOT%"
 set "VWA_PYTHON=%VWA_ROOT%\dependencies\vocal2midi\python\python.exe"
 set "VWA_QT6=%VWA_ROOT%\runtime\qt6"
-set "VWA_QUICK_LOG=%VWA_ROOT%\quick-launch.log"
+set "VWA_QUICK_LOG=%VWA_LOG_ROOT%\quick-launch.log"
 set "PYTHONUTF8=1"
-set "PYTHONPYCACHEPREFIX=%VWA_ROOT%\cache\pycache"
+set "PYTHONPYCACHEPREFIX=%VWA_LOG_ROOT%\cache\pycache"
 set "PYTHONNOUSERSITE=1"
 
 if not exist "%VWA_PYTHON%" goto missing_python

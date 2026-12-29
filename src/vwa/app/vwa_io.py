@@ -113,15 +113,8 @@ def installation_version_data(root):
 @lru_cache(maxsize=16)
 def bundled_export_module(root, name):
     """Load an existing export runtime module without leaving it on sys.path."""
-    from vwa.app.vwa_paths import effective_components_root
-    comp_root = effective_components_root(root)
-    candidates = [Path(root) / "dependencies/export"]
-    if comp_root != Path(root).resolve():
-        candidates.insert(0, comp_root / "dependencies/export")
-    explicit = os.environ.get("VWA_EXPORT_RUNTIME", "").strip()
-    if explicit:
-        candidates.append(Path(explicit))
-    runtime = next((p.resolve() for p in candidates if p.is_dir()), None)
+    from vwa.app.vwa_paths import export_runtime_dir
+    runtime = export_runtime_dir(root, required=name.split('.')[0] + '/__init__.py')
     if runtime is None:
         raise ImportError("VWA export runtime is missing")
     with _EXPORT_IMPORT_LOCK:

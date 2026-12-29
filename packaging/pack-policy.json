@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "packs": {
+    "core": {
+      "mandatory": true,
+      "selected_by_default": true,
+      "individual_only": false,
+      "components": [
+        "ffmpeg",
+        "export_engine",
+        "expression"
+      ]
+    },
+    "pack_ai_base": {
+      "mandatory": false,
+      "selected_by_default": true,
+      "individual_only": false,
+      "components": [
+        "ort_webgpu",
+        "duality_kara2",
+        "game",
+        "rmvpe",
+        "tifa"
+      ]
+    },
+    "pack_ja_lyrics": {
+      "mandatory": false,
+      "selected_by_default": true,
+      "individual_only": false,
+      "components": [
+        "romaji_asr",
+        "kashi_g2p"
+      ]
+    },
+    "pack_zh_lyrics": {
+      "mandatory": false,
+      "selected_by_default": false,
+      "individual_only": false,
+      "components": [
+        "chinese",
+        "qwen_runtime"
+      ]
+    },
+    "pack_optional": {
+      "mandatory": false,
+      "selected_by_default": false,
+      "individual_only": true,
+      "components": [
+        "uvr_inst",
+        "builtin",
+        "dereverb_foxjoy",
+        "roformer_onnx",
+        "jizura_pv",
+        "roformer"
+      ]
+    }
+  }
+}

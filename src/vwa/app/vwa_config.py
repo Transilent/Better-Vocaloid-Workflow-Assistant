@@ -24,7 +24,7 @@ from vwa.app.vwa_io import (
 )
 from vwa.app.i18n import normalize_language
 from vwa.state import legacy_reader
-from vwa.app.vwa_paths import DATA_ROOT, ROOT
+from vwa.app.vwa_paths import DATA_ROOT, ROOT, app_resource, effective_data_root
 
 CONFIG_SCHEMA_VERSION = 4
 _CONFIG_CACHE = StatCache()
@@ -191,7 +191,7 @@ def _clean_obsolete_fields(doc: dict[str, Any]) -> bool:
 
 
 def save_config_changes(changes, root=None):
-    root = Path(os.path.abspath(DATA_ROOT if root is None else root))
+    root = effective_data_root(Path(os.path.abspath(DATA_ROOT if root is None else root)))
     target = root / 'config.json'
     with exclusive_sidecar(root / 'config.json.lock', blocking=True):
         current, warnings, prior_version, _ = _cached_config(root)
@@ -326,9 +326,9 @@ def _read_config(root):
         if not example.is_file():
             example = root / 'config.example.json'
         if not example.is_file():
-            example = ROOT / 'packaging/config.example.json'
+            example = app_resource('packaging/config.example.json')
         if not example.is_file():
-            example = ROOT / 'config.example.json'
+            example = app_resource('config.example.json')
         raw = legacy_reader.read_object(example)
     elif source == 'corrupt':
         if not validation_state['non_dict']:
@@ -370,7 +370,7 @@ def _backup_config(path, prior_version):
 
 def load_validated_config(root=DATA_ROOT, *, persist_migration=False) -> tuple[dict[str, Any], list[str]]:
     """Read and validate configuration with optional locked migration."""
-    root = Path(os.path.abspath(root))
+    root = effective_data_root(Path(os.path.abspath(root)))
     clean, warnings, prior_version, migrated = _cached_config(root)
     needs_write = prior_version is not None and (
         type(prior_version) is not int

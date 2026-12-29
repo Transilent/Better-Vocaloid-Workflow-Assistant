@@ -57,10 +57,16 @@ def optional_packages(root: Path | None, spec: dict[str, Any] | None,
         path = Path(packages).resolve()
     elif root is not None and spec:
         try:
-            path = (root / spec['install']['root']
-                    / spec['install']['packages']).resolve()
-            if not (root / spec['install']['root']).resolve().is_relative_to(root.resolve()):
-                return None
+            from vwa.app.vwa_paths import effective_components_root
+            relative = Path(spec['install']['root']) / spec['install']['packages']
+            path = None
+            for base in (effective_components_root(root), root):
+                candidate = (base / relative).resolve()
+                if not candidate.is_relative_to(base.resolve()):
+                    return None
+                if candidate.is_dir() and any(candidate.iterdir()):
+                    path = candidate
+                    break
         except (KeyError, TypeError, OSError, ValueError):
             return None
     else:

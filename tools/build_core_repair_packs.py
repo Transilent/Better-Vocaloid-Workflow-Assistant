@@ -18,6 +18,16 @@ DATASET = "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror"
 TREE = "https://www.modelscope.cn/api/v1/datasets/Transilent/vwa-release-mirror/repo/tree"
 
 
+def repair_member(member):
+    # Preserve the metadata of the published Qwen archive in both build modes.
+    qwen = member.startswith('VWA/dependencies/vocal2midi/inference/qwen3asr_dml/bin/')
+    entry = zipfile.ZipInfo(member, (2026, 12, 13, 0, 0, 0) if qwen else (1980, 1, 1, 0, 0, 0))
+    entry.create_system = 0
+    entry.compress_type = zipfile.ZIP_DEFLATED
+    entry.external_attr = (0o600 if qwen else 0o100644) << 16
+    return entry
+
+
 def build_pack_from_dir(source_dir, items, destination):
     """Build a verified standalone repair ZIP directly from a local VWA runtime directory."""
     source_dir = Path(source_dir).resolve()
@@ -31,9 +41,7 @@ def build_pack_from_dir(source_dir, items, destination):
                 if src_file.stat().st_size != item['bytes']:
                     raise ValueError(f'Wrong runtime input size: {item["file"]}')
                 member = 'VWA/' + item['file']
-                entry = zipfile.ZipInfo(member)
-                entry.compress_type = zipfile.ZIP_DEFLATED
-                entry.external_attr = 0o100644 << 16
+                entry = repair_member(member)
                 digest = hashlib.sha256()
                 with src_file.open('rb') as src, pack.open(entry, 'w') as out:
                     while chunk := src.read(1024**2):
@@ -60,9 +68,7 @@ def build_pack(archive, items, destination):
                 member = 'VWA/' + item['file']
                 if archive.getinfo(member).file_size != item['bytes']:
                     raise ValueError(f'Wrong release input size: {member}')
-                entry = zipfile.ZipInfo(member)
-                entry.compress_type = zipfile.ZIP_DEFLATED
-                entry.external_attr = 0o100644 << 16
+                entry = repair_member(member)
                 digest = hashlib.sha256()
                 with archive.open(member) as src, pack.open(entry, 'w') as out:
                     while chunk := src.read(1024**2):
@@ -112,13 +118,33 @@ def verify_public(built, out, revision):
     return {'core_repair_packs': built}
 
 
+def repair_pin(key, items):
+    if key == 'qwen_runtime':
+        return ops.feature_components._runtime_inventory_sha(items)
+    return ops._core_inventory_pin(items)
+
+
+def repair_items(key, entries):
+    if key == 'qwen_runtime':
+        data = json.loads((ROOT / 'components/runtime-features.json').read_text(encoding='utf-8'))
+        items = data['features']['chinese']['runtime_files']
+        pins = {row['file']: (row['bytes'], row['sha256']) for row in entries}
+        if any(pins.get(row['file']) != (row['bytes'], row['sha256']) for row in items):
+            raise ValueError('Qwen runtime inventory mismatch')
+        return items
+    selectors = ops._CORE_FILES[key]
+    return [item for item in entries if any(
+        item['file'] == selector or (selector.endswith('/') and item['file'].startswith(selector))
+        for selector in selectors)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     src_group = parser.add_mutually_exclusive_group(required=True)
     src_group.add_argument('--core', type=Path, help='Release Core/Full ZIP archive')
     src_group.add_argument('--from-dir', type=Path, help='Local verified VWA runtime directory')
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--component', action='append', choices=tuple(ops._CORE_FILES), required=True)
+    parser.add_argument('--component', action='append', choices=(*ops._CORE_FILES, 'qwen_runtime'), required=True)
     parser.add_argument('--verify-public', metavar='MODELSCOPE_COMMIT')
     args = parser.parse_args()
     if len(set(args.component)) != len(args.component):
@@ -128,13 +154,10 @@ def main():
     source_manifest = json.loads((ROOT / 'dependencies/manifest.json').read_text(encoding='utf-8-sig'))
     if args.from_dir is not None:
         for key in args.component:
-            selectors = ops._CORE_FILES[key]
-            items = [item for item in source_manifest['entries'] if any(
-                item['file'] == selector or (selector.endswith('/') and item['file'].startswith(selector))
-                for selector in selectors)]
+            items = repair_items(key, source_manifest['entries'])
             if not items:
                 raise ValueError(f'{key} has no entries in dependencies/manifest.json')
-            inventory = ops._core_inventory_pin(items)
+            inventory = repair_pin(key, items)
             destination = args.out / f'VWA-Repair-{key}-{inventory[:16]}.zip'
             built[key] = {'inventory_sha256': inventory, 'files': len(items),
                           'asset': build_pack_from_dir(args.from_dir, items, destination)}
@@ -143,13 +166,10 @@ def main():
             member_manifest = json.loads(archive.read('VWA/dependencies/manifest.json'))
             remote_pins = {item['file']: (item['bytes'], item['sha256']) for item in member_manifest['entries']}
             for key in args.component:
-                selectors = ops._CORE_FILES[key]
-                items = [item for item in source_manifest['entries'] if any(
-                    item['file'] == selector or (selector.endswith('/') and item['file'].startswith(selector))
-                    for selector in selectors)]
+                items = repair_items(key, source_manifest['entries'])
                 if not items or any(remote_pins.get(item['file']) != (item['bytes'], item['sha256']) for item in items):
                     raise ValueError(f'{key} does not match the packaged release inventory')
-                inventory = ops._core_inventory_pin(items)
+                inventory = repair_pin(key, items)
                 destination = args.out / f'VWA-Repair-{key}-{inventory[:16]}.zip'
                 built[key] = {'inventory_sha256': inventory, 'files': len(items),
                               'asset': build_pack(archive, items, destination)}

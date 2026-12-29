@@ -19,6 +19,52 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [DataContract]
+internal sealed class InstallLayout
+{
+    [DataMember(Name = "schema")] public object Schema { get; set; }
+    [DataMember(Name = "product")] public string Product { get; set; }
+    [DataMember(Name = "mode")] public string Mode { get; set; }
+    [DataMember(Name = "app")] public string App { get; set; }
+    [DataMember(Name = "data")] public string Data { get; set; }
+    [DataMember(Name = "components")] public string Components { get; set; }
+    [DataMember(Name = "jobs")] public string Jobs { get; set; }
+    [DataMember(Name = "maintenance")] public string Maintenance { get; set; }
+    [DataMember(Name = "launcher")] public string Launcher { get; set; }
+    [DataMember(Name = "setup")] public string Setup { get; set; }
+
+    internal static InstallLayout Read(string root)
+    {
+        string marker = Path.Combine(root, "layout.json");
+        if (!File.Exists(marker) && !Directory.Exists(marker)) return null;
+        RejectLink(marker);
+        InstallLayout layout;
+        using (var input = new MemoryStream(Encoding.UTF8.GetBytes(File.ReadAllText(marker))))
+            layout = (InstallLayout)new DataContractJsonSerializer(typeof(InstallLayout)).ReadObject(input);
+        if (layout == null || !Object.Equals(layout.Schema, 2) || layout.Product != "Transilent.VWA"
+            || (layout.Mode != "portable" && layout.Mode != "user")
+            || layout.App != "app" || layout.Data != "data" || layout.Components != "components-data"
+            || layout.Jobs != "jobs" || layout.Maintenance != ".vwa"
+            || layout.Launcher != "VWA.exe" || layout.Setup != "VWA-Setup.exe")
+            throw new InvalidDataException("Invalid layout.json");
+        foreach (string name in new[] { layout.App, layout.Data, layout.Components, layout.Jobs,
+                                        layout.Maintenance, layout.Launcher, layout.Setup })
+            RejectLink(Path.Combine(root, name));
+        return layout;
+    }
+
+    private static void RejectLink(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Invalid layout link: " + path);
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+    }
+}
+
+[DataContract]
 internal sealed class SplashMessage
 {
     [DataMember(Name = "cmd")] public string Command { get; set; }

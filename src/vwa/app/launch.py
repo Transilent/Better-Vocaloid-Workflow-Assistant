@@ -24,13 +24,7 @@ def main(argv=None):
 
 
 def run():
-    if sys.pycache_prefix is None:
-        pycache_dir = DATA_ROOT / 'cache/pycache'
-        try:
-            pycache_dir.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass
-        sys.pycache_prefix = os.environ.setdefault('PYTHONPYCACHEPREFIX', str(pycache_dir))
+    sys.pycache_prefix = os.environ['PYTHONPYCACHEPREFIX'] = str(DATA_ROOT / 'cache/pycache')
     log = None
     original_stdout, original_stderr = sys.stdout, sys.stderr
     captured_faults = False

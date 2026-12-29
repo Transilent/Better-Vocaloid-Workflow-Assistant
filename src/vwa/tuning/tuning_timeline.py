@@ -114,13 +114,15 @@ def split_batch_lyrics(text, mode='auto', *, language='', split_by_char=True):
 
     # Import only when lyrics need Japanese readings. The vendored package is
     # outside src/ and loading it must not change the GUI process environment.
-    from vwa.app.vwa_paths import resolve_component_path
-    backend = str(resolve_component_path('dependencies/vocal2midi2'))
+    from vwa.app.vwa_paths import app_resource, resolve_component_path
+    from vwa.preparation.preparation_languages import KASHI_G2P_MODEL
+    backend = str(app_resource('dependencies/vocal2midi2'))
     if backend not in sys.path:
         sys.path.insert(0, backend)
     try:
         from inference.LyricFA.tools.JaG2p import JaG2p
-        converter = JaG2p()
+        model = resolve_component_path('dependencies/vocal2midi2/' + KASHI_G2P_MODEL)
+        converter = JaG2p(model_dir=str(model))
     except ImportError:
         raise ValueError('日语读音模型不可用，请在“模型与组件”检查本机文件。') from None
 

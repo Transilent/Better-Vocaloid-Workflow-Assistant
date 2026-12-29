@@ -438,9 +438,11 @@ def resolve_tools(tools, *, config=None):
                 current = load_config(False)
             value = current.get(key, value)
         path = Path(value)
-        if path.is_absolute():
+        if str(value).startswith(('@app/', '@data/', '@components/', '@/')):
+            result[key] = str(app_path(value))
+        elif path.is_absolute():
             result[key] = str(path)
-        elif key == 'vocal2midi' and (ROOT / path / 'application').is_dir():
+        elif key == 'vocal2midi':
             # Keep the Python backend code root anchored to APP_ROOT so split-root
             # model repairs under COMPONENTS_ROOT/dependencies/vocal2midi2/models
             # never shadow application/ and inference/.
@@ -534,6 +536,10 @@ def inference_model_path(backend, value):
     path = Path(value)
     if path.is_absolute():
         return path
+    if path.parts and path.parts[0] == 'experiments':
+        repaired = resolve_component_path(Path('dependencies/vocal2midi') / path)
+        if repaired.exists():
+            return repaired
     candidate = backend / path
     if candidate.exists() or not (backend / 'backend-version.json').is_file():
         return candidate

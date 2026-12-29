@@ -156,7 +156,7 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
 
     from vwa.app import component_operations as ops
     if component_id in ops._CORE_FILES:
-        row = ops._core_repair_row(component_id)
+        row = ops._core_row(component_id)
         return inventory_from_rows((row,), requested_roformer_device=requested_roformer_device)[component_id]
 
     return ComponentHealth(component_id=component_id, state='unknown')

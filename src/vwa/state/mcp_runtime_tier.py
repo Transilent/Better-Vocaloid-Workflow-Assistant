@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import sys
 
-from vwa import APP_ROOT
+from vwa import APP_ROOT, resolve_layout_roots
 from vwa.formats.conversion_registry import export_runtime
 
 LIGHT = 'lightweight_score'
@@ -33,7 +33,8 @@ def desktop_root():
                      if os.getenv(key))
         roots.extend((Path('C:/VWA'), Path('D:/VWA')))
     for base in roots:
-        for root in (base, base / 'current'):
+        layout = resolve_layout_roots(base, env={})
+        for root in (layout.app_root, base / 'app', base / 'current'):
             if ((root / 'src/vwa/mcp/server.py').is_file()
                     and any((root / name).is_file() for name in PYTHONS)):
                 return root.resolve()

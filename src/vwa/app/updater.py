@@ -7,6 +7,7 @@ from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key
 import subprocess
 from urllib.parse import quote
 
+from vwa.app.vwa_paths import effective_data_root
 from vwa.app.common import ROOT, file_hash, load_config, environment_value
 from vwa.app.vwa_net import mirror_records, mirrored_asset
 from vwa.preparation.download_sources import normalize_source, read_small
@@ -523,14 +524,14 @@ def _installed_version(root):
 
 
 def _write_cache_json(root, name, data):
-    atomic_json(Path(root) / 'cache/updates' / name, data)
+    atomic_json(effective_data_root(root) / 'cache/updates' / name, data)
 
 
 def cleanup_stale_updates(root=None):
     """Best-effort cleanup of unreferenced update stages and download archives."""
     try:
         from tools.update_apply import cleanup_stale_stages
-        return cleanup_stale_stages(Path(ROOT if root is None else root).resolve())
+        return cleanup_stale_stages(effective_data_root(ROOT if root is None else root).resolve())
     except (OSError, ValueError, ImportError):
         return 0
 
@@ -556,7 +557,7 @@ def discard_pending_plan(root, plan):
                 and target.parent.parent.name == 'updates'
                 and target.parent.parent.parent.name == 'cache'):
             root = target.parents[3]
-        path = root / 'cache/updates/pending.json'
+        path = effective_data_root(root) / 'cache/updates/pending.json'
         try:
             receipt = json.loads(path.read_text(encoding='utf-8-sig'))
             matches = (isinstance(receipt, dict) and isinstance(receipt.get('plan'), str)
@@ -572,7 +573,7 @@ def discard_pending_plan(root, plan):
 
 
 def _discard_matching_pending(root, plan, version):
-    path = Path(root) / 'cache/updates/pending.json'
+    path = effective_data_root(root) / 'cache/updates/pending.json'
     try:
         receipt = json.loads(path.read_text(encoding='utf-8'))
         matches = (isinstance(receipt, dict) and receipt.get('version') == version
@@ -605,13 +606,15 @@ def _reject_pending(root, plan, receipt, installed, reason, message, *, supersed
 def pending_update(root=None):
     explicit_root = root
     root = Path(ROOT if root is None else root).resolve()
+    if root == effective_data_root(ROOT).resolve():
+        root = Path(ROOT).resolve()
     from vwa.app import velopack_bridge
     from vwa import resolve_layout_roots
     try:
         installed_ver = str(installation_version_data(root).get('version') or '')
     except (OSError, ValueError):
         installed_ver = str(current_version() or '') if explicit_root is None else ''
-    data_dir = resolve_layout_roots(root).data_root if explicit_root is None else root
+    data_dir = effective_data_root(root)
     vpk_pending = velopack_bridge.pending_velopack_update(
         data_dir, installed_version=installed_ver,
     )
@@ -624,13 +627,13 @@ def pending_update(root=None):
     if vpk_pending is not None:
         return vpk_pending
     try:
-        receipt = json.loads((root / 'cache/updates/pending.json').read_text(encoding='utf-8'))
+        receipt = json.loads((effective_data_root(root) / 'cache/updates/pending.json').read_text(encoding='utf-8'))
         if (not isinstance(receipt, dict) or not isinstance(receipt.get('plan'), str)
                 or not isinstance(receipt.get('version'), str)):
             return None
         version_key(receipt['version'])
         plan = Path(receipt['plan']).resolve()
-        if not plan.is_relative_to(root / 'cache/updates') or plan.name != 'plan.json' or not plan.is_file():
+        if not plan.is_relative_to(effective_data_root(root) / 'cache/updates') or plan.name != 'plan.json' or not plan.is_file():
             return None
         data = json.loads(plan.read_text(encoding='utf-8-sig'))
         if (not isinstance(data, dict) or not isinstance(data.get('root'), str)
@@ -682,7 +685,7 @@ def restart_to_apply(plan):
         from vwa.app import velopack_bridge
         velopack_bridge.apply_update(plan)
         return
-    if not plan.is_relative_to(ROOT / 'cache/updates'):
+    if not plan.is_relative_to(effective_data_root(ROOT) / 'cache/updates'):
         raise ValueError('更新计划路径无效。')
     receipt = pending_update(ROOT)
     if not receipt or Path(receipt['plan']).resolve() != plan:

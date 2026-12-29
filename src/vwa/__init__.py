@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 from typing import Mapping
@@ -13,11 +14,14 @@ APP_ROOT = SOURCE_ROOT.parent
 @dataclass(frozen=True)
 class LayoutRoots:
     """Resolved root directories separating immutable code from mutable user data & AI components."""
-    mode: str                 # 'flat' | 'velopack_portable' | 'velopack_installed' | 'split'
+    mode: str                 # flat, split, split_portable, split_installed or legacy Velopack
     app_root: Path            # Immutable code, assets, runtime/qt6, core python (Velopack: current\)
     data_root: Path           # Mutable user config, cache, presets, logs (survives updates & Setup reruns)
     components_root: Path     # Dynamically installed AI models & optional runtimes (survives updates)
     default_jobs_root: Path   # Default user song-jobs folder (outside AppData so validate_job_root accepts it)
+
+    install_root: Path = APP_ROOT
+    maintenance_root: Path = APP_ROOT / '.vwa'
 
     @property
     def is_split(self) -> bool:
@@ -56,10 +60,48 @@ def _is_unsafe_default_jobs_root(path: Path, env: Mapping[str, str]) -> bool:
     parts = [p for p in suffix.casefold().strip('\\').split('\\') if p]
     if 'appdata' in parts or (drive and parts == ['users']):
         return True
+    for key in ('TEMP', 'TMP'):
+        folder = env.get(key)
+        if folder and folded.startswith(ntpath.normpath(folder).casefold().rstrip('\\') + '\\'):
+            return True
     return bool(drive and parts and parts[0] in {
         'windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin',
         'system volume information', 'recovery', 'perflogs', 'msocache',
     })
+
+
+_SPLIT_NAMES = dict(app='app', data='data', components='components-data', jobs='jobs',
+                    maintenance='.vwa', launcher='VWA.exe', setup='VWA-Setup.exe')
+
+
+def _layout_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate layout key')
+    return result
+
+
+def _split_layout(base: Path):
+    install = base.parent if base.name.lower() == 'app' and os.path.lexists(base.parent / 'layout.json') else base
+    marker = install / 'layout.json'
+    if not os.path.lexists(marker):
+        return None
+    try:
+        if marker.is_symlink() or not marker.is_file():
+            raise ValueError('invalid marker')
+        layout = json.loads(marker.read_text(encoding='utf-8-sig'), object_pairs_hook=_layout_object)
+        if (not isinstance(layout, dict) or type(layout.get('schema')) is not int or layout['schema'] != 2
+                or layout.get('product') != 'Transilent.VWA' or layout.get('mode') not in ('user', 'portable')):
+            raise ValueError('unsupported schema, product or mode')
+        for key, name in _SPLIT_NAMES.items():
+            path = install / name
+            if (layout.get(key) != name or path.is_symlink() or path.is_junction()
+                    or (path.exists() and path.is_file() != (key in ('launcher', 'setup')))
+                    or path.resolve() != install.resolve() / name):
+                raise ValueError(f'invalid {key} path')
+    except (OSError, ValueError, RuntimeError) as error:
+        raise ValueError(f'Invalid layout.json at {install}: {error}') from error
+    return install, layout['mode']
 
 
 def resolve_layout_roots(app_root: Path | str | None = None,
@@ -76,24 +118,37 @@ def resolve_layout_roots(app_root: Path | str | None = None,
     env_map = os.environ if env is None else env
     base = Path(os.path.abspath(APP_ROOT if app_root is None else Path(app_root)))
 
+    split = _split_layout(base)
+    if split:
+        base = split[0] / 'app'
     explicit_data = _env_get(env_map, 'VWA_DATA_DIR')
     explicit_comp = _env_get(env_map, 'VWA_COMPONENTS_DIR')
     explicit_jobs = _env_get(env_map, 'VWA_JOBS_DIR')
     explicit_desktop = _env_get(env_map, 'VWA_DESKTOP_ROOT')
     desktop = Path(os.path.abspath(Path(explicit_desktop).expanduser())) if explicit_desktop else None
+    desktop_layout = _split_layout(desktop) if desktop and not split else None
+    if desktop_layout:
+        desktop = desktop_layout[0] / 'app'
     py_markers = ('dependencies/vocal2midi/python/python.exe', 'runtime/python/python.exe')
-    cross_tree = bool(desktop and desktop != base
+    cross_tree = bool(not split and desktop and desktop != base
                       and not any((base / m).is_file() for m in py_markers)
                       and any((desktop / m).is_file() for m in py_markers))
 
     is_velopack = base.name.lower() == 'current' and (base.parent / 'Update.exe').is_file()
     is_velopack_portable = is_velopack and (base.parent / '.portable').is_file()
 
-    if explicit_data:
+    install = split[0] if split else base.parent if is_velopack else base
+    if split:
+        mode = 'split_portable' if split[1] == 'portable' else 'split_installed'
+        data_root = Path(explicit_data).expanduser().absolute() if explicit_data else install / 'data'
+    elif explicit_data:
         mode = ('velopack_portable' if is_velopack_portable
                 else 'velopack_installed' if is_velopack
                 else 'split')
         data_root = Path(os.path.abspath(Path(explicit_data).expanduser()))
+    elif cross_tree:
+        mode = 'split'
+        data_root = desktop_layout[0] / 'data' if desktop_layout else desktop
     elif is_velopack_portable:
         mode = 'velopack_portable'
         data_root = base.parent / 'data'
@@ -102,17 +157,16 @@ def resolve_layout_roots(app_root: Path | str | None = None,
         local_app = _env_get(env_map, 'LOCALAPPDATA')
         local_base = Path(os.path.abspath(local_app)) if local_app else (Path.home() / 'AppData' / 'Local')
         data_root = local_base / 'VWA-Data'
-    elif cross_tree:
-        mode = 'split'
-        data_root = desktop
     else:
         mode = 'flat'
         data_root = base
 
     if explicit_comp:
         components_root = Path(os.path.abspath(Path(explicit_comp).expanduser()))
+    elif split:
+        components_root = install / 'components-data'
     elif cross_tree:
-        components_root = desktop
+        components_root = desktop_layout[0] / 'components-data' if desktop_layout else desktop
     elif data_root != base:
         components_root = data_root / 'components-data'
     else:
@@ -124,9 +178,11 @@ def resolve_layout_roots(app_root: Path | str | None = None,
         user_profile = _env_get(env_map, 'USERPROFILE')
         home = Path(os.path.abspath(user_profile)) if user_profile else Path.home()
         documents_jobs = home / 'Documents' / 'VWA' / 'jobs'
-        if mode == 'velopack_portable':
+        if cross_tree and desktop_layout:
+            candidate_jobs = desktop_layout[0] / 'jobs' if desktop_layout[1] == 'portable' else documents_jobs
+        elif mode in ('velopack_portable', 'split_portable'):
             candidate_jobs = base.parent / 'jobs'
-        elif mode == 'velopack_installed':
+        elif mode in ('velopack_installed', 'split_installed'):
             candidate_jobs = documents_jobs
         else:
             candidate_jobs = data_root / 'jobs'
@@ -141,7 +197,7 @@ def resolve_layout_roots(app_root: Path | str | None = None,
             default_jobs_root = candidate_jobs
 
     return LayoutRoots(
-        mode=mode,
+        mode=mode, install_root=install, maintenance_root=install / ".vwa",
         app_root=base,
         data_root=data_root,
         components_root=components_root,
@@ -150,6 +206,9 @@ def resolve_layout_roots(app_root: Path | str | None = None,
 
 
 LAYOUT = resolve_layout_roots(APP_ROOT)
+APP_ROOT = LAYOUT.app_root
+INSTALL_ROOT = LAYOUT.install_root
+MAINTENANCE_ROOT = LAYOUT.maintenance_root
 DATA_ROOT = LAYOUT.data_root
 COMPONENTS_ROOT = LAYOUT.components_root
 DEFAULT_JOBS_ROOT = LAYOUT.default_jobs_root

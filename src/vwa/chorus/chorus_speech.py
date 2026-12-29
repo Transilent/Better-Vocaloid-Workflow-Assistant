@@ -79,12 +79,13 @@ def same_text(a, b):
 
 def speech_batch(clips, operation, cache, check, progress, *, aligner='auto', source=None):
     from vwa.app.model_batch import model_batch
-    from vwa.app.common import resolve_component_path
+    from vwa.app.vwa_paths import app_resource, component_directory
 
-    runtime = resolve_component_path('dependencies/vocal2midi2')
+    runtime = app_resource('dependencies/vocal2midi2')
     if not (runtime / 'inference').is_dir():
         raise FileNotFoundError('未找到 Vocal2Midi 本地运行库。')
-    core = resolve_component_path('dependencies/vocal2midi/experiments')
+    models = {key: str(component_directory(key, require_complete=False))
+              for key in ('romaji_asr', 'kashi_g2p', 'chinese')}
     rows = []
     for clip in clips:
         check()
@@ -93,7 +94,7 @@ def speech_batch(clips, operation, cache, check, progress, *, aligner='auto', so
         rows.append({'path': clip.track.path, 'left': left, 'right': right, 'lang': clip.language, 'text': clip.text})
     if not rows:
         return []
-    spec = {'runtime': str(runtime), 'core': str(core), 'operation': operation, 'clips': rows}
+    spec = {'runtime': str(runtime), 'models': models, 'operation': operation, 'clips': rows}
     if operation == 'phones':
         engine, model, _ = source or alignment_source(aligner)
         spec.update(engine=engine, model=str(model))
@@ -150,7 +151,7 @@ def _align(request, runtime):
     model_dir = Path(request['model'])
     folder = Path(request['folder'])
     model = load_tifa_model(model_dir, device='cpu')
-    kashi = runtime / 'models/kashi-g2p-onnx'
+    kashi = Path(request['models']['kashi_g2p'])
     pipeline = build_g2p_pipeline(model_dir, kashi)
     rate = model.samplerate
 
@@ -172,7 +173,8 @@ def _align(request, runtime):
             yield {'route': route, 'phones': [], 'detail': f'{route}：{error}'[:300]}
 
 
-def _recognize(request, runtime, core):
+def _recognize(request, runtime):
+    romaji_dir = Path(request['models']['romaji_asr'])
     from vwa.app.v2m_runtime import configure
 
     romaji = qwen = None
@@ -186,17 +188,17 @@ def _recognize(request, runtime, core):
                 if not _read_clip(row, wav, 16000, subtype='PCM_16'):
                     yield {'text': '', 'route': '', 'detail': '唱段没有有效录音'}
                     continue
-                if lang == 'ja' and (core / 'romajiASR/model.onnx').is_file():
+                if lang == 'ja' and (romaji_dir / 'model.onnx').is_file():
                     from inference.romaji_asr.runtime import RomajiASROnnxModel
                     from inference.API.lfa_api import _phoneme_tokens_to_romaji_moras
 
                     if romaji is None:
-                        romaji = RomajiASROnnxModel.from_model_path(core / 'romajiASR', device='cpu')
+                        romaji = RomajiASROnnxModel.from_model_path(romaji_dir, device='cpu')
                     rows = romaji.transcribe(wav)
                     tokens = _phoneme_tokens_to_romaji_moras(rows[0]['phonemes']) if rows else []
                     yield {'text': ' '.join(tokens), 'route': 'RomajiASR'}
                     continue
-                directory = core / 'Qwen3-ASR-1.7B-dml'
+                directory = Path(request['models']['chinese'])
                 if not directory.is_dir():
                     yield {'text': '', 'route': '', 'detail': '请先通过模型与组件安装歌词识别模型'}
                     continue
@@ -222,10 +224,10 @@ def _worker(request):
 
     spec = json.loads(request.read_text(encoding='utf-8'))
     spec['folder'] = str(request.parent)
-    runtime, core = Path(spec['runtime']), Path(spec['core'])
+    runtime = Path(spec['runtime'])
     configure(runtime, pitch_only=True)
     prepare_environment({'midi_device': 'cpu', 'cpu_threads': 4, 'dml_adapter': 'auto'})
-    result = list(_recognize(spec, runtime, core) if spec['operation'] == 'asr' else _align(spec, runtime))
+    result = list(_recognize(spec, runtime) if spec['operation'] == 'asr' else _align(spec, runtime))
     (request.parent / 'results.json').write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
 
 

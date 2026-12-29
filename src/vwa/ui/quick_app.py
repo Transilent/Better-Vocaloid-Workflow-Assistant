@@ -185,14 +185,11 @@ def _ensure_fresh_qml_disk_cache(root: Path, qt_version: str) -> None:
     try:
         import hashlib
         import shutil
-        from PySide6.QtCore import QStandardPaths
 
         qml_root = Path(root) / 'src/quick_ui'
         if not qml_root.is_dir():
             return
-        cache_base = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation))
-        if not str(cache_base).strip():
-            return
+        cache_base = effective_data_root(root) / 'cache'
         qmlcache_dir = cache_base / 'qmlcache'
         if not qmlcache_dir.is_dir():
             return
@@ -393,6 +390,7 @@ def main(argv=None):
     _STARTUP_APPEARANCE = None
     try:
         data_root = effective_data_root(ROOT)
+        os.environ['QML_DISK_CACHE_PATH'] = str(data_root / 'cache/qmlcache')
         runtime = configure_quick_runtime(ROOT, options.quick_runtime, software=options.software)
         if not options.check:
             def _probe_live_instance():

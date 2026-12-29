@@ -32,9 +32,12 @@ def installed_for_program_update(root) -> bool:
     """Only a canonical, installed Quick launcher can restart into an update."""
     root = Path(root)
     try:
+        from vwa import resolve_layout_roots
+        layout = resolve_layout_roots(root)
+        root = layout.app_root
         version = installation_version_data(root)
         return (version.get('desktop_frontend') == 'quick' and version.get('qt_version') == QT6_VERSION
-                and (root / 'VWA.exe').is_file()
+                and ((layout.install_root / 'VWA.exe').is_file() or (root / 'VWA.exe').is_file())
                 and (root / DEFAULT_RUNTIME / 'PySide6/plugins/platforms/qwindows.dll').is_file())
     except (OSError, ValueError, AttributeError):
         return False

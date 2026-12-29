@@ -400,12 +400,21 @@ def audit(variants=('core', 'jpn', 'full'), *, runtime=None, base=None):
                     or rule['include_qwen'] is not ('chinese' in groups)
                     or type(rule['max_uncompressed_mib']) is not int or rule['max_uncompressed_mib'] <= 0):
                 raise ValueError(f'Invalid tier policy: {variant}')
+        if 'components/catalog.json' in mappings or 'pure_core' in variants or (root / 'packaging/pack-policy.json').exists():
+            policy = read_json(safe_path(root, 'packaging/pack-policy.json'))
+            inventory = portable.pack_policy_inventory(policy=policy)
+            if set(inventory['core']) & baseline or portable.CORE_DICTIONARY not in inventory['core']:
+                raise ValueError('Invalid Pure Core partition')
+            report['pack_files'] = {name: len(files) for name, files in inventory.items()}
+        expected_groups['pure_core'] = set()
         selections = {variant: portable.package_selection(variant) for variant in variants}
         for variant, (sources, dependencies, omitted) in selections.items():
             planned_models = set().union(*(declared_models[g] for g in expected_groups[variant]))
             names = set(sources) | set(dependencies)
             if names & baseline != planned_models or {entry['file'] for entry in omitted} != baseline - planned_models:
                 raise ValueError(f'Wrong model selection or omission list: {variant}')
+            if variant == 'pure_core' and names != set(inventory['core']):
+                raise ValueError('Pure Core selection differs from pack policy')
             require_names(BASE_FILES, names, variant)
             sizes = {name: row['bytes'] for name, row in dependencies.items()}
             source_paths = {}
@@ -532,11 +541,14 @@ def require_safe(variant, *, runtime=None, base=None, base_sha256=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--variant', choices=portable.PORTABLE_VARIANTS, action='append')
+    parser.add_argument('--variant', choices=(*portable.PORTABLE_VARIANTS, 'pure_core'), action='append')
+    parser.add_argument('--pack-policy', action='store_true', help='Include Pure Core in the safety audit')
     parser.add_argument('--runtime-dir', type=Path, help='Verify actual input bytes for one tier')
     parser.add_argument('--report', type=Path, help='Write JSON evidence')
     parser.add_argument('--quiet', action='store_true', help='Print 1-line summary when passed (full JSON on failure)')
     args = parser.parse_args(argv)
+    if args.pack_policy:
+        args.variant = list(dict.fromkeys([*(args.variant or ()), 'pure_core']))
     if args.runtime_dir and len(args.variant or ()) != 1:
         parser.error('--runtime-dir requires exactly one --variant')
     report = audit(tuple(args.variant or portable.PORTABLE_VARIANTS), runtime=args.runtime_dir)

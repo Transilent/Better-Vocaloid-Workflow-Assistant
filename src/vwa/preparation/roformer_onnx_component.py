@@ -1,8 +1,7 @@
 """Isolated installer and verifier for experimental BS-RoFormer ONNX (WebGPU/CPU).
 
-Installs into ``dependencies/optional/bs-roformer-onnx/`` with an isolated
-``onnxruntime-webgpu==1.27.0`` wheel inside each precision directory so the
-base DirectML runtime and the original PyTorch CUDA BS-RoFormer stay untouched.
+New managed installs share the isolated WebGPU runtime with Duality.
+Standalone roots and prior per-precision installations remain self-contained.
 Only two FP16 precision tiers are supported: ``fp16_10s`` (<=8 GiB / APU) and
 ``fp16`` (20s, >=12 GiB VRAM).
 """
@@ -26,6 +25,7 @@ import time
 
 from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
 from vwa.app import component_health
+from vwa.preparation import ort_webgpu_runtime
 from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
 from vwa.app.optional_components import (
     cancelled,
@@ -124,8 +124,11 @@ def _metadata_check_tree(directory: Path, expected_precision: str | None = None)
         target = directory / item['name']
         if not target.is_file() or target.stat().st_size != item['bytes']:
             raise ValueError(f"缺少或大小不匹配：{item['name']}")
+    shared = receipt.get('shared_runtime') is True
+    if shared:
+        ort_webgpu_runtime.require_ready(ort_webgpu_runtime.RUNTIME_ROOT)
     critical = receipt.get('critical_files')
-    if not isinstance(critical, list) or not critical:
+    if not isinstance(critical, list) or (not critical and not shared):
         raise ValueError('缺少关键运行库校验列表。')
     seen = set()
     for row in critical:
@@ -137,7 +140,7 @@ def _metadata_check_tree(directory: Path, expected_precision: str | None = None)
         if not target.is_file() or target.stat().st_size != size:
             raise ValueError(f'运行库文件异常：{rel}')
         seen.add(rel)
-    if not all(req in seen for req in _REQUIRED_RUNTIME_FILES):
+    if not shared and not all(req in seen for req in _REQUIRED_RUNTIME_FILES):
         raise ValueError('onnxruntime-webgpu 运行库不完整。')
     return {
         'ready': True,
@@ -221,6 +224,10 @@ def full_verify(root=None, progress=None, check=None, precision: str | None = No
         (spec['weights'][prec]['name'], spec['weights'][prec]['sha256'], spec['weights'][prec]['bytes']),
         (spec['config']['name'], spec['config']['sha256'], spec['config']['bytes']),
     ]
+    if receipt.get('shared_runtime') is True:
+        runtime = ort_webgpu_runtime.full_verify(progress=progress, check=check)
+        if not runtime['verified']:
+            return dict(runtime, component='bs-roformer-onnx')
     for row in receipt.get('critical_files', ()):
         targets.append((row['file'], row.get('sha256', ''), row.get('bytes', 0)))
     total_bytes = sum(max(0, int(size)) for _, _, size in targets)
@@ -325,7 +332,10 @@ def _reusable_config(root: Path, item: dict, check=None) -> Path | None:
 def probe(directory: str) -> None:
     """Subprocess-only probe loading isolated onnxruntime-webgpu==1.27.0."""
     target = Path(directory)
-    sys.path.insert(0, str(target / 'packages'))
+    packages = target / 'packages'
+    if not packages.is_dir():
+        packages = ort_webgpu_runtime.require_ready(ort_webgpu_runtime.RUNTIME_ROOT)
+    sys.path.insert(0, str(packages))
     import onnxruntime as ort
     providers = list(ort.get_available_providers())
     if 'WebGpuExecutionProvider' not in providers:
@@ -362,6 +372,10 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
             return status(owned)
         spec = manifest()
         items = manifest_items(spec, prec)
+        shared = root.resolve() == COMPONENT.resolve()
+        if shared:
+            ort_webgpu_runtime.install(progress=progress, check=check, source=source)
+            items.remove(spec['runtime_wheel'])
         total = sum(item['bytes'] for item in items)
         needed = int(spec['install_bytes'][prec]) + total + 512 * 1024**2
         if shutil.disk_usage(owned).free < needed:
@@ -429,7 +443,7 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
         if probed.get('onnxruntime') != '1.27.0':
             raise ValueError('隔离 onnxruntime-webgpu 版本与清单不匹配。')
         critical = []
-        for rel in _REQUIRED_RUNTIME_FILES:
+        for rel in (() if shared else _REQUIRED_RUNTIME_FILES):
             path = stage / rel
             critical.append({'file': rel, 'bytes': path.stat().st_size, 'sha256': file_hash(path)})
         for dll in sorted((stage / 'packages/onnxruntime/capi').glob('*.dll')):
@@ -439,6 +453,7 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
             'precision': prec,
             'probe': probed,
             'critical_files': critical,
+            'shared_runtime': shared,
             'manifest_sha256': file_hash(MANIFEST),
             'source_sha256': {item['name']: item['sha256'] for item in items},
         })
@@ -487,7 +502,6 @@ def duality_resolve_files(root=None) -> Path | None:
 
 
 def duality_status(root=None) -> dict:
-    from vwa.preparation import ort_webgpu_runtime
 
     spec = duality_spec()
     total = sum(item['bytes'] for item in spec['files'])
@@ -506,7 +520,6 @@ def duality_status(root=None) -> dict:
 
 
 def duality_require_ready(root=None) -> Path:
-    from vwa.preparation import ort_webgpu_runtime
 
     ort_webgpu_runtime.require_ready()
     model = duality_resolve_files(root)
@@ -553,11 +566,10 @@ def duality_full_verify(root=None, progress=None, check=None) -> dict:
 
 def duality_install(progress=print, check=None, root=None, *, force: bool = False, source: str = 'auto') -> dict:
     """Install shared WebGPU runtime once + pure Duality+KARA2 FP16 weights."""
-    from vwa.preparation import ort_webgpu_runtime
 
     owned = Path(DUALITY_COMPONENT if root is None else root)
     source = normalize_component_source(source)
-    if not ort_webgpu_runtime.status()['ready']:
+    if not ort_webgpu_runtime.status(ort_webgpu_runtime.RUNTIME_ROOT)['ready']:
         ort_webgpu_runtime.install(progress=progress, check=check, source=source)
     with _component_lock(owned, install=True) as locked_root:
         if not force and duality_resolve_files(locked_root) is not None:

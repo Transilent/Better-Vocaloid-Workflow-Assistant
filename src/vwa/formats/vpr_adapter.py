@@ -9,7 +9,6 @@ import hashlib
 import io
 import json
 import math
-import os
 from pathlib import Path
 import stat
 from unicodedata import normalize
@@ -91,14 +90,9 @@ def _score_phone_table(root, language, name):
     # Use the pinned LibreSVIP tables as data. Importing its core would load
     # converter dependencies and could replace process-wide YAML behavior.
     rel = Path(f'libresvip/core/lyric_phoneme/{language}/vocaloid_xsampa.py')
-    candidates = [Path(root) / 'dependencies/export' / rel]
-    runtime = os.environ.get('VWA_EXPORT_RUNTIME', '').strip()
-    if runtime:
-        candidates.append(Path(runtime) / rel)
-    for candidate in candidates:
-        if Path(native_path(candidate)).is_file():
-            return _read_score_phone_table(str(candidate), name)
-    return _read_score_phone_table(str(candidates[0]), name)
+    from vwa.app.vwa_paths import export_runtime_dir
+    runtime = export_runtime_dir(root, required=rel) or Path(root) / 'dependencies/export'
+    return _read_score_phone_table(str(runtime / rel), name)
 
 
 _score_phone_table.cache_clear = _read_score_phone_table.cache_clear

@@ -35843,8 +35843,8 @@
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/g2p_pipeline.py",
-      "bytes": 3594,
-      "sha256": "21e57d6c760b743c8a3cd93e57c62e537ced1582e2fb9ab16808b01b6b527b9c"
+      "bytes": 3829,
+      "sha256": "80972056d2258adf48d307a9b1bd11b62be0b51d555135fac0634d7335868fbf"
     },
     {
       "file": "dependencies/vocal2midi2/inference/TiFA/japanese_lexicon.py",

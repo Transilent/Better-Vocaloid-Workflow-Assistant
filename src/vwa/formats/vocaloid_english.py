@@ -77,7 +77,10 @@ def _syllables(phones):
 
 
 def resolve_dictionary_path() -> Path | None:
-    candidates = [ROOT / DICTIONARY_PATH]
+    from vwa.app.vwa_paths import app_resource, resolve_component_path
+    candidates = [app_resource('dependencies/vocal2midi2/resources/dictionaries') / ENGLISH_DICTIONARY,
+                  app_resource('components/dictionaries') / ENGLISH_DICTIONARY,
+                  resolve_component_path(DICTIONARY_PATH)]
     explicit = os.environ.get('VWA_EXPORT_RUNTIME', '').strip()
     if explicit:
         candidates.append(Path(explicit).parent.parent / DICTIONARY_PATH)

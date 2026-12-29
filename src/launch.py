@@ -2,12 +2,6 @@
 import os
 import sys
 
-if __name__ == "__main__" and sys.pycache_prefix is None:
-    sys.pycache_prefix = os.environ.setdefault(
-        "PYTHONPYCACHEPREFIX", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                          "cache", "pycache"),
-    )
-
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent
@@ -44,6 +38,13 @@ def _activate_portable_bytecode() -> None:
 
 
 if __name__ == "__main__":
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        from vwa import DATA_ROOT
+    finally:
+        sys.dont_write_bytecode = previous
+    sys.pycache_prefix = os.environ['PYTHONPYCACHEPREFIX'] = str(DATA_ROOT / 'cache/pycache')
     _activate_portable_bytecode()
     from vwa.app.launch import run
 

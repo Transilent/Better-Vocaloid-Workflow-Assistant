@@ -23,7 +23,7 @@ import sys
 from zipfile import BadZipFile
 
 from vwa.app.vwa_io import cached_file_hash, exclusive_sidecar
-from vwa.app.vwa_paths import ROOT, effective_components_root, effective_data_root, native_path, resolve_component_path
+from vwa.app.vwa_paths import ROOT, app_resource, effective_components_root, effective_data_root, native_path, resolve_component_path
 
 if TYPE_CHECKING:
     import numpy as np
@@ -763,7 +763,7 @@ def _estimate(paths, work, check, progress):
         runtime = ROOT / 'dependencies/vocal2midi2'
     else:
         model = resolve_component_path('dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx')
-        runtime = resolve_component_path('dependencies/vocal2midi2')
+        runtime = app_resource('dependencies/vocal2midi2')
     if not model.is_file() or not runtime.is_dir():
         raise FileNotFoundError('找不到音高分析模型。请安装所需组件后重试。')
     key = _model_key(model)

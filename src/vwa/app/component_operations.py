@@ -315,13 +315,30 @@ def _core_report(component_id, check=None, progress=None):
     fast = progress is None
     # The development tree and partial installs often omit the whole component.
     # A single directory check avoids thousands of redundant path probes.
-    folder = _local_path(selectors[0]) if len(selectors) == 1 and selectors[0].endswith('/') else None
+    folder = None
+    if len(selectors) == 1 and selectors[0].endswith('/'):
+        folder = _local_path(selectors[0])
     missing_folder = folder is not None and not folder.is_dir()
     installed = complete = checked = 0
     root, verified_dirs = resolved_root(ROOT), set()
     eff_comp = effective_components_root(ROOT)
     split_components = (eff_comp != ROOT)
     comp_root, comp_verified = (resolved_root(eff_comp), set()) if split_components else (None, None)
+    if split_components and folder is not None:
+        # A component must be usable from one directory. Never report a union
+        # of two incomplete trees as ready or repair only half of that union.
+        def complete_tree(base, verified):
+            for item in items:
+                _, info = relative_file_stat(base, item['file'], verified)
+                if info is None or not S_ISREG(info.st_mode) or info.st_size != item['bytes']:
+                    return False
+            return True
+
+        if complete_tree(comp_root, comp_verified) or not complete_tree(root, verified_dirs):
+            root, verified_dirs = comp_root, comp_verified
+        comp_root = None
+        folder = root / selectors[0]
+        missing_folder = not folder.is_dir()
     issues = []
     for index, item in enumerate(items, 1):
         if check is not None and check():
@@ -359,7 +376,7 @@ def _core_report(component_id, check=None, progress=None):
         if not fast and (index == 1 or index == len(items) or index % 16 == 0):
             progress(index, len(items), '正在检查组件文件…')
     return {
-        'items': items, 'errors': issues, 'complete': complete, 'installed': installed,
+        'items': items, 'errors': issues, 'complete': complete, 'installed': installed, 'folder': folder,
         'progress': {'files_expected': len(items), 'sha256_checked': checked},
     }
 
@@ -504,7 +521,7 @@ def _core_row(component_id, check=None, *, include_download=True):
     try:
         report = _core_report(component_id, check)
         selector = _CORE_FILES[component_id][0]
-        folder = _local_path(selector if selector.endswith('/') else str(Path(selector).parent))
+        folder = report.get('folder') or _local_path(selector if selector.endswith('/') else str(Path(selector).parent))
         fields = _path_fields(folder)
     except InterruptedError:
         raise
@@ -745,6 +762,11 @@ def _chinese_row():
             download_sources.pinned_component_item({**item, 'name': Path(item['file']).name}, root=ROOT)
             for item in feature_components.specification('chinese')['files']
         )
+        if state.get('runtime_missing'):
+            runtime = feature_components.specification('chinese')['runtime_files']
+            asset = feature_components._runtime_archive_asset('chinese', ROOT, runtime)
+            if asset:
+                download_items += (download_sources.pinned_component_item(asset, root=ROOT),)
     except Exception as exc:
         return _error_row('chinese', exc)
     status = state.get('state')
@@ -808,14 +830,17 @@ def _expression_row():
             'error': 'WORLD 组件状态报告为错误；请检查安装目录。',
             'missing': expression_component.REPAIR_GUIDANCE,
         }.get(status, 'WORLD 参考音色组件尚未就绪。')
+    bundled = ready and state.get('source') == 'bundled'
+    if bundled:
+        download = 0
     installed = _nonnegative_int(state.get('bytes')) if ready else 0
     can_verify = ready or status == 'damaged'
     row = _row(
         'expression', status, detail=detail,
         download=download, installed=installed, required=max(16 * 1024**2, download, installed),
-        can_install=status != 'error', can_verify=can_verify,
+        can_install=not bundled and status != 'error', can_verify=can_verify,
         can_use=status == 'ready', model=None,
-        download_items=(spec,),
+        download_items=() if bundled else (spec,),
         health={'version': str(state.get('version') or ''), 'scope': '安装收据和列出的文件摘要',
                 'source': state.get('source', ''), 'path': state.get('path', '')},
     )
@@ -835,6 +860,8 @@ def _roformer_onnx_row(precision=None):
         )
         spec = roformer_onnx_component.manifest()
         items = roformer_onnx_component.manifest_items(spec, target_prec)
+        if ort_webgpu_runtime.status(ort_webgpu_runtime.RUNTIME_ROOT)['ready']:
+            items.remove(spec['runtime_wheel'])
         download = sum(item['bytes'] for item in items)
         install_sizes = spec.get('install_bytes')
         expanded = _nonnegative_int(install_sizes.get(target_prec) if isinstance(install_sizes, dict) else 0)
@@ -1324,6 +1351,9 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
     elif component_id == 'roformer_onnx':
         owner = roformer_onnx_component.COMPONENT
         target = roformer_onnx_component.precision_directory(precision, owner)
+        if (ort_webgpu_runtime.packages_dir() == target / 'packages'
+                and roformer_onnx_component.duality_resolve_files() is not None):
+            raise ValueError('Duality still uses this legacy WebGPU runtime. Install the shared runtime first.')
         lock = roformer_onnx_component._component_lock(owner, install=True)
     elif component_id == 'duality_kara2':
         owner = roformer_onnx_component.DUALITY_COMPONENT

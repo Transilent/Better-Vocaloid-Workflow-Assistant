@@ -8,6 +8,13 @@ from vwa.app.vwa_paths import effective_components_root, effective_data_root
 from vwa.state.task_store import size, checked_tree, locked, read_json, format_size
 from vwa.app.vwa_io import rmtree_checked
 
+_COMPONENT_CACHES = (
+    'dependencies/optional/bs-roformer', 'dependencies/optional/bs-roformer-onnx',
+    'dependencies/optional/duality-kara2-onnx', 'dependencies/optional/dereverb-foxjoy',
+    'dependencies/optional/jizura', 'dependencies/optional/vocal-expression',
+    'dependencies/runtimes/ort-webgpu',
+)
+
 CACHE_NAMES = (
     'numba', 'browser-temp', 'v2m-temp', 'component-probe', 'qwen-runtime',
     'export-app', 'video-mixdown', 'video-preview',
@@ -147,9 +154,9 @@ def candidates(include_protected=False, *, jobs=None, check=None):
                         and child.name.startswith(('stage-', 'runtime-stage-', 'patch-stage-'))
                         and (keep_stage is None or child.resolve() != keep_stage)):
                     rows.append({'kind': 'cache', 'title': '过期更新暂存 · ' + child.name, 'path': child, 'bytes': size(child, check=check)})
-    for rel, title in (('dependencies/optional/bs-roformer/downloads', '组件安装下载缓存'),
-                       ('dependencies/optional/bs-roformer-onnx/downloads', '实验性 ONNX 组件下载缓存')):
-        downloads = comp_root / rel
+    for rel in _COMPONENT_CACHES:
+        downloads = comp_root / rel / 'downloads'
+        title = '实验性 ONNX 组件下载缓存' if rel.endswith('bs-roformer-onnx') else '组件安装下载缓存'
         if downloads.exists() and not locked(downloads.parent):
             rows.append({'kind': 'component', 'title': title, 'path': downloads, 'bytes': size(downloads, check=check)})
     downloads = data_root / 'cache/feature-downloads'
@@ -197,8 +204,7 @@ def require_idle(*, jobs=None):
     if renders.is_dir() and any(locked(path) for path in renders.iterdir() if path.is_dir()):
         raise ValueError('视频正在合成，请停止合成后再清理缓存。')
     if (any(locked(job) for job in (job_directories() if jobs is None else jobs))
-            or locked(comp_root/'dependencies/optional/bs-roformer')
-            or locked(comp_root/'dependencies/optional/bs-roformer-onnx')):
+            or any(locked(comp_root / rel) for rel in _COMPONENT_CACHES)):
         raise ValueError('仍有任务或模型组件在其他窗口中运行，请完成后再清理缓存。')
     downloads = data_root / 'cache/feature-downloads'
     if downloads.exists() and any(locked(p) for p in downloads.iterdir() if p.is_dir()):

@@ -59,8 +59,10 @@ def _installed(environment):
     config = environment / 'config.yaml'
     spec = replace(MODELS['bs_roformer_karaoke_onnx'], model_path=str(model), precision=precision,
                    sha256=sha, config_path=str(config), **load_roformer_audio_config(config))
-    packages = environment / 'packages'
-    if not (packages / 'onnxruntime/__init__.py').is_file():
+    packages = ort_webgpu_runtime.packages_dir(ort_webgpu_runtime.RUNTIME_ROOT)
+    if packages is None:
+        packages = ort_webgpu_runtime.legacy_packages(environment)
+    if packages is None:
         packages = ort_webgpu_runtime.require_ready()
     return spec, packages
 

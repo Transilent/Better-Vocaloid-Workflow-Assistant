@@ -9,57 +9,14 @@ read-only legacy installation.
 from __future__ import annotations
 
 from importlib import import_module
-import os
 from pathlib import Path
 import sys
 import threading
 from typing import Any, Mapping
 
-from vwa import APP_ROOT, COMPONENTS_ROOT
+from vwa.app.vwa_paths import export_runtime_dir
 
 _PATH_LOCK = threading.Lock()
-
-
-def export_runtime_dir(
-    root: str | Path | None = None,
-    environment: Mapping[str, str] | None = None,
-) -> Path | None:
-    """Locate the bundled ``dependencies/export`` directory without mutating disk."""
-    env = os.environ if environment is None else environment
-    candidates: list[Path] = []
-    explicit = str(env.get("VWA_EXPORT_RUNTIME", "")).strip()
-    if explicit:
-        candidates.append(Path(explicit).expanduser())
-    if root is not None:
-        base = Path(root).expanduser()
-        candidates.append(base / "dependencies" / "export")
-    candidates.append(APP_ROOT / "dependencies" / "export")
-    if COMPONENTS_ROOT != APP_ROOT:
-        candidates.append(COMPONENTS_ROOT / "dependencies" / "export")
-    # Dev checkout fallback: resolve portable Python's sibling dependencies/export
-    # (read-only lookup; works in worktrees where dependencies/ lives in legacy_installation).
-    try:
-        py_exe = Path(sys.executable).resolve()
-        for parent in py_exe.parents:
-            if parent.name.lower() == "dependencies":
-                candidates.append(parent / "export")
-                break
-    except OSError:
-        pass
-
-    seen: set[str] = set()
-    for candidate in candidates:
-        try:
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        key = str(resolved).casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        if resolved.is_dir() and (resolved / "pydantic" / "__init__.py").is_file():
-            return resolved
-    return None
 
 
 def ensure_export_runtime_on_path(

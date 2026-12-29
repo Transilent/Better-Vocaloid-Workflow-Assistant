@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from vwa.app.vwa_io import installation_version_data
 
 from vwa.app import vwa_config as appearance_state
+from vwa.app.vwa_paths import effective_data_root
 from vwa.app.common import DATA_ROOT, ROOT, atomic_json, load_config, output_directory
 from vwa.preparation.download_sources import COMPONENT_SOURCES
 from vwa.app.support_info import QQ_GROUP
@@ -94,7 +95,7 @@ def _installed_version_for(root):
 
 def load_update_recovery(root=None):
     """Return only validated executable pending state and a bounded failure receipt."""
-    root = Path(DATA_ROOT if root is None else root).resolve()
+    root = effective_data_root(ROOT if root is None else root).resolve()
     installed_ver = _installed_version_for(root)
     receipt = updater.pending_update(root)
     pending = None
@@ -414,7 +415,7 @@ class SettingsState:
         if not getattr(self, 'just_updated', None):
             return False
         self.just_updated = {}
-        path = Path(root).resolve() / 'cache/updates/last-result.json'
+        path = effective_data_root(root).resolve() / 'cache/updates/last-result.json'
         data = _bounded_json(path, limit=_UPDATE_RECEIPT_LIMIT)
         if data.get('state') == 'passed' and not data.get('acknowledged'):
             data['acknowledged'] = True

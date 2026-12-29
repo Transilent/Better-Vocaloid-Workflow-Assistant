@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 import stat
 import sys
+from typing import Mapping
 
 from vwa import (
     APP_ROOT as ROOT,
     COMPONENTS_ROOT,
     DATA_ROOT,
     DEFAULT_JOBS_ROOT,
+    MAINTENANCE_ROOT,
     LAYOUT as LAYOUT,
     resolve_layout_roots as resolve_layout_roots,
 )
@@ -27,14 +29,167 @@ _COMPONENT_TOP_PREFIXES = frozenset({
 })
 
 
+def _under(base, relative, *, resolve_links=True):
+    text = str(relative).replace('\\', '/')
+    if text.startswith('/') or ':' in text or '..' in text.split('/'):
+        raise ValueError('Invalid relative path')
+    path = base / text
+    resolved = path.resolve()
+    if not resolved.is_relative_to(base.resolve()):
+        raise ValueError('Path escapes its namespace')
+    return resolved if resolve_links else path
+
+
+def export_runtime_dir(
+    root: str | Path | None = None,
+    environment: Mapping[str, str] | None = None,
+    *, required='pydantic/__init__.py',
+) -> Path | None:
+    """Locate the bundled ``dependencies/export`` directory without mutating disk."""
+    env = os.environ if environment is None else environment
+    candidates: list[Path] = []
+    explicit = str(env.get("VWA_EXPORT_RUNTIME", "")).strip()
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    base = Path(root).expanduser().resolve() if root is not None else ROOT
+    comp = effective_components_root(base)
+    if base != ROOT:
+        layout = resolve_layout_roots(base)
+        base, comp = layout.app_root, layout.components_root
+    candidates.extend(folder / 'dependencies/export' for folder in (comp, base))
+    if not (base.parent / 'layout.json').is_file():
+        candidates.append(base.parent / 'dependencies/export')
+    if base != ROOT:
+        candidates.append(ROOT / 'dependencies/export')
+    # Dev checkout fallback: resolve portable Python's sibling dependencies/export
+    # (read-only lookup; works in worktrees where dependencies/ lives in legacy_installation).
+    try:
+        py_exe = Path(sys.executable).resolve()
+        for parent in py_exe.parents:
+            if parent.name.lower() == "dependencies":
+                candidates.append(parent / "export")
+                break
+    except OSError:
+        pass
+
+    seen: set[str] = set()
+    fallback = None
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        key = str(resolved).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        if (resolved / required).is_file():
+            if (resolved / 'libresvip/__init__.py').is_file() and (resolved / 'pydantic/__init__.py').is_file():
+                return resolved
+            fallback = fallback or resolved
+    return fallback
+
+
+def app_resource(relative):
+    return _under(ROOT, relative)
+
+
+def jobs_path(*parts):
+    return _under(DEFAULT_JOBS_ROOT, Path(*parts))
+
+
+def maintenance_path(*parts):
+    return _under(MAINTENANCE_ROOT, Path(*parts))
+
+
+_COMPONENT_DIRS = {
+    'tifa': ('dependencies/vocal2midi2/models/tifa-1.0-onnx', (
+        'config.json', 'vocabulary.json', 'model.onnx', 'prepare.onnx', 'spectrogram.onnx',
+        'score.onnx', 'select.onnx', 'dictionaries/japanese_dict_full.txt', 'dictionaries/ds-zh-pinyin-lite.txt')),
+    'kashi_g2p': ('dependencies/vocal2midi2/models/kashi-g2p-onnx', ('model.onnx', 'lexicon.txz')),
+    'game': ('dependencies/vocal2midi/experiments/GAME-1.0.3-medium-onnx',
+             ('config.json', 'encoder.onnx', 'segmenter.onnx', 'estimator.onnx', 'bd2dur.onnx', 'dur2bd.onnx')),
+    'rmvpe': ('dependencies/vocal2midi/experiments/RMVPE', ('rmvpe.onnx',)),
+    'romaji_asr': ('dependencies/vocal2midi/experiments/romajiASR',
+                   ('model.onnx', 'model.meta.json', 'phoneme_vocab.json')),
+    'export_engine': ('dependencies/export', ('libresvip/__init__.py', 'pydantic/__init__.py')),
+    'builtin': ('models', ('UVR_MDXNET_KARA_2.onnx', 'mdx-model-data.json')),
+    'uvr_inst': ('dependencies/models', ('UVR-MDX-NET-Inst_HQ_3.onnx', 'mdx-model-data.json')),
+    'dereverb_foxjoy': ('dependencies/optional/dereverb-foxjoy/current', ('Reverb_HQ_By_FoxJoy.onnx', 'model_data.json')),
+    'jizura_pv': ('dependencies/optional/jizura/current', ('zh-hans.html', 'en.html', 'ja.html', 'LICENSE')),
+    'expression': ('dependencies/vocal2midi/python/Lib/site-packages/pyworld', ('__init__.py',)),
+    'ffmpeg': ('dependencies/ffmpeg', ('ffmpeg.exe',)),
+    'ort_webgpu': ('dependencies/runtimes/ort-webgpu/current/packages',
+                   ('onnxruntime/__init__.py', 'onnxruntime/capi/onnxruntime_pybind11_state.pyd')),
+    'chinese': ('dependencies/vocal2midi/experiments/Qwen3-ASR-1.7B-dml', ()),
+    'qwen_runtime': ('dependencies/vocal2midi/inference/qwen3asr_dml/bin', ()),
+}
+_BY_DIRECTORY = {name: key for key, (name, _) in _COMPONENT_DIRS.items()}
+
+
+@lru_cache(maxsize=4)
+def _qwen_files(manifest, key):
+    feature = json.loads(manifest.read_text(encoding='utf-8'))['features']['chinese']
+    return {Path(row['file']).name: row['bytes'] for row in feature[key]}
+
+
+def component_directory(component_id, *, variant='', require_complete=True):
+    """Select the first complete leaf, or the persistent repair target when optional."""
+    if component_id == 'roformer':
+        variant = variant or 'cpu'
+        if variant not in ('cpu', 'cuda'):
+            raise ValueError('Unknown runtime')
+        rel = 'dependencies/optional/bs-roformer/current-' + variant
+        spec = json.loads(app_resource('components/roformer.json').read_text(encoding='utf-8'))
+        files = ('installed.json', *(item['name'] for item in spec['weights']))
+    elif component_id == 'duality_kara2':
+        rel = 'dependencies/optional/duality-kara2-onnx/current'
+        spec = json.loads(app_resource('components/roformer-onnx.json').read_text(encoding='utf-8'))
+        files = tuple(item['name'] for item in spec['duality_kara2']['files'])
+    elif component_id == 'roformer_onnx':
+        variant = variant or 'fp16_10s'
+        if variant not in ('fp16', 'fp16_10s'):
+            raise ValueError('Unknown precision')
+        rel = 'dependencies/optional/bs-roformer-onnx/current-' + variant
+        spec = json.loads(app_resource('components/roformer-onnx.json').read_text(encoding='utf-8'))
+        files = ('installed.json', spec['weights'][variant]['name'], spec['config']['name'])
+    else:
+        rel, files = _COMPONENT_DIRS[component_id]
+    sizes = {}
+    if component_id in ('chinese', 'qwen_runtime'):
+        manifest = app_resource('components/runtime-features.json')
+        if not manifest.is_file() and not require_complete:
+            return _under(COMPONENTS_ROOT, rel)
+        files = sizes = _qwen_files(manifest, 'runtime_files' if component_id == 'qwen_runtime' else 'files')
+    for base in dict.fromkeys((COMPONENTS_ROOT, ROOT)):
+        directory = _under(base, rel)
+        if files and all((path := _under(directory, name)).is_file()
+                         and (not sizes or path.stat().st_size == sizes[name]) for name in files):
+            return directory
+    if require_complete:
+        raise FileNotFoundError(f'Incomplete component: {component_id}')
+    return _under(COMPONENTS_ROOT, rel)
+
+
+def component_file(component_id, relative, *, required=True):
+    target = _under(component_directory(component_id, require_complete=required), relative)
+    if required and not target.is_file():
+        raise FileNotFoundError(target)
+    return target
+
+
 def resolve_component_path(relative: str | Path) -> Path:
     """Resolve a component/model/dependency path: prefer persistent COMPONENTS_ROOT, fall back to bundled APP_ROOT."""
     rel = str(relative).replace('\\', '/').lstrip('/')
+    if rel == 'dependencies/vocal2midi2' or rel.startswith('dependencies/vocal2midi2/inference/'):
+        return app_resource(rel)
+    if rel in _BY_DIRECTORY and rel not in ('models', 'dependencies/models'):
+        return component_directory(_BY_DIRECTORY[rel], require_complete=False)
     candidate = COMPONENTS_ROOT / rel
-    if COMPONENTS_ROOT == ROOT or candidate.exists():
+    if COMPONENTS_ROOT == ROOT or candidate.is_file():
         return candidate
     bundled = ROOT / rel
-    return bundled if bundled.exists() else candidate
+    return bundled if bundled.is_file() or (bundled.is_dir() and not candidate.is_dir()) else candidate
 
 
 def component_install_path(*parts: str | Path) -> Path:
@@ -197,18 +352,14 @@ def app_path(value, *, resolve_links=True) -> Path:
     if not text or is_device_or_drive_relative(text):
         raise ValueError("路径为空或不是有效的绝对路径。")
     text = strip_extended_prefix(text)
-    if text == "@jobs" or text.startswith("@jobs/"):
-        rel = "" if text == "@jobs" else text[6:].replace('\\', '/').lstrip('/')
-        base = DEFAULT_JOBS_ROOT
-        path = Path(os.path.abspath(base / rel if rel else base))
-        if resolve_links:
-            path = path.resolve()
-        bound = base.resolve() if resolve_links else base
-        if not path.is_relative_to(bound):
-            raise ValueError("助手内部路径超出目录。")
-        return path
+    namespace, _, relative = text.partition('/')
+    roots = {'@app': ROOT, '@data': DATA_ROOT, '@components': COMPONENTS_ROOT, '@jobs': DEFAULT_JOBS_ROOT}
+    if namespace in roots:
+        return _under(roots[namespace], relative, resolve_links=resolve_links)
     if text.startswith("@/"):
         rel = text[2:].replace('\\', '/').lstrip('/')
+        if '..' in rel.split('/') or ':' in rel:
+            raise ValueError('Path escapes its namespace')
         top = rel.split('/', 1)[0]
         if top == 'jobs':
             sub = rel.split('/', 1)[1] if '/' in rel else ''
@@ -217,20 +368,17 @@ def app_path(value, *, resolve_links=True) -> Path:
         else:
             if top in _DATA_TOP_PREFIXES:
                 base = DATA_ROOT
+            elif rel == 'dependencies/vocal2midi2':
+                base = ROOT
             elif top in _COMPONENT_TOP_PREFIXES:
-                cand = Path(os.path.abspath(COMPONENTS_ROOT / rel))
-                bundled = Path(os.path.abspath(ROOT / rel))
-                base = COMPONENTS_ROOT if (COMPONENTS_ROOT == ROOT or cand.exists() or not bundled.exists()) else ROOT
+                selected = resolve_component_path(rel)
+                base = COMPONENTS_ROOT if selected.is_relative_to(COMPONENTS_ROOT) else ROOT
             else:
                 base = ROOT
             path = Path(os.path.abspath(base / rel))
         if resolve_links:
             path = path.resolve()
-        allowed_roots = (
-            {ROOT.resolve(), DATA_ROOT.resolve(), COMPONENTS_ROOT.resolve(), DEFAULT_JOBS_ROOT.resolve()}
-            if resolve_links else {ROOT, DATA_ROOT, COMPONENTS_ROOT, DEFAULT_JOBS_ROOT}
-        )
-        if not any(path.is_relative_to(r) for r in allowed_roots):
+        if not path.is_relative_to(base.resolve() if resolve_links else base):
             raise ValueError("助手内部路径超出目录。")
         return path
     path = Path(text).expanduser()
@@ -286,6 +434,8 @@ def relative_file_stat(root, relative, verified_dirs):
 
 def saved_path(value, *, resolve_links=True) -> str:
     path = app_path(value, resolve_links=resolve_links)
+    if str(value).partition('/')[0] in ('@app', '@data', '@components'):
+        return str(value).replace('\\', '/')
     jobs_base = DEFAULT_JOBS_ROOT.resolve() if resolve_links else DEFAULT_JOBS_ROOT
     if path.is_relative_to(jobs_base):
         rel = path.relative_to(jobs_base).as_posix()
@@ -293,7 +443,12 @@ def saved_path(value, *, resolve_links=True) -> str:
     targets = [base.resolve() if resolve_links else base for base in (COMPONENTS_ROOT, DATA_ROOT, ROOT)]
     for target in sorted(set(targets), key=lambda item: len(item.parts), reverse=True):
         if path.is_relative_to(target):
-            return "@/" + path.relative_to(target).as_posix()
+            rel = path.relative_to(target).as_posix()
+            legacy = '@/' + rel
+            if not LAYOUT.mode.startswith('split_') and app_path(legacy, resolve_links=resolve_links) == path:
+                return legacy
+            prefix = ('@components', '@data', '@app')[targets.index(target)]
+            return prefix if rel == '.' else f'{prefix}/{rel}'
     return str(path)
 
 

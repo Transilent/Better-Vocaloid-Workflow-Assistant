@@ -17,6 +17,7 @@ from vwa.app import vwa_config as startup_preferences
 from vwa.state import storage, mcp_setup_helper as mcp
 from vwa.app import updater
 from vwa.app.updater_errors import classify_update_error, format_update_error
+from vwa import INSTALL_ROOT
 from vwa.app.common import DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, environment_value, output_directory, registered_job_roots, resolve_component_path
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import (
@@ -1778,8 +1779,7 @@ class QuickSupport(QObject):
         render_backend = str(self.state.values.get('render_backend', 'auto'))
         render_label = f'{render_backend} (auto-fallback: software)' if environment_value('VWA_RENDER_FALLBACK') == '1' else render_backend
         proxy_mode = str(self.state.values.get('network_proxy_mode', 'direct'))
-        native_dir = resolve_component_path('components/native-audio')
-        native_status = ', '.join(f'{d}={"ok" if (native_dir / d).is_file() else "missing"}'
+        native_status = ', '.join(f'{d}={"ok" if resolve_component_path("components/native-audio/" + d).is_file() else "missing"}'
                                   for d in ('vwa_chorus_pitch.dll', 'vwa_native_output.dll', 'vwa_mixdown_core.dll'))
         active_rhi = 'unknown'
         dpr_text = 'unknown'
@@ -1839,7 +1839,7 @@ class QuickSupport(QObject):
             rows = self.journal.history()
             history = list(support_lines(rows, self.journal.session))
             try:
-                free = shutil.disk_usage(ROOT).free
+                free = shutil.disk_usage(DATA_ROOT).free
             except OSError:
                 free = None
             return history, free, rows
@@ -1889,7 +1889,7 @@ class QuickSupport(QObject):
         content = build_local_agent_prompt(
             summary_text=str(self._diagnostics.get('text') or ''),
             issue_snapshot=self._issue_snapshot,
-            install_root=ROOT,
+            install_root=INSTALL_ROOT,
             data_root=DATA_ROOT,
         )
         clipboard = QGuiApplication.clipboard()

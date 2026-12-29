@@ -47,6 +47,84 @@ RELEASE_POLICY = json.loads((ROOT / 'packaging/migration-rules.json').read_text(
 PORTABLE_VARIANTS = RELEASE_POLICY['portable_variants']
 
 
+PACK_POLICY = ROOT / 'packaging/pack-policy.json'
+CORE_DICTIONARY = 'dependencies/vocal2midi2/resources/dictionaries/ds_cmudict-07b.txt'
+DICTIONARY_INPUT = MODEL_GROUPS['alignment'][0] + 'dictionaries/ds_cmudict-07b.txt'
+
+
+def _variant(variant):
+    if variant == 'pure_core':
+        return dict(PORTABLE_VARIANTS['core'], archive_suffix='-PureCore', model_groups=[])
+    if variant not in PORTABLE_VARIANTS:
+        raise ValueError('Unknown portable variant: ' + str(variant))
+    return PORTABLE_VARIANTS[variant]
+
+
+def pack_policy_inventory(files=None, policy=None):
+    """Assign each portable destination exactly once, including the Core dictionary copy."""
+    from tools.verify_packaging_safety import read_json
+    policy = policy if isinstance(policy, dict) else read_json(Path(policy or PACK_POLICY))
+    catalog = read_json(ROOT / 'components/catalog.json')['components']
+    registry = read_json(ROOT / 'components/runtime-features.json')
+    packs = policy['packs']
+    defaults = {'core', 'pack_ai_base', 'pack_ja_lyrics'}
+    if type(policy['schema']) is not int or policy['schema'] != 1 or set(packs) != defaults | {'pack_zh_lyrics', 'pack_optional'}:
+        raise ValueError('Invalid pack policy')
+    owners = {}
+    for key, pack in packs.items():
+        if (pack['mandatory'] is not (key == 'core') or pack['selected_by_default'] is not (key in defaults)
+                or pack['individual_only'] is not (key == 'pack_optional') or not pack['components']):
+            raise ValueError(f'Invalid pack flags: {key}')
+        for component in pack['components']:
+            if component in owners:
+                raise ValueError('Duplicate component: ' + component)
+            owners[component] = key
+    if (set(owners) != set(catalog) | {'ort_webgpu', 'qwen_runtime'}
+            or set(registry['features']) != {'expression', 'chinese'}
+            or set(registry['core_repair_packs']) != {
+                'game', 'rmvpe', 'romaji_asr', 'tifa', 'kashi_g2p', 'ffmpeg', 'export_engine', 'qwen_runtime'}
+            or not registry['features']['chinese'].get('runtime_files')
+            or set(packs['pack_zh_lyrics']['components']) != {'chinese', 'qwen_runtime'}
+            or set(packs['pack_ja_lyrics']['components']) != {'romaji_asr', 'kashi_g2p'}
+            or set(packs['pack_ai_base']['components']) != {'ort_webgpu', 'duality_kara2', 'game', 'rmvpe', 'tifa'}
+            or set(packs['core']['components']) != {'ffmpeg', 'expression', 'export_engine'}):
+        raise ValueError('Pack policy and component registries disagree')
+    selectors = [(prefix, cid) for cid, item in catalog.items() for prefix in item.get('selectors', ())]
+    for cid, feature in registry['features'].items():
+        selectors.extend((row['file'], cid) for row in feature['files'])
+        selectors.extend((row['file'], 'qwen_runtime') for row in feature.get('runtime_files', ()))
+    selectors.extend((prefix, cid) for cid, prefix in (
+        ('ort_webgpu', 'dependencies/runtimes/ort-webgpu/'),
+        ('duality_kara2', 'dependencies/optional/duality-kara2-onnx/'),
+        ('roformer_onnx', 'dependencies/optional/bs-roformer-onnx/'),
+        ('roformer', 'dependencies/optional/bs-roformer/'),
+        ('jizura_pv', 'dependencies/optional/jizura/'),
+        ('dereverb_foxjoy', 'dependencies/optional/dereverb-foxjoy/')))
+    entries = read_json(ROOT / 'dependencies/manifest.json')['entries']
+    declared = {row['file'] for row in entries}
+    if len(declared) != len(entries) or CORE_DICTIONARY in declared:
+        raise ValueError('Duplicate dependency or Core dictionary destination')
+    declared.update(package_sources())
+    declared.add(CORE_DICTIONARY)
+    inventory = {key: [] for key in packs}
+    seen = set()
+    for name in sorted(declared if files is None else files):
+        if any(part in ('', '.', '..') or ':' in part or '\\' in part for part in name.split('/')):
+            raise ValueError('Invalid pack destination: ' + name)
+        if name.casefold() in seen:
+            raise ValueError('Duplicate pack destination: ' + name)
+        seen.add(name.casefold())
+        matches = [cid for prefix, cid in selectors
+                   if name == prefix or (prefix.endswith('/') and name.startswith(prefix))]
+        if len(matches) > 1:
+            raise ValueError('Overlapping component selectors: ' + name)
+        if not matches and (model_group(name) or name.startswith(('dependencies/optional/', 'dependencies/runtimes/'))
+                            or (name not in declared and not name.startswith('runtime/qt6/'))):
+            raise ValueError('Unowned pack file: ' + name)
+        inventory[owners[matches[0]] if matches else 'core'].append(name)
+    return inventory
+
+
 def _layout_root(value):
     if value not in LAYOUT_ROOTS:
         raise ValueError('Unknown portable layout root: ' + str(value))
@@ -55,10 +133,8 @@ def _layout_root(value):
 
 def portable_archive_name(variant='full', layout_root=DEFAULT_LAYOUT_ROOT):
     """Return the canonical archive name for a portable variant."""
-    if variant not in PORTABLE_VARIANTS:
-        raise ValueError('Unknown portable variant: ' + str(variant))
     layout_root = _layout_root(layout_root)
-    suffix = PORTABLE_VARIANTS[variant]['archive_suffix']
+    suffix = _variant(variant)['archive_suffix']
     return f'{layout_root}-Windows-x64{suffix}.zip'
 
 def digest(path):
@@ -77,6 +153,8 @@ def checked_path(root, name):
     return Path(native_path(path))
 
 def runtime_input_name(runtime, name):
+    if name == CORE_DICTIONARY and not checked_path(runtime, name).is_file():
+        return DICTIONARY_INPUT
     if name in WORLD_RUNTIME_FILES and not checked_path(runtime, name).is_file():
         relative = name.removeprefix(WORLD_RUNTIME_PREFIX)
         return 'dependencies/optional/vocal-expression/current/packages/' + relative
@@ -140,7 +218,7 @@ def model_group(name):
 
 
 def variant_budget(variant):
-    return PORTABLE_VARIANTS[variant]['max_uncompressed_mib'] * 1024**2
+    return _variant(variant)['max_uncompressed_mib'] * 1024**2
 
 
 def package_selection(variant='full'):
@@ -149,8 +227,7 @@ def package_selection(variant='full'):
     The manifest remains complete so the pinned Chinese model can be installed
     later and program-only updates retain the same runtime identity.
     """
-    if variant not in PORTABLE_VARIANTS:
-        raise ValueError('Unknown portable variant: ' + str(variant))
+    _variant(variant)
     sources = package_sources()
     dependency = json.loads((ROOT / 'dependencies/manifest.json').read_text(encoding='utf-8'))
     entries = dependency['entries']
@@ -192,7 +269,13 @@ def package_selection(variant='full'):
     for name, source in sources.items():
         if model_group(source) is not None and source != name:
             raise ValueError('Model payload aliased by portable mapping: ' + name)
-    groups = PORTABLE_VARIANTS[variant]['model_groups']
+    if variant == 'pure_core':
+        core = set(pack_policy_inventory()['core'])
+        omitted = [entry for name, entry in expected.items() if name not in core]
+        selected = {name: entry for name, entry in expected.items() if name in core}
+        selected[CORE_DICTIONARY] = dict(expected[DICTIONARY_INPUT], file=CORE_DICTIONARY)
+        return {name: src for name, src in sources.items() if name in core}, selected, omitted
+    groups = _variant(variant)['model_groups']
     omitted = {name: entry for name, entry in expected.items()
                if (group := model_group(name)) is not None and group not in groups}
     sources = {name: source for name, source in sources.items() if name not in omitted}
@@ -205,6 +288,7 @@ def portable_plan(variant='full', layout_root=DEFAULT_LAYOUT_ROOT, runtime=ROOT)
     layout_root = _layout_root(layout_root)
     from tools.verify_source_layout import verify
     verify(ROOT)
+    runtime = Path(runtime).resolve()
     sources, dependencies, omitted = package_selection(variant)
     qt = _quick_runtime_files(runtime)
     entries = []
@@ -227,7 +311,7 @@ def portable_plan(variant='full', layout_root=DEFAULT_LAYOUT_ROOT, runtime=ROOT)
 
 def _check_output_variant(output, variant, layout_root=DEFAULT_LAYOUT_ROOT):
     _layout_root(layout_root)
-    suffix = PORTABLE_VARIANTS[variant]['archive_suffix']
+    suffix = _variant(variant)['archive_suffix']
     if output.suffix.lower() != '.zip' or (suffix and not output.stem.casefold().endswith(suffix.casefold())):
         raise ValueError('Portable archive must have the edition-specific ZIP name: ' + portable_archive_name(variant))
 
@@ -793,7 +877,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--plan-profile',choices=('complete','music','japanese'),help='Inspect dependency space without creating an archive')
-    parser.add_argument('--variant', choices=PORTABLE_VARIANTS, default='full')
+    parser.add_argument('--variant', choices=(*PORTABLE_VARIANTS, 'pure_core'))
+    parser.add_argument('--pack-policy', nargs='?', const=PACK_POLICY, type=Path,
+                        help='Validate pack ownership and select Pure Core by default')
     parser.add_argument('--layout-root', choices=LAYOUT_ROOTS, default=DEFAULT_LAYOUT_ROOT)
     parser.add_argument('--print-default-name', action='store_true',
                         help='Print the default archive name for the selected variant and layout root')
@@ -823,6 +909,11 @@ def main(argv=None):
     parser.add_argument('--candidate-build', action='store_true',
                         help='Build an explicitly unaccepted local candidate under a candidates directory')
     args = parser.parse_args(argv)
+    if args.pack_policy:
+        selected = pack_policy_inventory(policy=args.pack_policy)
+        if selected != pack_policy_inventory():
+            parser.error('Pack ownership differs from the canonical release policy')
+    args.variant = args.variant or ('pure_core' if args.pack_policy else 'full')
     if args.default_name is not None or args.print_default_name:
         selected_root = args.default_name or args.layout_root
         print(portable_archive_name(args.variant, selected_root))

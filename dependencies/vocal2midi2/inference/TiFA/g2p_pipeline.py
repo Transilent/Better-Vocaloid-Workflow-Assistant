@@ -24,6 +24,11 @@ def build_g2p_pipeline(
     """Construct the converter chain rooted at the TiFA model directory."""
     root = Path(model_dir)
     dictionaries = root / "dictionaries"
+    backend = Path(__file__).resolve().parents[2]
+    english = next((path for folder in (backend / "resources/dictionaries",
+                                        backend.parents[1] / "components/dictionaries")
+                    if (path := folder / "ds_cmudict-07b.txt").is_file()),
+                   dictionaries / "ds_cmudict-07b.txt")
 
     converters = [
         get_converter("chinese-pinyin")(dict_path=str(dictionaries / "ds-zh-pinyin-lite.txt")),
@@ -51,7 +56,7 @@ def build_g2p_pipeline(
     ))
 
     lstm = get_converter("lstm")(
-        dict_path=str(dictionaries / "ds_cmudict-07b.txt"),
+        dict_path=str(english),
         model_path=str(root / "assets" / "LstmG2p-Eng"),
         beam_size=16,
     )

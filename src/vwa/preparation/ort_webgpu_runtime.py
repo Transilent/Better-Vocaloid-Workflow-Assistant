@@ -97,12 +97,18 @@ def _metadata_check(directory: Path) -> dict:
     }
 
 
+def legacy_packages(directory: Path) -> Path | None:
+    if all((directory / name).is_file() for name in REQUIRED_FILES):
+        return directory / 'packages'
+    return None
+
+
 def _legacy_fallback_packages() -> Path | None:
     """Reuse an already-installed legacy bs-roformer-onnx packages tree if shared runtime is absent."""
     legacy_root = COMPONENTS_ROOT / 'dependencies/optional/bs-roformer-onnx'
     for prec in ('fp16_10s', 'fp16'):
-        pkg = legacy_root / f'current-{prec}' / 'packages'
-        if (pkg / 'onnxruntime/__init__.py').is_file() and (pkg / 'onnxruntime/capi/onnxruntime_pybind11_state.pyd').is_file():
+        pkg = legacy_packages(legacy_root / f'current-{prec}')
+        if pkg is not None:
             return pkg
     return None
 

@@ -191,7 +191,24 @@ def _validated(feature, root=None):
         runtime_total += size
     if runtime_items and spec.get('runtime_bytes') not in (None, runtime_total):
         raise ValueError('组件运行库总大小与文件清单不一致。')
+    # Inference opens a single directory per group. Mixing valid files from
+    # two incomplete directories would produce an unusable "ready" result.
+    for group in (items, runtime_items):
+        if comp_root == manifest_root or not group:
+            continue
+        for key in ('target', 'bundled_target'):
+            if all(_matches_size(item[key], item['bytes']) for item in group):
+                for item in group:
+                    item['probe_target'] = item[key]
+                break
     return spec, items, runtime_items
+
+
+def _matches_size(path, size):
+    try:
+        return path.is_file() and not _is_link(path) and path.stat().st_size == size
+    except OSError:
+        return False
 
 
 def _runtime_inventory_sha(runtime_items):
@@ -312,12 +329,8 @@ def status(feature, verify=False, check=None, root=None):
     for item in all_items:
         _raise_if_cancelled(check)
         target = item['target']
-        bundled = item.get('bundled_target')
-        probe_target = target if target.exists() or bundled is None else bundled
-        try:
-            valid = probe_target.is_file() and not _is_link(probe_target) and probe_target.stat().st_size == item['bytes']
-        except OSError:
-            valid = False
+        probe_target = item.get('probe_target', target)
+        valid = _matches_size(probe_target, item['bytes'])
         if valid and verify:
             valid = _hash_file(probe_target, check) == item['sha256']
         if valid:
@@ -429,12 +442,8 @@ def install(feature, progress, check=None, source='auto'):
         for index, item in enumerate(all_items, 1):
             _raise_if_cancelled(check)
             target = item['target']
-            bundled = item.get('bundled_target')
-            probe_target = target if target.exists() or bundled is None else bundled
-            try:
-                valid = probe_target.is_file() and not _is_link(probe_target) and probe_target.stat().st_size == item['bytes']
-            except OSError:
-                valid = False
+            probe_target = item.get('probe_target', target)
+            valid = _matches_size(probe_target, item['bytes'])
             if valid:
                 progress(done, total, f'正在检查 Qwen3-ASR 模型 · {index}/{len(all_items)}')
                 valid = _hash_file(

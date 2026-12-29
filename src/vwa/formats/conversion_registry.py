@@ -1,8 +1,6 @@
 """One format catalog for preflight and the isolated LibreSVIP worker."""
 from dataclasses import dataclass
 from importlib import import_module
-import os
-from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -202,16 +200,8 @@ CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
 }
 
 def export_runtime(root):
-    from vwa import resolve_layout_roots
-
-    root = Path(root)
-    explicit = os.environ.get('VWA_EXPORT_RUNTIME', '').strip()
-    candidates = [Path(explicit)] if explicit else []
-    candidates.extend((root / 'dependencies/export', root.parent / 'dependencies/export'))
-    comp = resolve_layout_roots(root).components_root
-    if comp != root:
-        candidates.append(comp / 'dependencies/export')
-    return next((p for p in candidates if (p / 'libresvip/__init__.py').is_file()), None)
+    from vwa.app.vwa_paths import export_runtime_dir
+    return export_runtime_dir(root, required='libresvip/__init__.py')
 
 
 def converter_class(format_id):

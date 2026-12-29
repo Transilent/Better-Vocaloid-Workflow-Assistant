@@ -16,12 +16,13 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 from vwa.app.common import atomic_json, cancelled, clean_lyrics, midi_signature, file_hash, resolve_tools, app_path, preserve_changed_file
 from vwa.app.common import cancellation_requested, inference_model_path
+from vwa.app.vwa_paths import resolve_component_path
 from vwa.formats.midi_io import inspect_midi, new_midi, write_midi
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, PROFILES, QWEN_FEATURE, QWEN_MODEL,
     ROMAJI_MODEL, TIFA_MODEL, load_preparation_request, lyric_output_mode,
 )
-from vwa.app.v2m_runtime import configure
+from vwa.app.v2m_runtime import configure, qwen_bin
 
 _QSETTINGS_SIMPLE_ESCAPES = {
     "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r",
@@ -194,6 +195,13 @@ def _write_empty_midi(path, tempo):
     write_midi(empty, path)
 
 
+def _alignment_paths():
+    return {
+        'tifa_model_path': str(resolve_component_path('dependencies/vocal2midi2/' + TIFA_MODEL)),
+        'kashi_g2p_model_path': str(resolve_component_path('dependencies/vocal2midi2/' + KASHI_G2P_MODEL)),
+    }
+
+
 def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_backing=False):
     global _DIRECTML_USED
     from vwa.analysis.voice_roles import is_valid_voice_id
@@ -252,7 +260,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
             peer=lead_check_context(job,request) if voice=='backing' else None)
     # ONNX and llama native libraries use the same locations as run.bat.
     os.environ["PATH"] = os.pathsep.join([str(root / "python"), str(root / "python/DLLs"),
-                                         str(root / "inference/qwen3asr_dml/bin"), os.environ.get("PATH", "")])
+                                         str(qwen_bin(root)), os.environ.get("PATH", "")])
     from application.config import PipelineConfig
     from application.pipeline import run_auto_lyric_job
 
@@ -324,8 +332,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
     )
     config_values.update(
         chinese_asr_engine='qwen', japanese_asr_engine='romaji',
-        tifa_model_path=str(root / TIFA_MODEL),
-        kashi_g2p_model_path=str(root / KASHI_G2P_MODEL),
+        **_alignment_paths(),
     )
     if asr_session is not None or needs_qwen:
         config_values['asr_session'] = asr_session if asr_session is not None else _IsolatedAsr()

@@ -7,7 +7,8 @@ from pathlib import Path
 import sys
 import tempfile
 
-from vwa.app.common import DATA_ROOT, ROOT, load_config, native_path, resolve_component_path
+from vwa.app.common import DATA_ROOT, ROOT, load_config, native_path
+from vwa.app.vwa_paths import component_directory
 
 _DLL_HANDLES: list[object] = []
 
@@ -72,6 +73,16 @@ def validate_backend_contract():
     return {'schema': 1, 'checked_hooks': len(required)+1}
 
 
+def qwen_bin(root):
+    try:
+        return component_directory('qwen_runtime')
+    except FileNotFoundError:
+        # Preserve custom backend layouts outside the managed runtime.
+        local = Path(root) / 'inference/qwen3asr_dml/bin'
+        adjacent = Path(root).parent / 'vocal2midi/inference/qwen3asr_dml/bin'
+        return adjacent if not local.is_dir() and (adjacent / 'llama.dll').is_file() else local
+
+
 def configure_stage_context(root, *, pitch_only=False) -> StageContext:
     """Configure runtime isolation and return an explicit StageContext."""
     root = Path(root).resolve()
@@ -101,11 +112,7 @@ def configure_stage_context(root, *, pitch_only=False) -> StageContext:
             qwen_bin_dir=None,
             pitch_only=True,
         )
-    source = root / 'inference/qwen3asr_dml/bin'
-    if not source.is_dir():
-        fallback = Path('vocal2midi/inference/qwen3asr_dml/bin')
-        shared = root.parent / fallback
-        source = shared if shared.is_dir() else resolve_component_path(Path('dependencies') / fallback)
+    source = qwen_bin(root)
     os.environ['PATH'] = str(source) + os.pathsep + os.environ.get('PATH', '')
     from inference.qwen3asr_dml import llama
     configure_llama_layout(llama, source)

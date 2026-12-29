@@ -37,7 +37,12 @@ function Find-VwaRoot {
     $candidates += @('C:\VWA', 'D:\VWA', 'E:\VWA')
     $expanded = @()
     foreach ($candidate in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
+        if (Test-Path -LiteralPath (Join-Path $candidate 'layout.json')) {
+            $expanded += (Join-Path $candidate 'app')
+            continue
+        }
         $expanded += $candidate
+        $expanded += (Join-Path $candidate 'app')
         $expanded += (Join-Path $candidate 'current')
     }
     $fallback = $null
@@ -83,7 +88,37 @@ if (!(Test-Path -LiteralPath $ApplicationRoot -PathType Container)) {
     throw "找不到 VWA 目录：$ApplicationRoot。请先安装 VWA（https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases/latest）或通过 -ApplicationRoot 指定安装路径。"
 }
 $ApplicationRoot = (Resolve-Path -LiteralPath $ApplicationRoot).Path
+if (Test-Path -LiteralPath (Join-Path $ApplicationRoot 'layout.json')) {
+    $ApplicationRoot = Join-Path $ApplicationRoot 'app'
+} elseif (!(Test-Path -LiteralPath (Join-Path $ApplicationRoot 'src\vwa\mcp\server.py'))) {
+    foreach ($suffix in 'app', 'current') {
+        $possible = Join-Path $ApplicationRoot $suffix
+        if (Test-Path -LiteralPath (Join-Path $possible 'src\vwa\mcp\server.py')) {
+            $ApplicationRoot = $possible
+            break
+        }
+    }
+}
 $server = Join-Path $ApplicationRoot 'src\vwa\mcp\server.py'
+if ((Split-Path -Leaf $ApplicationRoot) -eq 'app') {
+    $install = Split-Path -Parent $ApplicationRoot
+    $marker = Join-Path $install 'layout.json'
+    if (Test-Path -LiteralPath $marker) {
+        $layout = Get-Content -Raw -Encoding UTF8 -LiteralPath $marker | ConvertFrom-Json
+        if ($layout.schema -is [string] -or $layout.schema -ne 2 -or $layout.product -cne 'Transilent.VWA' -or
+            $layout.mode -cnotin 'user', 'portable') { throw 'Invalid layout.json' }
+        $fixed = @{app='app'; data='data'; components='components-data'; jobs='jobs'
+                   maintenance='.vwa'; launcher='VWA.exe'; setup='VWA-Setup.exe'}
+        foreach ($key in $fixed.Keys) {
+            if ($layout.$key -cne $fixed[$key]) { throw "Invalid layout.json field $key" }
+            $path = Join-Path $install $fixed[$key]
+            if ((Test-Path -LiteralPath $path) -and
+                ((Get-Item -Force -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Invalid layout link $key"
+            }
+        }
+    }
+}
 if (!(Test-Path -LiteralPath $server -PathType Leaf)) {
     throw "找不到 VWA 的 MCP 服务（$server）。请选择 VWA 4.x 安装目录。"
 }

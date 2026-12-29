@@ -10,6 +10,10 @@ SOURCE_MANIFEST = "packaging/portable-files.json"
 REQUIRED_QT_FILES = (
     "PySide6/QtCore.pyd",
     "PySide6/QtGui.pyd",
+    "PySide6/QtNetwork.pyd",
+    "PySide6/Qt6Network.dll",
+    "PySide6/Qt6OpenGL.dll",
+    "PySide6/opengl32sw.dll",
     "PySide6/QtQml.pyd",
     "PySide6/QtQuick.pyd",
     "PySide6/QtQuickControls2.pyd",

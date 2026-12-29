@@ -4,6 +4,14 @@
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
+      "id": "layout.split.component_resolution",
+      "area": ["installation", "components"],
+      "severity": "must",
+      "rule": "Split installs must resolve backend code from the application root and select complete leaf components independently. A partial repair must never shadow other models or code.",
+      "anchor": "src/vwa/app/vwa_paths.py",
+      "guard": "tests/test_layout_and_component_paths.py::SplitLayoutTests.test_container_sentinel"
+    },
+    {
       "id": "chorus.signalsmith.tonality_8khz",
       "area": ["chorus", "dsp", "pitch"],
       "severity": "must",

@@ -84,6 +84,7 @@ internal static class Launcher
     private static int Main(string[] args)
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
+        string data = null;
         bool diagnostic = Array.Exists(args, a => a == "--check" || a == "--smoke-test");
         try
         {
@@ -103,15 +104,21 @@ internal static class Launcher
                 }
                 return 0;
             }
-            string data = Environment.GetEnvironmentVariable("VWA_DATA_DIR") ?? root;
+            var layout = InstallLayout.Read(root);
+            string configured = Environment.GetEnvironmentVariable("VWA_DATA_DIR")
+                ?? Environment.GetEnvironmentVariable("BVWA_DATA_DIR");
+            data = String.IsNullOrWhiteSpace(configured)
+                ? (layout == null ? root : Path.Combine(root, layout.Data)) : Path.GetFullPath(configured);
+            if (layout != null) root = Path.Combine(root, layout.App);
+            Directory.CreateDirectory(data);
             if (SplashSession.Preview(root, data, args)) return 0;
             string python = Path.Combine(root, "dependencies", "vocal2midi", "python", "pythonw.exe");
             if (!File.Exists(python))
                 throw new FileNotFoundException("缺少运行库。请下载并解压完整便携包，保留 dependencies 文件夹。\n\nThe portable runtime is missing. Extract the complete package, including dependencies.");
-            if (File.Exists(Path.Combine(root, "cache", "runtime-install-in-progress")))
+            if (File.Exists(Path.Combine(data, "cache", "runtime-install-in-progress")))
                 throw new InvalidOperationException("此目录的运行库不完整。请另行解压完整的 Qt Quick 便携包。\n\nThe runtime in this folder is incomplete. Extract a complete Qt Quick portable package to a separate folder.");
             var arguments = new StringBuilder(diagnostic ? "-B -u " : "-u ");
-            string bytecodeCache = Path.Combine(root, "cache", "pycache");
+            string bytecodeCache = Path.Combine(data, "cache", "pycache");
             // The embeddable Python runtime can ignore environment variables.
             arguments.Append("-X ").Append(Quote("pycache_prefix=" + bytecodeCache)).Append(' ');
             arguments.Append(Quote(Path.Combine(root, "src", "launch.py")));
@@ -154,7 +161,7 @@ internal static class Launcher
         }
         catch (Exception error)
         {
-            try { File.AppendAllText(Path.Combine(root, "launcher.log"), error.ToString() + Environment.NewLine, Encoding.UTF8); }
+            try { File.AppendAllText(Path.Combine(data ?? root, "launcher.log"), error.ToString() + Environment.NewLine, Encoding.UTF8); }
             catch { }
             if (!diagnostic && !Array.Exists(args, a => a == "--splash-preview-capture"))
                 MessageBox.Show(error.Message, "术力口工作流助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
