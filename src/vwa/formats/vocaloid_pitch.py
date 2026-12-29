@@ -9,6 +9,165 @@ PIT_SPEC = (0, -8192, 8191)
 PBS_SPEC = (2, 1, 24)
 REPLAY_TOLERANCE_CENTS = 2.0
 NATIVE_PITCH_POLICY = 'vocaloid-guarded-pit-pbs-v1'
+VSQX_OVERLAP_POLICY = 'clip_micro'
+DEFAULT_MAX_MICRO_OVERLAP_TICKS = 2
+DEFAULT_MIN_NOTE_DURATION_TICKS = 1
+DEFAULT_MAX_CLIP_RATIO = 0.5
+DEFAULT_MAX_CLIP_SECONDS = 0.015
+
+
+def _tick_span_seconds(tempos, start_tick, end_tick):
+    if not tempos or end_tick <= start_tick:
+        return 0.0
+    ordered = sorted((int(t.position), float(t.bpm)) for t in tempos if float(t.bpm) > 0)
+    if not ordered or ordered[0][0] > 0:
+        ordered.insert(0, (0, 120.0))
+    elapsed = 0.0
+    cursor = int(start_tick)
+    for index, (pos, bpm) in enumerate(ordered):
+        seg_end = ordered[index + 1][0] if index + 1 < len(ordered) else end_tick
+        if seg_end <= cursor:
+            continue
+        seg_start = max(cursor, pos)
+        clipped_end = min(end_tick, seg_end)
+        if clipped_end > seg_start:
+            elapsed += (clipped_end - seg_start) * 60.0 / (480.0 * bpm)
+            cursor = clipped_end
+        if cursor >= end_tick:
+            break
+    return elapsed
+
+
+def prepare_vsqx_notes(
+    project,
+    *,
+    policy=VSQX_OVERLAP_POLICY,
+    max_overlap_ticks=DEFAULT_MAX_MICRO_OVERLAP_TICKS,
+    min_duration_ticks=DEFAULT_MIN_NOTE_DURATION_TICKS,
+    max_clip_ratio=DEFAULT_MAX_CLIP_RATIO,
+    max_clip_seconds=DEFAULT_MAX_CLIP_SECONDS,
+    cancel=lambda: None,
+):
+    """Clip only small single-track micro-overlaps on a VSQX-only project copy.
+
+    Preserves note count, onsets, pitches, lyrics, and non-VSQX targets.
+    Same-onset chords/collisions and large/nested overlaps are never silently
+    deleted or truncated; they are reported explicitly in the returned receipt.
+    """
+    if policy not in ('clip_micro', 'audit_only'):
+        raise ValueError(f'Unsupported VSQX overlap policy: {policy}')
+    max_overlap_ticks = max(0, int(max_overlap_ticks))
+    min_duration_ticks = max(1, int(min_duration_ticks))
+
+    def _scan(tracks, tempos, mutate):
+        adjustments = []
+        conflicts = []
+        for vocal_index, track in enumerate(tracks):
+            cancel()
+            notes = list(getattr(track, 'note_list', ()) or ())
+            if len(notes) < 2:
+                continue
+            ordered = sorted(enumerate(notes), key=lambda pair: (int(pair[1].start_pos), pair[0]))
+            active_idx, active_note = ordered[0]
+            for next_idx, right in ordered[1:]:
+                cancel()
+                left_idx, left = active_idx, active_note
+                left_start = int(left.start_pos)
+                left_len = int(left.length)
+                left_end = left_start + left_len
+                right_start = int(right.start_pos)
+                right_len = int(right.length)
+                right_end = right_start + right_len
+                overlap = left_end - right_start
+                if overlap <= 0:
+                    active_idx, active_note = next_idx, right
+                    continue
+                gap = right_start - left_start
+                if gap == 0:
+                    reason = (
+                        'polyphonic_same_onset'
+                        if int(left.key_number) != int(right.key_number)
+                        else 'same_onset_collision'
+                    )
+                    conflicts.append({
+                        'track_index': vocal_index,
+                        'note_index': left_idx,
+                        'next_note_index': next_idx,
+                        'start_tick': left_start,
+                        'next_start_tick': right_start,
+                        'overlap_ticks': overlap,
+                        'reason': reason,
+                    })
+                    if right_end >= left_end:
+                        active_idx, active_note = next_idx, right
+                    continue
+                clipped_sec = _tick_span_seconds(tempos, right_start, left_end)
+                nested = left_end >= right_end and overlap > max_overlap_ticks
+                can_clip = (
+                    policy == 'clip_micro'
+                    and gap >= min_duration_ticks
+                    and overlap <= max_overlap_ticks
+                    and left_len > 0
+                    and (overlap / left_len) <= max_clip_ratio + 1e-9
+                    and clipped_sec <= max_clip_seconds + 1e-9
+                )
+                if can_clip:
+                    if mutate:
+                        left.length = gap
+                    adjustments.append({
+                        'track_index': vocal_index,
+                        'note_index': left_idx,
+                        'start_tick': left_start,
+                        'old_length': left_len,
+                        'new_length': gap,
+                        'overlap_ticks': overlap,
+                        'clipped_seconds': round(clipped_sec, 6),
+                        'reason': 'micro_overlap',
+                    })
+                    active_idx, active_note = next_idx, right
+                else:
+                    if nested:
+                        reason = 'nested_overlap'
+                    elif gap < min_duration_ticks or (overlap <= max_overlap_ticks):
+                        reason = 'short_note_protected'
+                    else:
+                        reason = 'large_overlap'
+                    conflicts.append({
+                        'track_index': vocal_index,
+                        'note_index': left_idx,
+                        'next_note_index': next_idx,
+                        'start_tick': left_start,
+                        'next_start_tick': right_start,
+                        'overlap_ticks': overlap,
+                        'reason': reason,
+                    })
+                    if right_end >= left_end:
+                        active_idx, active_note = next_idx, right
+        return adjustments, conflicts
+
+    singing = [track for track in getattr(project, 'track_list', ()) if hasattr(track, 'note_list')]
+    tempos = list(getattr(project, 'song_tempo_list', ()) or ())
+    probe_adjustments, probe_conflicts = _scan(singing, tempos, mutate=False)
+    if not probe_adjustments:
+        return project, {
+            'policy': policy,
+            'max_overlap_ticks': max_overlap_ticks,
+            'adjusted_count': 0,
+            'conflict_count': len(probe_conflicts),
+            'adjustments': [],
+            'conflicts': probe_conflicts[:128],
+        }
+    normalized = project.model_copy(deep=True)
+    normalized_singing = [track for track in normalized.track_list if hasattr(track, 'note_list')]
+    adjustments, conflicts = _scan(normalized_singing, list(normalized.song_tempo_list or ()), mutate=True)
+    return normalized, {
+        'policy': policy,
+        'max_overlap_ticks': max_overlap_ticks,
+        'adjusted_count': len(adjustments),
+        'conflict_count': len(conflicts),
+        'adjustments': adjustments[:128],
+        'conflicts': conflicts[:128],
+    }
 
 
 def pre_measure_ticks(signatures, resolution, count):

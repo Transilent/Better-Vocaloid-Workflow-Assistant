@@ -1337,6 +1337,18 @@ def _dump_and_verify_one(
         if split is not sub_project:
             sub_project = split
             item_warnings.append('DiffSinger 的重叠音符已分到独立人声轨，保留原起点和时长。')
+    vsqx_safety = None
+    if target_format == 'vsqx':
+        from vwa.formats.vocaloid_pitch import prepare_vsqx_notes
+        sub_project, vsqx_safety = prepare_vsqx_notes(sub_project)
+        if vsqx_safety['adjusted_count']:
+            item_warnings.append(
+                f"VSQX 导出前已自动缩短 {vsqx_safety['adjusted_count']} 处微重叠音符（≤{vsqx_safety['max_overlap_ticks']} tick），保留原起音与歌词。"
+            )
+        if vsqx_safety['conflict_count']:
+            item_warnings.append(
+                f"VSQX 导出检测到 {vsqx_safety['conflict_count']} 处同刻或大跨度重叠音符，已保持原样，建议拆轨或在编辑器内核对。"
+            )
     vocal_tracks = [t for t in sub_project.track_list if isinstance(t, SingingTrack)]
     loaded_notes = sum(len(t.note_list) for t in vocal_tracks)
     source_notes = expected_source_notes if (expected_source_notes is not None and expected_source_notes > loaded_notes) else loaded_notes
@@ -1517,6 +1529,7 @@ def _dump_and_verify_one(
         'validationLevel': 'subtitle_text' if spec.group == 'lyrics' else validation,
         'sizeBytes': size,
         'sha256': digest,
+        **({'vsqxNoteSafety': vsqx_safety} if vsqx_safety and (vsqx_safety['adjusted_count'] or vsqx_safety['conflict_count']) else {}),
     }, item_warnings
 
 

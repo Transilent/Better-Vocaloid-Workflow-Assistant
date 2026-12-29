@@ -1011,10 +1011,21 @@ def export_projects(job, request):
         check_request = clean_base_request(request) if clean else request
         inserted_breaths = []
         try:
+            vsqx_score = score
+            vsqx_safety = None
+            if fmt == 'vsqx':
+                from vwa.formats.vocaloid_pitch import prepare_vsqx_notes
+                vsqx_score, vsqx_safety = prepare_vsqx_notes(score, cancel=lambda: cancelled(job))
             protected_vsqx = fmt=='vsqx' and pitch_requested and bool(generated_tracks)
-            playback = _ustx_playback(score) if protected_vsqx else None
-            draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else score
+            playback = _ustx_playback(vsqx_score) if protected_vsqx else None
+            draft = _vsqx_pitch_draft(playback, generated_tracks) if protected_vsqx else (vsqx_score if fmt == 'vsqx' else score)
             details = {'kind': 'clean_base'} if clean else {}
+            if vsqx_safety is not None and (vsqx_safety['adjusted_count'] or vsqx_safety['conflict_count']):
+                details['vsqx_note_safety'] = vsqx_safety
+                if vsqx_safety['adjusted_count']:
+                    print(f"VSQX 音符防重叠：已缩短 {vsqx_safety['adjusted_count']} 处微重叠音符（≤{vsqx_safety['max_overlap_ticks']} tick），保留原起音与歌词。", flush=True)
+                if vsqx_safety['conflict_count']:
+                    print(f"VSQX 音符重叠提示：检测到 {vsqx_safety['conflict_count']} 处同刻或大跨度重叠，已保持原样，详见导出回执。", flush=True)
             if fmt == 'svp' and not clean:
                 details['svp_version'] = svp_version
             if pitch_requested and any(value is not None for value in generated_tracks.values()):
@@ -1053,7 +1064,7 @@ def export_projects(job, request):
             if fmt in ('svp', 'ustx', 'vsqx') and request.get('include_instrumental',True) and instrumental.is_file(): portable_audio_reference(pending,fmt,audio_source)
             if english and fmt == 'ustx': details['english_lyric_notes'] = restore_english_ustx_lyrics(pending, merged)
             if fmt=='vsqx':
-                pronunciation = restore_vsqx_lyrics(pending, merged, request['language'])
+                pronunciation = restore_vsqx_lyrics(pending, vsqx_score, request['language'])
                 if pronunciation:
                     details['english_pronunciation'] = pronunciation
                     if pronunciation['review_count']: print(f"VSQX 英文发音需核对 {pronunciation['review_count']} 处，位置见导出回执。", flush=True)
@@ -1129,7 +1140,7 @@ def export_projects(job, request):
             elif expected!=actual:
                 raise ValueError(f'{fmt.upper()} 导出后的音符数量不一致（预期 {expected}，实得 {actual}），请查看导出日志。')
             if fmt == 'vsqx':
-                verify_vsqx_export_lyrics(pending, merged, request['language'])
+                verify_vsqx_export_lyrics(pending, vsqx_score, request['language'])
                 if project_signatures(job, check_request)[fmt] != signature:
                     raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
             elif fmt == 'svip':

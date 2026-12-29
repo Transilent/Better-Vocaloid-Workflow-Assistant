@@ -209,6 +209,99 @@ class PreparationVsqxPitchTests(unittest.TestCase):
             print(f"PASS: generic rest {native_cents(old_rows, [1000])[0]:.1f} cents -> 0; "
                   f"protected PIT readback error <= {policy['tracks'][0]['max_readback_error_cents']:.3f} cents")
 
+    def test_prepare_vsqx_notes_micro_overlap_and_conflicts(self):
+        library()
+        from libresvip.model.base import Note, Project, SingingTrack, SongTempo, TimeSignature
+        from vwa.formats.vocaloid_pitch import prepare_vsqx_notes
+
+        clean_proj = Project(
+            song_tempo_list=[SongTempo(position=0, bpm=120.0)],
+            time_signature_list=[TimeSignature(bar_index=0, numerator=4, denominator=4)],
+            track_list=[SingingTrack(title='Lead', note_list=[
+                Note(start_pos=480, length=240, key_number=60, lyric='你'),
+                Note(start_pos=720, length=240, key_number=62, lyric='好'),
+            ])],
+        )
+        same, clean_receipt = prepare_vsqx_notes(clean_proj)
+        self.assertIs(same, clean_proj)
+        self.assertEqual(clean_receipt['adjusted_count'], 0)
+        self.assertEqual(clean_receipt['conflict_count'], 0)
+
+        # Chain of 2 micro-overlaps + short ornament + same-onset chord + nested large overlap
+        mixed = Project(
+            song_tempo_list=[SongTempo(position=0, bpm=120.0)],
+            time_signature_list=[TimeSignature(bar_index=0, numerator=4, denominator=4)],
+            track_list=[SingingTrack(title='Lead', note_list=[
+                Note(start_pos=480, length=242, key_number=60, lyric='一'),   # 2-tick micro overlap -> 240
+                Note(start_pos=720, length=241, key_number=62, lyric='二'),   # 1-tick micro overlap -> 240
+                Note(start_pos=960, length=240, key_number=64, lyric='三'),
+                Note(start_pos=1440, length=3, key_number=65, lyric='短'),    # 2/3 > 0.5 -> protected
+                Note(start_pos=1441, length=200, key_number=67, lyric='四'),
+                Note(start_pos=1920, length=240, key_number=60, lyric='和'),  # same-onset polyphony
+                Note(start_pos=1920, length=240, key_number=64, lyric='弦'),
+                Note(start_pos=2400, length=480, key_number=60, lyric='长'),  # nested overlap
+                Note(start_pos=2500, length=120, key_number=62, lyric='内'),
+            ])],
+        )
+        orig_lengths = [n.length for n in mixed.track_list[0].note_list]
+        normalized, receipt = prepare_vsqx_notes(mixed)
+        self.assertIsNot(normalized, mixed)
+        # Source project is untouched
+        self.assertEqual([n.length for n in mixed.track_list[0].note_list], orig_lengths)
+        self.assertEqual(receipt['adjusted_count'], 2)
+        self.assertEqual(receipt['conflict_count'], 3)
+        notes = normalized.track_list[0].note_list
+        self.assertEqual(len(notes), len(orig_lengths))
+        self.assertEqual((notes[0].length, notes[1].length), (240, 240))
+        self.assertEqual(notes[3].length, 3)  # short ornament untouched
+        self.assertEqual((notes[5].start_pos, notes[6].start_pos), (1920, 1920))
+        self.assertEqual(notes[7].length, 480)
+        reasons = [row['reason'] for row in receipt['conflicts']]
+        self.assertEqual(reasons, ['short_note_protected', 'polyphonic_same_onset', 'nested_overlap'])
+        # Idempotent on second pass
+        normalized2, receipt2 = prepare_vsqx_notes(normalized)
+        self.assertIs(normalized2, normalized)
+        self.assertEqual(receipt2['adjusted_count'], 0)
+        self.assertEqual(receipt2['conflict_count'], 3)
+
+    def test_convert_micro_overlap_vsqx_readback_and_isolation(self):
+        library()
+        from libresvip.model.base import Note, Project, SingingTrack, SongTempo, TimeSignature
+        from vwa.formats.project_convert_worker import _dump_and_verify_one
+
+        (APP / 'work').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=APP / 'work', prefix='vsqx-safety-', ignore_cleanup_errors=True) as temp:
+            root = Path(temp)
+            proj = Project(
+                song_tempo_list=[SongTempo(position=0, bpm=120.0)],
+                time_signature_list=[TimeSignature(bar_index=0, numerator=4, denominator=4)],
+                track_list=[SingingTrack(title='Lead', note_list=[
+                    Note(start_pos=480, length=242, key_number=60, lyric='你'),
+                    Note(start_pos=720, length=241, key_number=62, lyric='好'),
+                    Note(start_pos=960, length=240, key_number=64, lyric='啊'),
+                ])],
+            )
+            opts = {'include_instrumental': False, 'pitch_mode': 'strip', 'lyric_mode': 'adapt'}
+            target = root / 'out.vsqx'
+            pending = root / 'out.pending.vsqx'
+            result, warns = _dump_and_verify_one(
+                proj, target, 'vsqx',
+                language='zh', options=opts, source_stem='demo',
+                source_format='svp', pending=pending,
+            )
+            self.assertTrue(result['verified'])
+            self.assertEqual(result['outputNotes'], 3)
+            self.assertEqual(result['vsqxNoteSafety']['adjusted_count'], 2)
+            self.assertEqual(result['vsqxNoteSafety']['conflict_count'], 0)
+            self.assertTrue(any('微重叠' in w for w in warns))
+            # Original project lengths remain unmutated for sibling formats
+            self.assertEqual([n.length for n in proj.track_list[0].note_list], [242, 241, 240])
+            # Verify exported VSQX XML has exact non-overlapping durations
+            xml_root = ET.parse(pending).getroot()
+            ns = xml_root.tag.split('}')[0] + '}'
+            durs = [int(el.findtext(ns + 'dur')) for el in xml_root.findall(f'.//{ns}note')]
+            self.assertEqual(durs, [240, 240, 240])
+
 
 if __name__ == '__main__':
     unittest.main()
