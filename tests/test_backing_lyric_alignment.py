@@ -96,7 +96,7 @@ class BackingLyricAlignmentTests(unittest.TestCase):
         self.assertIn(audit['status'], ('zero', 'ambiguous_shift'))
 
     def test_prep_options_request_and_cache_signature_isolation(self):
-        from vwa.app.common import atomic_json, midi_signature
+        from vwa.app.common import inference_inputs, midi_signature
         from vwa.preparation.pipeline import create_job
         from vwa.preparation.preparation_commands import PreparationDraft
         from vwa.preparation.workflow import validate_options
@@ -117,7 +117,7 @@ class BackingLyricAlignmentTests(unittest.TestCase):
 
         # Cache signature changes for backing ONLY when opt-in is enabled and backing_lyrics is empty
         from unittest.mock import patch
-        with tempfile.TemporaryDirectory(prefix='vwa-bfill-') as td:
+        with tempfile.TemporaryDirectory(prefix='vwa-bfill-', ignore_cleanup_errors=True) as td:
             root = Path(td)
             src_wav = root / 'song.wav'
             sf.write(src_wav, np.zeros(4410, dtype=np.float32), 44100)
@@ -135,7 +135,6 @@ class BackingLyricAlignmentTests(unittest.TestCase):
             sf.write(job / 'audio/lead.wav', np.zeros(4410, dtype=np.float32), 44100)
             sf.write(job / 'audio/backing.wav', np.zeros(4410, dtype=np.float32), 44100)
             sig_off_a = midi_signature(job, req, 'backing')
-            sig_off_b = midi_signature(job, {**req, 'lyrics': '明月'}, 'backing')
             # When backing_fill_from_lead is off (and no lead pitch sidecar), changing lead lyrics
             # does not inject backing_fill_from_lead into signature inputs.
             req_on = {**req, 'backing_fill_from_lead': True}
@@ -145,11 +144,6 @@ class BackingLyricAlignmentTests(unittest.TestCase):
             self.assertNotEqual(sig_on_a, sig_on_b)
             # If user provides manual backing_lyrics, backing_fill_from_lead becomes inert
             req_manual = {**req_on, 'backing_lyrics': '手动和声'}
-            sig_manual_a = midi_signature(job, req_manual, 'backing')
-            sig_manual_b = midi_signature(job, {**req_manual, 'lyrics': '另一段主唱'}, 'backing')
-            # Note: cross_voice may include lead_signature only when backend-version.json exists,
-            # so test direct inference_inputs membership instead.
-            from vwa.app.common import inference_inputs
             inp_on = inference_inputs(job, req_on, 'backing')
             inp_manual = inference_inputs(job, req_manual, 'backing')
             self.assertIn('backing_fill_from_lead', inp_on)

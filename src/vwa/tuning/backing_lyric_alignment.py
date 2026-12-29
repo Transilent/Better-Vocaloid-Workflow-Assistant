@@ -76,12 +76,12 @@ def reference_token_set(reference_text: str, *, language: str = 'zh') -> frozens
     if language == 'zh' and tokens:
         try:
             from pypinyin import Style, lazy_pinyin
-            for py in lazy_pinyin(text, style=Style.NORMAL, errors='ignore'):
-                cleaned = py.strip().lower()
-                if cleaned:
-                    tokens.add(cleaned)
-        except Exception:
-            pass
+        except ImportError:
+            return frozenset(tokens)
+        for py in lazy_pinyin(text, style=Style.NORMAL, errors='ignore'):
+            cleaned = py.strip().lower()
+            if cleaned:
+                tokens.add(cleaned)
     return frozenset(tokens)
 
 
