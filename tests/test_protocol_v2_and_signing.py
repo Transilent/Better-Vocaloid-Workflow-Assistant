@@ -736,6 +736,184 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_pack_installer_unit_contract_and_setup_v2_pack_handoff(self):
+        """Verify pack_installer SSOT + honest installed_packs tracking and real VWA-Setup pack handoff."""
+        from vwa.app import pack_installer
+
+        # 1. Pure unit contract: canonical order, already-ready skip, partial failure never claims failed pack
+        events = []
+        installed_calls = []
+
+        def fake_catalog(check=None):
+            return [{'id': 'game', 'status': 'ready'}]
+
+        def fake_install(cid, *, source='auto', progress=None, check=None):
+            installed_calls.append((cid, source))
+            if progress:
+                progress(50, 100, f'installing {cid}')
+            if cid == 'kashi_g2p':
+                raise OSError('simulated mirror timeout')
+            if progress:
+                progress(100, 100, f'done {cid}')
+
+        summary = pack_installer.install_packs(
+            ['pack_ja_lyrics', 'pack_ai_base', 'core'],
+            route='modelscope',
+            root=ROOT,
+            emit=events.append,
+            catalog_fn=fake_catalog,
+            install_fn=fake_install,
+        )
+        self.assertFalse(summary['ok'])
+        self.assertEqual(summary['installed_packs'], ['core', 'pack_ai_base'])
+        self.assertEqual(len(summary['failed_packs']), 1)
+        self.assertEqual(summary['failed_packs'][0]['pack'], 'pack_ja_lyrics')
+        self.assertEqual(summary['failed_packs'][0]['component'], 'kashi_g2p')
+        # pack_ai_base runs before pack_ja_lyrics, 'game' skipped as ready, implicit 'ort_webgpu' filtered out
+        self.assertEqual([c for c, _ in installed_calls], ['duality_kara2', 'rmvpe', 'tifa', 'romaji_asr', 'kashi_g2p'])
+        self.assertTrue(all(src == 'modelscope' for _, src in installed_calls))
+
+        if self.setup_exe is None:
+            return
+
+        # 2. Real VWA-Setup.exe --headless --layout split --packs core,pack_ai_base,pack_ja_lyrics handoff
+        import functools
+        import http.server
+        import threading
+
+        with tempfile.TemporaryDirectory(dir=ROOT / 'work', prefix='vwa-pack-handoff-', ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            priv_xml = base / 'pack.private.xml'
+            keys_path = base / 'keys.json'
+            pub = release_signing.generate_keypair_with_dotnet(priv_xml, key_id='pack-k1', key_size=2048)
+            keys_path.write_text(json.dumps({'schema': 1, 'keys': [pub]}, indent=2) + '\n', encoding='utf-8', newline='\n')
+
+            # Stub pack_installer.py inside Pure Core ZIP so Setup exercises the exact real subprocess IPC
+            stub_pack_py = (
+                "import json, os, pathlib, sys\n"
+                "args = sys.argv[1:]\n"
+                "packs = []\n"
+                "root = os.environ.get('VWA_INSTALL_ROOT', '')\n"
+                "for i, a in enumerate(args):\n"
+                "    if a == '--packs' and i + 1 < len(args):\n"
+                "        packs = [x for x in args[i + 1].split(',') if x]\n"
+                "comp_dir = pathlib.Path(root) / 'components-data' / 'pack-markers'\n"
+                "comp_dir.mkdir(parents=True, exist_ok=True)\n"
+                "installed = ['core']\n"
+                "failed = []\n"
+                "fail_pack = os.environ.get('VWA_TEST_FAIL_PACK', '')\n"
+                "for idx, p in enumerate(packs, 1):\n"
+                "    print(json.dumps({'event': 'progress', 'pack': p, 'component': p, 'percent': idx * 50, 'message': 'Installing ' + p}), flush=True)\n"
+                "    if p == fail_pack:\n"
+                "        failed.append({'pack': p, 'component': p, 'error': 'forced_test_error'})\n"
+                "        print(json.dumps({'event': 'pack_error', 'pack': p, 'component': p, 'error': 'forced_test_error'}), flush=True)\n"
+                "        continue\n"
+                "    (comp_dir / (p + '.ready')).write_text('ok', encoding='utf-8')\n"
+                "    installed.append(p)\n"
+                "print(json.dumps({'event': 'summary', 'ok': not failed, 'installed_packs': installed, 'failed_packs': failed}), flush=True)\n"
+                "raise SystemExit(0 if not failed else 1)\n"
+            ).encode('utf-8')
+
+            stage = base / 'StageCore'
+            files = {
+                'version.json': json.dumps({'version': '4.3.0', 'channel': 'stable', 'desktop_frontend': 'quick', 'qt_version': '6.10.3'}).encode('utf-8'),
+                'VWA.exe': b'MZ-LAUNCHER-PACK',
+                'src/launch.py': b'print("v4.3.0")\n',
+                'src/vwa/__init__.py': b'',
+                'src/vwa/app/__init__.py': b'',
+                'src/vwa/app/pack_installer.py': stub_pack_py,
+                'LICENSE': b'MIT\n',
+            }
+            for rel, content in files.items():
+                p = stage / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(content)
+
+            serve_dir = base / 'serve'
+            serve_dir.mkdir()
+            mf_path = serve_dir / 'app-manifest.json'
+            build_app_manifest.build_app_manifest(stage, version='4.3.0', output=mf_path)
+            core_zip = serve_dir / 'VWA-Core-4.3.0-x64.zip'
+            with zipfile.ZipFile(core_zip, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+                for rel, content in files.items():
+                    zf.writestr('VWA/' + rel, content)
+                zf.write(mf_path, 'VWA/app-manifest.json')
+
+            assets_doc = {
+                'version': '4.3.0',
+                'channel': 'stable',
+                'desktop_frontend': 'quick',
+                'qt_version': '6.10.3',
+                'full_package_required': True,
+                'full_package_notice': 'Cutover',
+                'v2': {
+                    'schema': 2, 'product': 'Transilent.VWA', 'platform': 'windows-x64',
+                    'layout_schema': 2, 'minimum_engine': '4.3.0', 'minimum_inplace_version': '4.3.0',
+                    'app_manifest': {'name': 'app-manifest.json', 'bytes': mf_path.stat().st_size, 'sha256': _sha256(mf_path.read_bytes())},
+                    'core_archive': {'name': core_zip.name, 'bytes': core_zip.stat().st_size, 'sha256': _sha256(core_zip.read_bytes())},
+                    'deltas': [],
+                },
+            }
+            assets_path = serve_dir / 'release-assets.json'
+            sig_path = serve_dir / 'release-assets.json.sig'
+            assets_path.write_text(json.dumps(assets_doc, indent=2) + '\n', encoding='utf-8', newline='\n')
+            release_signing.sign_file_with_dotnet(assets_path, priv_xml, key_id='pack-k1', output_path=sig_path)
+
+            class _Quiet(http.server.SimpleHTTPRequestHandler):
+                def log_message(self, format, *args):
+                    return
+
+            server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(_Quiet, directory=str(serve_dir)))
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base_env = dict(
+                    os.environ,
+                    VWA_TESTING='1',
+                    VWA_TEST_SIGNING_KEYS=str(keys_path),
+                    VWA_SETUP_PACK_PYTHON=sys.executable,
+                )
+                # 2a. Full success: both selected packs downloaded into components-data/ and recorded in install.json
+                ok_dir = base / 'InstalledOk'
+                proc_ok = subprocess.run(
+                    [
+                        str(self.setup_exe), '--headless', '--layout', 'split',
+                        '--packs', 'core,pack_ai_base,pack_ja_lyrics',
+                        '--manifest-base', f'http://127.0.0.1:{port}',
+                        '--target-dir', str(ok_dir), '--no-shortcuts', '--no-launch',
+                    ],
+                    env=base_env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45,
+                )
+                self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + '\n' + proc_ok.stderr)
+                self.assertTrue((ok_dir / 'components-data/pack-markers/pack_ai_base.ready').is_file())
+                self.assertTrue((ok_dir / 'components-data/pack-markers/pack_ja_lyrics.ready').is_file())
+                self.assertFalse((ok_dir / 'app/cache/pycache').exists())
+                install_meta = json.loads((ok_dir / '.vwa/install.json').read_text(encoding='utf-8'))
+                self.assertEqual(install_meta['installed_packs'], ['core', 'pack_ai_base', 'pack_ja_lyrics'])
+
+                # 2b. Partial failure: pack_ja_lyrics fails -> Setup reports non-zero, Core stays intact,
+                # and install.json ONLY claims ['core', 'pack_ai_base'] (never lies about failed pack!)
+                fail_dir = base / 'InstalledPartial'
+                fail_env = dict(base_env, VWA_TEST_FAIL_PACK='pack_ja_lyrics')
+                proc_fail = subprocess.run(
+                    [
+                        str(self.setup_exe), '--headless', '--layout', 'split',
+                        '--packs', 'core,pack_ai_base,pack_ja_lyrics',
+                        '--manifest-base', f'http://127.0.0.1:{port}',
+                        '--target-dir', str(fail_dir), '--no-shortcuts', '--no-launch',
+                    ],
+                    env=fail_env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45,
+                )
+                self.assertNotEqual(proc_fail.returncode, 0)
+                self.assertTrue((fail_dir / 'layout.json').is_file())
+                self.assertTrue((fail_dir / 'components-data/pack-markers/pack_ai_base.ready').is_file())
+                self.assertFalse((fail_dir / 'components-data/pack-markers/pack_ja_lyrics.ready').exists())
+                partial_meta = json.loads((fail_dir / '.vwa/install.json').read_text(encoding='utf-8'))
+                self.assertEqual(partial_meta['installed_packs'], ['core', 'pack_ai_base'])
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == '__main__':
     unittest.main()

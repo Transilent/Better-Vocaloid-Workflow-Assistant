@@ -62,6 +62,7 @@ ROOT_FILES = {
     'docs/examples/presets/tuning.vwa-preset.json',
     'packaging/agent-mcp.example.json',
     'packaging/migration-rules.json',
+    'packaging/pack-policy.json',
     'packaging/preset.schema.json',
     'packaging/release-signing-keys.json',
     'version.json',

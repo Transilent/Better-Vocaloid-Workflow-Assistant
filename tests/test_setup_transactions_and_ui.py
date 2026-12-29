@@ -200,7 +200,14 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
 
                 install_meta = json.loads((target / '.vwa/install.json').read_text(encoding='utf-8'))
                 self.assertEqual(install_meta['version'], '4.3.0')
-                self.assertEqual(install_meta['installed_packs'], ['core', 'pack_ai_base', 'pack_ja_lyrics'])
+                # Stub archive has no bundled Python/model packs, so install.json must honestly record only ['core']
+                self.assertEqual(install_meta['installed_packs'], ['core'])
+
+                # Verify WAL tx-plan.json recorded the user's selected_packs
+                tx_dirs = list((target / '.vwa/transactions').iterdir())
+                self.assertEqual(len(tx_dirs), 1)
+                tx_plan = json.loads((tx_dirs[0] / 'tx-plan.json').read_text(encoding='utf-8'))
+                self.assertEqual(tx_plan['selected_packs'], ['core', 'pack_ai_base', 'pack_ja_lyrics'])
 
                 # Verify Python runtime resolve_layout_roots recognizes the created Split Layout v2
                 roots = resolve_layout_roots(target / 'app', env={})
@@ -210,8 +217,6 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                 self.assertEqual(roots.data_root.resolve(), (target / 'data').resolve())
 
                 # Verify WAL transaction committed & backups cleaned up
-                tx_dirs = list((target / '.vwa/transactions').iterdir())
-                self.assertEqual(len(tx_dirs), 1)
                 wal = json.loads((tx_dirs[0] / 'tx-wal.json').read_text(encoding='utf-8'))
                 self.assertEqual(wal['phase'], 'committed')
                 self.assertTrue((tx_dirs[0] / 'tx-plan.json').is_file())

@@ -351,6 +351,7 @@
         renderChecklist(4, true, false);
       } else if (p.state === "error" || p.state === "cancelled") {
         state.installing = false;
+        state.installed = Boolean(p.core_ready);
         state.last_error = p.message || "";
         document.getElementById("progressFill").className = "progress-fill error";
         document.getElementById("progressHeading").textContent = t("step3_error");

@@ -484,10 +484,12 @@ namespace VwaOnlineInstaller
                 }
 
                 // Stage 4: Split Layout v2 WAL transaction OR legacy flat in-place upgrade
-                emit(4, 25, 100, I18n.T("status_migrating"));
+                emit(4, 20, 100, I18n.T("status_migrating"));
                 if (opts.SplitLayout)
                 {
-                    ApplyStagingToSplitTarget(stagingDir, targetDir, plan, opts, ct);
+                    SplitPublishResult pub = ApplyStagingToSplitTarget(stagingDir, targetDir, plan, opts, ct);
+                    emit(4, 45, 100, I18n.T("status_shortcuts"));
+                    InstallSelectedModelPacks(targetDir, plan.Version, pub, opts, emit, ct);
                 }
                 else
                 {
@@ -507,10 +509,14 @@ namespace VwaOnlineInstaller
                     }
                 }
 
-                // Best-effort silent bytecode prewarm into cache\pycache (keeps src\ free of .pyc
-                // and trims cold-start latency without bloating Core ZIP archives).
-                emit(4, 88, 100, I18n.T("status_shortcuts"));
-                PrewarmBytecodeBestEffort(opts.SplitLayout ? Path.Combine(targetDir, InstallLayout.AppSubdir) : targetDir, ct);
+                // Best-effort silent bytecode prewarm into data\cache\pycache (Split) or cache\pycache (Flat)
+                // so app\ stays immutable and cold-start latency is trimmed without bloating Core ZIP archives.
+                emit(4, 92, 100, I18n.T("status_shortcuts"));
+                string appRootForPrewarm = opts.SplitLayout ? Path.Combine(targetDir, InstallLayout.AppSubdir) : targetDir;
+                string pycacheRoot = opts.SplitLayout
+                    ? Path.Combine(targetDir, InstallLayout.DataSubdir, "cache", "pycache")
+                    : Path.Combine(targetDir, "cache", "pycache");
+                PrewarmBytecodeBestEffort(appRootForPrewarm, pycacheRoot, ct);
 
                 // Clean up temporary cache on target drive after successful install
                 MigrationEngine.SafeDeleteTree(cacheRoot);
@@ -538,18 +544,31 @@ namespace VwaOnlineInstaller
             }
         }
 
-        private static void ApplyStagingToSplitTarget(
+        private sealed class SplitPublishResult
+        {
+            public string InstallId = "";
+            public string InstallMode = "user";
+            public List<string> InstalledPacks = new List<string>();
+        }
+
+        private static SplitPublishResult ApplyStagingToSplitTarget(
             string stagingDir, string targetDir, PortableVariantPlan plan, InstallOptions opts, CancellationToken ct)
         {
             LayoutInspection existing = InstallLayout.Inspect(targetDir);
             string installMode = string.Equals(opts.InstallMode, "portable", StringComparison.OrdinalIgnoreCase) ? "portable" : "user";
-            List<string> packs = InstallLayout.NormalizeSelectedPacks(
+            List<string> requestedPacks = InstallLayout.NormalizeSelectedPacks(
                 opts.SelectedPacks != null && opts.SelectedPacks.Count > 0 ? opts.SelectedPacks : new List<string> { "core" });
+            // Only record packs that are genuinely present on disk at Core-commit time;
+            // newly requested model packs are added only after InstallSelectedModelPacks verifies them.
+            List<string> committedPacks = InstallLayout.NormalizeSelectedPacks(
+                existing.InstalledPacks != null && existing.InstalledPacks.Count > 0
+                    ? existing.InstalledPacks
+                    : new List<string> { "core" });
 
             MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(targetDir)); });
             string txKind = existing.Kind == "flat" ? "flat_to_split_upgrade"
                 : (existing.Kind == "split" ? "split_upgrade" : "split_install");
-            TransactionJournal tx = TransactionJournal.Begin(targetDir, txKind, installMode, plan.Version, packs);
+            TransactionJournal tx = TransactionJournal.Begin(targetDir, txKind, installMode, plan.Version, requestedPacks);
             tx.SetPhase("staged", "Staged payload verified for Split Layout v2");
 
             string appTarget = Path.Combine(targetDir, InstallLayout.AppSubdir);
@@ -643,8 +662,8 @@ namespace VwaOnlineInstaller
                     tx.ExecuteAtomicReplace(stagedSetup, setupTarget, false);
                 }
 
-                // 6. Write canonical layout.json (schema: 2) + .vwa/install.json
-                InstallLayout.WriteLayoutAndInstallMetadata(targetDir, installMode, plan.Version, packs, existing.InstallId);
+                // 6. Write canonical layout.json (schema: 2) + .vwa/install.json with honest committedPacks
+                string installId = InstallLayout.WriteLayoutAndInstallMetadata(targetDir, installMode, plan.Version, committedPacks, existing.InstallId);
 
                 // 7. Write initial config in data/ if none existed before
                 if (!File.Exists(MigrationEngine.LongPath(Path.Combine(dataRoot, MigrationRules.ConfigFile))))
@@ -665,6 +684,12 @@ namespace VwaOnlineInstaller
                     throw new IOException("Split Layout v2 verification failed after publish.");
 
                 tx.CommitAndCleanupBackups();
+                return new SplitPublishResult
+                {
+                    InstallId = installId,
+                    InstallMode = installMode,
+                    InstalledPacks = committedPacks
+                };
             }
             catch (Exception ex)
             {
@@ -674,23 +699,187 @@ namespace VwaOnlineInstaller
             }
         }
 
-        private static void PrewarmBytecodeBestEffort(string targetDir, CancellationToken ct)
+        private static void InstallSelectedModelPacks(
+            string targetDir,
+            string version,
+            SplitPublishResult pub,
+            InstallOptions opts,
+            Action<int, long, long, string> emit,
+            CancellationToken ct)
+        {
+            var extraPacks = new List<string>();
+            foreach (string raw in InstallLayout.NormalizeSelectedPacks(opts.SelectedPacks))
+            {
+                if (!string.Equals(raw, "core", StringComparison.OrdinalIgnoreCase))
+                    extraPacks.Add(raw);
+            }
+            if (extraPacks.Count == 0) return;
+
+            string appDir = Path.Combine(targetDir, InstallLayout.AppSubdir);
+            string packModule = Path.Combine(appDir, "src", "vwa", "app", "pack_installer.py");
+            bool isTesting = string.Equals(Environment.GetEnvironmentVariable("VWA_TESTING"), "1", StringComparison.Ordinal);
+            string pythonExe = isTesting ? (Environment.GetEnvironmentVariable("VWA_SETUP_PACK_PYTHON") ?? "") : "";
+            if (string.IsNullOrWhiteSpace(pythonExe) || !File.Exists(pythonExe))
+                pythonExe = Path.Combine(appDir, "dependencies", "vocal2midi", "python", "python.exe");
+            if (!File.Exists(MigrationEngine.LongPath(pythonExe)) || !File.Exists(MigrationEngine.LongPath(packModule)))
+            {
+                SetupLog.Warn("PACK", "Bundled Python or pack_installer.py unavailable; skipping model pack phase.");
+                return;
+            }
+
+            string packsCsv = string.Join(",", extraPacks.ToArray());
+            string existingCsv = string.Join(",", InstallLayout.NormalizeSelectedPacks(pub.InstalledPacks).ToArray());
+            var args = new StringBuilder();
+            // Run by script path (not -m) because Windows embedded Python (python312._pth) ignores PYTHONPATH.
+            args.Append("-B \"").Append(DiskPlanner.StripExtendedPrefix(packModule).Replace("\"", "")).Append("\"");
+            args.Append(" --packs \"").Append(packsCsv).Append("\"");
+            args.Append(" --existing-packs \"").Append(existingCsv).Append("\"");
+            args.Append(" --route \"").Append((opts.RouteSource ?? "auto").Replace("\"", "")).Append("\"");
+            args.Append(" --install-root \"").Append(DiskPlanner.StripExtendedPrefix(targetDir).Replace("\"", "")).Append("\"");
+            if (!string.IsNullOrWhiteSpace(opts.ProxyMode))
+                args.Append(" --proxy-mode \"").Append(opts.ProxyMode.Replace("\"", "")).Append("\"");
+            if (!string.IsNullOrWhiteSpace(opts.ProxyUrl))
+                args.Append(" --proxy-url \"").Append(opts.ProxyUrl.Replace("\"", "")).Append("\"");
+
+            SetupLog.Info("PACK", "Installing selected model packs: " + packsCsv);
+            emit(4, 46, 100, I18n.CurrentLanguage == "en"
+                ? ("Downloading selected model packs (" + packsCsv + ")…")
+                : (I18n.CurrentLanguage == "ja"
+                    ? ("選択したモデルパックをダウンロード中 (" + packsCsv + ")…")
+                    : ("正在下载并校验已选模型包 (" + packsCsv + ")…")));
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = pythonExe,
+                Arguments = args.ToString(),
+                WorkingDirectory = appDir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+            psi.EnvironmentVariables["PYTHONNOUSERSITE"] = "1";
+            psi.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"] = "1";
+            psi.EnvironmentVariables["PYTHONPATH"] = Path.Combine(appDir, "src");
+            psi.EnvironmentVariables["VWA_INSTALL_ROOT"] = DiskPlanner.StripExtendedPrefix(targetDir);
+
+            var ser = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
+            var verifiedPacks = new List<string>(pub.InstalledPacks);
+            var failedMessages = new List<string>();
+            var stderrBuf = new StringBuilder();
+
+            using (var proc = new Process { StartInfo = psi })
+            {
+                proc.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e)
+                {
+                    if (!string.IsNullOrEmpty(e.Data))
+                    {
+                        lock (stderrBuf) { if (stderrBuf.Length < 4096) stderrBuf.AppendLine(e.Data); }
+                    }
+                };
+                if (!proc.Start())
+                    throw new IOException("Failed to start model pack installer subprocess.");
+                proc.BeginErrorReadLine();
+
+                using (ct.Register(delegate
+                {
+                    try { if (!proc.HasExited) proc.Kill(); } catch (Exception) { }
+                }))
+                {
+                    string line;
+                    while ((line = proc.StandardOutput.ReadLine()) != null)
+                    {
+                        if (opts.PauseGate != null) opts.PauseGate.Wait(ct);
+                        ct.ThrowIfCancellationRequested();
+                        string trimmed = line.Trim();
+                        if (trimmed.Length == 0 || trimmed[0] != '{') continue;
+                        Dictionary<string, object> ev = null;
+                        try { ev = ser.DeserializeObject(trimmed) as Dictionary<string, object>; }
+                        catch (Exception) { continue; }
+                        if (ev == null) continue;
+                        string evType = ReleaseCatalog.GetString(ev, "event");
+                        if (evType == "progress")
+                        {
+                            double pct = 0;
+                            object pObj;
+                            if (ev.TryGetValue("percent", out pObj) && pObj != null)
+                                double.TryParse(Convert.ToString(pObj, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+                            long mapped = (long)Math.Max(46, Math.Min(90, 46.0 + pct * 0.44));
+                            string msg = ReleaseCatalog.GetString(ev, "message");
+                            string comp = ReleaseCatalog.GetString(ev, "component");
+                            emit(4, mapped, 100, !string.IsNullOrEmpty(msg) ? msg : ("正在安装模型组件：" + comp));
+                        }
+                        else if (evType == "component_start")
+                        {
+                            string comp = ReleaseCatalog.GetString(ev, "component");
+                            string pk = ReleaseCatalog.GetString(ev, "pack");
+                            SetupLog.Info("PACK", "Installing component " + comp + " (" + pk + ")");
+                        }
+                        else if (evType == "component_done")
+                        {
+                            string comp = ReleaseCatalog.GetString(ev, "component");
+                            SetupLog.Info("PACK", "Component ready: " + comp);
+                        }
+                        else if (evType == "pack_error")
+                        {
+                            string pk = ReleaseCatalog.GetString(ev, "pack");
+                            string comp = ReleaseCatalog.GetString(ev, "component");
+                            string err = ReleaseCatalog.GetString(ev, "error");
+                            SetupLog.Warn("PACK", "Pack failed: " + pk + " (" + comp + "): " + err);
+                            failedMessages.Add(pk + "/" + comp + ": " + err);
+                        }
+                        else if (evType == "summary")
+                        {
+                            object rawInst;
+                            if (ev.TryGetValue("installed_packs", out rawInst) && rawInst is System.Collections.IEnumerable && !(rawInst is string))
+                            {
+                                var parsed = new List<string>();
+                                foreach (object item in (System.Collections.IEnumerable)rawInst)
+                                    if (item != null) parsed.Add(Convert.ToString(item, CultureInfo.InvariantCulture));
+                                verifiedPacks = InstallLayout.NormalizeSelectedPacks(parsed);
+                            }
+                        }
+                    }
+                    proc.WaitForExit();
+                }
+
+                ct.ThrowIfCancellationRequested();
+
+                // Persist the genuinely verified installed_packs list before checking for errors.
+                InstallLayout.WriteLayoutAndInstallMetadata(targetDir, pub.InstallMode, version, verifiedPacks, pub.InstallId);
+                pub.InstalledPacks = verifiedPacks;
+
+                if (proc.ExitCode != 0 || failedMessages.Count > 0)
+                {
+                    string detail = failedMessages.Count > 0
+                        ? string.Join("; ", failedMessages.ToArray())
+                        : stderrBuf.ToString().Trim();
+                    throw new IOException(I18n.CurrentLanguage == "en"
+                        ? ("Core app is installed, but model pack download failed (" + detail + "). Click Retry to resume, or launch VWA and install in Models & Components.")
+                        : ("核心程序已安装完成，但部分模型包下载失败（" + detail + "）。可点击「重试」断点续传，或直接启动 VWA 在「模型与组件」页补装。"));
+                }
+            }
+        }
+
+        private static void PrewarmBytecodeBestEffort(string appDir, string pycacheDir, CancellationToken ct)
         {
             try
             {
                 if (ct.IsCancellationRequested) return;
-                string pythonExe = Path.Combine(targetDir, "dependencies", "vocal2midi", "python", "python.exe");
-                string srcDir = Path.Combine(targetDir, "src");
+                string pythonExe = Path.Combine(appDir, "dependencies", "vocal2midi", "python", "python.exe");
+                string srcDir = Path.Combine(appDir, "src");
                 if (!File.Exists(pythonExe) || !Directory.Exists(srcDir)) return;
 
-                string pycacheDir = Path.Combine(targetDir, "cache", "pycache");
-                Directory.CreateDirectory(pycacheDir);
+                Directory.CreateDirectory(MigrationEngine.LongPath(pycacheDir));
 
                 var psi = new ProcessStartInfo
                 {
                     FileName = pythonExe,
                     Arguments = "-c \"import compileall, sys; sys.pycache_prefix = sys.argv[1]; compileall.compile_dir(sys.argv[2], quiet=2, workers=0)\" \"" + pycacheDir + "\" \"" + srcDir + "\"",
-                    WorkingDirectory = targetDir,
+                    WorkingDirectory = appDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden

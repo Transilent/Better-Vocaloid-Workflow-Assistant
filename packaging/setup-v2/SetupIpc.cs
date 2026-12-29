@@ -602,10 +602,13 @@ namespace VwaOnlineInstaller
                 catch (Exception ex)
                 {
                     SetupLog.Error("INSTALL", ex.ToString());
-                    lock (_gate) { _installing = false; _lastError = ex.Message; }
+                    bool coreReady = File.Exists(MigrationEngine.LongPath(Path.Combine(_targetDir, "layout.json")))
+                        && File.Exists(MigrationEngine.LongPath(Path.Combine(_targetDir, InstallLayout.AppSubdir, "version.json")));
+                    lock (_gate) { _installing = false; _installed = coreReady; _lastError = ex.Message; }
                     EmitNotification("install.state", new Dictionary<string, object>
                     {
                         { "state", "error" },
+                        { "core_ready", coreReady },
                         { "message", ex.Message }
                     });
                 }

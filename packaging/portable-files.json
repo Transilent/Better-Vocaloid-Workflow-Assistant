@@ -270,6 +270,10 @@
       "source": "packaging/migration-rules.json"
     },
     {
+      "file": "packaging/pack-policy.json",
+      "source": "packaging/pack-policy.json"
+    },
+    {
       "file": "packaging/preset.schema.json",
       "source": "packaging/preset.schema.json"
     },
@@ -1076,6 +1080,10 @@
     {
       "file": "src/vwa/app/optional_components.py",
       "source": "src/vwa/app/optional_components.py"
+    },
+    {
+      "file": "src/vwa/app/pack_installer.py",
+      "source": "src/vwa/app/pack_installer.py"
     },
     {
       "file": "src/vwa/app/parallel_download.py",
