@@ -16,7 +16,7 @@ VWA 4.3 completed the dark-first Prism Frost Liquid Glass UI overhaul (Waves U0â
 2. **Format Fidelity & Ecosystem Interop**
    - Real-host round-trip verification and edge-case fixes across VWA's 16+ project formats (`SVP`, `USTX`, `VPR`/`VPRX`, `VSQX`, `ACEP`, `TLPX`, `SVIP`, `CCS`, etc.), `commonnote` companion scripts, and REAPER `.rpp` workflows.
 3. **Cross-Vendor GPU (AMD / Intel) & ONNX Model Qualification**
-   - Real-hardware RDNA2/3/4 or Intel Arc WebGPU/DirectML benchmarks, `llama.cpp` Vulkan checks for Qwen3-ASR, or license-clean (no `CC BY-NC-SA` / GPL) ONNX separation candidates verified under `separation_onnx.py` (see [AMD/Intel GPU Guide](docs/AmdGpuAdaptation.zh-CN.md) & [M4 Report](docs/SeparationM4QualificationReport.zh-CN.md)).
+   - Real-hardware RDNA2/3/4 or Intel Arc WebGPU/DirectML benchmarks, `llama.cpp` Vulkan checks for Qwen3-ASR, or license-clean (no `CC BY-NC-SA` / GPL) ONNX separation candidates verified under `separation_onnx.py` (see [AMD/Intel GPU Guide](docs/AmdGpuAdaptation.zh-CN.md) & [M4 Report](docs/archive/SeparationM4QualificationReport.zh-CN.md)).
 4. **Mandarin/Cantonese Phoneme Benchmarks & v4.4 White-Box Research**
    - Expand M6C Mandarin/Cantonese human phoneme gold benchmarks & external SOFA comparisons;
    - Explore voicebank response priors, continuous curve-driven PV/mouth sync, and lightweight personal-style models.

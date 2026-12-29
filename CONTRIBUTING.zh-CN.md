@@ -17,7 +17,7 @@ VWA 4.3 已完成暗色优先 Prism Frost 液态玻璃前端重构（Wave U0–U
    - 16+ 工程格式边界案例修复与真实宿主回开验证（`SVP`、`USTX`、`VPR`/`VPRX`、`VSQX`、`ACEP`、`TLPX`、`SVIP`、`CCS` 等）；
    - 扩展 `commonnote` 配套宿主脚本指南与 REAPER `.rpp` 导出选项。
 3. **跨厂商 GPU（AMD / Intel）与新 ONNX 分离模型评测**
-   - 在已有 `separation_onnx.py` 声明式架构下提供真实 RDNA2/3/4 或 Intel Arc 的 WebGPU / DirectML 实机基准、Qwen3-ASR `llama.cpp` Vulkan 验证，或经许可证审查（拒 `CC BY-NC-SA`/GPL）与无 NaN 检验的高质 ONNX 候选模型（见 [AMD/Intel GPU 指南](docs/AmdGpuAdaptation.zh-CN.md) 与 [M4 实测报告](docs/SeparationM4QualificationReport.zh-CN.md)）。
+   - 在已有 `separation_onnx.py` 声明式架构下提供真实 RDNA2/3/4 或 Intel Arc 的 WebGPU / DirectML 实机基准、Qwen3-ASR `llama.cpp` Vulkan 验证，或经许可证审查（拒 `CC BY-NC-SA`/GPL）与无 NaN 检验的高质 ONNX 候选模型（见 [AMD/Intel GPU 指南](docs/AmdGpuAdaptation.zh-CN.md) 与 [M4 实测报告](docs/archive/SeparationM4QualificationReport.zh-CN.md)）。
 4. **中粤人工音素金标与 v4.4 白盒研究储备**
    - 补齐 M6C 中粤人工音素金标与 SOFA 外部对照评测；
    - 探索声库响应先验、连续曲线直驱 PV/口型与个人手调风味轻量模型。

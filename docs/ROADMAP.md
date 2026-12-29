@@ -29,7 +29,7 @@
   - 上线带上下文扩展与响度匹配的 **15 秒片段对比试听**（支持主唱 / 和声 / 总人声 / 原始输出自由切换），并建立现有分离后端 × 后处理策略的消融评测工具链。
 - **M3–M4：声明式模型注册表、隔离 ONNX 执行与高质候选评估（已完成，待真人盲听定档）**
   - 将分离后端拆分为职责单一的 `separation_{registry,plan,onnx,spectrogram,artifacts}` 模块（有界滚动 OLA 控内存、按谱布局显式注册适配器与许可证门禁，不引入 PyTorch/`pymss` 进生产主线）；
-  - 已完成 RTX 5070 + AMD 610M WebGPU / CPU 跨厂商实测与 148 格消融报告（见 [SeparationM4QualificationReport.zh-CN.md](SeparationM4QualificationReport.zh-CN.md)）：`ep317.onnx` 速度过慢、`karaoke_fp16`/`polar_webgpu_fp16` 在强制 WebGPU 下产生非有限值均已淘汰，现役 `duality_karaoke` 综合胜出并补齐单块非有限值 CPU 回退。
+  - 已完成 RTX 5070 + AMD 610M WebGPU / CPU 跨厂商实测与 148 格消融报告（见 [SeparationM4QualificationReport.zh-CN.md](archive/SeparationM4QualificationReport.zh-CN.md)）：`ep317.onnx` 速度过慢、`karaoke_fp16`/`polar_webgpu_fp16` 在强制 WebGPU 下产生非有限值均已淘汰，现役 `duality_karaoke` 综合胜出并补齐单块非有限值 CPU 回退。
 - **M5：高性价比跨软件互通与 Chorus 同仓隔离（已完成）**
   - 支持 **`commonnote` 开放剪贴板 JSON 协议**（支持一步撤销/重做，并明确提示目标宿主需原生支持或配套脚本）；
   - 混音页支持导出基础 **REAPER `.rpp` 工程**（区分 Item 位置、源偏移与烘焙偏移，优先相对路径）；
@@ -45,8 +45,8 @@
 
 - **M6：白盒模仿原声数据流修复与能力协商（M6A / M6B / M6C 基线已完成）**
   - **M6A（已完成）**：建立引擎无关的表达提案层（`src/vwa/tuning/expression_proposal.py`）与宿主/声库能力协商层（`src/vwa/formats/host_capabilities.py`），动态探查 SVP `vocalModeParams` / USTX `expressions` & voice color / VPR 标准与 AI 轨；输出统一三态（`direct` / `approximated` / `unsupported`）协商回执，并为响度补偿补齐声库标定互斥开关；
-  - **M6B（已完成）**：建立多语种白盒表达四轴消融工具链，完成 12 轨日/英/中/粤真实干声与分离主唱实测（见 [VocalMimicryM6BReport.zh-CN.md](VocalMimicryM6BReport.zh-CN.md)），落地气口 RMVPE 边缘容错与宽窗口峰突度、音素时长曲内中位锚定去饱和、假声 120ms 最小持续门控三项证据驱动改进；
-  - **M6C（基线已完成）**：完成日英六段 [GTSinger 金标评测](AlignmentM6CReport.zh-CN.md)，实测 TiFA 1.0、GAME 1.0.3 与 HubertFA ONNX，保留默认链路。待补中粤人工音素和 SOFA 外部对照，ROSVOT 暂缓。
+  - **M6B（已完成）**：建立多语种白盒表达四轴消融工具链，完成 12 轨日/英/中/粤真实干声与分离主唱实测（见 [VocalMimicryM6BReport.zh-CN.md](archive/VocalMimicryM6BReport.zh-CN.md)），落地气口 RMVPE 边缘容错与宽窗口峰突度、音素时长曲内中位锚定去饱和、假声 120ms 最小持续门控三项证据驱动改进；
+  - **M6C（基线已完成）**：完成日英六段 [GTSinger 金标评测](archive/AlignmentM6CReport.zh-CN.md)，实测 TiFA 1.0、GAME 1.0.3 与 HubertFA ONNX，保留默认链路。待补中粤人工音素和 SOFA 外部对照，ROSVOT 暂缓。
 - **M7（Stage 1–4B + Wave A/H 已完成）：无损稀疏编辑内核、全 6 宿主稀疏 Codec 与 `vwa-mcp` 轻量分发**
   - **Wave 1 + Stage 1–3A**：建立 Qt-free `EditIR` / `NativeBinding` / `ScoreEditEngine` 与目标宿主插值回评引擎；默认导出由 5 ms 密点切换为可手修稀疏控制点（`expression_density='editable'`，中位数 2–6 点/音符）；修复 SV2 `pitchControls` `type:"curve"` 拍平缺陷；以 `EditPolicy` + 12 条硬边界取代旧版一刀切保护锁；保持离线 MCP 2.0 稳定 10 工具、版本检查、幂等日志与检查点撤销。
   - **Stage 3B + Wave A + Wave H**：上线 M6A 能力协商回执卡片、设置页「本地 AI 助手（MCP）」一键配置面板、根目录 `llms.txt` / `skills/vwa-tuning/SKILL.md` / `Setup-AgentMCP.ps1`；收敛全仓 16 种工程格式至 `conversion_registry` 单一真相源，隔离 `midi/*` 中间底稿与 `exports/` 成品，补齐本地 CI-L0 架构守卫。

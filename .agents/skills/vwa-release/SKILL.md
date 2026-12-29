@@ -1,6 +1,6 @@
 ---
 name: vwa-release
-description: Run a VWA 4.x hotfix or beta release safely (version bump, two-stage ModelScope mirror, GitHub Release, channels.json rev_meta pinning, and live E2E SHA-256 verification). Use whenever publishing a new VWA version or debugging release_orchestrator.py.
+description: Run a VWA 4.3+ cutover or Protocol v2 native release safely (version bump, two-stage ModelScope mirror, RSA-SHA256 signing, GitHub Release, channels.json rev_meta pinning, live E2E verification, and post-release tidy/compaction). Use whenever publishing a new VWA version or debugging release_orchestrator.py.
 ---
 
 # VWA 4.x Release Workflow
@@ -10,26 +10,29 @@ description: Run a VWA 4.x hotfix or beta release safely (version bump, two-stag
 - Large new features, architecture/runtime changes, or risky refactors → ship to **`beta`** first.
 
 ## Exact steps (from `C:\vwa`)
-1. **Bump version** (sync all seven targets including Winget and the root project together). Keep release docs version agnostic.
+1. **Bump version** (sync all packaging targets, `pyproject.toml`, and Winget manifest together). Keep release docs version-agnostic.
    ```powershell
-   .\VWA.ps1 bump 4.0.5
+   .\VWA.ps1 bump 4.3.1 --channel stable
    ```
    Update `CHANGELOG.md` top section.
-2. **Check hotfix allowlist**: `v4.0.0–v4.0.4` clients validate `VWA-Program-Update.zip` using their *existing* `tools/update_apply.py`. Do NOT add new files outside `src/vwa/`, `src/quick_ui/`, `assets/i18n/` to `packaging/package-rules.json` unless you have verified old clients accept them (or pre-register them in `update_apply.py::ROOT_FILES` one release earlier).
-3. **Verify & push**:
+2. **Verify & push**:
    ```powershell
-   .\VWA.ps1 check
+   .\VWA.ps1 check --jobs 4
    .\VWA.ps1 run-test test_release_gate_and_catalog test_protocol_v2_and_signing test_updater_velopack_and_hotfix
    .\VWA.ps1 git --worktree vwa add -- <explicit files>
-   .\VWA.ps1 git --worktree vwa commit -m "chore(release): freeze VWA 4.3.0 release"
+   .\VWA.ps1 git --worktree vwa commit -m "chore(release): freeze VWA <ver> release"
    .\VWA.ps1 git --worktree vwa push origin HEAD:refs/heads/main HEAD:refs/heads/dev/workspace-20261026
    ```
+3. **Wait for GitHub CI** (`VWA CI` + `CodeQL Security Analysis`) to pass green on the exact pushed 40-char SHA (`gh run watch <id> --exit-status`).
 4. **Build, sign & two-stage ModelScope mirror** (clear `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` in-process; write release notes via UTF-8 file):
-   - Use `--mode cutover` for v4.3.0 or `--mode native` for v4.3.1+ with `--signing-key C:\vwa\workspace\tools\signing\vwa-release-01.private.xml`.
+   - For `v4.3.1+`, run `tools/release_orchestrator.py --mode native --version <ver> --channel <ch> --base-app-manifest C:\vwa\outputs\releases\v<prev>\assets\app-manifest.json --signing-key C:\vwa\workspace\tools\signing\vwa-release-01.private.xml --update-winget`.
    - Confirm `MODELSCOPE-RECEIPT.json` records 40-char `rev_payload` and `rev_meta`, `release-assets.json.sig` verifies against `packaging/release-signing-keys.json`, and `channels.json` stays `schema: 1` with `mirror_bases[0]` pinned to **`rev_meta`**.
-5. **Wait for GitHub CI** (`VWA CI` + `CodeQL Security Analysis`) to pass green on the exact pushed 40-char SHA (`gh run watch <id> --exit-status`).
-6. **Publish & verify live E2E**:
-   - Resume `release_orchestrator.py` without `--through` (`gh_publish` → `sync_channels` → `live_verify` → `finalize`). Include `--update-winget` to finalize the local Setup checksum from `UPLOAD_MANIFEST.json`.
-   - Simulate `4.0.0..prev → target` with `updater.check_release(source='auto', channel=...)`, download `VWA-Program-Update.zip` from `candidate[0]`, and verify exact byte length + SHA-256.
-   - Verify ModelScope and GitHub `channels.json` match byte-for-byte and point to `rev_meta`.
+5. **Verify live E2E & finalize Winget**:
+   - Confirm `release_orchestrator.py` completes `gh_publish` → `sync_channels` → `live_verify` → `finalize` (ModelScope and GitHub `channels.json` byte-identical on `rev_meta`).
+   - Run live `updater.check_release(source='auto', channel=...)` simulation and commit the updated Winget Setup SHA-256 (`packaging/winget/Transilent.VWA.yaml`).
    - Run `.\VWA.ps1 sync-preview` and verify `drift_after.diff == 0`.
+6. **Post-release tidy & memory compaction (mandatory closeout)**:
+   - Prune `outputs/releases/v<ver>/.staged_app/` (keep `assets/app-manifest.json`, `VWA-Core-*.zip`, `VWA-Setup-*.exe`, and all receipts) and prune old release ZIPs from superseded versions.
+   - Clean expired experiments in `C:\vwa\work\active\` and `C:\vwa\work\scratch\` (never touch `fixtures/`, `triage/`, `qsb-tool/`, `component-mirror-20261206/`).
+   - Remove shipped items from `C:\vwa\workspace\memory\START_HERE.md`.
+   - If `docs/bug-postmortems.md` exceeds **25 entries or 24 KB** (or after a minor release), archive test-hardened older entries into `docs/archive/postmortems-vX.Y.md` and run `.\VWA.ps1 doctor`.

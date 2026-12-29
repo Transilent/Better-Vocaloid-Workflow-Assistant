@@ -1,7 +1,7 @@
 # M6B 白盒模仿原声四轴真实素材消融报告
 
 > 评测日期：2026-12-21 | 代码基线：`v4.1.0` + M6A (`96b6d4e`) + M6B 调优 | 运行库：`WORLD 0.3.5` + `RMVPE` (`vocal2midi2`)
-> 复现入口：[tools/benchmark_vocal_mimicry.py](../tools/benchmark_vocal_mimicry.py) · 核心模块：[src/vwa/tuning/mimicry_ablation.py](../src/vwa/tuning/mimicry_ablation.py)
+> 复现入口：[tools/benchmark_vocal_mimicry.py](../../tools/benchmark_vocal_mimicry.py) · 核心模块：[src/vwa/tuning/mimicry_ablation.py](../../src/vwa/tuning/mimicry_ablation.py)
 
 ---
 
@@ -27,7 +27,7 @@
 - **基线根因定位**：
   1. **零容忍 RMVPE 单帧碰撞**：`np.any((voiced_times >= a) & (voiced_times < b))` 只要气口起止边缘沾到相邻音符 1 帧（10 ms）有声余韵，就整段毙掉；实测 GTSinger 真实 `<AP>` 吸气区间普遍伴随 5–11% 边缘有声帧（3–5 帧 / 45–59 帧），导致接入真实 RMVPE 后真干声召回率跌至 **0/12 轨**。
   2. **窄窗口截断峰突度 + 合成白噪谱门限**：原 `start - 0.45s` 搜索窗直接切入 0.45–0.59 s 吸气腹地，导致窗端点本身已在气声内部，使 `min(peak - edge)` 塌陷至 1.6–3.6 dB（远低于 10 dB 门限）；同时真人咽腔吸气自带宽共振峰，`tonal p80` 为 `0.18–0.25`（原合成白噪门限 `0.16` 过严）。
-- **M6B 保守改进**（[vocal_expression.py](../src/vwa/tuning/vocal_expression.py)）：
+- **M6B 保守改进**（[vocal_expression.py](../../src/vwa/tuning/vocal_expression.py)）：
   - 句间搜索窗放宽至 `0.65s`（仍严格受 `previous_end` 约束），输出区间超 `0.45s` 时以吸气峰为中心收束到 `0.44s`，与 `insert_svp_breath_notes` 的 `[0.15, 0.45]s` 契约 100% 兼容；
   - 峰突度改以左右静默谷底与 P10 基底共同判定，继续 100% 拒绝恒定底噪与高混响湿声；
   - RMVPE 排斥改为「整段有声占比 > 20% 或内芯（两侧缩进 25 ms）有声占比 > 15%」时拒绝，容忍相邻音符边缘微弱余韵而不放行真实演唱音节；
@@ -39,7 +39,7 @@
 ### 2.2 音素咬字时长（`estimate_phoneme_timing`）
 
 - **基线根因定位**：原固定辅音参考值（浊辅音 `55 ms`、清辅音 `65 ms`、擦音 `85 ms`）远短于抒情慢歌中真实人声辅音分布（实测 `ja_lead` 浊辅音中位数 `155 ms`、清辅音 `143 ms`；`en_lead` 浊辅音 `80 ms`、清辅音 `100 ms`），导致 `ja_lead` 上 **65.0%（13/20）** 的匹配音符直接顶死 `phonemeDuration = 1.45` 上限，丢失曲内快慢咬字的相对对比。
-- **M6B 保守改进**（[vocal_expression.py](../src/vwa/tuning/vocal_expression.py)）：
+- **M6B 保守改进**（[vocal_expression.py](../../src/vwa/tuning/vocal_expression.py)）：
   - 当单轨有效 CV 音符 `>= 6` 个时，按辅音类别（`voiced_consonant` / `unvoiced_consonant` / `fricative`）向本曲有界中位数（`[0.75×, 2.4×]` 基准参考）锚定；不足 6 个音符时维持原固定参考，确保短句与既有单测 100% 比特级兼容。
 - **实测前后对照**：
   - `ja_lead_0002` 顶格饱和率从 **`85.7% (6/7)` 降至 `0.0% (0/7)`**，`phonemeDuration` 相对标准差提升 **8.7×（`0.022 → 0.192`）**；
@@ -48,7 +48,7 @@
 ### 2.3 假声检测与协同（`detect_falsetto`）
 
 - **基线根因定位**：原最小持续时长 `0.08 s`（80 ms）过短，在气声唱腔（`en_lead`）、分离干声与戏腔中产生大量 80–110 ms 碎片微抖事件（全 12 轨共 46 处事件，其中 24 处短于 120 ms），而 `ja_lead_0002` 中 2 个真实人工标注假声词持续时长分别为 `0.27 s` 与 `0.12 s`。
-- **M6B 保守改进**（[vocal_timbre.py](../src/vwa/tuning/vocal_timbre.py)）：
+- **M6B 保守改进**（[vocal_timbre.py](../../src/vwa/tuning/vocal_timbre.py)）：
   - 将 `detect_falsetto` 最小持续门限由 `0.08 s` 提高至 `0.12 s`。
 - **实测前后对照**：
   - 全 12 轨假声事件碎片量下降 **52.2%（`46 → 22`）**（`zh_studio_dry`: `1 → 0`，`zh_pop_sep`: `6 → 2`，`ja_sep`: `5 → 2`，`yue_opera`: `27 → 14`）；

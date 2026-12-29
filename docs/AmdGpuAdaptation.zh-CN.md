@@ -1,6 +1,6 @@
 # AMD / Intel 显卡（非 N 卡）适配协作指南
 
-[开发者总指南](DeveloperGuide.zh-CN.md) · [M4 真机 GPU 实测报告](SeparationM4QualificationReport.zh-CN.md) · [架构说明](Architecture.zh-CN.md) · [贡献规范](../CONTRIBUTING.zh-CN.md)
+[开发者总指南](DeveloperGuide.zh-CN.md) · [M4 真机 GPU 实测报告](archive/SeparationM4QualificationReport.zh-CN.md) · [架构说明](Architecture.zh-CN.md) · [贡献规范](../CONTRIBUTING.zh-CN.md)
 
 本文档面向参与 VWA **跨厂商 Windows GPU（AMD Radeon 独显 / APU 核显、Intel Arc / 核显）** 验证与优化的协作者，记录 v4.1 已落地的跨厂商 ONNX 加速现状与后续值得贡献的真实缺口。
 
@@ -12,7 +12,7 @@
 
 | 推理栈 | 覆盖功能 | 生产后端 | AMD / Intel 现状（v4.1） |
 | :--- | :--- | :--- | :--- |
-| **栈 1：分离专用隔离 WebGPU (`onnxruntime-webgpu`)** | Mel-Band RoFormer / BS-RoFormer ONNX 人声与和声分离（`separation_onnx.py`） | `WebGpuExecutionProvider` + 强制单块非有限值 CPU 回退 | **已落地并经实机验证**：已在 RTX 5070 与 **AMD Radeon 610M APU 核显** 完成真实硬件资格测试（详见 [M4 实测报告](SeparationM4QualificationReport.zh-CN.md)）；自动检测 NaN/Inf 并安全回退 CPU |
+| **栈 1：分离专用隔离 WebGPU (`onnxruntime-webgpu`)** | Mel-Band RoFormer / BS-RoFormer ONNX 人声与和声分离（`separation_onnx.py`） | `WebGpuExecutionProvider` + 强制单块非有限值 CPU 回退 | **已落地并经实机验证**：已在 RTX 5070 与 **AMD Radeon 610M APU 核显** 完成真实硬件资格测试（详见 [M4 实测报告](archive/SeparationM4QualificationReport.zh-CN.md)）；自动检测 NaN/Inf 并安全回退 CPU |
 | **栈 2：核心 ONNX Runtime (`onnxruntime-directml`)** | MDX 分离、RMVPE / SwiftF0 音高、GAME 音符检测、HubertFA / TiFA 对齐、RomajiASR、KashiG2P、Qwen3-ASR Encoder | `DmlExecutionProvider` (DXGI / DirectML) | **已可用**：支持 DXGI 适配器枚举、AMD/Intel/NVIDIA 识别与一键 CPU 回退并保留已完成分轨 |
 | **栈 3：Qwen3-ASR LLM (`llama.cpp` GGUF)** | 中文 / 粤语 / 英语歌词识别大模型解码器 | `llama_backend`（`auto` / `cpu` / 原生后端 DLL） | **待更多 A 卡 / I 卡实机回归**：需验证不同 Adrenalin / Intel 驱动下的 Vulkan 显存占用与稳定性 |
 
