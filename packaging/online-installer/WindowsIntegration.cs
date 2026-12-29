@@ -17,8 +17,10 @@ namespace VwaOnlineInstaller
     {
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE_PRE20H1 = 19;
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         private const int DWMWA_CAPTION_COLOR = 35;
         private const int DWMWA_TEXT_COLOR = 36;
+        private const int DWMWCP_ROUND = 2;
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -32,8 +34,10 @@ namespace VwaOnlineInstaller
                 int darkVal = dark ? 1 : 0;
                 if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkVal, sizeof(int)) != 0)
                     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_PRE20H1, ref darkVal, sizeof(int));
-                int cap = dark ? 0x0016100E : 0x00F7F2F3; // BGR COLORREF (#0E1016 / #F3F2F7)
-                int txt = dark ? 0x00F5EEEE : 0x00332224;
+                int corner = DWMWCP_ROUND;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+                int cap = dark ? 0x0015100E : 0x00FAF6F5; // BGR COLORREF (#0E1015 / #F5F6FA)
+                int txt = dark ? 0x00F9F4F3 : 0x001F1816;
                 DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref cap, sizeof(int));
                 DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref txt, sizeof(int));
             }
@@ -42,7 +46,6 @@ namespace VwaOnlineInstaller
 
         public static string DefaultInstallDir()
         {
-            // Prefer previously registered VWA InstallLocation when present so VWA-Setup defaults to zero-copy in-place upgrade
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA"))
@@ -52,8 +55,9 @@ namespace VwaOnlineInstaller
                         string existing = key.GetValue("InstallLocation") as string;
                         if (!string.IsNullOrEmpty(existing))
                         {
-                            string norm = existing.Trim();
-                            if (Directory.Exists(norm) && (File.Exists(Path.Combine(norm, MigrationRules.VersionFile))
+                            string norm = DiskPlanner.StripExtendedPrefix(existing.Trim());
+                            if (Directory.Exists(norm) && (File.Exists(Path.Combine(norm, "layout.json"))
+                                || File.Exists(Path.Combine(norm, MigrationRules.VersionFile))
                                 || File.Exists(Path.Combine(norm, "VWA.exe"))))
                                 return norm;
                         }
@@ -62,31 +66,18 @@ namespace VwaOnlineInstaller
             }
             catch (Exception) { }
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(local, "VWA");
+            return Path.Combine(local, "Programs", "VWA");
         }
 
         public static long GetAvailableFreeSpace(string path)
         {
-            try
-            {
-                if (string.IsNullOrEmpty(path)) return -1;
-                string root = Path.GetPathRoot(Path.GetFullPath(path));
-                if (string.IsNullOrEmpty(root)) return -1;
-                var drive = new DriveInfo(root);
-                return drive.IsReady ? drive.AvailableFreeSpace : -1;
-            }
-            catch (Exception) { return -1; }
+            bool unknown;
+            return DiskPlanner.GetFreeBytes(path, out unknown);
         }
 
         public static bool IsSameDrive(string pathA, string pathB)
         {
-            try
-            {
-                string rA = Path.GetPathRoot(Path.GetFullPath(pathA)) ?? "";
-                string rB = Path.GetPathRoot(Path.GetFullPath(pathB)) ?? "";
-                return !string.IsNullOrEmpty(rA) && string.Equals(rA, rB, StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception) { return false; }
+            return DiskPlanner.SameVolume(pathA, pathB);
         }
 
         public static string DetectExistingVersion(string dir)
@@ -94,7 +85,11 @@ namespace VwaOnlineInstaller
             try
             {
                 if (string.IsNullOrEmpty(dir)) return "";
-                string verPath = Path.Combine(dir, MigrationRules.VersionFile);
+                string clean = DiskPlanner.StripExtendedPrefix(dir);
+                string splitVerPath = Path.Combine(clean, InstallLayout.AppSubdir, MigrationRules.VersionFile);
+                string verPath = File.Exists(Path.Combine(clean, "layout.json")) && File.Exists(splitVerPath)
+                    ? splitVerPath
+                    : Path.Combine(clean, MigrationRules.VersionFile);
                 if (!File.Exists(verPath)) return "";
                 var ser = new JavaScriptSerializer();
                 var doc = ser.DeserializeObject(File.ReadAllText(verPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
@@ -108,19 +103,28 @@ namespace VwaOnlineInstaller
         {
             try
             {
-                string cfgPath = Path.Combine(targetDir, "config.json");
-                string exPath = Path.Combine(targetDir, "config.example.json");
+                string cleanTarget = DiskPlanner.StripExtendedPrefix(targetDir);
+                bool isSplit = File.Exists(Path.Combine(cleanTarget, "layout.json"));
+                string dataRoot = isSplit ? Path.Combine(cleanTarget, InstallLayout.DataSubdir) : cleanTarget;
+                string appRoot = isSplit ? Path.Combine(cleanTarget, InstallLayout.AppSubdir) : cleanTarget;
+                Directory.CreateDirectory(MigrationEngine.LongPath(dataRoot));
+
+                string cfgPath = Path.Combine(dataRoot, "config.json");
+                string exPath = Path.Combine(appRoot, "config.example.json");
+                string cfgLong = MigrationEngine.LongPath(cfgPath);
+                string exLong = MigrationEngine.LongPath(exPath);
+
                 var ser = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
                 Dictionary<string, object> cfg = null;
-                if (File.Exists(cfgPath))
-                    cfg = ser.DeserializeObject(File.ReadAllText(cfgPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
-                else if (File.Exists(exPath))
-                    cfg = ser.DeserializeObject(File.ReadAllText(exPath, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
+                if (File.Exists(cfgLong))
+                    cfg = ser.DeserializeObject(File.ReadAllText(cfgLong, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
+                else if (File.Exists(exLong))
+                    cfg = ser.DeserializeObject(File.ReadAllText(exLong, Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
                 if (cfg == null) cfg = new Dictionary<string, object>();
 
                 // Never stamp schema_version=4 onto a pre-v4 legacy config (e.g. v3.0.0 schema_version=2),
                 // otherwise vwa_config.py skips legacy_reader and drops v3 flat keys & workspace output_directory.
-                if (File.Exists(cfgPath) && MigrationEngine.IsPreV4Config(cfg))
+                if (File.Exists(cfgLong) && MigrationEngine.IsPreV4Config(cfg))
                     return;
 
                 cfg["schema_version"] = 4;
@@ -136,27 +140,37 @@ namespace VwaOnlineInstaller
                 if (!string.IsNullOrEmpty(uiLanguage))
                     general["language"] = uiLanguage == "zh-CN" ? "zh_CN" : uiLanguage;
                 var utf8NoBom = new UTF8Encoding(false);
-                string temp = Path.Combine(targetDir, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
+                string temp = MigrationEngine.LongPath(Path.Combine(dataRoot, ".config-" + Guid.NewGuid().ToString("N") + ".tmp"));
                 try
                 {
-                    File.WriteAllText(temp, ser.Serialize(cfg), utf8NoBom);
-                    if (File.Exists(cfgPath)) File.Replace(temp, cfgPath, cfgPath + ".setup.bak");
-                    else File.Move(temp, cfgPath);
+                    MigrationEngine.RetryIo(delegate { File.WriteAllText(temp, ser.Serialize(cfg), utf8NoBom); });
+                    MigrationEngine.RetryIo(delegate
+                    {
+                        if (File.Exists(cfgLong)) File.Replace(temp, cfgLong, MigrationEngine.LongPath(cfgPath + ".setup.bak"));
+                        else File.Move(temp, cfgLong);
+                    });
                 }
-                finally { if (File.Exists(temp)) File.Delete(temp); }
+                finally { try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { } }
 
                 // Seed appearance.json with installer language if not already customized
-                string appPath = Path.Combine(targetDir, "cache", "appearance.json");
-                if (!File.Exists(appPath) && !string.IsNullOrEmpty(uiLanguage))
+                string appPath = Path.Combine(dataRoot, "cache", "appearance.json");
+                string appLong = MigrationEngine.LongPath(appPath);
+                if (!File.Exists(appLong) && !string.IsNullOrEmpty(uiLanguage))
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(appPath));
-                    File.WriteAllText(appPath, ser.Serialize(new Dictionary<string, object>
+                    MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(Path.GetDirectoryName(appPath))); });
+                    MigrationEngine.RetryIo(delegate
                     {
-                        { "ui_language", uiLanguage }
-                    }), utf8NoBom);
+                        File.WriteAllText(appLong, ser.Serialize(new Dictionary<string, object>
+                        {
+                            { "ui_language", uiLanguage }
+                        }), utf8NoBom);
+                    });
                 }
             }
-            catch (Exception) { }
+            catch (Exception ex)
+            {
+                SetupLog.Warn("CONFIG", "WriteInitialConfigIfNeeded failed: " + ex.Message);
+            }
         }
 
         private static Dictionary<string, object> ConfigSection(Dictionary<string, object> cfg, string name)
@@ -171,11 +185,27 @@ namespace VwaOnlineInstaller
 
         public static void CreateShortcutsAndUninstall(string targetDir, string version, bool startMenu, bool desktop)
         {
-            string vwaExe = Path.Combine(targetDir, "VWA.exe");
-            string diagBat = Path.Combine(targetDir, "tools", "Start-Diagnostics.bat");
-            string iconPath = File.Exists(Path.Combine(targetDir, "assets", "app.ico"))
-                ? Path.Combine(targetDir, "assets", "app.ico")
-                : vwaExe;
+            bool isSplit = File.Exists(Path.Combine(DiskPlanner.StripExtendedPrefix(targetDir), "layout.json"));
+            CreateShortcutsAndUninstall(targetDir, version, startMenu, desktop, "user", isSplit);
+        }
+
+        public static void CreateShortcutsAndUninstall(
+            string targetDir, string version, bool startMenu, bool desktop, string installMode, bool isSplit)
+        {
+            // Portable mode must NEVER write ARP registry keys or Windows shortcuts.
+            if (string.Equals(installMode, "portable", StringComparison.OrdinalIgnoreCase))
+            {
+                SetupLog.Info("WIN", "Portable mode: skipping ARP registration and shortcuts.");
+                return;
+            }
+
+            string cleanDir = DiskPlanner.StripExtendedPrefix(Path.GetFullPath(targetDir));
+            string vwaExe = Path.Combine(cleanDir, "VWA.exe");
+            string setupExe = Path.Combine(cleanDir, InstallLayout.SetupFile);
+            string appRoot = isSplit ? Path.Combine(cleanDir, InstallLayout.AppSubdir) : cleanDir;
+            string diagBat = Path.Combine(appRoot, "tools", "Start-Diagnostics.bat");
+            string iconCandidate = Path.Combine(appRoot, "assets", "app.ico");
+            string iconPath = File.Exists(iconCandidate) ? iconCandidate : vwaExe;
 
             string startMenuDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.Programs), "VWA");
@@ -185,28 +215,39 @@ namespace VwaOnlineInstaller
             if (startMenu)
             {
                 Directory.CreateDirectory(startMenuDir);
-                CreateShortcut(Path.Combine(startMenuDir, "VWA.lnk"), vwaExe, targetDir, iconPath, "VWA - Vocaloid Workflow Assistant");
+                CreateShortcut(Path.Combine(startMenuDir, "VWA.lnk"), vwaExe, cleanDir, iconPath, "VWA - Vocaloid Workflow Assistant");
                 if (File.Exists(diagBat))
-                    CreateShortcut(Path.Combine(startMenuDir, "VWA Diagnostics.lnk"), diagBat, targetDir, iconPath, "VWA Diagnostics");
+                    CreateShortcut(Path.Combine(startMenuDir, "VWA Diagnostics.lnk"), diagBat, cleanDir, iconPath, "VWA Diagnostics");
             }
             if (desktop)
             {
-                CreateShortcut(desktopLnk, vwaExe, targetDir, iconPath, "VWA - Vocaloid Workflow Assistant");
+                CreateShortcut(desktopLnk, vwaExe, cleanDir, iconPath, "VWA - Vocaloid Workflow Assistant");
             }
 
-            // Write safe per-user uninstall helper (preserves user jobs/, config.json, user-presets/, accounts, optional models)
-            string uninstDir = Path.Combine(targetDir, "tools");
-            Directory.CreateDirectory(uninstDir);
-            string uninstCmd = Path.Combine(uninstDir, "Uninstall-VWA.cmd");
-            string script =
-                "@echo off\r\n" +
-                "chcp 65001 >nul\r\n" +
-                "echo Removing VWA shortcuts and registration (preserving jobs, config.json, user-presets, accounts, and optional models)...\r\n" +
-                "rmdir /s /q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\VWA\" 2>nul\r\n" +
-                "del /f /q \"%USERPROFILE%\\Desktop\\VWA.lnk\" 2>nul\r\n" +
-                "reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VWA\" /f >nul 2>&1\r\n" +
-                "echo Done. Your personal data in \"" + targetDir + "\" has been preserved.\r\n";
-            File.WriteAllText(uninstCmd, script, new UTF8Encoding(false));
+            string uninstallCmd;
+            string quietUninstallCmd;
+            if (isSplit && File.Exists(setupExe))
+            {
+                uninstallCmd = "\"" + setupExe + "\" --uninstall";
+                quietUninstallCmd = "\"" + setupExe + "\" --uninstall --quiet";
+            }
+            else
+            {
+                string uninstDir = Path.Combine(appRoot, "tools");
+                Directory.CreateDirectory(uninstDir);
+                string uninstBatch = Path.Combine(uninstDir, "Uninstall-VWA.cmd");
+                string script =
+                    "@echo off\r\n" +
+                    "chcp 65001 >nul\r\n" +
+                    "echo Removing VWA shortcuts and registration (preserving jobs, config.json, user-presets, accounts, and optional models)...\r\n" +
+                    "rmdir /s /q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\VWA\" 2>nul\r\n" +
+                    "del /f /q \"%USERPROFILE%\\Desktop\\VWA.lnk\" 2>nul\r\n" +
+                    "reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VWA\" /f >nul 2>&1\r\n" +
+                    "echo Done. Your personal data in \"" + cleanDir + "\" has been preserved.\r\n";
+                File.WriteAllText(uninstBatch, script, new UTF8Encoding(false));
+                uninstallCmd = "cmd.exe /c \"" + uninstBatch + "\"";
+                quietUninstallCmd = uninstallCmd;
+            }
 
             try
             {
@@ -217,25 +258,30 @@ namespace VwaOnlineInstaller
                         key.SetValue("DisplayName", "VWA - Vocaloid Workflow Assistant");
                         key.SetValue("DisplayVersion", version);
                         key.SetValue("Publisher", "Transilent");
-                        key.SetValue("InstallLocation", targetDir);
+                        key.SetValue("InstallLocation", cleanDir);
                         key.SetValue("DisplayIcon", iconPath);
                         key.SetValue("URLInfoAbout", "https://github.com/" + ReleaseCatalog.Repo);
-                        key.SetValue("UninstallString", "cmd.exe /c \"" + uninstCmd + "\"");
+                        key.SetValue("UninstallString", uninstallCmd);
+                        key.SetValue("QuietUninstallString", quietUninstallCmd);
                         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                     }
                 }
             }
-            catch (Exception) { }
+            catch (Exception ex)
+            {
+                SetupLog.Warn("ARP", "Failed registering HKCU Uninstall key: " + ex.Message);
+            }
         }
 
         public static bool LaunchVwa(string targetDir)
         {
-            string exe = Path.Combine(targetDir, "VWA.exe");
+            string cleanDir = DiskPlanner.StripExtendedPrefix(targetDir ?? "");
+            string exe = Path.Combine(cleanDir, "VWA.exe");
             if (!File.Exists(exe)) return false;
             var psi = new ProcessStartInfo(exe)
             {
-                WorkingDirectory = targetDir,
+                WorkingDirectory = cleanDir,
                 UseShellExecute = true
             };
             Process.Start(psi);
@@ -244,8 +290,9 @@ namespace VwaOnlineInstaller
 
         public static void OpenFolder(string dir)
         {
-            if (Directory.Exists(dir))
-                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true });
+            string cleanDir = DiskPlanner.StripExtendedPrefix(dir ?? "");
+            if (Directory.Exists(cleanDir))
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + cleanDir + "\"") { UseShellExecute = true });
         }
 
         public static void OpenUrl(string url)
@@ -271,11 +318,12 @@ namespace VwaOnlineInstaller
                     dialog.GetOptions(out options);
                     dialog.SetOptions(options | 0x00000020u | 0x00000040u); // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
                     dialog.SetTitle(title ?? "");
-                    if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir))
+                    string cleanInit = DiskPlanner.StripExtendedPrefix(initialDir ?? "");
+                    if (!string.IsNullOrEmpty(cleanInit) && Directory.Exists(cleanInit))
                     {
                         IShellItem initItem;
                         Guid iid = typeof(IShellItem).GUID;
-                        if (SHCreateItemFromParsingName(initialDir, IntPtr.Zero, ref iid, out initItem) == 0 && initItem != null)
+                        if (SHCreateItemFromParsingName(cleanInit, IntPtr.Zero, ref iid, out initItem) == 0 && initItem != null)
                         {
                             dialog.SetFolder(initItem);
                             Marshal.ReleaseComObject(initItem);
@@ -292,7 +340,7 @@ namespace VwaOnlineInstaller
                             {
                                 string path;
                                 item.GetDisplayName(0x80058000u, out path); // SIGDN_FILESYSPATH
-                                return path ?? "";
+                                return DiskPlanner.StripExtendedPrefix(path ?? "");
                             }
                             finally { Marshal.ReleaseComObject(item); }
                         }
@@ -312,10 +360,10 @@ namespace VwaOnlineInstaller
                 var link = (IShellLinkW)new ShellLinkClass();
                 try
                 {
-                    link.SetPath(targetPath);
-                    link.SetWorkingDirectory(workingDir);
+                    link.SetPath(DiskPlanner.StripExtendedPrefix(targetPath));
+                    link.SetWorkingDirectory(DiskPlanner.StripExtendedPrefix(workingDir));
                     link.SetDescription(description);
-                    if (!string.IsNullOrEmpty(iconPath)) link.SetIconLocation(iconPath, 0);
+                    if (!string.IsNullOrEmpty(iconPath)) link.SetIconLocation(DiskPlanner.StripExtendedPrefix(iconPath), 0);
                     ((IPersistFile)link).Save(lnkPath, false);
                 }
                 finally { Marshal.ReleaseComObject(link); }

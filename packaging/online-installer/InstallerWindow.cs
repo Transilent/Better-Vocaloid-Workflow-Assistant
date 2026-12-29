@@ -25,34 +25,34 @@ namespace VwaOnlineInstaller
                 ? new ThemePalette
                 {
                     Dark = true,
-                    Base = BrushFrom("#0E1016"),
-                    Surface = BrushFrom("#161923"),
-                    Raised = BrushFrom("#1E2332"),
-                    InputBg = BrushFrom("#10121A"),
-                    Border = BrushFrom("#2A3044"),
-                    Text = BrushFrom("#EEEEF5"),
-                    Muted = BrushFrom("#98A2B8"),
-                    Accent = BrushFrom("#6E9BFF"),
-                    AccentInk = BrushFrom("#091020"),
-                    AccentSoft = BrushFrom("#1B2846"),
+                    Base = BrushFrom("#0E1015"),
+                    Surface = BrushFrom("#171A23"),
+                    Raised = BrushFrom("#202432"),
+                    InputBg = BrushFrom("#12151D"),
+                    Border = BrushFrom("#2B3040"),
+                    Text = BrushFrom("#F3F4F9"),
+                    Muted = BrushFrom("#9499B0"),
+                    Accent = BrushFrom("#74D8FF"),
+                    AccentInk = BrushFrom("#081420"),
+                    AccentSoft = BrushFrom("#1C2638"),
                     Success = BrushFrom("#43C58E"),
-                    Error = BrushFrom("#EF6A6A")
+                    Error = BrushFrom("#F87171")
                 }
                 : new ThemePalette
                 {
                     Dark = false,
-                    Base = BrushFrom("#F3F2F7"),
+                    Base = BrushFrom("#F5F6FA"),
                     Surface = BrushFrom("#FFFFFF"),
-                    Raised = BrushFrom("#EAE8F2"),
-                    InputBg = BrushFrom("#F9F8FC"),
-                    Border = BrushFrom("#D5D2E0"),
-                    Text = BrushFrom("#242233"),
-                    Muted = BrushFrom("#64607A"),
-                    Accent = BrushFrom("#3B6CE8"),
+                    Raised = BrushFrom("#EEF0F6"),
+                    InputBg = BrushFrom("#FFFFFF"),
+                    Border = BrushFrom("#D9DDE8"),
+                    Text = BrushFrom("#16181F"),
+                    Muted = BrushFrom("#64697A"),
+                    Accent = BrushFrom("#0369A1"),
                     AccentInk = BrushFrom("#FFFFFF"),
-                    AccentSoft = BrushFrom("#E9F0FE"),
-                    Success = BrushFrom("#1E9B66"),
-                    Error = BrushFrom("#D14343")
+                    AccentSoft = BrushFrom("#E0F2FE"),
+                    Success = BrushFrom("#15803D"),
+                    Error = BrushFrom("#DC2626")
                 };
         }
 
@@ -114,13 +114,14 @@ namespace VwaOnlineInstaller
             _pinnedVersion = pinnedVersion ?? "";
             _manifestBase = manifestBase ?? "";
             _activeTab = string.Equals(initialTab, "migrate", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-            Width = 820;
-            Height = 790;
-            MinWidth = 750;
-            MinHeight = 700;
+            Width = 720;
+            Height = 560;
+            MinWidth = 660;
+            MinHeight = 520;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI, Yu Gothic UI");
-            FontSize = 13;
+            FontSize = 12.5;
+            TryApplyEmbeddedIcon();
 
             BuildUi(migSource, migTarget);
             if (!string.IsNullOrEmpty(initialInstallDir) && _txtTargetDir != null)
@@ -161,8 +162,8 @@ namespace VwaOnlineInstaller
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
             _rootBorder.Child = mainGrid;
 
-            // --- Header ---
-            _headerBar = new Border { Padding = new Thickness(22, 16, 22, 16), BorderThickness = new Thickness(0, 0, 0, 1) };
+            // --- Header with Prism Frost specular rim ---
+            _headerBar = new Border { Padding = new Thickness(18, 12, 18, 12), BorderThickness = new Thickness(0, 2, 0, 1) };
             var hdrGrid = new Grid();
             hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -170,28 +171,37 @@ namespace VwaOnlineInstaller
 
             var logoBadge = new Border
             {
-                Width = 42, Height = 42, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 14, 0),
+                Width = 36, Height = 36, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 12, 0),
+                ClipToBounds = true,
                 Background = new LinearGradientBrush(
-                    (Color)ColorConverter.ConvertFromString("#5D8BFF"),
-                    (Color)ColorConverter.ConvertFromString("#8D6BFF"),
+                    (Color)ColorConverter.ConvertFromString("#D2A2FF"),
+                    (Color)ColorConverter.ConvertFromString("#74D8FF"),
                     new Point(0, 0), new Point(1, 1))
             };
-            logoBadge.Child = new TextBlock
+            var appIconImg = LoadEmbeddedAppIconImage();
+            if (appIconImg != null)
             {
-                Text = "V", FontSize = 22, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-            };
+                logoBadge.Child = new Image { Source = appIconImg, Width = 36, Height = 36, Stretch = Stretch.UniformToFill };
+            }
+            else
+            {
+                logoBadge.Child = new TextBlock
+                {
+                    Text = "V", FontSize = 19, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                };
+            }
             hdrGrid.Children.Add(logoBadge);
 
-            var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var titleTop = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            _lblAppName = new TextBlock { FontSize = 17, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-            _releasePill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 2, 9, 2), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            _lblReleasePill = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            var titleTop = new DockPanel { VerticalAlignment = VerticalAlignment.Center, LastChildFill = false };
+            _lblAppName = new TextBlock { FontSize = 15.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            _releasePill = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 155 };
+            _lblReleasePill = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
             _releasePill.Child = _lblReleasePill;
             titleTop.Children.Add(_lblAppName);
             titleTop.Children.Add(_releasePill);
-            _lblSubtitle = new TextBlock { FontSize = 12, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            _lblSubtitle = new TextBlock { FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
             titleStack.Children.Add(titleTop);
             titleStack.Children.Add(_lblSubtitle);
             Grid.SetColumn(titleStack, 1);
@@ -216,7 +226,7 @@ namespace VwaOnlineInstaller
             mainGrid.Children.Add(_headerBar);
 
             // --- Mode Tab Bar (Online Install / Repair Update vs Local Data & Model Migration) ---
-            _tabBar = new Border { Padding = new Thickness(22, 8, 22, 8), BorderThickness = new Thickness(0, 0, 0, 1) };
+            _tabBar = new Border { Padding = new Thickness(18, 6, 18, 6), BorderThickness = new Thickness(0, 0, 0, 1) };
             var tabGrid = new Grid();
             tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             tabGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
@@ -236,7 +246,8 @@ namespace VwaOnlineInstaller
             mainGrid.Children.Add(_tabBar);
 
             // --- Scrollable Body ---
-            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(22, 14, 22, 14) };
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(18, 10, 18, 10) };
+            _mainScroll = scroll;
             var bodyHost = new Grid();
             _installPane = new StackPanel();
             var body = _installPane;
@@ -472,7 +483,7 @@ namespace VwaOnlineInstaller
             top.Children.Add(lblTitle);
             stack.Children.Add(top);
 
-            lblDesc = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, LineHeight = 18, MinHeight = 54, Margin = new Thickness(0, 0, 0, 10) };
+            lblDesc = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, LineHeight = 16.5, MinHeight = 40, Margin = new Thickness(0, 0, 0, 8) };
             stack.Children.Add(lblDesc);
 
             sizeBox = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(9, 4, 9, 4), HorizontalAlignment = HorizontalAlignment.Left };
@@ -655,6 +666,21 @@ namespace VwaOnlineInstaller
             _chkStartMenu.Foreground = _pal.Text;
             _chkDesktop.Foreground = _pal.Text;
             _chkLaunch.Foreground = _pal.Text;
+            StyleCheckBox(_chkStartMenu);
+            StyleCheckBox(_chkDesktop);
+            StyleCheckBox(_chkLaunch);
+            ApplyDarkScrollBarStyle();
+
+            // Prism Frost top specular rim on header bar
+            var prismRim = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 0)
+            };
+            prismRim.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(_dark ? "#D2A2FF" : "#A78BFA"), 0.0));
+            prismRim.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(_dark ? "#7CE4FF" : "#38BDF8"), 0.5));
+            prismRim.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(_dark ? "#8FA2FF" : "#6366F1"), 1.0));
+            _headerBar.BorderBrush = prismRim;
 
             _progressTrack.Background = _pal.InputBg;
             _progressFill.Background = _hadError ? _pal.Error : (_installed ? _pal.Success : _pal.Accent);
@@ -715,21 +741,121 @@ namespace VwaOnlineInstaller
                 "<ToggleButton Name='ToggleButton' Focusable='False' ClickMode='Press' " +
                 "IsChecked='{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'>" +
                 "<ToggleButton.Template><ControlTemplate TargetType='ToggleButton'>" +
-                "<Border CornerRadius='8' Background='" + (_dark ? "#10121A" : "#F9F8FC") + "' " +
-                "BorderBrush='" + (_dark ? "#2A3044" : "#D5D2E0") + "' BorderThickness='1'>" +
+                "<Border CornerRadius='8' Background='" + (_dark ? "#12151D" : "#FFFFFF") + "' " +
+                "BorderBrush='" + (_dark ? "#2B3040" : "#D9DDE8") + "' BorderThickness='1'>" +
                 "<Grid><Grid.ColumnDefinitions><ColumnDefinition Width='*'/><ColumnDefinition Width='28'/></Grid.ColumnDefinitions>" +
                 "<TextBlock Grid.Column='1' Text='▾' HorizontalAlignment='Center' VerticalAlignment='Center' " +
-                "Foreground='" + (_dark ? "#98A2B8" : "#64607A") + "' FontSize='12'/>" +
+                "Foreground='" + (_dark ? "#9499B0" : "#64697A") + "' FontSize='12'/>" +
                 "</Grid></Border></ControlTemplate></ToggleButton.Template></ToggleButton>" +
                 "<ContentPresenter Name='ContentSite' IsHitTestVisible='False' Content='{TemplateBinding SelectionBoxItem}' " +
                 "ContentTemplate='{TemplateBinding SelectionBoxItemTemplate}' Margin='11,0,30,0' VerticalAlignment='Center' HorizontalAlignment='Left'/>" +
                 "<Popup Name='Popup' Placement='Bottom' IsOpen='{TemplateBinding IsDropDownOpen}' AllowsTransparency='True' Focusable='False' PopupAnimation='Fade'>" +
                 "<Border MinWidth='{TemplateBinding ActualWidth}' MaxHeight='{TemplateBinding MaxDropDownHeight}' Margin='0,4,0,0' " +
-                "CornerRadius='8' Background='" + (_dark ? "#161923" : "#FFFFFF") + "' " +
-                "BorderBrush='" + (_dark ? "#2A3044" : "#D5D2E0") + "' BorderThickness='1' Padding='2'>" +
+                "CornerRadius='8' Background='" + (_dark ? "#171A23" : "#FFFFFF") + "' " +
+                "BorderBrush='" + (_dark ? "#2B3040" : "#D9DDE8") + "' BorderThickness='1' Padding='2'>" +
                 "<ScrollViewer><StackPanel IsItemsHost='True'/></ScrollViewer></Border></Popup>" +
                 "</Grid></ControlTemplate>";
             cb.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
+        }
+
+        private ScrollViewer _mainScroll;
+
+        private void TryApplyEmbeddedIcon()
+        {
+            var img = LoadEmbeddedAppIconImage();
+            if (img != null) Icon = img;
+        }
+
+        private static System.Windows.Media.Imaging.BitmapImage LoadEmbeddedAppIconImage()
+        {
+            try
+            {
+                using (Stream s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("VwaSetup.AppIcon.png"))
+                {
+                    if (s == null) return null;
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = s;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        private void StyleCheckBox(CheckBox chk)
+        {
+            if (chk == null) return;
+            string boxBg = _dark ? "#12151D" : "#FFFFFF";
+            string boxBorder = _dark ? "#3D455C" : "#B8C0D4";
+            string accent = _dark ? "#74D8FF" : "#0369A1";
+            string checkInk = _dark ? "#081420" : "#FFFFFF";
+            string textHex = _dark ? "#F3F4F9" : "#16181F";
+            string xaml =
+                "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='CheckBox'>" +
+                "<StackPanel Orientation='Horizontal' VerticalAlignment='Center'>" +
+                "<Border Name='box' Width='16' Height='16' CornerRadius='4' Margin='0,0,7,0' " +
+                "Background='" + boxBg + "' BorderBrush='" + boxBorder + "' BorderThickness='1.2' VerticalAlignment='Center'>" +
+                "<TextBlock Name='mark' Text='✓' FontSize='11' FontWeight='Bold' Foreground='" + checkInk + "' " +
+                "HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed'/>" +
+                "</Border>" +
+                "<ContentPresenter VerticalAlignment='Center' TextElement.Foreground='" + textHex + "'/>" +
+                "</StackPanel>" +
+                "<ControlTemplate.Triggers>" +
+                "<Trigger Property='IsChecked' Value='True'>" +
+                "<Setter TargetName='box' Property='Background' Value='" + accent + "'/>" +
+                "<Setter TargetName='box' Property='BorderBrush' Value='" + accent + "'/>" +
+                "<Setter TargetName='mark' Property='Visibility' Value='Visible'/>" +
+                "</Trigger>" +
+                "<Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.48'/></Trigger>" +
+                "</ControlTemplate.Triggers></ControlTemplate>";
+            chk.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
+        }
+
+        private void ApplyDarkScrollBarStyle()
+        {
+            string thumbBg = _dark ? "#2E3548" : "#CBD2E0";
+            string thumbHover = _dark ? "#434E6B" : "#9FAAC0";
+            string trackBg = _dark ? "#12151D" : "#EEF0F6";
+            string xaml =
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>" +
+                "<Setter Property='Width' Value='8'/>" +
+                "<Setter Property='MinWidth' Value='8'/>" +
+                "<Setter Property='Background' Value='" + trackBg + "'/>" +
+                "<Setter Property='Template'><Setter.Value>" +
+                "<ControlTemplate TargetType='ScrollBar'>" +
+                "<Border Background='" + trackBg + "' CornerRadius='4'>" +
+                "<Track Name='PART_Track' IsDirectionReversed='True'>" +
+                "<Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'>" +
+                "<Border Name='tbd' Background='" + thumbBg + "' CornerRadius='4' Margin='1'/>" +
+                "<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'>" +
+                "<Setter TargetName='tbd' Property='Background' Value='" + thumbHover + "'/>" +
+                "</Trigger></ControlTemplate.Triggers></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>" +
+                "</Track></Border></ControlTemplate></Setter.Value></Setter></Style>";
+            var style = (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+            Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = style;
+        }
+
+        public void SetPreviewStep(int step)
+        {
+            if (step == 3)
+            {
+                UpdateStagePills(2);
+                UpdateProgressBarWidth(64.5);
+                _lblPct.Text = "64.5%";
+                _lblSpeed.Text = "42.8 MB/s";
+                _lblRoutePill.Text = "ModelScope · 4T";
+                _lblStatus.Text = I18n.T("status_verifying");
+                if (_mainScroll != null) _mainScroll.ScrollToBottom();
+            }
+            else if (step == 2 && _mainScroll != null)
+            {
+                _mainScroll.ScrollToVerticalOffset(120);
+            }
         }
 
         private void StylePillButton(Button btn)
@@ -1234,8 +1360,8 @@ namespace VwaOnlineInstaller
         public void SaveScreenshot(string pngPath)
         {
             UpdateLayout();
-            int w = Math.Max(1, (int)Math.Round(ActualWidth));
-            int h = Math.Max(1, (int)Math.Round(ActualHeight));
+            int w = Math.Max(1, (int)Math.Round(_rootBorder.ActualWidth > 0 ? _rootBorder.ActualWidth : ActualWidth));
+            int h = Math.Max(1, (int)Math.Round(_rootBorder.ActualHeight > 0 ? _rootBorder.ActualHeight : ActualHeight));
             var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
             rtb.Render(_rootBorder);
             var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();

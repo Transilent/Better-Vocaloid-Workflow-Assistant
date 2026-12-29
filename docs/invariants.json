@@ -121,9 +121,31 @@
       "id": "installer.dotnet48_zero_dependency",
       "area": ["installer", "migrator", "windows"],
       "severity": "must",
-      "rule": "Standalone Windows installer/migrator utilities MUST compile cleanly with built-in .NET Framework 4.8 csc.exe (C# 5.0 syntax, /warn:4, zero external DLLs) and preserve/merge config.json.",
+      "rule": "Standalone Windows installer/migrator utilities MUST compile cleanly with built-in .NET Framework 4.8 csc.exe (C# 5.0 syntax, /warn:4) with zero static third-party DLL references in the main executable; optional Microsoft.Web.WebView2 SDK binaries are SHA-256 pinned in packaging/webview2-sdk.lock.json and isolated behind a late-bound host DLL so headless, CLI, and WPF fallback always run without WebView2, while preserving/merging config.json.",
       "anchor": "packaging/online-installer/MigrationEngine.cs",
-      "guard": "tests/test_online_installer.py::OnlineInstallerTests.test_config_smart_merge_and_redirect_validation"
+      "guard": [
+        "tests/test_online_installer.py::OnlineInstallerTests.test_config_smart_merge_and_redirect_validation",
+        "tests/test_setup_transactions_and_ui.py::SetupTransactionsAndUiTests.test_build_and_split_layout_v2_headless_install"
+      ]
+    },
+    {
+      "id": "installer.transaction_recovery",
+      "area": ["installer", "transactions", "recovery"],
+      "severity": "must",
+      "rule": "VWA-Setup Split Layout v2 installs, upgrades, and updates MUST persist WAL journals (tx-plan.json, tx-wal.json, tx-events.jsonl) under .vwa/transactions/<tx-id>/, support atomic crash recovery via --recover or next launch, detect blocking processes via Restart Manager without killing non-VWA apps, and preserve data/ and jobs/ on uninstall.",
+      "anchor": "packaging/setup-v2/TransactionJournal.cs",
+      "guard": [
+        "tests/test_setup_transactions_and_ui.py::SetupTransactionsAndUiTests.test_wal_crash_recovery_rolls_back_and_restores_previous_app",
+        "tests/test_setup_transactions_and_ui.py::SetupTransactionsAndUiTests.test_headless_uninstall_preserves_user_data_and_cleans_arp"
+      ]
+    },
+    {
+      "id": "installer.webview_origin_isolation",
+      "area": ["installer", "ui", "security"],
+      "severity": "must",
+      "rule": "Embedded WebView2 setup wizard MUST serve local assets exclusively from virtual host https://setup.vwa.invalid/ with strict CSP, disabled DevTools/HostObjects/external navigation, session-token-authenticated JSON-RPC 2.0 allowlisted IPC, and isolated per-session UDF cleanup.",
+      "anchor": "packaging/setup-v2/SetupIpc.cs",
+      "guard": "tests/test_setup_transactions_and_ui.py::SetupTransactionsAndUiTests.test_webview2_and_wpf_capture_and_ipc_security_guards"
     },
     {
       "id": "runtime.amd_roformer_onnx_isolation",

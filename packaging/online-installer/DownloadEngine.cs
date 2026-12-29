@@ -9,11 +9,14 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace VwaOnlineInstaller
 {
@@ -46,12 +49,122 @@ namespace VwaOnlineInstaller
         public bool CreateDesktop = true;
         public bool LaunchAfter = true;
         public string ManifestBaseOverride = "";
+        public bool SplitLayout = false;
+        public string InstallMode = "user";
+        public List<string> SelectedPacks = new List<string>();
+        public ManualResetEventSlim PauseGate = null;
     }
 
     internal static class DownloadEngine
     {
         private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(25);
         private const double FirstByteTimeoutSeconds = 8;
+        private const uint FSCTL_SET_SPARSE = 0x000900C4u;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(
+            SafeFileHandle hDevice,
+            uint dwIoControlCode,
+            IntPtr lpInBuffer,
+            int nInBufferSize,
+            IntPtr lpOutBuffer,
+            int nOutBufferSize,
+            out int lpBytesReturned,
+            IntPtr lpOverlapped);
+
+        private static bool TrySetSparse(FileStream stream)
+        {
+            try
+            {
+                int bytesReturned;
+                return DeviceIoControl(stream.SafeFileHandle, FSCTL_SET_SPARSE, IntPtr.Zero, 0, IntPtr.Zero, 0, out bytesReturned, IntPtr.Zero);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private sealed class SparseUnavailableException : IOException
+        {
+            public SparseUnavailableException(string msg) : base(msg) { }
+        }
+
+        private static string ResolveCasCacheDir(bool isLocalOverride, List<string> orderedUrls)
+        {
+            string explicitDir = Environment.GetEnvironmentVariable("VWA_SETUP_CAS_CACHE_DIR");
+            if (!string.IsNullOrWhiteSpace(explicitDir)) return explicitDir.Trim();
+            if (isLocalOverride) return "";
+            if (orderedUrls != null && orderedUrls.Count > 0)
+            {
+                bool allLoopback = true;
+                foreach (string u in orderedUrls)
+                {
+                    Uri parsed;
+                    if (Uri.TryCreate(u, UriKind.Absolute, out parsed) && !parsed.IsLoopback)
+                    {
+                        allLoopback = false;
+                        break;
+                    }
+                }
+                if (allLoopback) return "";
+            }
+            try
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                return Path.Combine(localApp, "VWA", "cache", "setup-dl");
+            }
+            catch (Exception) { return ""; }
+        }
+
+        private static bool TryReuseFromCasCache(AssetPart part, string destPath, bool isLocalOverride, List<string> orderedUrls, CancellationToken ct)
+        {
+            string casRoot = ResolveCasCacheDir(isLocalOverride, orderedUrls);
+            if (string.IsNullOrEmpty(casRoot) || string.IsNullOrEmpty(part.Sha256) || part.Sha256.Length < 16)
+                return false;
+            try
+            {
+                string slotDir = Path.Combine(casRoot, part.Sha256.Substring(0, 16).ToLowerInvariant());
+                string cachedFile = Path.Combine(slotDir, part.Name);
+                string cachedLong = MigrationEngine.LongPath(cachedFile);
+                if (!File.Exists(cachedLong)) return false;
+                if (new FileInfo(cachedLong).Length != part.Bytes) return false;
+                if (!string.Equals(ComputeSha256(cachedLong, ct), part.Sha256, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                string destLong = MigrationEngine.LongPath(destPath);
+                string parent = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(parent))
+                    MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(parent)); });
+                MigrationEngine.RetryIo(delegate { File.Copy(cachedLong, destLong, true); });
+                SetupLog.Info("CAS", "Reused verified asset from CAS cache: " + part.Name);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SetupLog.Warn("CAS", "Cache reuse failed for " + part.Name + ": " + ex.Message);
+                return false;
+            }
+        }
+
+        private static void StoreInCasCache(AssetPart part, string verifiedFilePath, bool isLocalOverride, List<string> orderedUrls)
+        {
+            string casRoot = ResolveCasCacheDir(isLocalOverride, orderedUrls);
+            if (string.IsNullOrEmpty(casRoot) || string.IsNullOrEmpty(part.Sha256) || part.Sha256.Length < 16)
+                return;
+            try
+            {
+                string slotDir = Path.Combine(casRoot, part.Sha256.Substring(0, 16).ToLowerInvariant());
+                MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(slotDir)); });
+                string cachedFile = Path.Combine(slotDir, part.Name);
+                string cachedLong = MigrationEngine.LongPath(cachedFile);
+                if (File.Exists(cachedLong) && new FileInfo(cachedLong).Length == part.Bytes) return;
+                string tmp = MigrationEngine.LongPath(cachedFile + "." + Guid.NewGuid().ToString("N") + ".tmp");
+                MigrationEngine.RetryIo(delegate { File.Copy(MigrationEngine.LongPath(verifiedFilePath), tmp, true); });
+                MigrationEngine.RetryIo(delegate
+                {
+                    if (File.Exists(cachedLong)) File.Replace(tmp, cachedLong, null);
+                    else File.Move(tmp, cachedLong);
+                });
+            }
+            catch (Exception) { }
+        }
 
         static DownloadEngine()
         {
@@ -136,34 +249,39 @@ namespace VwaOnlineInstaller
             string parentDir = Path.GetDirectoryName(targetDir);
             if (string.IsNullOrEmpty(parentDir))
                 throw new ArgumentException(I18n.T("err_invalid_dir"));
-            Directory.CreateDirectory(parentDir);
-            if (Directory.Exists(targetDir))
+            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(parentDir)); });
+
+            // Automatically recover any crashed WAL transactions before inspecting or modifying targetDir
+            if (Directory.Exists(MigrationEngine.LongPath(targetDir)))
             {
+                TransactionJournal.RecoverPendingTransactions(targetDir);
                 MigrationEngine.CheckUpgradeTarget(targetDir);
                 if (Directory.GetFileSystemEntries(MigrationEngine.LongPath(targetDir)).Length > 0)
                 {
-                    // Fail before downloading or creating any staging/cache files. In particular,
-                    // a parent folder containing an older installation is not an upgrade root.
-                    MigrationEngine.RequireRecognizedUpgradeRoot(targetDir);
+                    LayoutInspection layoutCheck = InstallLayout.Inspect(targetDir);
+                    if (layoutCheck.Kind != "split")
+                    {
+                        // Fail before downloading or creating any staging/cache files. In particular,
+                        // a parent folder containing an older installation is not an upgrade root.
+                        MigrationEngine.RequireRecognizedUpgradeRoot(targetDir);
+                    }
                 }
-            }
-
-            // Preflight disk space check:
-            // With immediate part deletion after merge + immediate zip deletion after extract + zero-copy in-place move
-            // of user data/models, peak extra space is ~2.05x archive (multi-part merge) or ~1.85x archive (single zip) + 256 MiB.
-            // User jobs & models on same drive require 0 bytes of duplicate space!
-            long freeBytes = WindowsIntegration.GetAvailableFreeSpace(parentDir);
-            double multiplier = plan.Parts.Count > 1 ? 2.05 : 1.85;
-            long needBytes = (long)(plan.TotalBytes * multiplier) + (256L * 1024L * 1024L);
-            if (freeBytes > 0 && freeBytes < needBytes)
-            {
-                throw new IOException(I18n.F("err_disk_space",
-                    ReleaseCatalog.FormatBytes(freeBytes), ReleaseCatalog.FormatBytes(needBytes)));
             }
 
             string cacheBase = Path.Combine(parentDir, ".vwa-installer-cache");
             string cacheRoot = Path.Combine(cacheBase, plan.Version + "-" + plan.Variant);
-            Directory.CreateDirectory(cacheRoot);
+
+            // Per-volume accurate peak disk space check using Win32 GetDiskFreeSpaceExW
+            long extractedEst = (long)(plan.TotalBytes * 1.15);
+            VolumeBudget volBudget = DiskPlanner.EvaluateInstallVolume(
+                targetDir, parentDir, plan.TotalBytes, extractedEst, plan.Parts.Count, "");
+            if (!volBudget.SpaceUnknown && !volBudget.Sufficient)
+            {
+                throw new IOException(I18n.F("err_disk_space",
+                    ReleaseCatalog.FormatBytes(volBudget.FreeBytes), ReleaseCatalog.FormatBytes(volBudget.RequiredPeakBytes)));
+            }
+
+            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(cacheRoot)); });
 
             bool isLocal = !string.IsNullOrEmpty(opts.ManifestBaseOverride);
             var sw = Stopwatch.StartNew();
@@ -171,6 +289,8 @@ namespace VwaOnlineInstaller
             double speedSampleSec = 0;
             double currentSpeed = 0;
             string activeRoute = "";
+            int highStage = 0;
+            double highStagePct = 0.0;
 
             Action<int, long, long, string> emit = delegate (int stage, long done, long total, string msg)
             {
@@ -187,6 +307,21 @@ namespace VwaOnlineInstaller
                     currentSpeed = 0;
                 }
                 double pct = total > 0 ? Math.Min(100.0, (done * 100.0) / total) : 0.0;
+                // Monotonic stepper guarantee: never jump backward across overlay/pack downloads.
+                if (stage < highStage)
+                {
+                    stage = highStage;
+                    pct = highStagePct;
+                }
+                else if (stage == highStage && pct < highStagePct)
+                {
+                    pct = highStagePct;
+                }
+                else
+                {
+                    highStage = stage;
+                    highStagePct = pct;
+                }
                 report(new InstallProgress
                 {
                     Stage = stage,
@@ -286,7 +421,8 @@ namespace VwaOnlineInstaller
                 var overlayDemoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 Action<long> onOverlayBytes = delegate (long ovDone)
                 {
-                    emit(1, Math.Min(plan.OverlayUpdate.Bytes, ovDone), plan.OverlayUpdate.Bytes,
+                    long totalWithOverlay = plan.TotalBytes + plan.OverlayUpdate.Bytes;
+                    emit(2, Math.Min(totalWithOverlay, plan.TotalBytes + ovDone), totalWithOverlay,
                         I18n.F("status_downloading", plan.Parts.Count + 1, plan.Parts.Count + 1, plan.OverlayUpdate.Name));
                 };
                 await DownloadOnePartAsync(
@@ -294,10 +430,10 @@ namespace VwaOnlineInstaller
                     url => activeRoute = ReleaseCatalog.RouteLabel(url, plan.OverlayUpdate), overlayDemoted).ConfigureAwait(false);
             }
 
-            // Stage 3: Safe Zip64 extraction into staging dir + optional overlay hotfix + zero-copy transactional in-place upgrade
+            // Stage 3: Safe Zip64 extraction into staging dir + optional overlay hotfix + transactional install/upgrade
             string stagingDir = Path.Combine(parentDir, "." + Path.GetFileName(targetDir) + ".staging-" + Process.GetCurrentProcess().Id);
             if (Directory.Exists(MigrationEngine.LongPath(stagingDir))) MigrationEngine.SafeDeleteTree(stagingDir);
-            Directory.CreateDirectory(MigrationEngine.LongPath(stagingDir));
+            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(stagingDir)); });
 
             bool preserveStagingOnRollback = false;
             string retainedBackup = "";
@@ -323,27 +459,34 @@ namespace VwaOnlineInstaller
                     try { if (File.Exists(MigrationEngine.LongPath(archivePath))) File.Delete(MigrationEngine.LongPath(archivePath)); } catch (Exception) { }
                 }
 
-                // Stage 4: Zero-copy in-place upgrade if targetDir already exists, write initial config & shortcuts
+                // Stage 4: Split Layout v2 WAL transaction OR legacy flat in-place upgrade
                 emit(4, 25, 100, I18n.T("status_migrating"));
-                bool hadExistingConfig = File.Exists(MigrationEngine.LongPath(Path.Combine(targetDir, MigrationRules.ConfigFile)));
-                retainedBackup = ApplyStagingToTarget(stagingDir, targetDir, opts, ct);
-
-                emit(4, 70, 100, I18n.T("status_shortcuts"));
-                // Only seed installer language/mirror/proxy on fresh installs; upgrades preserve user config.json.
-                if (!hadExistingConfig)
+                if (opts.SplitLayout)
                 {
-                    WindowsIntegration.WriteInitialConfigIfNeeded(targetDir, I18n.CurrentLanguage, opts.RouteSource, opts.ProxyMode, opts.ProxyUrl);
+                    ApplyStagingToSplitTarget(stagingDir, targetDir, plan, opts, ct);
                 }
-                if (opts.CreateStartMenu || opts.CreateDesktop)
+                else
                 {
-                    WindowsIntegration.CreateShortcutsAndUninstall(
-                        targetDir, plan.Version, opts.CreateStartMenu, opts.CreateDesktop);
+                    bool hadExistingConfig = File.Exists(MigrationEngine.LongPath(Path.Combine(targetDir, MigrationRules.ConfigFile)));
+                    retainedBackup = ApplyStagingToTarget(stagingDir, targetDir, opts, ct);
+
+                    emit(4, 70, 100, I18n.T("status_shortcuts"));
+                    // Only seed installer language/mirror/proxy on fresh installs; upgrades preserve user config.json.
+                    if (!hadExistingConfig)
+                    {
+                        WindowsIntegration.WriteInitialConfigIfNeeded(targetDir, I18n.CurrentLanguage, opts.RouteSource, opts.ProxyMode, opts.ProxyUrl);
+                    }
+                    if (opts.CreateStartMenu || opts.CreateDesktop)
+                    {
+                        WindowsIntegration.CreateShortcutsAndUninstall(
+                            targetDir, plan.Version, opts.CreateStartMenu, opts.CreateDesktop, opts.InstallMode, false);
+                    }
                 }
 
                 // Best-effort silent bytecode prewarm into cache\pycache (keeps src\ free of .pyc
                 // and trims cold-start latency without bloating Core ZIP archives).
                 emit(4, 88, 100, I18n.T("status_shortcuts"));
-                PrewarmBytecodeBestEffort(targetDir, ct);
+                PrewarmBytecodeBestEffort(opts.SplitLayout ? Path.Combine(targetDir, InstallLayout.AppSubdir) : targetDir, ct);
 
                 // Clean up temporary cache on target drive after successful install
                 MigrationEngine.SafeDeleteTree(cacheRoot);
@@ -367,6 +510,142 @@ namespace VwaOnlineInstaller
             {
                 if (!preserveStagingOnRollback)
                     MigrationEngine.SafeDeleteTree(stagingDir);
+                throw;
+            }
+        }
+
+        private static void ApplyStagingToSplitTarget(
+            string stagingDir, string targetDir, PortableVariantPlan plan, InstallOptions opts, CancellationToken ct)
+        {
+            LayoutInspection existing = InstallLayout.Inspect(targetDir);
+            string installMode = string.Equals(opts.InstallMode, "portable", StringComparison.OrdinalIgnoreCase) ? "portable" : "user";
+            List<string> packs = InstallLayout.NormalizeSelectedPacks(
+                opts.SelectedPacks != null && opts.SelectedPacks.Count > 0 ? opts.SelectedPacks : new List<string> { "core" });
+
+            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(targetDir)); });
+            string txKind = existing.Kind == "flat" ? "flat_to_split_upgrade"
+                : (existing.Kind == "split" ? "split_upgrade" : "split_install");
+            TransactionJournal tx = TransactionJournal.Begin(targetDir, txKind, installMode, plan.Version, packs);
+            tx.SetPhase("staged", "Staged payload verified for Split Layout v2");
+
+            string appTarget = Path.Combine(targetDir, InstallLayout.AppSubdir);
+            string launcherTarget = Path.Combine(targetDir, InstallLayout.LauncherFile);
+            string setupTarget = Path.Combine(targetDir, InstallLayout.SetupFile);
+            string dataRoot = Path.Combine(targetDir, InstallLayout.DataSubdir);
+            string compRoot = Path.Combine(targetDir, InstallLayout.ComponentsSubdir);
+
+            try
+            {
+                tx.SetPhase("applying", "Publishing Split Layout v2 roots");
+
+                // 1. If upgrading a legacy flat install, first migrate jobs, data, config, and models into split roots!
+                if (existing.Kind == "flat")
+                {
+                    // Stage flat root contents to a sibling backup before moving them into split roots
+                    string flatBackup = Path.Combine(tx.BackupsDir, "flat-source");
+                    MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(flatBackup)); });
+                    foreach (string entryLong in Directory.GetFileSystemEntries(MigrationEngine.LongPath(targetDir)))
+                    {
+                        string entry = DiskPlanner.StripExtendedPrefix(entryLong);
+                        string name = Path.GetFileName(entry);
+                        if (string.Equals(name, InstallLayout.MaintenanceSubdir, StringComparison.OrdinalIgnoreCase)) continue;
+                        string dst = Path.Combine(flatBackup, name);
+                        bool isDir = Directory.Exists(entryLong);
+                        WalOperation moveOp = tx.RecordIntent("move", entry, dst, "", isDir);
+                        MigrationEngine.RetryIo(delegate
+                        {
+                            if (isDir) Directory.Move(entryLong, MigrationEngine.LongPath(dst));
+                            else File.Move(entryLong, MigrationEngine.LongPath(dst));
+                        });
+                        tx.MarkOperationState(moveOp, "completed");
+                    }
+                    InstallLayout.EnsureSplitDirectories(targetDir);
+                    MigrationEngine.MigrateFlatToSplit(flatBackup, targetDir, tx, ct);
+                }
+                else
+                {
+                    InstallLayout.EnsureSplitDirectories(targetDir);
+                }
+
+                // 2. Separate root VWA.exe from stagingDir so app/ stays pure immutable payload without duplicate VWA.exe
+                string stagedLauncher = Path.Combine(stagingDir, InstallLayout.LauncherFile);
+                string tempLauncher = Path.Combine(tx.TxDir, "staged-VWA.exe");
+                if (File.Exists(MigrationEngine.LongPath(stagedLauncher)))
+                {
+                    MigrationEngine.RetryIo(delegate { File.Move(MigrationEngine.LongPath(stagedLauncher), MigrationEngine.LongPath(tempLauncher)); });
+                }
+
+                // 3. Move any bundled model directories out of stagingDir into persistent components-data/
+                foreach (string rel in MigrationEngine.BaseModelDirectories)
+                {
+                    string src = Path.Combine(stagingDir, rel);
+                    if (!Directory.Exists(MigrationEngine.LongPath(src))) continue;
+                    string dst = Path.Combine(compRoot, rel);
+                    if (!Directory.Exists(MigrationEngine.LongPath(dst)))
+                    {
+                        string parent = Path.GetDirectoryName(dst);
+                        if (!string.IsNullOrEmpty(parent))
+                            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(parent)); });
+                        MigrationEngine.RetryIo(delegate { Directory.Move(MigrationEngine.LongPath(src), MigrationEngine.LongPath(dst)); });
+                    }
+                }
+                foreach (string rel in MigrationEngine.QwenWeightFiles)
+                {
+                    string src = Path.Combine(stagingDir, rel);
+                    string dst = Path.Combine(compRoot, rel);
+                    if (File.Exists(MigrationEngine.LongPath(src)) && !File.Exists(MigrationEngine.LongPath(dst)))
+                    {
+                        string parent = Path.GetDirectoryName(dst);
+                        if (!string.IsNullOrEmpty(parent))
+                            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(parent)); });
+                        MigrationEngine.RetryIo(delegate { File.Move(MigrationEngine.LongPath(src), MigrationEngine.LongPath(dst)); });
+                    }
+                }
+
+                // 4. Atomically publish app/ and root VWA.exe via WAL
+                tx.ExecuteAtomicReplace(stagingDir, appTarget, true);
+                if (File.Exists(MigrationEngine.LongPath(tempLauncher)))
+                {
+                    tx.ExecuteAtomicReplace(tempLauncher, launcherTarget, false);
+                }
+
+                // 5. Copy verified VWA-Setup.exe into <InstallDir>\VWA-Setup.exe for maintenance/uninstall
+                string selfExe = Assembly.GetExecutingAssembly().Location;
+                if (!string.IsNullOrEmpty(selfExe) && File.Exists(selfExe)
+                    && !string.Equals(Path.GetFullPath(selfExe), Path.GetFullPath(setupTarget), StringComparison.OrdinalIgnoreCase))
+                {
+                    string stagedSetup = Path.Combine(tx.TxDir, "staged-setup.exe");
+                    MigrationEngine.RetryIo(delegate { File.Copy(selfExe, MigrationEngine.LongPath(stagedSetup), true); });
+                    tx.ExecuteAtomicReplace(stagedSetup, setupTarget, false);
+                }
+
+                // 6. Write canonical layout.json (schema: 2) + .vwa/install.json
+                InstallLayout.WriteLayoutAndInstallMetadata(targetDir, installMode, plan.Version, packs, existing.InstallId);
+
+                // 7. Write initial config in data/ if none existed before
+                if (!File.Exists(MigrationEngine.LongPath(Path.Combine(dataRoot, MigrationRules.ConfigFile))))
+                {
+                    WindowsIntegration.WriteInitialConfigIfNeeded(targetDir, I18n.CurrentLanguage, opts.RouteSource, opts.ProxyMode, opts.ProxyUrl);
+                }
+
+                // 8. Register ARP + shortcuts in user mode (skipped automatically in portable mode)
+                if (installMode == "user")
+                {
+                    WindowsIntegration.CreateShortcutsAndUninstall(
+                        targetDir, plan.Version, opts.CreateStartMenu, opts.CreateDesktop, installMode, true);
+                }
+
+                tx.SetPhase("verifying", "Verifying published Split Layout v2");
+                if (!File.Exists(MigrationEngine.LongPath(Path.Combine(targetDir, "layout.json")))
+                    || !File.Exists(MigrationEngine.LongPath(Path.Combine(appTarget, MigrationRules.VersionFile))))
+                    throw new IOException("Split Layout v2 verification failed after publish.");
+
+                tx.CommitAndCleanupBackups();
+            }
+            catch (Exception ex)
+            {
+                tx.AppendEvent("error", ex.Message, null);
+                tx.Rollback();
                 throw;
             }
         }
@@ -576,8 +855,8 @@ namespace VwaOnlineInstaller
                 chunkBytes = Math.Max(4096, size);
                 total = part.Bytes;
                 sha256 = part.Sha256;
-                partial = partialPath;
-                state = statePath;
+                partial = MigrationEngine.LongPath(partialPath);
+                state = MigrationEngine.LongPath(statePath);
                 lengths = new long[checked((int)((total - 1) / chunkBytes + 1))];
                 long fileLength = File.Exists(partial) ? new FileInfo(partial).Length : 0;
                 if (File.Exists(state))
@@ -592,7 +871,26 @@ namespace VwaOnlineInstaller
                 // Persist cursors before preallocating so a sparse path cannot
                 // be mistaken for a completed streaming transfer after a crash.
                 Save();
-                using (var file = new FileStream(partial, FileMode.OpenOrCreate, FileAccess.Write)) file.SetLength(total);
+                try
+                {
+                    MigrationEngine.RetryIo(delegate
+                    {
+                        using (var file = new FileStream(partial, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite, 256 * 1024))
+                        {
+                            bool sparseOk = TrySetSparse(file);
+                            if (!sparseOk && total >= 64L * 1024L * 1024L)
+                                throw new SparseUnavailableException("FSCTL_SET_SPARSE unavailable for large chunked download.");
+                            file.SetLength(total);
+                        }
+                    });
+                }
+                catch (SparseUnavailableException) { throw; }
+                catch (IOException ex)
+                {
+                    if (total >= 64L * 1024L * 1024L)
+                        throw new SparseUnavailableException("Sparse preallocation failed: " + ex.Message);
+                    throw;
+                }
             }
 
             private long Start(int i) { return i * (long)chunkBytes; }
@@ -633,13 +931,24 @@ namespace VwaOnlineInstaller
 
             private void Save()
             {
-                string tmp = state + ".tmp";
-                File.WriteAllText(tmp, serializer.Serialize(new Dictionary<string, object>
+                string tmp = state + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                string json = serializer.Serialize(new Dictionary<string, object>
                 {
                     { "bytes", total }, { "sha256", sha256 }, { "chunk_bytes", chunkBytes }, { "lengths", lengths }
-                }), new UTF8Encoding(false));
-                if (File.Exists(state)) File.Replace(tmp, state, null);
-                else File.Move(tmp, state);
+                });
+                try
+                {
+                    MigrationEngine.RetryIo(delegate { File.WriteAllText(tmp, json, new UTF8Encoding(false)); });
+                    MigrationEngine.RetryIo(delegate
+                    {
+                        if (File.Exists(state)) File.Replace(tmp, state, null);
+                        else File.Move(tmp, state);
+                    });
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+                }
             }
 
             public void ToStreaming()
@@ -650,12 +959,16 @@ namespace VwaOnlineInstaller
                     prefix += lengths[i];
                     if (lengths[i] < Size(i)) break;
                 }
-                using (var file = new FileStream(partial, FileMode.Open, FileAccess.Write)) file.SetLength(prefix);
-                File.Delete(state);
+                MigrationEngine.RetryIo(delegate
+                {
+                    using (var file = new FileStream(partial, FileMode.Open, FileAccess.Write, FileShare.None, 256 * 1024))
+                        file.SetLength(prefix);
+                });
+                MigrationEngine.RetryIo(delegate { if (File.Exists(state)) File.Delete(state); });
             }
 
             public async Task DownloadAsync(HttpClient client, string url, int workers, RouteWatchdog watchdog,
-                Action<long> onProgress)
+                Action<long> onProgress, ManualResetEventSlim pauseGate = null)
             {
                 var pending = new Queue<int>();
                 for (int i = 0; i < lengths.Length; i++)
@@ -675,6 +988,7 @@ namespace VwaOnlineInstaller
                                 while (true)
                                 {
                                     stopped.Token.ThrowIfCancellationRequested();
+                                    if (pauseGate != null) pauseGate.Wait(stopped.Token);
                                     int i;
                                     lock (gate)
                                     {
@@ -688,15 +1002,17 @@ namespace VwaOnlineInstaller
                                     using (stopped.Token.Register(response.Dispose))
                                     {
                                         if (response.StatusCode == HttpStatusCode.OK) throw new RangeUnavailableException();
-                                        response.EnsureSuccessStatusCode();
+                                        if (!response.IsSuccessStatusCode)
+                                            throw new IOException("HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + " (" + RouteHost(url) + ")");
                                         VerifyRange(response, start, end, total);
                                         using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                                        using (var output = new FileStream(partial, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 1))
+                                        using (var output = new FileStream(partial, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 256 * 1024))
                                         {
                                             output.Position = start;
                                             var buffer = new byte[256 * 1024];
                                             while (lengths[i] < Size(i))
                                             {
+                                                if (pauseGate != null) pauseGate.Wait(stopped.Token);
                                                 int read = await ReadAsync(stream, buffer, (int)Math.Min(buffer.Length, Size(i) - lengths[i]), response, stopped.Token).ConfigureAwait(false);
                                                 if (read == 0) throw new IOException("Truncated download chunk.");
                                                 output.Write(buffer, 0, read);
@@ -752,18 +1068,29 @@ namespace VwaOnlineInstaller
             List<string> orderedUrls, InstallOptions opts, Action<long> onProgress, CancellationToken ct,
             Action<string> onRoute = null, HashSet<string> demoted = null)
         {
-            if (File.Exists(destPath) && new FileInfo(destPath).Length == part.Bytes)
+            string destLong = MigrationEngine.LongPath(destPath);
+            if (File.Exists(destLong) && new FileInfo(destLong).Length == part.Bytes)
             {
-                if (string.Equals(ComputeSha256(destPath, ct), part.Sha256, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(ComputeSha256(destLong, ct), part.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     onProgress(part.Bytes);
                     return;
                 }
-                File.Delete(destPath);
+                MigrationEngine.RetryIo(delegate { if (File.Exists(destLong)) File.Delete(destLong); });
             }
             string partial = destPath + ".part";
             string state = destPath + ".part.state.json";
+            string partialLong = MigrationEngine.LongPath(partial);
+            string stateLong = MigrationEngine.LongPath(state);
+            bool isLocalOverride = !string.IsNullOrEmpty(opts.ManifestBaseOverride);
+            if (!File.Exists(stateLong) && TryReuseFromCasCache(part, destPath, isLocalOverride, orderedUrls, ct))
+            {
+                onProgress(part.Bytes);
+                return;
+            }
+
             Exception failure = null;
+            var routeErrors = new List<string>();
             var routes = new List<string>();
             foreach (string url in orderedUrls)
                 if (demoted == null || !demoted.Contains(RouteHost(url))) routes.Add(url);
@@ -774,7 +1101,7 @@ namespace VwaOnlineInstaller
             {
                 string url = routes[index];
                 ct.ThrowIfCancellationRequested();
-                bool resumed = File.Exists(partial) && new FileInfo(partial).Length > 0;
+                bool resumed = File.Exists(partialLong) && new FileInfo(partialLong).Length > 0;
                 bool hasAlternate = index + 1 < routes.Count;
                 if (onRoute != null) onRoute(url);
                 using (var watchdog = new RouteWatchdog(opts, ct, allowSlowAbort: hasAlternate))
@@ -783,70 +1110,90 @@ namespace VwaOnlineInstaller
                     {
                         if (opts.Workers > 1 && part.Bytes >= opts.ParallelMinBytes)
                         {
-                            var chunks = new ChunkTransfer(partial, state, part, opts.ChunkBytes);
                             bool useStreaming = false;
-                            try { await chunks.DownloadAsync(client, url, opts.Workers, watchdog, onProgress).ConfigureAwait(false); }
+                            ChunkTransfer chunks = null;
+                            try
+                            {
+                                chunks = new ChunkTransfer(partial, state, part, opts.ChunkBytes);
+                                await chunks.DownloadAsync(client, url, opts.Workers, watchdog, onProgress, opts.PauseGate).ConfigureAwait(false);
+                            }
+                            catch (SparseUnavailableException)
+                            {
+                                SetupLog.Warn("DL", "Sparse preallocation unavailable; falling back to sequential streaming.");
+                                useStreaming = true;
+                            }
                             catch (RangeUnavailableException) { useStreaming = true; }
                             if (useStreaming)
                             {
-                                chunks.ToStreaming();
-                                await DownloadStreamingAsync(client, url, partial, part.Bytes, watchdog, onProgress).ConfigureAwait(false);
+                                if (chunks != null) chunks.ToStreaming();
+                                else if (File.Exists(stateLong)) MigrationEngine.RetryIo(delegate { File.Delete(stateLong); });
+                                await DownloadStreamingAsync(client, url, partial, part.Bytes, watchdog, onProgress, opts.PauseGate).ConfigureAwait(false);
                             }
                         }
                         else
                         {
-                            if (File.Exists(state)) new ChunkTransfer(partial, state, part, opts.ChunkBytes).ToStreaming();
-                            await DownloadStreamingAsync(client, url, partial, part.Bytes, watchdog, onProgress).ConfigureAwait(false);
+                            if (File.Exists(stateLong)) new ChunkTransfer(partial, state, part, opts.ChunkBytes).ToStreaming();
+                            await DownloadStreamingAsync(client, url, partial, part.Bytes, watchdog, onProgress, opts.PauseGate).ConfigureAwait(false);
                         }
 
                         watchdog.TransferComplete();
-                        if (!string.Equals(ComputeSha256(partial, ct), part.Sha256, StringComparison.OrdinalIgnoreCase))
+                        if (!string.Equals(ComputeSha256(partialLong, ct), part.Sha256, StringComparison.OrdinalIgnoreCase))
                         {
-                            File.Delete(partial);
-                            File.Delete(state);
+                            MigrationEngine.RetryIo(delegate { if (File.Exists(partialLong)) File.Delete(partialLong); });
+                            MigrationEngine.RetryIo(delegate { if (File.Exists(stateLong)) File.Delete(stateLong); });
                             // A corrupt prefix is indistinguishable from a corrupt
                             // source until the current route is tried on its own.
                             if (resumed && index + 1 == routes.Count && retriedWithoutCache.Add(url))
                                 routes.Add(url);
                             throw new InvalidDataException("SHA-256 verification failed for " + part.Name);
                         }
-                        File.Delete(state);
-                        if (File.Exists(destPath)) File.Delete(destPath);
-                        File.Move(partial, destPath);
+                        MigrationEngine.RetryIo(delegate { if (File.Exists(stateLong)) File.Delete(stateLong); });
+                        MigrationEngine.RetryIo(delegate { if (File.Exists(destLong)) File.Delete(destLong); });
+                        MigrationEngine.RetryIo(delegate { File.Move(partialLong, destLong); });
+                        StoreInCasCache(part, destPath, isLocalOverride, orderedUrls);
                         if (demoted != null) demoted.Remove(RouteHost(url));
                         return;
                     }
                     catch (Exception ex)
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (demoted != null) demoted.Add(RouteHost(url));
+                        // Never demote the last remaining route!
+                        if (demoted != null && hasAlternate) demoted.Add(RouteHost(url));
                         try { watchdog.ThrowIfSlow(); }
                         catch (SlowRouteException slow) { ex = slow; }
+                        SetupLog.HttpRouteFailure(RouteHost(url), 0, ex.GetType().Name + ": " + ex.Message);
+                        routeErrors.Add(RouteHost(url) + " (" + ex.GetType().Name + "): " + ex.Message);
                         failure = ex;
                     }
                 }
             }
             string detail = failure is InvalidDataException || failure is SlowRouteException
-                ? failure.Message : (failure != null ? failure.GetType().Name : "no routes");
-            throw new IOException("All download mirrors failed: " + detail);
+                ? failure.Message : (routeErrors.Count > 0 ? string.Join(" | ", routeErrors.ToArray()) : (failure != null ? failure.GetType().Name : "no routes"));
+            throw new IOException("All download mirrors failed: " + detail, failure);
         }
 
         private static async Task DownloadStreamingAsync(HttpClient client, string url, string partialPath,
-            long expectedBytes, RouteWatchdog watchdog, Action<long> onProgress)
+            long expectedBytes, RouteWatchdog watchdog, Action<long> onProgress, ManualResetEventSlim pauseGate = null)
         {
-            long existing = File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0;
+            string partialLong = MigrationEngine.LongPath(partialPath);
+            long existing = File.Exists(partialLong) ? new FileInfo(partialLong).Length : 0;
             if (existing == expectedBytes) return;
-            if (existing > expectedBytes) { File.Delete(partialPath); existing = 0; }
+            if (existing > expectedBytes)
+            {
+                MigrationEngine.RetryIo(delegate { File.Delete(partialLong); });
+                existing = 0;
+            }
             using (var req = MakeRequest(url, existing > 0 ? (long?)existing : null))
             using (var resp = await ConnectAsync(client, req, watchdog.Token).ConfigureAwait(false))
             using (watchdog.Token.Register(resp.Dispose))
             {
-                resp.EnsureSuccessStatusCode();
+                if (!resp.IsSuccessStatusCode)
+                    throw new IOException("HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase + " (" + RouteHost(url) + ")");
                 if (resp.StatusCode == HttpStatusCode.PartialContent) VerifyRange(resp, existing, expectedBytes - 1, expectedBytes);
                 else if (resp.StatusCode == HttpStatusCode.OK) existing = 0;
-                else throw new IOException("Unexpected download response.");
+                else throw new IOException("Unexpected HTTP " + (int)resp.StatusCode + " download response.");
                 using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = new FileStream(partialPath, existing > 0 ? FileMode.Append : FileMode.Create,
+                using (var output = new FileStream(partialLong, existing > 0 ? FileMode.Append : FileMode.Create,
                     FileAccess.Write, FileShare.None, 256 * 1024))
                 {
                     var buf = new byte[256 * 1024];
@@ -855,6 +1202,7 @@ namespace VwaOnlineInstaller
                     int read;
                     while ((read = await ReadAsync(stream, buf, buf.Length, resp, watchdog.Token).ConfigureAwait(false)) > 0)
                     {
+                        if (pauseGate != null) pauseGate.Wait(watchdog.Token);
                         if (read > expectedBytes - written) throw new IOException("Download exceeds its pinned size.");
                         output.Write(buf, 0, read);
                         written += read;
@@ -869,29 +1217,31 @@ namespace VwaOnlineInstaller
         private static async Task MergePartsVerifiedAsync(
             List<string> partPaths, string mergedPath, PortableVariantPlan plan, Action<long> onProgress, CancellationToken ct)
         {
-            if (File.Exists(mergedPath) && new FileInfo(mergedPath).Length == plan.TotalBytes)
+            string mergedLong = MigrationEngine.LongPath(mergedPath);
+            if (File.Exists(mergedLong) && new FileInfo(mergedLong).Length == plan.TotalBytes)
             {
-                if (string.Equals(ComputeSha256(mergedPath, ct), plan.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(ComputeSha256(mergedLong, ct), plan.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
                 {
                     onProgress(plan.TotalBytes);
                     return;
                 }
-                File.Delete(mergedPath);
+                MigrationEngine.RetryIo(delegate { if (File.Exists(mergedLong)) File.Delete(mergedLong); });
             }
 
             string tmp = mergedPath + ".merging";
+            string tmpLong = MigrationEngine.LongPath(tmp);
             try
             {
                 await Task.Run(delegate
                 {
                     long written = 0;
                     using (var sha = SHA256.Create())
-                    using (var outFs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 2 * 1024 * 1024))
+                    using (var outFs = new FileStream(tmpLong, FileMode.Create, FileAccess.Write, FileShare.None, 2 * 1024 * 1024))
                     {
                         byte[] buf = new byte[2 * 1024 * 1024];
                         foreach (string p in partPaths)
                         {
-                            using (var inFs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read, 2 * 1024 * 1024))
+                            using (var inFs = new FileStream(MigrationEngine.LongPath(p), FileMode.Open, FileAccess.Read, FileShare.Read, 2 * 1024 * 1024))
                             {
                                 int n;
                                 while ((n = inFs.Read(buf, 0, buf.Length)) > 0)
@@ -909,13 +1259,13 @@ namespace VwaOnlineInstaller
                         if (written != plan.TotalBytes || !string.Equals(actual, plan.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException("Merged archive SHA-256 verification failed.");
                     }
-                    if (File.Exists(mergedPath)) File.Delete(mergedPath);
-                    File.Move(tmp, mergedPath);
+                    MigrationEngine.RetryIo(delegate { if (File.Exists(mergedLong)) File.Delete(mergedLong); });
+                    MigrationEngine.RetryIo(delegate { File.Move(tmpLong, mergedLong); });
                 }, ct).ConfigureAwait(false);
             }
             finally
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+                try { if (File.Exists(tmpLong)) File.Delete(tmpLong); } catch (Exception) { }
             }
         }
 
@@ -923,12 +1273,14 @@ namespace VwaOnlineInstaller
             string zipPath, string stagingDir, string expectedVersion, Action<int, int> onEntry, CancellationToken ct)
         {
             string stagingFull = Path.GetFullPath(stagingDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            using (ZipArchive archive = ZipFile.OpenRead(zipPath))
+            using (ZipArchive archive = ZipFile.OpenRead(MigrationEngine.LongPath(zipPath)))
             {
                 int total = Math.Max(1, archive.Entries.Count);
                 var topRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (ZipArchiveEntry entry in archive.Entries)
                 {
+                    if (IsZipSymlink(entry))
+                        throw new InvalidDataException("Archive contains unsupported symbolic link entry: " + entry.FullName);
                     string norm = ValidateZipEntryName(entry.FullName);
                     string[] segs = norm.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
                     if (segs.Length > 0) topRoots.Add(segs[0]);
@@ -944,6 +1296,7 @@ namespace VwaOnlineInstaller
                     }
                 }
 
+                var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 int idx = 0;
                 foreach (ZipArchiveEntry entry in archive.Entries)
                 {
@@ -961,15 +1314,22 @@ namespace VwaOnlineInstaller
 
                     if (entry.FullName.EndsWith("/", StringComparison.Ordinal))
                     {
-                        Directory.CreateDirectory(MigrationEngine.LongPath(dest));
+                        MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(dest)); });
                     }
                     else
                     {
+                        if (!seenFiles.Add(relWin))
+                            throw new InvalidDataException("Case-colliding archive entry rejected: " + entry.FullName);
                         string dir = Path.GetDirectoryName(dest);
-                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(MigrationEngine.LongPath(dir));
-                        using (Stream src = entry.Open())
-                        using (var dst = new FileStream(MigrationEngine.LongPath(dest), FileMode.Create, FileAccess.Write, FileShare.None, 512 * 1024))
-                            src.CopyTo(dst, 512 * 1024);
+                        if (!string.IsNullOrEmpty(dir))
+                            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(dir)); });
+                        ZipArchiveEntry currentEntry = entry;
+                        MigrationEngine.RetryIo(delegate
+                        {
+                            using (Stream src = currentEntry.Open())
+                            using (var dst = new FileStream(MigrationEngine.LongPath(dest), FileMode.Create, FileAccess.Write, FileShare.None, 512 * 1024))
+                                src.CopyTo(dst, 512 * 1024);
+                        });
                     }
                     if (idx % 20 == 0 || idx == total) onEntry(idx, total);
                 }
@@ -1130,13 +1490,35 @@ namespace VwaOnlineInstaller
                 throw new InvalidDataException("Overlaid staging directory is missing the VWA 4 application source tree.");
         }
 
+        private static readonly HashSet<string> ReservedDeviceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
+        private static bool IsZipSymlink(ZipArchiveEntry entry)
+        {
+            int unixMode = (entry.ExternalAttributes >> 16) & 0xF000;
+            return unixMode == 0xA000;
+        }
+
         private static string ValidateZipEntryName(string name)
         {
             if (string.IsNullOrEmpty(name) || name.Contains("\\") || name.StartsWith("/") || name.Contains(":"))
                 throw new InvalidDataException("Illegal archive entry path: " + name);
             string[] parts = name.Split('/');
             foreach (string part in parts)
-                if (part == "..") throw new InvalidDataException("Path traversal entry rejected: " + name);
+            {
+                if (part.Length == 0) continue;
+                if (part == "." || part == "..")
+                    throw new InvalidDataException("Path traversal entry rejected: " + name);
+                if (part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal))
+                    throw new InvalidDataException("Trailing dot/space entry rejected: " + name);
+                string baseName = part.Split('.')[0];
+                if (ReservedDeviceNames.Contains(baseName))
+                    throw new InvalidDataException("Windows reserved device entry rejected: " + name);
+            }
             return name;
         }
 

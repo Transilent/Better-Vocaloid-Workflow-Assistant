@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://setup.vwa.invalid; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';" />
+  <title>VWA Setup</title>
+  <link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <div class="ambient-layer" aria-hidden="true">
+    <div class="glow glow-a"></div>
+    <div class="glow glow-b"></div>
+    <div class="glow glow-c"></div>
+  </div>
+
+  <div class="shell">
+    <header class="topbar glass-surface">
+      <div class="prism-rim"></div>
+      <div class="brand">
+        <img class="brand-icon" src="app.png" alt="VWA" width="32" height="32" />
+        <div class="brand-text">
+          <div class="brand-row">
+            <span class="brand-title" data-i18n="app_title">VWA 安装向导</span>
+            <span id="versionPill" class="pill pill-accent">v4.3.0</span>
+          </div>
+          <span class="brand-sub" data-i18n="app_subtitle">Split Layout v2 · 原生事务引擎</span>
+        </div>
+      </div>
+
+      <nav class="stepper" aria-label="Setup Steps">
+        <button type="button" class="step-dot active" data-step-dot="1">
+          <span class="dot-num">1</span>
+          <span class="dot-lbl" data-i18n="step1_short">组件</span>
+        </button>
+        <span class="step-line"></span>
+        <button type="button" class="step-dot" data-step-dot="2">
+          <span class="dot-num">2</span>
+          <span class="dot-lbl" data-i18n="step2_short">目录</span>
+        </button>
+        <span class="step-line"></span>
+        <button type="button" class="step-dot" data-step-dot="3">
+          <span class="dot-num">3</span>
+          <span class="dot-lbl" data-i18n="step3_short">安装</span>
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <button type="button" id="btnTheme" class="icon-btn" title="Theme">☀</button>
+        <button type="button" id="btnLang" class="icon-btn">中</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- STEP 1: Welcome & Layered Packs -->
+      <section id="step1" class="step-view active">
+        <div class="step-head">
+          <div>
+            <h1 class="step-title" data-i18n="step1_title">选择需要安装的组件层</h1>
+            <p class="step-desc" data-i18n="step1_desc">Pure Core 即可启动完整工作台；推荐勾选基础 AI 引擎与日语识别，大型中文模型可随时按需补装。</p>
+          </div>
+          <div id="upgradeBadge" class="pill pill-upgrade hidden"></div>
+        </div>
+
+        <div id="packsGrid" class="packs-grid"></div>
+
+        <div class="totals-bar glass-card">
+          <div class="total-item">
+            <span class="total-label" data-i18n="est_download">预计下载</span>
+            <strong id="totalDownload" class="total-val">1.46 GB</strong>
+          </div>
+          <div class="total-divider"></div>
+          <div class="total-item">
+            <span class="total-label" data-i18n="est_disk">预计空间</span>
+            <strong id="totalDisk" class="total-val">1.96 GB</strong>
+          </div>
+          <div class="total-divider"></div>
+          <div class="total-item total-item-grow">
+            <span class="total-label" data-i18n="route_default_hint">默认路线</span>
+            <strong id="routeSummary" class="total-val accent-text">ModelScope 自动</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: Destination & Mode -->
+      <section id="step2" class="step-view">
+        <div class="step-head">
+          <div>
+            <h1 class="step-title" data-i18n="step2_title">目标目录与运行模式</h1>
+            <p class="step-desc" data-i18n="step2_desc">程序与模型分层存放（app / components-data / data / jobs），日后升级不重复下载模型。</p>
+          </div>
+        </div>
+
+        <div class="glass-card form-card">
+          <div class="row-between">
+            <label class="field-label" data-i18n="mode_label">安装模式</label>
+            <div class="segmented" role="radiogroup">
+              <button type="button" id="modeUser" class="seg-btn active" data-mode="user" data-i18n="mode_user">标准安装 (User)</button>
+              <button type="button" id="modePortable" class="seg-btn" data-mode="portable" data-i18n="mode_portable">便携模式 (Portable)</button>
+            </div>
+          </div>
+          <p id="modeHint" class="field-hint" data-i18n="mode_user_hint">注册系统卸载项与快捷方式；用户工程与模型保存在独立目录中。</p>
+
+          <div class="row-between mt-10">
+            <label class="field-label" for="txtTargetDir" data-i18n="dir_label">安装目录</label>
+            <div class="badges-inline">
+              <span id="freeSpacePill" class="pill pill-muted">—</span>
+              <span id="oneDrivePill" class="pill pill-warn hidden" data-i18n="onedrive_warn">OneDrive 同步目录</span>
+            </div>
+          </div>
+          <div class="input-row">
+            <input id="txtTargetDir" type="text" class="text-input" spellcheck="false" />
+            <button type="button" id="btnBrowse" class="btn btn-secondary" data-i18n="btn_browse">浏览…</button>
+          </div>
+          <div id="targetNotice" class="notice-banner hidden"></div>
+
+          <div id="shortcutsRow" class="checks-row mt-10">
+            <label class="check-item"><input type="checkbox" id="chkStartMenu" checked /><span data-i18n="opt_startmenu">开始菜单快捷方式</span></label>
+            <label class="check-item"><input type="checkbox" id="chkDesktop" checked /><span data-i18n="opt_desktop">桌面快捷方式</span></label>
+            <label class="check-item"><input type="checkbox" id="chkLaunch" checked /><span data-i18n="opt_launch">完成后启动 VWA</span></label>
+          </div>
+        </div>
+
+        <div class="glass-card drawer-card">
+          <button type="button" id="btnNetDrawer" class="drawer-toggle" aria-expanded="false">
+            <span data-i18n="net_drawer_title">网络、镜像与代理设置</span>
+            <span class="drawer-meta">
+              <span id="netDrawerSummary">ModelScope · System</span>
+              <span id="netChevron" class="chevron">▾</span>
+            </span>
+          </button>
+          <div id="netDrawerBody" class="drawer-body hidden">
+            <div class="net-grid">
+              <div class="field-col">
+                <label class="field-label" for="selRoute" data-i18n="route_label">下载路线</label>
+                <select id="selRoute" class="select-input">
+                  <option value="modelscope" data-i18n="route_ms">魔搭 ModelScope（国内优先）</option>
+                  <option value="auto" data-i18n="route_auto">自动竞速</option>
+                  <option value="direct" data-i18n="route_direct">GitHub 官方直连</option>
+                  <option value="mirror" data-i18n="route_mirror">通用加速镜像</option>
+                </select>
+              </div>
+              <div class="field-col">
+                <label class="field-label" for="selProxy" data-i18n="proxy_label">代理模式</label>
+                <select id="selProxy" class="select-input">
+                  <option value="system" data-i18n="proxy_system">跟随系统代理</option>
+                  <option value="direct" data-i18n="proxy_direct">不使用代理</option>
+                  <option value="custom" data-i18n="proxy_custom">自定义代理</option>
+                </select>
+              </div>
+            </div>
+            <div id="proxyUrlRow" class="mt-8 hidden">
+              <input id="txtProxyUrl" type="text" class="text-input" placeholder="http://127.0.0.1:7890" spellcheck="false" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 3: Live Liquid Glass Progress -->
+      <section id="step3" class="step-view">
+        <div class="step-head">
+          <div>
+            <h1 id="progressHeading" class="step-title" data-i18n="step3_title">正在准备安装事务…</h1>
+            <p id="progressStatus" class="step-desc" data-i18n="step3_ready">正在校验磁盘空间、锁状态与下载路由。</p>
+          </div>
+          <span id="routeLivePill" class="pill pill-accent">ModelScope · 4T</span>
+        </div>
+
+        <div class="glass-card progress-card">
+          <div class="prism-rim"></div>
+          <div class="progress-meta">
+            <strong id="progressPct" class="pct-value">0.0%</strong>
+            <span id="progressSpeed" class="muted-text">—</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+
+          <div id="packChecklist" class="checklist"></div>
+        </div>
+
+        <div id="recoveryBar" class="recovery-bar glass-card hidden">
+          <div id="errorText" class="error-text"></div>
+          <div class="recovery-actions">
+            <button type="button" id="btnRetry" class="btn btn-primary btn-sm" data-i18n="btn_retry">重试（断点续传）</button>
+            <button type="button" id="btnInspectLocks" class="btn btn-secondary btn-sm" data-i18n="btn_locks">检查占用进程</button>
+            <button type="button" id="btnCopyLog" class="btn btn-secondary btn-sm" data-i18n="btn_copy_log">复制日志</button>
+            <button type="button" id="btnOpenLog" class="btn btn-secondary btn-sm" data-i18n="btn_open_log">打开日志文件</button>
+          </div>
+        </div>
+
+        <div class="glass-card drawer-card">
+          <button type="button" id="btnLogDrawer" class="drawer-toggle" aria-expanded="false">
+            <span data-i18n="log_drawer_title">实时事务日志</span>
+            <span class="drawer-meta">
+              <span id="logLineCount">0</span>
+              <span id="logChevron" class="chevron">▾</span>
+            </span>
+          </button>
+          <div id="logDrawerBody" class="drawer-body hidden">
+            <pre id="logConsole" class="log-console"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer glass-surface">
+      <div class="footer-left">
+        <span class="footer-note" data-i18n="footer_note">MIT 开源 · WAL 事务保护</span>
+      </div>
+      <div class="footer-actions">
+        <button type="button" id="btnBack" class="btn btn-secondary hidden" data-i18n="btn_back">上一步</button>
+        <button type="button" id="btnPause" class="btn btn-secondary hidden" data-i18n="btn_pause">暂停</button>
+        <button type="button" id="btnCancel" class="btn btn-secondary hidden" data-i18n="btn_cancel">取消</button>
+        <button type="button" id="btnNext" class="btn btn-primary" data-i18n="btn_next">下一步</button>
+        <button type="button" id="btnLaunch" class="btn btn-success hidden" data-i18n="btn_launch">立即启动 VWA</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="setup.js"></script>
+</body>
+</html>

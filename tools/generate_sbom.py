@@ -105,6 +105,23 @@ def build_sbom(root: Path) -> dict[str, Any]:
             }
         )
 
+    wv2_lock = root / "packaging/webview2-sdk.lock.json"
+    if wv2_lock.is_file():
+        wv2_meta = json.loads(wv2_lock.read_text(encoding="utf-8-sig"))
+        wv2_ver = str(wv2_meta.get("version") or "").strip()
+        if wv2_ver:
+            wv2_entry: dict[str, Any] = {
+                "type": "library",
+                "name": str(wv2_meta.get("package_id") or "Microsoft.Web.WebView2"),
+                "version": wv2_ver,
+                "purl": f"pkg:nuget/Microsoft.Web.WebView2@{wv2_ver}",
+                "licenses": [{"license": {"id": str(wv2_meta.get("license") or "BSD-3-Clause")}}],
+            }
+            nupkg_sha = str(wv2_meta.get("nupkg_sha256") or "").strip()
+            if nupkg_sha:
+                wv2_entry["hashes"] = [{"alg": "SHA-256", "content": nupkg_sha}]
+            components.append(wv2_entry)
+
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",

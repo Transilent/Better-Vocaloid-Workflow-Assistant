@@ -532,9 +532,15 @@ namespace VwaOnlineInstaller
             if (SharingViolation(ex) || (ex.HResult & 0xffff) == 5)
             {
                 string checkDir = Directory.Exists(LongPath(path)) ? path : Path.GetDirectoryName(path);
-                List<string> procs = FindProcessesInsideDirectory(checkDir);
-                if (procs.Count > 0)
-                    procNote = " | " + string.Join(", ", procs.ToArray());
+                List<BlockingProcessInfo> rmBlockers = RestartManager.InspectTargetDirectory(checkDir);
+                if (rmBlockers.Count > 0)
+                    procNote = " | " + RestartManager.FormatSummary(rmBlockers);
+                else
+                {
+                    List<string> procs = FindProcessesInsideDirectory(checkDir);
+                    if (procs.Count > 0)
+                        procNote = " | " + string.Join(", ", procs.ToArray());
+                }
             }
             return new IOException(reason + " [" + path + ", 0x" + ex.HResult.ToString("X8") + procNote + "]", ex);
         }
@@ -549,6 +555,14 @@ namespace VwaOnlineInstaller
                 Environment.CurrentDirectory = Path.GetDirectoryName(prefix.TrimEnd('\\'));
             if (IsFolderLockedByVwa(root))
                 throw new IOException(I18n.T("err_dir_in_use") + " [" + root + "]");
+            List<BlockingProcessInfo> rmBlockers = RestartManager.InspectTargetDirectory(root);
+            if (rmBlockers.Count > 0)
+            {
+                RestartManager.RequestGracefulVwaExit(rmBlockers, 4000);
+                rmBlockers = RestartManager.InspectTargetDirectory(root);
+                if (rmBlockers.Count > 0)
+                    throw new IOException(I18n.T("err_dir_in_use") + " [" + root + " | " + RestartManager.FormatSummary(rmBlockers) + "]");
+            }
             List<string> runningInside = FindProcessesInsideDirectory(root);
             if (runningInside.Count > 0)
                 throw new IOException(I18n.T("err_dir_in_use") + " [" + root + " | " + string.Join(", ", runningInside.ToArray()) + "]");
@@ -602,7 +616,7 @@ namespace VwaOnlineInstaller
             }
         }
 
-        private static void RetryIo(Action action)
+        internal static void RetryIo(Action action)
         {
             for (int attempt = 0; ; attempt++)
             {
@@ -615,7 +629,7 @@ namespace VwaOnlineInstaller
                 {
                     if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
                     int code = ex.HResult & 0xffff;
-                    if (attempt >= 4 || (!SharingViolation(ex) && code != 5))
+                    if (attempt >= 5 || (!SharingViolation(ex) && code != 5))
                         throw;
                     Thread.Sleep(50 << attempt);
                 }
@@ -972,8 +986,8 @@ namespace VwaOnlineInstaller
             if (!Directory.Exists(dstLong) && !skipRetiredTopSubdirs)
             {
                 string parent = Path.GetDirectoryName(dstDir);
-                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                Directory.Move(srcLong, dstLong);
+                if (!string.IsNullOrEmpty(parent)) RetryIo(delegate { Directory.CreateDirectory(LongPath(parent)); });
+                RetryIo(delegate { Directory.Move(srcLong, dstLong); });
                 journal.Record(srcDir, dstDir, true);
                 return 1;
             }
@@ -981,7 +995,7 @@ namespace VwaOnlineInstaller
             // Do not descend into NTFS junctions/symlinks when merging into an existing directory
             if (IsReparsePoint(srcDir)) return 0;
 
-            Directory.CreateDirectory(dstLong);
+            RetryIo(delegate { Directory.CreateDirectory(dstLong); });
             int moved = 0;
             foreach (string file in Directory.GetFiles(srcLong))
             {
@@ -992,7 +1006,7 @@ namespace VwaOnlineInstaller
                 string dstFileLong = LongPath(dstFile);
                 if (!File.Exists(dstFileLong))
                 {
-                    File.Move(LongPath(srcFile), dstFileLong);
+                    RetryIo(delegate { File.Move(LongPath(srcFile), dstFileLong); });
                     journal.Record(srcFile, dstFile, false);
                     moved++;
                 }
@@ -1004,6 +1018,168 @@ namespace VwaOnlineInstaller
                 moved += MoveTreeMerge(Path.Combine(srcDir, subName), Path.Combine(dstDir, subName), journal, ct, false);
             }
             return moved;
+        }
+
+        /// <summary>
+        /// Migrate a legacy flat VWA installation into Split Layout v2 roots (data/, jobs/, components-data/).
+        /// Uses Win32 volume identity (DiskPlanner.SameVolume) for instant zero-copy O(1) moves on same volume.
+        /// </summary>
+        public static MigrationResult MigrateFlatToSplit(
+            string flatRoot, string splitRoot, TransactionJournal tx, CancellationToken ct)
+        {
+            flatRoot = Path.GetFullPath(DiskPlanner.StripExtendedPrefix(flatRoot));
+            splitRoot = Path.GetFullPath(DiskPlanner.StripExtendedPrefix(splitRoot));
+            InstallLayout.EnsureSplitDirectories(splitRoot);
+
+            bool sameVol = DiskPlanner.SameVolume(flatRoot, splitRoot);
+            SetupLog.Info("MIGRATE", "MigrateFlatToSplit sameVolume=" + sameVol + " src=" + flatRoot + " dst=" + splitRoot);
+
+            string dataRoot = Path.Combine(splitRoot, InstallLayout.DataSubdir);
+            string jobsRoot = Path.Combine(splitRoot, InstallLayout.JobsSubdir);
+            string compRoot = Path.Combine(splitRoot, InstallLayout.ComponentsSubdir);
+            string appRoot = Path.Combine(splitRoot, InstallLayout.AppSubdir);
+
+            var res = new MigrationResult();
+            var journal = new UpgradeMoveJournal();
+
+            // 1. Smart-merge config.json into data/config.json (using app/config.example.json if present)
+            string appExample = Path.Combine(appRoot, MigrationRules.ConfigExampleFile);
+            string dataExample = Path.Combine(dataRoot, MigrationRules.ConfigExampleFile);
+            bool copiedTempExample = false;
+            try
+            {
+                if (File.Exists(LongPath(appExample)) && !File.Exists(LongPath(dataExample)))
+                {
+                    RetryIo(delegate { File.Copy(LongPath(appExample), LongPath(dataExample), false); });
+                    copiedTempExample = true;
+                }
+                res.ConfigMerged = MergeConfigJson(flatRoot, dataRoot, splitRoot, createBackup: true);
+            }
+            finally
+            {
+                if (copiedTempExample)
+                {
+                    try { File.Delete(LongPath(dataExample)); } catch (Exception) { }
+                }
+            }
+
+            // 2. Migrate user state JSONs into data/
+            res.StateFilesMigrated = MigrateStateFilesForTarget(flatRoot, dataRoot, splitRoot);
+
+            // 3. Jobs -> splitRoot/jobs/
+            string srcJobs = Path.Combine(flatRoot, MigrationRules.Jobs);
+            if (Directory.Exists(LongPath(srcJobs)) && !string.Equals(Path.GetFullPath(srcJobs), Path.GetFullPath(jobsRoot), StringComparison.OrdinalIgnoreCase))
+            {
+                res.FilesTransferred += TransferTreeForSplit(srcJobs, jobsRoot, sameVol, journal, tx, ct, false);
+            }
+
+            // 4. User data directories -> splitRoot/data/
+            string[] dataRelDirs = { MigrationRules.Presets, MigrationRules.Publish, MigrationRules.Accounts, MigrationRules.TuningSessions };
+            foreach (string rel in dataRelDirs)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(flatRoot, rel);
+                if (!Directory.Exists(LongPath(src))) continue;
+                res.FilesTransferred += TransferTreeForSplit(src, Path.Combine(dataRoot, rel), sameVol, journal, tx, ct, false);
+            }
+
+            // 5. Persistent AI models & optional components -> splitRoot/components-data/
+            string[] compRelDirs = { MigrationRules.Optional, MigrationRules.Runtimes };
+            foreach (string rel in compRelDirs)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(flatRoot, rel);
+                if (!Directory.Exists(LongPath(src))) continue;
+                bool skipRetired = string.Equals(rel, MigrationRules.Optional, StringComparison.OrdinalIgnoreCase);
+                res.FilesTransferred += TransferTreeForSplit(src, Path.Combine(compRoot, rel), sameVol, journal, tx, ct, skipRetired);
+            }
+            foreach (string rel in BaseModelDirectories)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(flatRoot, rel);
+                if (!Directory.Exists(LongPath(src))) continue;
+                int moved = TransferTreeForSplit(src, Path.Combine(compRoot, rel), sameVol, journal, tx, ct, false);
+                res.BaseModelFilesTransferred += moved;
+                res.FilesTransferred += moved;
+            }
+            foreach (string rel in QwenWeightFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(flatRoot, rel);
+                string dst = Path.Combine(compRoot, rel);
+                if (File.Exists(LongPath(src)) && !File.Exists(LongPath(dst)))
+                {
+                    TransferSingleFileForSplit(src, dst, sameVol, journal, tx);
+                    res.QwenWeightsTransferred++;
+                    res.FilesTransferred++;
+                }
+            }
+            foreach (string rel in QwenRuntimeFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                string src = Path.Combine(flatRoot, rel);
+                string dst = Path.Combine(compRoot, rel);
+                if (File.Exists(LongPath(src)) && !File.Exists(LongPath(dst)))
+                {
+                    TransferSingleFileForSplit(src, dst, sameVol, journal, tx);
+                    res.QwenWeightsTransferred++;
+                    res.FilesTransferred++;
+                }
+            }
+
+            // 6. Clean up v3 BVWA.exe compatibility artifact in split root if present
+            string legacyBvwa = Path.Combine(splitRoot, "BVWA.exe");
+            if (File.Exists(LongPath(legacyBvwa)))
+            {
+                try { RetryIo(delegate { File.Delete(LongPath(legacyBvwa)); }); } catch (Exception) { }
+            }
+
+            return res;
+        }
+
+        private static int TransferTreeForSplit(
+            string srcDir, string dstDir, bool sameVol, UpgradeMoveJournal journal, TransactionJournal tx,
+            CancellationToken ct, bool skipRetiredTopSubdirs)
+        {
+            if (sameVol)
+            {
+                string srcLong = LongPath(srcDir);
+                string dstLong = LongPath(dstDir);
+                if (!Directory.Exists(srcLong)) return 0;
+                if (!Directory.Exists(dstLong) && !skipRetiredTopSubdirs)
+                {
+                    string parent = Path.GetDirectoryName(dstDir);
+                    if (!string.IsNullOrEmpty(parent)) RetryIo(delegate { Directory.CreateDirectory(LongPath(parent)); });
+                    WalOperation op = tx != null ? tx.RecordIntent("move", srcDir, dstDir, "", true) : null;
+                    RetryIo(delegate { Directory.Move(srcLong, dstLong); });
+                    if (tx != null) tx.MarkOperationState(op, "completed");
+                    journal.Record(srcDir, dstDir, true);
+                    return 1;
+                }
+                return MoveTreeMerge(srcDir, dstDir, journal, ct, skipRetiredTopSubdirs);
+            }
+            CopyTreeMerge(srcDir, dstDir, ct, skipRetiredTopSubdirs);
+            return 1;
+        }
+
+        private static void TransferSingleFileForSplit(
+            string srcFile, string dstFile, bool sameVol, UpgradeMoveJournal journal, TransactionJournal tx)
+        {
+            string parent = Path.GetDirectoryName(dstFile);
+            if (!string.IsNullOrEmpty(parent)) RetryIo(delegate { Directory.CreateDirectory(LongPath(parent)); });
+            string srcLong = LongPath(srcFile);
+            string dstLong = LongPath(dstFile);
+            if (sameVol)
+            {
+                WalOperation op = tx != null ? tx.RecordIntent("move", srcFile, dstFile, "", false) : null;
+                RetryIo(delegate { File.Move(srcLong, dstLong); });
+                if (tx != null) tx.MarkOperationState(op, "completed");
+                journal.Record(srcFile, dstFile, false);
+            }
+            else
+            {
+                RetryIo(delegate { File.Copy(srcLong, dstLong, false); });
+            }
         }
 
         /// <summary>

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "package_id": "Microsoft.Web.WebView2",
+  "version": "1.0.4443.33",
+  "license": "BSD-3-Clause",
+  "nupkg_url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg",
+  "nupkg_bytes": 9863386,
+  "nupkg_sha256": "a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b",
+  "license_file": {
+    "archive_path": "LICENSE.txt",
+    "bytes": 1487,
+    "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55"
+  },
+  "files": [
+    {
+      "name": "Microsoft.Web.WebView2.Core.dll",
+      "archive_path": "lib/net462/Microsoft.Web.WebView2.Core.dll",
+      "resource_name": "VwaSetup.Wv2.Microsoft.Web.WebView2.Core.dll",
+      "bytes": 713072,
+      "sha256": "93698a7f03ad4eb61e011223bb705e3c1a2a8b8d0585208b0db3fb09c6367816"
+    },
+    {
+      "name": "Microsoft.Web.WebView2.WinForms.dll",
+      "archive_path": "lib/net462/Microsoft.Web.WebView2.WinForms.dll",
+      "resource_name": "VwaSetup.Wv2.Microsoft.Web.WebView2.WinForms.dll",
+      "bytes": 38768,
+      "sha256": "ef557532dbb4c668cb3a0d56b8aae45266ec7a2e175da6c20180abf9a97787e0"
+    },
+    {
+      "name": "WebView2Loader.dll",
+      "archive_path": "runtimes/win-x64/native/WebView2Loader.dll",
+      "resource_name": "VwaSetup.Wv2.WebView2Loader.dll",
+      "bytes": 195440,
+      "sha256": "dd047a017443d2464760e48a135908e95a87d4b2a08e12e2b60ce54d94596044"
+    }
+  ]
+}

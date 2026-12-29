@@ -202,11 +202,16 @@ namespace VwaOnlineInstaller
             StylePillButton(_btnMigBrowseNew);
             StylePillButton(_btnMigSwap);
 
-            foreach (var kv in _migChecks) kv.Value.Foreground = _pal.Text;
+            foreach (var kv in _migChecks)
+            {
+                kv.Value.Foreground = _pal.Text;
+                StyleCheckBox(kv.Value);
+            }
             foreach (var kv in _migMetas) kv.Value.Foreground = _pal.Muted;
             _radMigCopy.Foreground = _pal.Text;
             _radMigMove.Foreground = _pal.Text;
             _chkMigCleanupOldApp.Foreground = _pal.Muted;
+            StyleCheckBox(_chkMigCleanupOldApp);
 
             _migProgressTrack.Background = _pal.InputBg;
             _migProgressFill.Background = _migHadError ? _pal.Error : (_migDone ? _pal.Success : _pal.Accent);

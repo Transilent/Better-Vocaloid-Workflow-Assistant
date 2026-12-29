@@ -1,8 +1,10 @@
 using VwaMigration;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Net.Http;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows;
 
 namespace VwaOnlineInstaller
@@ -18,6 +20,8 @@ namespace VwaOnlineInstaller
                 AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             }
             catch (Exception) { }
+
+            SetupLog.Initialize();
 
             string pinnedVersion = "";
             string manifestBase = "";
@@ -37,7 +41,23 @@ namespace VwaOnlineInstaller
             bool noLaunch = false;
             bool smokeUi = false;
             string capturePng = "";
-            string themeArg = "";
+            string themeArg = "dark";
+            string uiBackend = "auto";
+            int initialStep = 1;
+
+            // Wave 2 Split Layout v2 / Maintenance CLI options
+            string layoutArg = "";
+            string installMode = "user";
+            bool explicitInstallMode = false;
+            string packsCsv = "";
+            bool doUninstall = false;
+            bool uninstallWorker = false;
+            bool quiet = false;
+            bool removeModels = false;
+            bool doRecover = false;
+            bool doApplyUpdate = false;
+            string transactionId = "";
+            bool doInspectLocks = false;
 
             // Unified migration / tab CLI options
             string action = "";
@@ -55,10 +75,23 @@ namespace VwaOnlineInstaller
                 else if (a == "--no-launch") noLaunch = true;
                 else if (a == "--smoke-ui") smokeUi = true;
                 else if (a == "--migrate") action = "migrate";
+                else if (a == "--uninstall") doUninstall = true;
+                else if (a == "--uninstall-worker") uninstallWorker = true;
+                else if (a == "--quiet") quiet = true;
+                else if (a == "--remove-models") removeModels = true;
+                else if (a == "--recover") doRecover = true;
+                else if (a == "--apply-update") doApplyUpdate = true;
+                else if (a == "--inspect-locks") doInspectLocks = true;
+                else if (a == "--transaction" && i + 1 < args.Length) transactionId = args[++i];
                 else if (a == "--action" && i + 1 < args.Length) action = args[++i].ToLowerInvariant();
                 else if (a == "--tab" && i + 1 < args.Length) initialTab = args[++i].ToLowerInvariant();
                 else if (a == "--capture-png" && i + 1 < args.Length) capturePng = args[++i];
+                else if (a == "--ui-backend" && i + 1 < args.Length) uiBackend = args[++i].ToLowerInvariant();
+                else if (a == "--step" && i + 1 < args.Length) int.TryParse(args[++i], out initialStep);
                 else if (a == "--theme" && i + 1 < args.Length) themeArg = args[++i].ToLowerInvariant();
+                else if (a == "--layout" && i + 1 < args.Length) layoutArg = args[++i].ToLowerInvariant();
+                else if (a == "--install-mode" && i + 1 < args.Length) { installMode = args[++i].ToLowerInvariant(); explicitInstallMode = true; }
+                else if (a == "--packs" && i + 1 < args.Length) packsCsv = args[++i];
                 else if (a == "--version" && i + 1 < args.Length) pinnedVersion = args[++i];
                 else if (a == "--manifest-base" && i + 1 < args.Length) manifestBase = args[++i];
                 else if (a == "--variant" && i + 1 < args.Length) { variant = args[++i].ToLowerInvariant(); explicitVariant = true; }
@@ -73,7 +106,12 @@ namespace VwaOnlineInstaller
                 else if (a == "--lang" && i + 1 < args.Length) I18n.CurrentLanguage = args[++i];
                 else if (a == "--source" && i + 1 < args.Length) migSource = args[++i];
                 else if (a == "--target" && i + 1 < args.Length) migTarget = args[++i];
-                else if (a == "--mode" && i + 1 < args.Length) migMode = args[++i].ToLowerInvariant();
+                else if (a == "--mode" && i + 1 < args.Length)
+                {
+                    string m = args[++i].ToLowerInvariant();
+                    if (m == "user" || m == "portable") { installMode = m; explicitInstallMode = true; }
+                    else migMode = m;
+                }
                 else if (a == "--cleanup-old-app") migOpts.CleanupOldApp = true;
                 else if (a == "--skip-config") migOpts.IncludeConfig = false;
                 else if (a == "--skip-jobs") migOpts.IncludeJobs = false;
@@ -85,9 +123,100 @@ namespace VwaOnlineInstaller
                 else if (a == "--skip-qwen") migOpts.IncludeQwen = false;
             }
 
-            if (waitPid > 0) WaitForProcessExit(waitPid, 20000);
+            if (waitPid > 0 && !uninstallWorker) WaitForProcessExit(waitPid, 20000);
+
+            if (doUninstall || uninstallWorker)
+            {
+                try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
+                try
+                {
+                    return UninstallEngine.RunUninstall(explicitTargetDir ? targetDir : "", quiet || headless, removeModels, uninstallWorker, waitPid);
+                }
+                catch (Exception ex)
+                {
+                    SetupLog.Error("UNINSTALL", ex.ToString());
+                    Console.Error.WriteLine("UNINSTALL_ERROR: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            if (doRecover)
+            {
+                try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
+                try
+                {
+                    RecoverySummary rec = TransactionJournal.RecoverPendingTransactions(targetDir);
+                    var ser = new JavaScriptSerializer();
+                    Console.WriteLine(ser.Serialize(new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "scanned", rec.TransactionsScanned },
+                        { "recovered", rec.TransactionsRecovered },
+                        { "ops_rolled_back", rec.OperationsRolledBack },
+                        { "recovered_ids", rec.RecoveredIds.ToArray() },
+                        { "warnings", rec.Warnings.ToArray() }
+                    }));
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    SetupLog.Error("RECOVER", ex.ToString());
+                    Console.Error.WriteLine("RECOVER_ERROR: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            if (doApplyUpdate)
+            {
+                try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
+                try
+                {
+                    int rc = TransactionJournal.ExecutePreparedUpdateTransaction(targetDir, transactionId);
+                    Console.WriteLine("APPLY_UPDATE_OK tx=" + transactionId + " dir=" + targetDir);
+                    return rc;
+                }
+                catch (Exception ex)
+                {
+                    SetupLog.Error("APPLY_UPDATE", ex.ToString());
+                    Console.Error.WriteLine("APPLY_UPDATE_ERROR: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            if (doInspectLocks)
+            {
+                try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
+                List<BlockingProcessInfo> blockers = RestartManager.InspectTargetDirectory(targetDir);
+                var rows = new List<Dictionary<string, object>>();
+                foreach (BlockingProcessInfo b in blockers)
+                {
+                    rows.Add(new Dictionary<string, object>
+                    {
+                        { "pid", b.Pid }, { "name", b.Name }, { "description", b.Description }, { "is_vwa", b.IsVwaProcess }
+                    });
+                }
+                var ser = new JavaScriptSerializer();
+                Console.WriteLine(ser.Serialize(new Dictionary<string, object>
+                {
+                    { "target_dir", targetDir },
+                    { "blockers", rows.ToArray() }
+                }));
+                return 0;
+            }
 
             bool isMigrateAction = (action == "migrate") || (string.IsNullOrEmpty(action) && !string.IsNullOrEmpty(migSource));
+
+            var selectedPacks = new List<string>();
+            if (!string.IsNullOrWhiteSpace(packsCsv))
+            {
+                foreach (string raw in packsCsv.Split(','))
+                    if (!string.IsNullOrWhiteSpace(raw)) selectedPacks.Add(raw.Trim().ToLowerInvariant());
+                selectedPacks = InstallLayout.NormalizeSelectedPacks(selectedPacks);
+            }
+
+            bool splitLayout = string.Equals(layoutArg, "split", StringComparison.OrdinalIgnoreCase)
+                || (!string.Equals(layoutArg, "flat", StringComparison.OrdinalIgnoreCase)
+                    && (selectedPacks.Count > 0 || explicitInstallMode));
 
             if (headless)
             {
@@ -99,28 +228,69 @@ namespace VwaOnlineInstaller
                     migOpts.MoveMode = (migMode == "move");
                     return RunHeadlessMigration(migOpts, !noLaunch);
                 }
+                if (selectedPacks.Count > 0 && !explicitVariant)
+                {
+                    variant = selectedPacks.Contains("pack_zh_lyrics") ? "full"
+                        : ((selectedPacks.Contains("pack_ai_base") || selectedPacks.Contains("pack_ja_lyrics")) ? "jpn" : "core");
+                }
                 if (!MigrationRules.KnownVariant(variant))
                 {
                     Console.Error.WriteLine("Choose the core, jpn or full edition.");
                     return 2;
                 }
                 return RunHeadlessInstall(pinnedVersion, manifestBase, variant, explicitVariant, targetDir, route, proxyMode, proxyUrl,
-                    workers, chunkBytes, parallelMin, !noShortcuts, !noLaunch);
+                    workers, chunkBytes, parallelMin, !noShortcuts, !noLaunch, splitLayout, installMode, selectedPacks);
             }
 
             if (string.IsNullOrEmpty(initialTab))
                 initialTab = isMigrateAction ? "migrate" : "install";
 
+            bool useLightTheme = themeArg == "light";
+            string effectiveTheme = useLightTheme ? "light" : "dark";
+
+            // UI-1: Official WebView2 Prism Frost Liquid Glass 3-step wizard (unless migration tab or --ui-backend wpf)
+            bool wantWebView2 = (initialTab != "migrate") && (uiBackend == "auto" || uiBackend == "webview2");
+            if (wantWebView2)
+            {
+                var ipc = new SetupIpcController(
+                    pinnedVersion,
+                    manifestBase,
+                    explicitTargetDir ? targetDir : WindowsIntegration.DefaultInstallDir(),
+                    effectiveTheme,
+                    I18n.CurrentLanguage,
+                    selectedPacks);
+
+                string wv2Err;
+                bool ran = WebViewBootstrap.TryRunWebViewWizard(
+                    ipc,
+                    capturePng,
+                    Math.Max(1, Math.Min(3, initialStep)),
+                    effectiveTheme,
+                    I18n.CurrentLanguage,
+                    out wv2Err);
+                if (ran) return 0;
+
+                if (uiBackend == "webview2")
+                {
+                    Console.Error.WriteLine("WEBVIEW2_UNAVAILABLE: " + wv2Err);
+                    return 1;
+                }
+                SetupLog.Warn("UI", "Falling back to native WPF wizard: " + wv2Err);
+            }
+
+            // Native WPF Prism Frost Obsidian Dark fallback (also used for --ui-backend wpf & migration tab)
             var app = new Application();
+            SetupLog.AttachWpfDispatcher(app);
             var win = new InstallerWindow(pinnedVersion, manifestBase, initialTab, migSource, migTarget,
                 explicitTargetDir ? targetDir : "");
-            if (themeArg == "light") win.SetThemeDark(false);
+            if (useLightTheme) win.SetThemeDark(false);
             if (smokeUi || !string.IsNullOrEmpty(capturePng))
             {
                 win.ContentRendered += delegate
                 {
+                    if (initialStep >= 1 && initialStep <= 3) win.SetPreviewStep(initialStep);
                     if (!string.IsNullOrEmpty(capturePng)) win.SaveScreenshot(capturePng);
-                    Console.WriteLine("SMOKE_UI_LOADED title=" + win.Title + " tab=" + initialTab);
+                    Console.WriteLine("SMOKE_UI_LOADED title=" + win.Title + " tab=" + initialTab + " backend=wpf");
                     win.Close();
                 };
             }
@@ -158,6 +328,7 @@ namespace VwaOnlineInstaller
             }
             catch (Exception ex)
             {
+                SetupLog.Error("MIGRATE", ex.ToString());
                 Console.Error.WriteLine("HEADLESS_MIGRATE_ERROR: " + ex.Message);
                 return 1;
             }
@@ -166,7 +337,7 @@ namespace VwaOnlineInstaller
         private static int RunHeadlessInstall(
             string pinnedVersion, string manifestBase, string variant, bool explicitVariant, string targetDir,
             string route, string proxyMode, string proxyUrl, int workers, int chunkBytes, long parallelMin,
-            bool shortcuts, bool launch)
+            bool shortcuts, bool launch, bool splitLayout, string installMode, List<string> selectedPacks)
         {
             try
             {
@@ -199,7 +370,10 @@ namespace VwaOnlineInstaller
                         CreateStartMenu = shortcuts,
                         CreateDesktop = shortcuts,
                         LaunchAfter = launch,
-                        ManifestBaseOverride = manifestBase
+                        ManifestBaseOverride = manifestBase,
+                        SplitLayout = splitLayout,
+                        InstallMode = installMode,
+                        SelectedPacks = selectedPacks != null ? selectedPacks : new List<string>()
                     };
                     DownloadEngine.ExecuteInstallAsync(client, plan, opts, delegate (InstallProgress p)
                     {
@@ -208,12 +382,14 @@ namespace VwaOnlineInstaller
                     }, CancellationToken.None).GetAwaiter().GetResult();
 
                     if (launch) WindowsIntegration.LaunchVwa(targetDir);
-                    Console.WriteLine("HEADLESS_INSTALL_OK version=" + rel.Version + " variant=" + variant + " dir=" + targetDir);
+                    Console.WriteLine("HEADLESS_INSTALL_OK version=" + rel.Version + " variant=" + variant
+                        + " layout=" + (splitLayout ? "split" : "flat") + " dir=" + targetDir);
                     return 0;
                 }
             }
             catch (Exception ex)
             {
+                SetupLog.Error("INSTALL", ex.ToString());
                 Console.Error.WriteLine("HEADLESS_INSTALL_ERROR: " + ex.Message);
                 return 1;
             }

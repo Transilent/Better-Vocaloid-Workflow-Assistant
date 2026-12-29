@@ -55,6 +55,7 @@ Real-time mixing, vocal bus processing, and true-peak limiting are performed by 
 | Qt Quick | The package retains the Qt wheel notices listed in `runtime/qt6/WHEELS.json`. |
 | Liquid Glass optical shader & spring kinematics (`UiSegmentedControl`, sidebar capsule & Liquid Glass surfaces) | Adapted for Qt Quick 6 from [CNDY1390/liquid-glass-surfaces](https://github.com/CNDY1390/liquid-glass-surfaces) (Apache-2.0), which builds on [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) and [Kyant0/Shapes](https://github.com/Kyant0/Shapes) (Apache-2.0). |
 | Optional Kinetic Typography PV Studio (JIZURA 0.14.0 & mp4-muxer) | [852wa/JIZURA](https://github.com/852wa/JIZURA) (MIT License, Copyright (c) 2026 hakoniwa) and bundled [Vanilagy/mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT License, Copyright (c) 2023 Vanilagy); downloaded on demand from the verified mirror into `dependencies/optional/jizura/current` with original `LICENSE` retained. |
+| Microsoft Edge WebView2 SDK (`Microsoft.Web.WebView2` 1.0.4443.33) | Copyright (C) Microsoft Corporation, BSD-3-Clause; official NuGet binaries (`Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`) pinned by SHA-256 in `packaging/webview2-sdk.lock.json` and embedded into `VWA-Setup` for the optional Liquid Glass setup wizard UI. |
 
 ## ACE Studio UFData Pitch Importer
 

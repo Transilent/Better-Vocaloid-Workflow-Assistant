@@ -626,7 +626,12 @@ namespace VwaOnlineInstaller
                             cts.CancelAfter(TimeSpan.FromSeconds(18));
                             using (HttpResponseMessage resp = await SendPublicAsync(client, req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false))
                             {
-                                resp.EnsureSuccessStatusCode();
+                                if (!resp.IsSuccessStatusCode)
+                                {
+                                    int code = (int)resp.StatusCode;
+                                    SetupLog.HttpRouteFailure(RouteLabel(target, asset), code, resp.ReasonPhrase ?? "");
+                                    throw new IOException("HTTP " + code + " " + (resp.ReasonPhrase ?? "") + " from " + RouteLabel(target, asset));
+                                }
                                 string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                                 if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
                                 var parsed = serializer.DeserializeObject(text) as Dictionary<string, object>;
@@ -638,6 +643,7 @@ namespace VwaOnlineInstaller
                 catch (Exception ex)
                 {
                     if (ct.IsCancellationRequested) throw;
+                    SetupLog.HttpRouteFailure(RouteLabel(target, asset), 0, ex.GetType().Name + ": " + ex.Message);
                     lastErr = ex;
                 }
             }
