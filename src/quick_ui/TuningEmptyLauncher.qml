@@ -126,15 +126,17 @@ Item {
         }
     }
 
-    ScrollView {
+    Flickable {
         id: emptyScroll
         anchors.fill: parent
         clip: true
-        contentWidth: availableWidth
-        ScrollBar.vertical: UiScrollBar { theme: launcher.theme }
+        contentWidth: width
+        contentHeight: Math.max(height, emptyShell.implicitHeight + 56)
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: UiScrollBar { theme: launcher.theme; policy: ScrollBar.AsNeeded }
         Item {
-            width: emptyScroll.availableWidth
-            height: Math.max(emptyScroll.availableHeight, emptyShell.implicitHeight + 56)
+            width: emptyScroll.width
+            height: emptyScroll.contentHeight
             ColumnLayout {
                 id: emptyShell
                 anchors.centerIn: parent

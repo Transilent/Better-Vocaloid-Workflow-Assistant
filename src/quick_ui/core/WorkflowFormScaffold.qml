@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Effects
 import QtQuick.Layouts
 import VwaTheme
 
@@ -21,9 +20,7 @@ Item {
     readonly property real _headerHeight: header.visible ? header.height : 0
     readonly property real _bannersHeight: banners.implicitHeight
     readonly property real _topInset: _headerHeight + _bannersHeight
-    readonly property real _scrollProgress: Math.max(0, Math.min(1, scroll.contentY / 28))
-    readonly property bool _scrolled: scroll.contentY > 2
-    readonly property real _veilFade: Math.round(34 * scaffold.theme.scale)
+    readonly property real _veilFade: Math.round(32 * scaffold.theme.scale)
     property real dockWidth: dock.implicitWidth
     property Item headerContent: null
     property alias bannerContent: banners.data
@@ -52,8 +49,8 @@ Item {
         }
     }
 
-    // Apple Liquid Glass progressive scroll-edge blur + feathered fade veil
-    // (strict sibling of `scroll` to avoid any ShaderEffectSource ancestor cycle).
+    // Permanent Apple-style feathered progressive header veil (pure 2D gradient,
+    // zero nested ShaderEffectSource / MultiEffect FBOs inside shellBackdropProxy).
     Item {
         id: headerVeil
         objectName: "workflowHeaderVeil"
@@ -64,83 +61,20 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         height: scaffold._headerHeight + scaffold._veilFade
-        opacity: scaffold.theme.glassEnabled ? scaffold._scrollProgress : 1.0
-        Behavior on opacity {
-            enabled: !scaffold.theme.reduceMotion
-            NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
-        }
 
-        Loader {
-            id: headerBlurLoader
-            anchors.fill: parent
-            active: Boolean(
-                scaffold.theme.backdropBlurEnabled
-                && header.visible
-                && scaffold._scrolled
-                && headerVeil.width > 8
-                && headerVeil.height > 8
-            )
-            sourceComponent: Item {
-                anchors.fill: parent
-                ShaderEffectSource {
-                    id: headerBackdropSample
-                    visible: false
-                    sourceItem: scroll
-                    sourceRect: Qt.rect(0, 0, headerVeil.width, headerVeil.height)
-                    live: scaffold.visible && headerVeil.visible
-                    hideSource: false
-                    smooth: true
-                }
-                Item {
-                    id: edgeFadeMask
-                    anchors.fill: parent
-                    visible: false
-                    layer.enabled: true
-                    layer.smooth: true
-                    Rectangle {
-                        anchors.fill: parent
-                        gradient: Gradient {
-                            GradientStop { position: 0.00; color: "#ffffffff" }
-                            GradientStop { position: 0.54; color: "#f2ffffff" }
-                            GradientStop { position: 0.78; color: "#78ffffff" }
-                            GradientStop { position: 1.00; color: "#00ffffff" }
-                        }
-                    }
-                }
-                MultiEffect {
-                    anchors.fill: parent
-                    source: headerBackdropSample
-                    blurEnabled: true
-                    blurMax: 48
-                    blur: scaffold.theme.richGlass ? 0.92 : 0.86
-                    maskEnabled: true
-                    maskSource: edgeFadeMask
-                    maskThresholdMin: 0.0
-                    maskSpreadAtMin: 1.0
-                    autoPaddingEnabled: false
-                }
-            }
-        }
-
-        // Progressive soft feathered atmosphere veil (zero hard bottom divider line)
         Rectangle {
             id: veilTintRect
             anchors.fill: parent
-            readonly property bool liveBlurred: headerBlurLoader.active
             readonly property color veilTone: scaffold.theme.glassEnabled
                 ? (scaffold.theme.dark ? Qt.rgba(0.082, 0.098, 0.140, 1.0) : Qt.rgba(0.965, 0.972, 0.992, 1.0))
                 : scaffold.theme.bgBase
-            readonly property real peakAlpha: !scaffold.theme.glassEnabled
-                ? 0.97
-                : (liveBlurred
-                    ? (scaffold.theme.dark ? (scaffold.theme.richGlass ? 0.76 : 0.82) : 0.86)
-                    : (scaffold.theme.dark ? 0.94 : 0.96))
-            readonly property real midFactor: liveBlurred ? 0.78 : 0.86
-            readonly property real tailFactor: liveBlurred ? 0.30 : 0.36
+            readonly property real peakAlpha: scaffold.theme.glassEnabled
+                ? (scaffold.theme.dark ? 0.92 : 0.95)
+                : 0.97
             gradient: Gradient {
                 GradientStop { position: 0.00; color: Qt.rgba(veilTintRect.veilTone.r, veilTintRect.veilTone.g, veilTintRect.veilTone.b, veilTintRect.peakAlpha) }
-                GradientStop { position: 0.54; color: Qt.rgba(veilTintRect.veilTone.r, veilTintRect.veilTone.g, veilTintRect.veilTone.b, veilTintRect.peakAlpha * veilTintRect.midFactor) }
-                GradientStop { position: 0.78; color: Qt.rgba(veilTintRect.veilTone.r, veilTintRect.veilTone.g, veilTintRect.veilTone.b, veilTintRect.peakAlpha * veilTintRect.tailFactor) }
+                GradientStop { position: 0.56; color: Qt.rgba(veilTintRect.veilTone.r, veilTintRect.veilTone.g, veilTintRect.veilTone.b, veilTintRect.peakAlpha * 0.84) }
+                GradientStop { position: 0.80; color: Qt.rgba(veilTintRect.veilTone.r, veilTintRect.veilTone.g, veilTintRect.veilTone.b, veilTintRect.peakAlpha * 0.32) }
                 GradientStop { position: 1.00; color: "transparent" }
             }
         }

@@ -134,14 +134,39 @@ class ModalGuards(unittest.TestCase):
         self.assertIn('Layout.topMargin: scaffold.paneMargin', master_detail)
         self.assertIn('shellDockOccupiedHeight', master_detail)
         self.assertNotIn('anchors.bottomMargin: scaffold.theme.shellDockOccupiedHeight', master_detail)
-        workflow_form = (QML / 'core/WorkflowFormScaffold.qml').read_text(encoding='utf-8')
+        workflow_form = re.sub(r'//.*', '', (QML / 'core/WorkflowFormScaffold.qml').read_text(encoding='utf-8'))
         self.assertIn('workflowHeaderVeil', workflow_form)
         self.assertNotIn('Layout.bottomMargin: Math.max(scaffold.bottomClearance', workflow_form)
+        self.assertNotIn('ShaderEffectSource', workflow_form)
+        self.assertNotIn('MultiEffect', workflow_form)
         empty_launcher = (QML / 'TuningEmptyLauncher.qml').read_text(encoding='utf-8')
         self.assertIn('destination-out', empty_launcher)
         self.assertNotIn('rgba(14, 16, 21, 0.92)', empty_launcher)
+        self.assertNotIn('emptyScroll.availableHeight', empty_launcher)
         toast_stack = (QML / 'UiToastStack.qml').read_text(encoding='utf-8')
-        self.assertIn('blurSource: toastItem.visible ? stack.blurSource : null', toast_stack)
+        self.assertNotIn('blurSource: toastItem', toast_stack)
+        activity_island = (QML / 'ShellActivityIsland.qml').read_text(encoding='utf-8')
+        self.assertIn('keepBlurMounted: true', activity_island)
+        self.assertIn('blurSource: island.backdropSource', activity_island)
+        # PM-056: Keep PageLoader / Settings TabPane off Qt 6.10.3 QQmlIncubator (asynchronous: false).
+        main_qml = (QML / 'Main.qml').read_text(encoding='utf-8')
+        self.assertNotRegex(main_qml, r'component\s+PageLoader\s*:\s*Loader\s*\{[\s\S]*?\basynchronous\s*:\s*true\b')
+        settings_page = (QML / 'SettingsPage.qml').read_text(encoding='utf-8')
+        self.assertNotIn('asynchronous: true', settings_page)
+        # PM-056: No core/*.qml may reference a root *.qml type that itself imports/uses core/.
+        root_types = {p.stem for p in QML.glob('*.qml')}
+        core_types = {p.stem for p in (QML / 'core').glob('*.qml')}
+        root_using_core = {
+            p.stem for p in QML.glob('*.qml')
+            if any(re.search(rf'\b{ct}\b', p.read_text(encoding='utf-8')) for ct in core_types)
+        }
+        core_cycles = []
+        for core_qml in sorted((QML / 'core').glob('*.qml')):
+            core_src = re.sub(r'//.*', '', core_qml.read_text(encoding='utf-8'))
+            for rt in sorted(root_types & root_using_core):
+                if re.search(rf'\b{rt}\b', core_src):
+                    core_cycles.append(f'core/{core_qml.name} <-> {rt}.qml')
+        self.assertEqual(core_cycles, [], f'Circular core/<->root QML type cycles forbidden (PM-056): {core_cycles}')
         mixdown_inspector = (QML / 'MixdownInspectorPane.qml').read_text(encoding='utf-8')
         self.assertIn('id: eqScroll', mixdown_inspector)
         prep_page = (QML / 'PreparationPage.qml').read_text(encoding='utf-8')

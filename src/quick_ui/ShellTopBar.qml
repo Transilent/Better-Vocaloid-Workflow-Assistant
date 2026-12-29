@@ -72,6 +72,20 @@ Rectangle {
             }
             Rectangle {
                 visible: topBar.theme.glassEnabled
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Math.max(0, parent.radius - 1)
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.0
+                        color: topBar.theme.dark ? Qt.rgba(0.90, 0.94, 1.0, 0.065) : topBar.theme.glassSheenTop
+                    }
+                    GradientStop { position: 0.55; color: "transparent" }
+                    GradientStop { position: 1.0; color: topBar.theme.glassSheenBottom }
+                }
+            }
+            Rectangle {
+                visible: topBar.theme.glassEnabled
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -79,8 +93,27 @@ Rectangle {
                 anchors.rightMargin: 14
                 anchors.topMargin: 1
                 height: 1
-                opacity: 0.85
-                color: topBar.theme.glassSpecular
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.00; color: "transparent" }
+                    GradientStop {
+                        position: 0.24
+                        color: topBar.theme.dark
+                            ? Qt.rgba(topBar.theme.rimPrismStart.r, topBar.theme.rimPrismStart.g, topBar.theme.rimPrismStart.b, 0.42)
+                            : topBar.theme.glassSpecular
+                    }
+                    GradientStop {
+                        position: 0.52
+                        color: topBar.theme.dark ? Qt.rgba(1, 1, 1, 0.44) : topBar.theme.glassSpecular
+                    }
+                    GradientStop {
+                        position: 0.78
+                        color: topBar.theme.dark
+                            ? Qt.rgba(topBar.theme.rimPrismMid.r, topBar.theme.rimPrismMid.g, topBar.theme.rimPrismMid.b, 0.40)
+                            : topBar.theme.glassSpecular
+                    }
+                    GradientStop { position: 1.00; color: "transparent" }
+                }
             }
             property real activePillX: 0
             property real activePillW: 0
@@ -141,6 +174,22 @@ Rectangle {
                         GradientStop { position: 0.0; color: Qt.rgba(0.74, 0.66, 1.0, 0.12) }
                         GradientStop { position: 0.55; color: Qt.rgba(1.0, 1.0, 1.0, 0.07) }
                         GradientStop { position: 1.0; color: Qt.rgba(0.42, 0.85, 1.0, 0.11) }
+                    }
+                }
+                Rectangle {
+                    visible: topBar.theme.glassEnabled
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 1
+                    height: 1
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "transparent" }
+                        GradientStop { position: 0.5; color: topBar.theme.dark ? Qt.rgba(1, 1, 1, 0.42) : topBar.theme.glassSpecular }
+                        GradientStop { position: 1.0; color: "transparent" }
                     }
                 }
             }

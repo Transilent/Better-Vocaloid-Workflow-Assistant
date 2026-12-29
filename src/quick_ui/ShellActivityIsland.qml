@@ -117,10 +117,11 @@ Item {
             enabled: island.visible && !island.theme.reduceMotion
             NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
         }
-        blurSource: island.visible ? island.backdropSource : null
+        blurSource: island.backdropSource
         blurOffsetX: island.x
         blurOffsetY: island.y
         blurLive: island.visible
+        keepBlurMounted: true
     }
 
     Column {

@@ -800,7 +800,7 @@ ApplicationWindow {
         property bool visited: false
         property bool prefetched: false
         property real revealShift: Math.max(4, Math.min(6, 5 * theme.scale))
-        asynchronous: true
+        asynchronous: false
         active: visited
         enabled: selected
         visible: (selected && status === Loader.Ready && pages.visibleRoute === route)
@@ -830,10 +830,17 @@ ApplicationWindow {
                 setSource(Qt.resolvedUrl(file), properties)
             }
         }
+        property bool _loadDeferred: false
         function loadWhenVisible() {
             if (!completed || !selected || visited) return
             if (pages.hasLoadingPage(route)) return
-            preload()
+            if (_loadDeferred) return
+            _loadDeferred = true
+            Qt.callLater(function() {
+                pageLoader._loadDeferred = false
+                if (!pageLoader.completed || !pageLoader.selected || pageLoader.visited) return
+                pageLoader.preload()
+            })
         }
         onLoaded: {
             if (item && "keyboard" in item) item.keyboard = window.keyboard
@@ -1011,7 +1018,7 @@ ApplicationWindow {
         theme: window.tokens; controller: window.controller
         z: window.sameSection(window.controller.route, "video_mixdown") || window.controller.route === "tuning" ? -1 : 0
     }
-    UiToastStack { theme: window.tokens; controller: window.controller; blurSource: shellBackdropProxy }
+    UiToastStack { theme: window.tokens; controller: window.controller }
 
     Loader {
         id: userManualLoader

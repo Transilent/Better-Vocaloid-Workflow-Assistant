@@ -164,7 +164,7 @@ ColumnLayout {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     clip: true; contentWidth: availableWidth
                     RowLayout {
-                        width: Math.max(dynamics.availableWidth, dynamics.width)
+                        width: dynamics.availableWidth
                         objectName: "mixDynamicsSplit"
                         spacing: 12
                         UiGroupedSection {
@@ -282,7 +282,7 @@ ColumnLayout {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     contentWidth: availableWidth; clip: true
                     ColumnLayout {
-                        width: Math.max(ambience.availableWidth, ambience.width)
+                        width: ambience.availableWidth
                         spacing: 10
                         UiGroupedSection {
                             theme: page.theme; Layout.fillWidth: true

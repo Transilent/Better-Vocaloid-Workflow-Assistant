@@ -86,7 +86,7 @@ Rectangle {
         Layout.preferredHeight: item ? item.implicitHeight : 0
         visible: page.tab === key
         active: visible || visited
-        asynchronous: true
+        asynchronous: false
         onLoaded: visited = true
     }
 }

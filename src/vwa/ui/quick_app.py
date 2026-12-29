@@ -178,6 +178,40 @@ def _clear_graphics_probe(root=None):
         pass
 
 
+def _ensure_fresh_qml_disk_cache(root: Path, qt_version: str) -> None:
+    """Purge stale Qt .qmlc bytecode when QML sources or Qt version change (PM-056)."""
+    if os.environ.get('VWA_TESTING') == '1':
+        return
+    try:
+        import hashlib
+        import shutil
+        from PySide6.QtCore import QStandardPaths
+
+        qml_root = Path(root) / 'src/quick_ui'
+        if not qml_root.is_dir():
+            return
+        cache_base = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation))
+        if not str(cache_base).strip():
+            return
+        qmlcache_dir = cache_base / 'qmlcache'
+        if not qmlcache_dir.is_dir():
+            return
+        digest = hashlib.sha256(f'{qt_version}\n'.encode('utf-8'))
+        for qml_file in sorted(qml_root.rglob('*.qml')):
+            st = qml_file.stat()
+            rel = qml_file.relative_to(qml_root).as_posix()
+            digest.update(f'{rel}:{st.st_size}:{st.st_mtime_ns}\n'.encode('utf-8'))
+        fingerprint = digest.hexdigest()[:24]
+        stamp_path = cache_base / 'vwa-qmlcache-stamp.txt'
+        previous = stamp_path.read_text(encoding='utf-8').strip() if stamp_path.is_file() else ''
+        if previous != fingerprint:
+            shutil.rmtree(qmlcache_dir, ignore_errors=True)
+            cache_base.mkdir(parents=True, exist_ok=True)
+            stamp_path.write_text(fingerprint, encoding='utf-8')
+    except (OSError, ImportError, RuntimeError):
+        pass
+
+
 def _system_reduce_motion():
     if os.name != 'nt':
         return False
@@ -441,6 +475,7 @@ def _run_workspace(options, runtime, check_mode, auto_fallback, owns_probe):
     journal = journal_for(data_root)
     app = QGuiApplication([sys.argv[0]])
     app.setApplicationName('VWA')
+    _ensure_fresh_qml_disk_cache(ROOT, qVersion())
     warnings = []
     qt_raw_count = 0
     previous_exception_hook = sys.excepthook

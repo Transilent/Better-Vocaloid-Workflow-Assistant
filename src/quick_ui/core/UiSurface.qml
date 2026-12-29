@@ -23,6 +23,7 @@ Item {
     property real blurOffsetX: 0
     property real blurOffsetY: 0
     property bool blurLive: true
+    property bool keepBlurMounted: false
 
     readonly property bool isGlassTier: tier === "glass"
     readonly property bool isRecessedTier: tier === "recessed"
@@ -33,6 +34,13 @@ Item {
     readonly property bool useBackdropGlass: Boolean(
         hasHardwareGlass && blurSource !== null
     )
+    // Keep persistent shell overlay FBOs mounted once created so rapid page switching
+    // never tears down and recreates D3D11 ShaderEffectSource + MultiEffect chains.
+    property bool _blurMountedLatch: false
+    onUseBackdropGlassChanged: if (useBackdropGlass && keepBlurMounted) _blurMountedLatch = true
+    readonly property bool _backdropLoaderActive: keepBlurMounted
+        ? Boolean((useBackdropGlass || _blurMountedLatch) && isGlassTier && theme.backdropBlurEnabled === true && blurSource !== null)
+        : useBackdropGlass
     readonly property bool useFresnelBevel: Boolean(
         hasHardwareGlass && !useBackdropGlass
     )
@@ -108,15 +116,16 @@ Item {
         id: backdropGlassLoader
         objectName: "glassSurfaceBackdropShader"
         anchors.fill: parent
-        active: surface.useBackdropGlass
+        active: surface._backdropLoaderActive
+        visible: surface.useBackdropGlass
         sourceComponent: Item {
             anchors.fill: parent
             ShaderEffectSource {
                 id: backdropSample
                 visible: false
                 sourceItem: surface.blurSource
-                sourceRect: Qt.rect(surface.blurOffsetX, surface.blurOffsetY, surface.width, surface.height)
-                live: surface.visible && surface.blurLive
+                sourceRect: Qt.rect(surface.blurOffsetX, surface.blurOffsetY, Math.max(1, surface.width), Math.max(1, surface.height))
+                live: surface.visible && surface.blurLive && surface.useBackdropGlass
                 hideSource: false
                 smooth: true
             }

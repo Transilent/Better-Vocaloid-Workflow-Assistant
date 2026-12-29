@@ -181,7 +181,10 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertIn('function noteNavPressed(item)', sidebar_qml)
         self.assertIn('function releaseNavPress(item)', sidebar_qml)
         self.assertIn('function scheduleNavSync(animate)', sidebar_qml)
-        self.assertIn('asynchronous: true', main)
+        # Qt 6.10.3 QQmlIncubator (Loader { asynchronous: true }) crashes at Qt6Qml.dll+0x41413
+        # under rapid switching/scrolling (PM-056); PageLoader defers sync load via Qt.callLater.
+        self.assertIn('asynchronous: false', main)
+        self.assertIn('property bool _loadDeferred: false', main)
         self.assertIn('prefetchRoutes: window.hardwareEffects', main)
 
         window, bridge = self.open_workspace()
@@ -383,7 +386,7 @@ class UiExperienceRegressionTests(unittest.TestCase):
             timeout=8.0, message='results was not pre-instantiated during idle startup',
         )
         self.assertEqual(bridge.route, 'processing')
-        self.assertTrue(results.property('asynchronous'))
+        self.assertFalse(results.property('asynchronous'))
         self.assertTrue(results.property('prefetched'))
         self.assertFalse(results.property('selected'))
         self.assertFalse(results.property('pageActive'))
@@ -466,6 +469,7 @@ class UiExperienceRegressionTests(unittest.TestCase):
             self.assertIsNone(loader.property('item'), name)
 
         # A selected task creates just the detail; still none of the six dialogs.
+        self.wait_until(lambda: not bridge.taskLoading, message='initial task scan did not settle')
         job = str(Path.cwd() / 'work' / 'ui-experience-probe-job')
         row = {'jobId': job, 'title': 'Probe Song', 'searchText': 'Probe Song',
                'statusText': '完成', 'state': 'done', 'modified': time.time()}
@@ -514,6 +518,7 @@ class UiExperienceRegressionTests(unittest.TestCase):
         update_project(job, {'title': 'History Probe'})
         row = {'jobId': str(job), 'title': 'History Probe', 'searchText': 'History Probe',
                'statusText': '完成', 'state': 'done', 'modified': time.time()}
+        self.wait_until(lambda: not bridge.taskLoading, message='initial task scan did not settle')
         bridge.state.set_task_rows([row])
         bridge.taskListChanged.emit()
 

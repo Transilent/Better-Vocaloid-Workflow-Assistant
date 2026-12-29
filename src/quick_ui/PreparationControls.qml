@@ -10,6 +10,8 @@ QtObject {
         theme: owner.theme
         objectName: visible ? "preparationPresetButton" : ""
         leadingGlyph: "sparkles"
+        leftPadding: Math.round(13 * theme.scale)
+        rightPadding: Math.round(13 * theme.scale)
         enabled: !owner.locked
         text: owner.t("快捷预设")
         helpText: owner.t("按本机硬件一键选用快速/均衡/精细预设，或保存与切换常用配置。")
