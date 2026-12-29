@@ -712,8 +712,12 @@ def test_export_processed_project_uses_replace_file():
     )
 
 
+POSTMORTEM_MAX_ACTIVE_ENTRIES = 25
+POSTMORTEM_MAX_BYTES = 24 * 1024
+
+
 def test_i18n_json_lf_and_postmortem_registry():
-    """Enforce LF line endings on all i18n JSON catalogs (PM-004) and scar registry integrity."""
+    """Enforce LF line endings on all i18n JSON catalogs (PM-004) and active scar registry budget."""
     crlf_files = []
     for lang in ('en', 'ja'):
         for path in sorted((ROOT / 'assets' / 'i18n' / lang).glob('*.json')):
@@ -722,8 +726,23 @@ def test_i18n_json_lf_and_postmortem_registry():
     assert not crlf_files, f'i18n JSON files must use LF line endings (newline="\\n"): {crlf_files}'
     registry = ROOT / 'docs' / 'bug-postmortems.md'
     assert registry.is_file(), 'Missing scar registry docs/bug-postmortems.md'
-    text = registry.read_text(encoding='utf-8')
-    assert re.search(r'^### PM-\d{3}\b', text, re.MULTILINE), 'docs/bug-postmortems.md must contain PM-NNN entries'
+    raw_bytes = registry.read_bytes()
+    assert b'\r\n' not in raw_bytes, 'docs/bug-postmortems.md must use LF line endings (newline="\\n")'
+    text = raw_bytes.decode('utf-8')
+    pm_ids = re.findall(r'^### (PM-\d{3})\b', text, re.MULTILINE)
+    assert pm_ids, 'docs/bug-postmortems.md must contain PM-NNN entries'
+    dups = sorted({pid for pid in pm_ids if pm_ids.count(pid) > 1})
+    assert not dups, f'Duplicate PM identifiers in docs/bug-postmortems.md: {dups}'
+    assert len(pm_ids) <= POSTMORTEM_MAX_ACTIVE_ENTRIES, (
+        f'docs/bug-postmortems.md has {len(pm_ids)} active entries (budget <= {POSTMORTEM_MAX_ACTIVE_ENTRIES}); '
+        'archive older test-hardened entries to docs/archive/postmortems-vX.Y.md'
+    )
+    assert len(raw_bytes) <= POSTMORTEM_MAX_BYTES, (
+        f'docs/bug-postmortems.md is {len(raw_bytes)} bytes (budget <= {POSTMORTEM_MAX_BYTES}); '
+        'compact entries to 3-line cards or archive older entries to docs/archive/postmortems-vX.Y.md'
+    )
+    archive = ROOT / 'docs' / 'archive' / 'postmortems-v4.0-v4.2.md'
+    assert archive.is_file(), 'Missing historical postmortem archive docs/archive/postmortems-v4.0-v4.2.md'
 
 
 def test_no_qml_loader_inner_layout_margins():

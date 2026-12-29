@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-26",
+  "updated_at": "2026-12-29",
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
@@ -343,7 +343,7 @@
       "id": "engineering.root_cause_and_scar_capture",
       "area": ["engineering", "process", "quality"],
       "severity": "must",
-      "rule": "Every real user or developer bug fix MUST follow the Root-Cause-First 3-Question SOP (root cause, same-family blast radius, permanent automated guard) and record a concise scar entry in docs/bug-postmortems.md.",
+      "rule": "Every real user or developer bug fix MUST follow the Root-Cause-First 3-Question SOP and 3-layer memory funnel: add automated guards first, record a 3-line PM-NNN card in docs/bug-postmortems.md (active window <= 25 entries and <= 24 KB, LF-only), distill recurring rules into subsystem AGENTS.md, and archive older test-hardened entries to docs/archive/postmortems-vX.Y.md.",
       "anchor": "docs/bug-postmortems.md",
       "guard": "tests/test_architecture_guards.py::test_i18n_json_lf_and_postmortem_registry"
     }
