@@ -687,6 +687,46 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
             self.assertGreaterEqual(w_wv2, 640)
             self.assertGreaterEqual(h_wv2, 450)
 
+    def test_long_path_threshold_crossing_move_and_replace(self):
+        """Regression guard for .NET 4.8 identical-root Move failure when only one endpoint crosses 240 chars."""
+        if self.exe_path is None:
+            self.skipTest('Windows .NET 4.8 csc.exe required')
+
+        with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            # Dynamically pad so deep_root stays < 230 chars while deep_backup crosses the 240-char LongPath threshold
+            deep_root = base
+            while len(str(deep_root)) < 185:
+                deep_root = deep_root / 'seg_1234567890_abcdef'
+            deep_root = deep_root / 'LegacyFlatVwa'
+            deep_root.mkdir(parents=True, exist_ok=True)
+            deep_backup = deep_root / '.vwa' / 'transactions' / '11111111-2222-3333-4444-555555555555' / 'backups' / 'flat-source'
+            self.assertGreaterEqual(len(str(deep_backup)), 240)
+
+            (deep_root / 'sample_dir').mkdir(parents=True, exist_ok=True)
+            (deep_root / 'sample_dir' / 'voice.wav').write_bytes(b'RIFF-DEEP')
+            (deep_root / 'extra.txt').write_text('keep-me', encoding='utf-8')
+            os.makedirs('\\\\?\\' + str(deep_backup.resolve()), exist_ok=True)
+
+            ps = (
+                f"$asm = [System.Reflection.Assembly]::LoadFrom('{self.exe_path}');"
+                "$me = $asm.GetType('VwaOnlineInstaller.MigrationEngine');"
+                "$move = $me.GetMethod('MovePath');"
+                f"$move.Invoke($null, @('{deep_root / 'sample_dir'}', '{deep_backup / 'sample_dir'}', $true));"
+                f"$move.Invoke($null, @('{deep_root / 'extra.txt'}', '{deep_backup / 'extra.txt'}', $false));"
+                f"$move.Invoke($null, @('{deep_backup / 'sample_dir'}', '{deep_root / 'restored_dir'}', $true));"
+                f"$move.Invoke($null, @('{deep_backup / 'extra.txt'}', '{deep_root / 'restored.txt'}', $false));"
+                "Write-Output 'LONGPATH_MOVE_OK'"
+            )
+            res = subprocess.run(
+                [_ps_bin(), '-NoProfile', '-Command', ps],
+                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + '\n' + res.stderr)
+            self.assertIn('LONGPATH_MOVE_OK', res.stdout)
+            self.assertEqual((deep_root / 'restored_dir' / 'voice.wav').read_bytes(), b'RIFF-DEEP')
+            self.assertEqual((deep_root / 'restored.txt').read_text(encoding='utf-8'), 'keep-me')
+
 
 if __name__ == '__main__':
     unittest.main()

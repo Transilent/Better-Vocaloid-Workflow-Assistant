@@ -327,8 +327,7 @@ namespace VwaOnlineInstaller
                 MigrationEngine.RetryIo(delegate { File.WriteAllText(tmp, content, new UTF8Encoding(false)); });
                 MigrationEngine.RetryIo(delegate
                 {
-                    if (File.Exists(lp)) File.Replace(tmp, lp, null);
-                    else File.Move(tmp, lp);
+                    MigrationEngine.ReplaceOrMoveFile(tmp, lp);
                 });
             }
             finally

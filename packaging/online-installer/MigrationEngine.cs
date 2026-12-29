@@ -127,6 +127,54 @@ namespace VwaOnlineInstaller
             return "\\\\?\\" + full;
         }
 
+        public static string ExtendedPath(string p)
+        {
+            if (string.IsNullOrEmpty(p)) return p;
+            if (p.StartsWith("\\\\?\\", StringComparison.Ordinal)) return p;
+            string full = Path.GetFullPath(p);
+            if (full.StartsWith("\\\\?\\", StringComparison.Ordinal)) return full;
+            if (full.StartsWith("\\\\", StringComparison.Ordinal)) return "\\\\?\\UNC\\" + full.Substring(2);
+            return "\\\\?\\" + full;
+        }
+
+        /// <summary>
+        /// Move a file or directory safely on .NET Framework 4.8 even when only one endpoint crosses the
+        /// 240-char LongPath threshold (otherwise Directory.Move/File.Move throws "identical roots" when
+        /// comparing \\?\D:\... against D:\...).
+        /// </summary>
+        public static void MovePath(string src, string dst, bool isDirectory)
+        {
+            string s = LongPath(src);
+            string d = LongPath(dst);
+            bool sExt = s.StartsWith("\\\\?\\", StringComparison.Ordinal);
+            bool dExt = d.StartsWith("\\\\?\\", StringComparison.Ordinal);
+            if (sExt != dExt)
+            {
+                s = ExtendedPath(s);
+                d = ExtendedPath(d);
+            }
+            if (isDirectory) Directory.Move(s, d);
+            else File.Move(s, d);
+        }
+
+        public static void ReplaceOrMoveFile(string src, string dst, string backup = null)
+        {
+            string s = LongPath(src);
+            string d = LongPath(dst);
+            string b = string.IsNullOrEmpty(backup) ? null : LongPath(backup);
+            bool anyExt = s.StartsWith("\\\\?\\", StringComparison.Ordinal)
+                || d.StartsWith("\\\\?\\", StringComparison.Ordinal)
+                || (b != null && b.StartsWith("\\\\?\\", StringComparison.Ordinal));
+            if (anyExt)
+            {
+                s = ExtendedPath(s);
+                d = ExtendedPath(d);
+                if (b != null) b = ExtendedPath(b);
+            }
+            if (File.Exists(d)) File.Replace(s, d, b);
+            else File.Move(s, d);
+        }
+
         public static string NormalizeInstallPath(string raw)
         {
             string value = (raw ?? "").Trim();
@@ -592,7 +640,7 @@ namespace VwaOnlineInstaller
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    Directory.Move(LongPath(root), LongPath(backup));
+                    MovePath(root, backup, true);
                     return true;
                 }
                 catch (Exception ex)
@@ -668,7 +716,7 @@ namespace VwaOnlineInstaller
                             {
                                 string parent = Path.GetDirectoryName(rec.SourcePath);
                                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                                RetryIo(delegate { Directory.Move(dstLong, srcLong); });
+                                RetryIo(delegate { MovePath(dstLong, srcLong, true); });
                             }
                             else complete = false;
                         }
@@ -678,7 +726,7 @@ namespace VwaOnlineInstaller
                             {
                                 string parent = Path.GetDirectoryName(rec.SourcePath);
                                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                                RetryIo(delegate { File.Move(dstLong, srcLong); });
+                                RetryIo(delegate { MovePath(dstLong, srcLong, false); });
                             }
                             else complete = false;
                         }
@@ -704,8 +752,7 @@ namespace VwaOnlineInstaller
                 }
                 RetryIo(delegate
                 {
-                    if (directory) Directory.Move(from, to);
-                    else File.Move(from, to);
+                    MovePath(from, to, directory);
                 });
                 journal.Record(src, dst, directory);
             }
@@ -925,7 +972,7 @@ namespace VwaOnlineInstaller
                 {
                     string parent = Path.GetDirectoryName(dst);
                     if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                    RetryIo(delegate { File.Move(srcLong, dstLong); });
+                    RetryIo(delegate { MovePath(srcLong, dstLong, false); });
                     journal.Record(src, dst, false);
                     qwenMoved++;
                 }
@@ -941,7 +988,7 @@ namespace VwaOnlineInstaller
                 {
                     string parent = Path.GetDirectoryName(dst);
                     if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(LongPath(parent));
-                    RetryIo(delegate { File.Move(srcLong, dstLong); });
+                    RetryIo(delegate { MovePath(srcLong, dstLong, false); });
                     journal.Record(src, dst, false);
                     qwenMoved++;
                 }
@@ -988,7 +1035,7 @@ namespace VwaOnlineInstaller
                 string parent = Path.GetDirectoryName(dstDir);
                 if (!string.IsNullOrEmpty(parent)) RetryIo(delegate { Directory.CreateDirectory(LongPath(parent)); });
                 WalOperation op = tx == null ? null : tx.RecordIntent("move", srcDir, dstDir, "", true);
-                RetryIo(delegate { Directory.Move(srcLong, dstLong); });
+                RetryIo(delegate { MovePath(srcLong, dstLong, true); });
                 if (tx != null) tx.MarkOperationState(op, "completed");
                 journal.Record(srcDir, dstDir, true);
                 return 1;
@@ -1009,7 +1056,7 @@ namespace VwaOnlineInstaller
                 if (!File.Exists(dstFileLong))
                 {
                     WalOperation op = tx == null ? null : tx.RecordIntent("move", srcFile, dstFile, "", false);
-                    RetryIo(delegate { File.Move(LongPath(srcFile), dstFileLong); });
+                    RetryIo(delegate { MovePath(srcFile, dstFile, false); });
                     if (tx != null) tx.MarkOperationState(op, "completed");
                     journal.Record(srcFile, dstFile, false);
                     moved++;
@@ -1167,8 +1214,7 @@ namespace VwaOnlineInstaller
                 string dst = Path.Combine(saved, name);
                 WalOperation op = tx.RecordIntent("move", src, dst, "", dir);
                 RetryIo(delegate {
-                    if (dir) Directory.Move(path, LongPath(dst));
-                    else File.Move(path, LongPath(dst));
+                    MovePath(path, dst, dir);
                 });
                 tx.MarkOperationState(op, "completed");
                 tx.AppendEvent("preserved", dst, null);
@@ -1196,7 +1242,7 @@ namespace VwaOnlineInstaller
             if (sameVol)
             {
                 WalOperation op = tx != null ? tx.RecordIntent("move", srcFile, dstFile, "", false) : null;
-                RetryIo(delegate { File.Move(srcLong, dstLong); });
+                RetryIo(delegate { MovePath(srcLong, dstLong, false); });
                 if (tx != null) tx.MarkOperationState(op, "completed");
                 journal.Record(srcFile, dstFile, false);
             }
@@ -1315,14 +1361,14 @@ namespace VwaOnlineInstaller
                 }
                 try
                 {
-                    Directory.Move(LongPath(stagingRoot), LongPath(finalRoot));
+                    MovePath(stagingRoot, finalRoot, true);
                 }
                 catch (Exception)
                 {
                     try
                     {
                         if (!Directory.Exists(LongPath(oldRoot)) && Directory.Exists(LongPath(backupDir)))
-                            Directory.Move(LongPath(backupDir), LongPath(oldRoot));
+                            MovePath(backupDir, oldRoot, true);
                     }
                     catch (Exception) { }
                     throw;
@@ -1342,13 +1388,13 @@ namespace VwaOnlineInstaller
                     try
                     {
                         if (Directory.Exists(LongPath(finalRoot)) && !Directory.Exists(LongPath(stagingRoot)))
-                            Directory.Move(LongPath(finalRoot), LongPath(stagingRoot));
+                            MovePath(finalRoot, stagingRoot, true);
                     }
                     catch (Exception) { }
                     try
                     {
                         if (!Directory.Exists(LongPath(oldRoot)) && Directory.Exists(LongPath(backupDir)))
-                            Directory.Move(LongPath(backupDir), LongPath(oldRoot));
+                            MovePath(backupDir, oldRoot, true);
                     }
                     catch (Exception) { }
                     throw;
@@ -1602,7 +1648,7 @@ namespace VwaOnlineInstaller
 
                         if (sameDriveMove)
                         {
-                            File.Move(srcLong, dstLong);
+                            MovePath(srcLong, dstLong, false);
                             doneBytes += item.Bytes;
                         }
                         else
@@ -1634,7 +1680,7 @@ namespace VwaOnlineInstaller
                                     }
                                 }
                                 try { File.SetLastWriteTimeUtc(tmpDst, File.GetLastWriteTimeUtc(srcLong)); } catch (Exception) { }
-                                File.Move(tmpDst, dstLong);
+                                MovePath(tmpDst, dstLong, false);
                                 if (opts.MoveMode)
                                 {
                                     try { File.Delete(srcLong); } catch (Exception) { }
@@ -1852,7 +1898,7 @@ namespace VwaOnlineInstaller
             string tmpLong = LongPath(newCfgPath + ".migrate.tmp");
             File.WriteAllText(tmpLong, FormatJsonPretty(ser.Serialize(merged)) + "\n", new UTF8Encoding(false));
             if (File.Exists(newCfgLong)) File.Delete(newCfgLong);
-            File.Move(tmpLong, newCfgLong);
+            MovePath(tmpLong, newCfgLong, false);
             return true;
         }
 

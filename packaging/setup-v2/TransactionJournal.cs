@@ -190,8 +190,7 @@ namespace VwaOnlineInstaller
                     MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(bakParent)); });
                 MigrationEngine.RetryIo(delegate
                 {
-                    if (isDirectory) Directory.Move(targetLong, backupLong);
-                    else File.Move(targetLong, backupLong);
+                    MigrationEngine.MovePath(targetLong, backupLong, isDirectory);
                 });
                 MarkOperationState(op, "backed_up");
             }
@@ -202,8 +201,7 @@ namespace VwaOnlineInstaller
 
             MigrationEngine.RetryIo(delegate
             {
-                if (isDirectory) Directory.Move(stagedLong, targetLong);
-                else File.Move(stagedLong, targetLong);
+                MigrationEngine.MovePath(stagedLong, targetLong, isDirectory);
             });
             MarkOperationState(op, "published");
             MarkOperationState(op, "completed");
@@ -274,8 +272,7 @@ namespace VwaOnlineInstaller
                                 MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(srcParent)); });
                             MigrationEngine.RetryIo(delegate
                             {
-                                if (op.IsDirectory) Directory.Move(targetLong, sourceLong);
-                                else File.Move(targetLong, sourceLong);
+                                MigrationEngine.MovePath(targetLong, sourceLong, op.IsDirectory);
                             });
                             op.State = "rolled_back";
                             rolled++;
@@ -298,8 +295,7 @@ namespace VwaOnlineInstaller
                                 MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(tgtParent)); });
                             MigrationEngine.RetryIo(delegate
                             {
-                                if (op.IsDirectory) Directory.Move(backupLong, targetLong);
-                                else File.Move(backupLong, targetLong);
+                                MigrationEngine.MovePath(backupLong, targetLong, op.IsDirectory);
                             });
                         }
                         op.State = "rolled_back";

@@ -147,8 +147,7 @@ namespace VwaOnlineInstaller
                     MigrationEngine.RetryIo(delegate { File.WriteAllText(temp, ser.Serialize(cfg), utf8NoBom); });
                     MigrationEngine.RetryIo(delegate
                     {
-                        if (File.Exists(cfgLong)) File.Replace(temp, cfgLong, MigrationEngine.LongPath(cfgPath + ".setup.bak"));
-                        else File.Move(temp, cfgLong);
+                        MigrationEngine.ReplaceOrMoveFile(temp, cfgLong, cfgPath + ".setup.bak");
                     });
                 }
                 finally { try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { } }

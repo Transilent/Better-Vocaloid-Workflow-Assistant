@@ -276,8 +276,7 @@ namespace VwaOnlineInstaller
                 File.WriteAllBytes(tmp, data);
                 MigrationEngine.RetryIo(delegate
                 {
-                    if (File.Exists(path)) File.Replace(tmp, path, null);
-                    else File.Move(tmp, path);
+                    MigrationEngine.ReplaceOrMoveFile(tmp, path);
                 });
             }
             finally

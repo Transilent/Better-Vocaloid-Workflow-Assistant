@@ -160,8 +160,7 @@ namespace VwaOnlineInstaller
                 MigrationEngine.RetryIo(delegate { File.Copy(MigrationEngine.LongPath(verifiedFilePath), tmp, true); });
                 MigrationEngine.RetryIo(delegate
                 {
-                    if (File.Exists(cachedLong)) File.Replace(tmp, cachedLong, null);
-                    else File.Move(tmp, cachedLong);
+                    MigrationEngine.ReplaceOrMoveFile(tmp, cachedLong);
                 });
             }
             catch (Exception) { }
@@ -644,8 +643,7 @@ namespace VwaOnlineInstaller
                         WalOperation moveOp = tx.RecordIntent("move", entry, dst, "", isDir);
                         MigrationEngine.RetryIo(delegate
                         {
-                            if (isDir) Directory.Move(entryLong, MigrationEngine.LongPath(dst));
-                            else File.Move(entryLong, MigrationEngine.LongPath(dst));
+                            MigrationEngine.MovePath(entryLong, dst, isDir);
                         });
                         tx.MarkOperationState(moveOp, "completed");
                     }
@@ -690,7 +688,7 @@ namespace VwaOnlineInstaller
                     string dst = Path.Combine(compRoot, rel);
                     Directory.CreateDirectory(MigrationEngine.LongPath(Path.GetDirectoryName(dst)));
                     if (File.Exists(MigrationEngine.LongPath(dst))) File.Delete(src);
-                    else File.Move(src, MigrationEngine.LongPath(dst));
+                    else MigrationEngine.MovePath(src, dst, false);
                 }
 
                 // 4. Atomically publish app/ and root VWA.exe via WAL
@@ -1214,8 +1212,7 @@ namespace VwaOnlineInstaller
                     MigrationEngine.RetryIo(delegate { File.WriteAllText(tmp, json, new UTF8Encoding(false)); });
                     MigrationEngine.RetryIo(delegate
                     {
-                        if (File.Exists(state)) File.Replace(tmp, state, null);
-                        else File.Move(tmp, state);
+                        MigrationEngine.ReplaceOrMoveFile(tmp, state);
                     });
                 }
                 finally
@@ -1422,7 +1419,7 @@ namespace VwaOnlineInstaller
                         }
                         MigrationEngine.RetryIo(delegate { if (File.Exists(stateLong)) File.Delete(stateLong); });
                         MigrationEngine.RetryIo(delegate { if (File.Exists(destLong)) File.Delete(destLong); });
-                        MigrationEngine.RetryIo(delegate { File.Move(partialLong, destLong); });
+                        MigrationEngine.RetryIo(delegate { MigrationEngine.MovePath(partialLong, destLong, false); });
                         StoreInCasCache(part, destPath, isLocalOverride, orderedUrls);
                         if (demoted != null) demoted.Remove(RouteHost(url));
                         return;
@@ -1533,7 +1530,7 @@ namespace VwaOnlineInstaller
                             throw new InvalidDataException("Merged archive SHA-256 verification failed.");
                     }
                     MigrationEngine.RetryIo(delegate { if (File.Exists(mergedLong)) File.Delete(mergedLong); });
-                    MigrationEngine.RetryIo(delegate { File.Move(tmpLong, mergedLong); });
+                    MigrationEngine.RetryIo(delegate { MigrationEngine.MovePath(tmpLong, mergedLong, false); });
                 }, ct).ConfigureAwait(false);
             }
             finally
@@ -1803,7 +1800,7 @@ namespace VwaOnlineInstaller
             if (!existing)
             {
                 if (Directory.Exists(targetLong)) Directory.Delete(targetLong, false);
-                Directory.Move(stagingLong, targetLong);
+                MigrationEngine.MovePath(stagingLong, targetLong, true);
                 return "";
             }
 
