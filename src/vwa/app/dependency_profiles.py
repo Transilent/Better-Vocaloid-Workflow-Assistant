@@ -12,9 +12,10 @@ from vwa.preparation.preparation_languages import (
 
 from vwa import APP_ROOT as PACKAGE_ROOT
 
-LABELS = {'core': '基础运行库', 'midi': 'MIDI 提取',
-          'tifa': 'TiFA 歌词对齐', 'kashi-g2p': '日语读音', QWEN_FEATURE: QWEN_TITLE, 'japanese': '日语歌词识别', 'pitch': '音高分析（RMVPE）',
-          'projects': '工程转换'}
+LABELS = {'core': '基础运行库', 'uvr_inst': '人声伴奏基础分离（UVR Inst HQ 3）',
+          'builtin': '内置快速分离（Karaoke 2）', 'midi': 'MIDI 提取',
+          'tifa': 'TiFA 歌词对齐', 'kashi-g2p': '日语读音', QWEN_FEATURE: QWEN_TITLE,
+          'japanese': '日语歌词识别', 'pitch': '音高分析（RMVPE）', 'projects': '工程转换'}
 
 _STARTUP_FILES = frozenset({
     'dependencies/vocal2midi2/application/pipeline.py',
@@ -25,6 +26,8 @@ _STARTUP_SEGMENTS = ('/experiments/', f'/{TIFA_MODEL}/', f'/{KASHI_G2P_MODEL}/')
 
 
 def group(name):
+    if name.startswith('dependencies/models/'): return 'uvr_inst'
+    if name.startswith('models/') and name != 'models/来源说明.md': return 'builtin'
     if name.startswith('dependencies/export/'): return 'projects'
     if f'/{QWEN_MODEL}/' in name or '/inference/qwen3asr_dml/bin/' in name: return QWEN_FEATURE
     if f'/{ROMAJI_MODEL}/' in name: return 'japanese'
@@ -143,10 +146,18 @@ def _check_group(row, items, pkg_root, comp_root, verified_pkg, verified_comp, f
 def task_features(request, stages):
     """Return only the runtime groups used by this task.
 
-    Japanese recognition uses Romaji ASR, and disabling
-    lyrics recognition requests no language model at all.
+    Separation model groups derive strictly from SeparationPlan (so duality
+    presets never require MDX), Japanese recognition uses Romaji ASR, and
+    disabling lyrics recognition requests no language model at all.
     """
     features = {'core'}
+    if 'separation' in stages and not request.get('imported_stems'):
+        from vwa.preparation.preparation_capabilities import separation_uses_mdx
+        needs_uvr, needs_karaoke = separation_uses_mdx(request, stages)
+        if needs_uvr:
+            features.add('uvr_inst')
+        if needs_karaoke:
+            features.add('builtin')
     if 'midi' in stages:
         features.add('midi')
         if request.get('recognize_lyrics', True):

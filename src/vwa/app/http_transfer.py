@@ -38,8 +38,13 @@ def validate_download_item(item: dict, *, require_sha256: bool = True) -> tuple[
 
 
 def is_reparse_or_symlink(path: Path) -> bool:
-    """Return True if ``path`` is a symlink or a Windows NTFS reparse point/junction."""
-    return path.is_symlink() or (path.exists() and bool(getattr(path.lstat(), 'st_file_attributes', 0) & _REPARSE_ATTRIBUTE))
+    """Return True if ``path`` is a symlink or NTFS junction (allowing OneDrive/CompactOS reparse points)."""
+    if path.is_symlink():
+        return True
+    if not path.exists():
+        return False
+    from vwa.app.vwa_paths import is_link_reparse
+    return is_link_reparse(path.lstat(), path)
 
 
 def ensure_not_reparse(path: Path, message: str) -> None:

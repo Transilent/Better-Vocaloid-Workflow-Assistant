@@ -127,29 +127,69 @@ def download(item, folder, progress, check=None, source='auto', workers=4,
         return target
     stage = folder / (name + '.segments')
     ensure_not_reparse(stage, '下载缓存不能是链接目录。')
-    stage.mkdir(exist_ok=True)
     metadata = {'bytes': total, 'sha256': item['sha256'], 'segment_bytes': segment_bytes}
-    receipt = stage / 'segments.json'
-    saved = json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else {}
-    if saved and any(saved.get(key) != value for key, value in metadata.items()):
-        raise ValueError('下载缓存与当前清单不一致，请先清理下载缓存。')
-    old_assembly = stage / 'assembled.partial'
-    if old_assembly.exists():
-        ensure_not_reparse(old_assembly, '下载缓存不能包含链接。')
-        if not saved: raise ValueError('旧下载缓存缺少清单，无法迁移。')
-        old_assembly.unlink()  # Legacy assembly duplicates the retained pieces.
     count = (total + segment_bytes - 1) // segment_bytes
-    data = stage / 'data.part'
-    ensure_not_reparse(data, '下载缓存不能包含链接。')
-    lengths = saved.get('lengths', [0] * count) if data.exists() else [0] * count
-    if (not isinstance(lengths, list) or len(lengths) != count or
-            any(not isinstance(n, int) or not 0 <= n <= min(segment_bytes, total-i*segment_bytes) for i,n in enumerate(lengths))):
-        raise ValueError('下载续传记录无效，请清理该文件的下载缓存。')
-    legacy = [stage / f'{index:06d}.part' for index in range(count)]
-    for path in legacy:
-        ensure_not_reparse(path, '下载缓存不能包含链接。')
-    if data.exists() and data.stat().st_size != total:
-        raise ValueError('下载缓存大小异常，请清理该文件的下载缓存。')
+
+    def _quarantine_corrupt_stage():
+        ensure_not_reparse(stage, '下载缓存不能是链接目录。')
+        if not stage.exists():
+            return
+        for child in list(stage.iterdir()):
+            ensure_not_reparse(child, '下载缓存不能包含链接。')
+        quarantine = folder / f'{name}.segments.corrupt-{int(time.time() * 1000)}'
+        try:
+            stage.replace(quarantine)
+        except OSError:
+            shutil.rmtree(stage)
+        else:
+            shutil.rmtree(quarantine, ignore_errors=True)
+
+    healed = False
+    while True:
+        stage.mkdir(exist_ok=True)
+        receipt = stage / 'segments.json'
+        old_assembly = stage / 'assembled.partial'
+        data = stage / 'data.part'
+        legacy = [stage / f'{index:06d}.part' for index in range(count)]
+        # Always verify reparse/symlink safety first — security violations must never self-heal.
+        ensure_not_reparse(receipt, '下载缓存不能包含链接。')
+        ensure_not_reparse(old_assembly, '下载缓存不能包含链接。')
+        ensure_not_reparse(data, '下载缓存不能包含链接。')
+        for path in legacy:
+            ensure_not_reparse(path, '下载缓存不能包含链接。')
+        corrupt_reason = ''
+        saved = {}
+        if receipt.exists():
+            try:
+                loaded = json.loads(receipt.read_text(encoding='utf-8'))
+                if not isinstance(loaded, dict):
+                    corrupt_reason = '下载缓存清单格式无效。'
+                else:
+                    saved = loaded
+            except (OSError, ValueError):
+                corrupt_reason = '下载缓存清单已损坏。'
+        if not corrupt_reason and saved and any(saved.get(key) != value for key, value in metadata.items()):
+            corrupt_reason = '下载缓存与当前清单不一致。'
+        if not corrupt_reason and old_assembly.exists() and not saved:
+            corrupt_reason = '旧下载缓存缺少清单。'
+        lengths = saved.get('lengths', [0] * count) if (not corrupt_reason and data.exists()) else [0] * count
+        if not corrupt_reason and (
+            not isinstance(lengths, list) or len(lengths) != count or
+            any(type(n) is not int or not 0 <= n <= min(segment_bytes, total - i * segment_bytes)
+                for i, n in enumerate(lengths))
+        ):
+            corrupt_reason = '下载续传记录无效。'
+        if not corrupt_reason and data.exists() and data.stat().st_size != total:
+            corrupt_reason = '下载缓存大小异常。'
+        if corrupt_reason:
+            if healed:
+                raise ValueError(corrupt_reason + '请清理该文件的下载缓存。')
+            _quarantine_corrupt_stage()
+            healed = True
+            continue
+        if old_assembly.exists():
+            old_assembly.unlink()  # Legacy assembly duplicates the retained pieces.
+        break
     if not data.exists():
         with data.open('wb') as stream:
             stream.truncate(total)

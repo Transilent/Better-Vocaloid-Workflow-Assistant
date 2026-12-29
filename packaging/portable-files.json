@@ -970,6 +970,14 @@
       "source": "src/vwa/app/cache_manager.py"
     },
     {
+      "file": "src/vwa/app/capability_inventory.py",
+      "source": "src/vwa/app/capability_inventory.py"
+    },
+    {
+      "file": "src/vwa/app/capability_registry.py",
+      "source": "src/vwa/app/capability_registry.py"
+    },
+    {
       "file": "src/vwa/app/common.py",
       "source": "src/vwa/app/common.py"
     },
@@ -1560,6 +1568,10 @@
     {
       "file": "src/vwa/preparation/pipeline.py",
       "source": "src/vwa/preparation/pipeline.py"
+    },
+    {
+      "file": "src/vwa/preparation/preparation_capabilities.py",
+      "source": "src/vwa/preparation/preparation_capabilities.py"
     },
     {
       "file": "src/vwa/preparation/preparation_commands.py",

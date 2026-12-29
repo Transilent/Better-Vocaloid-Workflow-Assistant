@@ -96,6 +96,15 @@ _PACKAGED_PY_RE = re.compile(
 _ASSET_TOP_RE = re.compile(r'^assets/[A-Za-z0-9_.-]+\.(?:svg|ico|png)$')
 _ASSET_I18N_RE = re.compile(r'^assets/i18n/(?:[a-z]{2}(?:-[A-Z]{2})?/)?[A-Za-z0-9_.-]+\.json$')
 _REPLACE_RETRY_WINERRORS = frozenset({5, 32, 33})
+_REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 2.0, 2.0)
+_PRESERVE_PENDING_PRE_SWAP_CODES = frozenset({
+    'wait_exit_timeout',
+    'installation_busy',
+    'disk_space_insufficient',
+    'helper_launch_failed',
+})
+_BUSY_WAIT_TIMEOUT_S = 5.0
+_BUSY_WAIT_POLL_S = 0.2
 QUICK_PROGRAM_REQUIRED = frozenset({
     'src/launch.py', 'src/vwa/__init__.py', 'src/vwa/app/launch.py',
     'src/vwa/ui/quick_app.py', 'src/vwa/ui/quick_runtime.py',
@@ -251,17 +260,59 @@ def validate_runtime_patch_entry(entry):
 
 
 def _replace_with_retry(source: Path, destination: Path, *, retries: int = 8) -> None:
-    """Replace destination with brief exponential backoff for transient Windows AV/DLL handle locks."""
-    delay = 0.08
-    for attempt in range(retries):
+    """Replace destination with bounded backoff for transient Windows AV/DLL handle locks."""
+    total = max(1, int(retries))
+    for attempt in range(total):
         try:
             source.replace(destination)
             return
         except OSError as exc:
-            if attempt >= retries - 1 or getattr(exc, 'winerror', None) not in _REPLACE_RETRY_WINERRORS:
+            if attempt >= total - 1 or getattr(exc, 'winerror', None) not in _REPLACE_RETRY_WINERRORS:
                 raise
+            delay = _REPLACE_RETRY_DELAYS[min(attempt, len(_REPLACE_RETRY_DELAYS) - 1)]
             time.sleep(delay)
-            delay = min(0.8, delay * 1.6)
+
+
+def _unlink_with_retry(path: Path, *, retries: int = 8, missing_ok: bool = False) -> None:
+    """Remove a file with bounded backoff for transient Windows AV/sharing locks."""
+    total = max(1, int(retries))
+    for attempt in range(total):
+        try:
+            path.unlink(missing_ok=missing_ok)
+            return
+        except OSError as exc:
+            if attempt >= total - 1 or getattr(exc, 'winerror', None) not in _REPLACE_RETRY_WINERRORS:
+                raise
+            delay = _REPLACE_RETRY_DELAYS[min(attempt, len(_REPLACE_RETRY_DELAYS) - 1)]
+            time.sleep(delay)
+
+
+def _is_link_reparse(path: Path, info) -> bool:
+    """Reject symlinks and NTFS junctions while allowing OneDrive/CompactOS reparse points."""
+    if path.is_symlink():
+        return True
+    tag = getattr(info, 'st_reparse_tag', None)
+    if tag in (0xA000000C, 0xA0000003):
+        return True
+    if tag is not None:
+        return False
+    isjunction = getattr(os.path, 'isjunction', None)
+    return bool((isjunction is not None and isjunction(path))
+                or getattr(info, 'st_file_attributes', 0) & 1024)
+
+
+def _wait_until_not_busy(root, *, timeout=_BUSY_WAIT_TIMEOUT_S, poll=_BUSY_WAIT_POLL_S):
+    """Allow brief post-exit child/handle drain before failing with installation_busy."""
+    reason = installation_busy(root)
+    if not reason:
+        return ''
+    if timeout <= 0:
+        return reason
+    deadline = time.monotonic() + float(timeout)
+    while reason and time.monotonic() < deadline:
+        time.sleep(min(float(poll), max(0.02, deadline - time.monotonic())))
+        reason = installation_busy(root)
+    return reason
 
 
 def desktop_identity(data):
@@ -292,7 +343,7 @@ def validate_destination(root, name):
             break
         if candidate.exists() or candidate.is_symlink():
             info = candidate.lstat()
-            if candidate.is_symlink() or getattr(info, 'st_file_attributes', 0) & 1024:
+            if _is_link_reparse(candidate, info):
                 raise ValueError('更新目标包含链接或重解析点。')
     return path
 
@@ -437,13 +488,25 @@ def _rollback_files(touched):
         try:
             if existed:
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(saved, destination)
+                restore_tmp = destination.with_name(destination.name + '.vwa-rollback')
+                try:
+                    shutil.copy2(saved, restore_tmp)
+                    _replace_with_retry(restore_tmp, destination)
+                finally:
+                    restore_tmp.unlink(missing_ok=True)
             else:
-                destination.unlink(missing_ok=True)
+                _unlink_with_retry(destination, missing_ok=True)
         except OSError:
             failed.append(str(destination))
             logging.getLogger(__name__).exception('Could not restore an update file')
     return failed
+
+
+def _should_preserve_pending(code: str, *, rolled_back: bool = False, touched: bool = False) -> bool:
+    """Keep pending.json only when apply was blocked before modifying installation files."""
+    if touched or rolled_back:
+        return False
+    return code in _PRESERVE_PENDING_PRE_SWAP_CODES
 
 
 def _write_result(root, result):
@@ -543,7 +606,7 @@ def apply_update(plan_path):
     if plan.get('kind', 'program') != 'program':
         raise ValueError('未知的更新方式，请使用在线安装器。')
     _require_forward_target(root, plan, plan_path)
-    if reason := installation_busy(root):
+    if reason := _wait_until_not_busy(root):
         raise RuntimeError(reason)
     if sha(root / 'dependencies/manifest.json') != plan['runtime_sha256']:
         raise ValueError('基础运行库版本已改变，请重新下载更新。')
@@ -614,7 +677,7 @@ def apply_update(plan_path):
             saved.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(destination, saved)
             touched.append((destination, saved, True))
-            destination.unlink()
+            _unlink_with_retry(destination)
         verify_installed_health(
             root,
             expected_version=plan['version'],
@@ -636,7 +699,11 @@ def apply_update(plan_path):
             if failed_rollback:
                 exc.rollback_failed_files = failed_rollback
                 exc.error_code = 'rollback_incomplete'
-        _clear_pending(root, plan_path)
+            code = _classify_apply_error(exc)
+            if not _should_preserve_pending(code, rolled_back=bool(exc.rolled_back), touched=bool(touched)):
+                _clear_pending(root, plan_path)
+        else:
+            _clear_pending(root, plan_path)
         raise
 
 
@@ -1177,7 +1244,7 @@ def apply_runtime_patch(plan_path):
     if not current or desktop_identity(plan) != current:
         raise ValueError('运行库增量补丁与当前界面或 Qt 版本不匹配。')
     _require_forward_target(root, plan, plan_path)
-    if reason := installation_busy(root):
+    if reason := _wait_until_not_busy(root):
         raise RuntimeError(reason)
     if sha(root / 'dependencies/manifest.json') != plan['source_runtime_sha256']:
         raise ValueError('当前运行库版本已变化，请重新检查更新。')
@@ -1242,7 +1309,7 @@ def apply_runtime_patch(plan_path):
             saved.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(destination, saved)
             touched.append((destination, saved, True))
-            destination.unlink()
+            _unlink_with_retry(destination)
         verify_installed_health(
             root,
             expected_version=plan['version'],
@@ -1269,7 +1336,11 @@ def apply_runtime_patch(plan_path):
             if failed_rollback:
                 exc.rollback_failed_files = failed_rollback
                 exc.error_code = 'rollback_incomplete'
-        _clear_pending(root, plan_path)
+            code = _classify_apply_error(exc)
+            if not _should_preserve_pending(code, rolled_back=bool(exc.rolled_back), touched=bool(touched)):
+                _clear_pending(root, plan_path)
+        else:
+            _clear_pending(root, plan_path)
         raise
 
 
@@ -1326,6 +1397,11 @@ def wait_for_exit(pid, timeout=90):
     kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
     handle = kernel.OpenProcess(0x100000, False, pid)
     if not handle:
+        err = ctypes.get_last_error()
+        # ERROR_INVALID_PARAMETER (87) means the PID no longer exists; ERROR_ACCESS_DENIED (5)
+        # means a live process could not be opened — fail safely instead of pretending it exited.
+        if err == 5:
+            raise PermissionError('无法确认主程序退出状态（权限不足），更新尚未安装。')
         return
     try:
         if kernel.WaitForSingleObject(handle, timeout * 1000) != 0:
@@ -1339,6 +1415,7 @@ def main():
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--parent', type=int, default=0)
     parser.add_argument('--launcher-parent', type=int, default=0)
+    parser.add_argument('--compat-launcher-parent', type=int, default=0)
     args = parser.parse_args()
     try:
         root = _plan_root(args.plan)
@@ -1346,9 +1423,11 @@ def main():
         print(str(exc), file=sys.stderr)
         return 1
     plan, parents_exited = {}, False
+    preserve_pending = False
     try:
         wait_for_exit(args.parent)
         wait_for_exit(args.launcher_parent)
+        wait_for_exit(args.compat_launcher_parent)
         parents_exited = True
         _, plan = _read_plan(args.plan)
         result = apply_update(args.plan)
@@ -1381,11 +1460,13 @@ def main():
         except (OSError, ValueError, KeyError, TypeError):
             pass
         code = _classify_apply_error(exc)
+        rolled_back = bool(getattr(exc, 'rolled_back', False))
+        preserve_pending = _should_preserve_pending(code, rolled_back=rolled_back, touched=rolled_back)
         result = {
             'state': 'failed',
             'error_code': code,
             'reason': code,
-            'rolled_back': bool(getattr(exc, 'rolled_back', False)),
+            'rolled_back': rolled_back,
             'error': str(exc),
             'version': version,
             'installed_version': installed_ver,
@@ -1393,7 +1474,8 @@ def main():
         failed_rb = getattr(exc, 'rollback_failed_files', None)
         if failed_rb:
             result['rollback_failed_files'] = list(failed_rb)[:32]
-    _clear_pending(root, args.plan)
+    if not preserve_pending:
+        _clear_pending(root, args.plan)
     _write_result(root, result)
     launcher = root / 'VWA.exe'
     if parents_exited and launcher.is_file():

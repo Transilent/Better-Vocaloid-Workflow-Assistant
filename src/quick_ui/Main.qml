@@ -498,7 +498,7 @@ ApplicationWindow {
                             enabled: !!pendingUpdateBanner.up.pending_banner_visible && !pendingUpdateBanner.up.work_busy
                             implicitHeight: Math.round(28 * theme.scale)
                             text: window.t("立即重启并安装")
-                            onClicked: { window.discardChorusOnExit = true; window.controller.support.applyUpdate() }
+                            onClicked: window.controller.support.applyUpdate()
                         }
                         UiButton {
                             objectName: "pendingUpdateLaterButton"
@@ -1184,6 +1184,9 @@ ApplicationWindow {
             if (window.closingAnimRunning) return
             window.closingAfterTask = true
             window.close()
+        }
+        function onUpdateExitNeedsDecision() {
+            exitDialogs.openChorusExit()
         }
     }
 

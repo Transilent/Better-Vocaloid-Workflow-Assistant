@@ -317,10 +317,12 @@ class SettingsState:
                 self.release.get('available')
                 and not self.release.get('update')
                 and self.release.get('version')
+                and self.release.get('status') not in ('metadata_unavailable', 'metadata_invalid', 'signature_invalid')
                 and not self.restart_pending
                 and not self.release.get('pending_plan')
                 and self.installed_quick_frontend()
             ),
+            'release_status': str(self.release.get('status') or ''),
             'is_runtime_patch': bool(isinstance(self.release.get('update'), dict)
                                      and self.release['update'].get('kind') == 'runtime_patch'),
             'full_package_required': bool(self.release.get('full_package_required')),
@@ -558,6 +560,7 @@ class SettingsState:
         installed_channel = str(self.release.get('installed_channel') or updater.current_channel())
         requested_channel = str(self.release.get('requested_channel') or self.values.get('update_channel', 'stable'))
         awaiting_graduation = bool(self.release.get('awaiting_stable_graduation'))
+        metadata_status = str(self.release.get('status') or '')
         if available:
             if target_channel == 'beta':
                 heading = f'发现内测版 {version}'
@@ -573,6 +576,10 @@ class SettingsState:
                     else ''
                 )
                 msg = f'{heading}{kind_label}。'
+            elif metadata_status == 'metadata_unavailable':
+                msg = f'{heading}，但暂时无法读取更新清单（网络波动或下载源暂不可用）。请切换下载源或稍后重试。'
+            elif metadata_status == 'metadata_invalid':
+                msg = f'{heading}，但更新清单格式异常。请切换下载源后重新检查更新。'
             elif self.release.get('full_package_required') and full_notice:
                 msg = f'{heading}（需要全量更新）：{full_notice}'
             else:
@@ -583,8 +590,14 @@ class SettingsState:
             msg = '当前已是最新内测版。'
         else:
             msg = '暂无可用更新。'
+        next_error_code = (
+            'network_error' if metadata_status == 'metadata_unavailable'
+            else 'package_integrity_failed' if metadata_status == 'metadata_invalid'
+            else ''
+        )
         self.update.update(
             update_state='available' if available else 'current',
+            error_code=next_error_code,
             update_open=available and not will_silent_download and not self.large_update_available and (
                 not startup or appearance_state.reminder_due(version, self.preferences)
             ),

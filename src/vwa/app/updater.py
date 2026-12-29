@@ -138,6 +138,30 @@ def compatible_update(inventory, *, root=None):
     return None
 
 
+def channel_sources(source):
+    """Return ordered static channels.json endpoints independently of reader identity."""
+    source = normalize_source(source)
+    if source == 'direct':
+        return (CHANNELS_URL,)
+    if source in ('auto', 'modelscope'):
+        return (MODELSCOPE_CHANNELS_URL, CHANNELS_URL)
+    return (CHANNELS_URL, MODELSCOPE_CHANNELS_URL)
+
+
+def _release_status(release):
+    if not release.get('available'):
+        return 'up_to_date'
+    explicit = release.get('status')
+    if explicit in ('metadata_unavailable', 'metadata_invalid', 'signature_invalid', 'setup_required',
+                    'incompatible_runtime', 'downloadable'):
+        return explicit
+    if isinstance(release.get('update'), dict):
+        return 'downloadable'
+    if release.get('full_package_required') is True:
+        return 'setup_required'
+    return 'incompatible_runtime'
+
+
 def normalize_release(release):
     """Keep availability, downloadable payload and release notes on one source of truth."""
     if not isinstance(release, dict):
@@ -151,10 +175,12 @@ def normalize_release(release):
             result['notes'] = ''
         result['full_package_required'] = False
         result['full_package_notice'] = ''
+        result['metadata_error'] = ''
     elif result.get('full_package_required') is True:
         result['update'] = None
     if not isinstance(result.get('update'), dict):
         result['update'] = None
+    result['status'] = _release_status(result)
     return result
 
 
@@ -260,9 +286,17 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         inventory = json.loads(reader(inventory_url, source, **options))
     except InterruptedError:
         raise
-    except (OSError, json.JSONDecodeError):
+    except OSError as exc:
+        result['status'] = 'metadata_unavailable'
+        result['metadata_error'] = str(exc)
+        return normalize_release(result)
+    except json.JSONDecodeError as exc:
+        result['status'] = 'metadata_invalid'
+        result['metadata_error'] = str(exc)
         return normalize_release(result)
     if not isinstance(inventory, dict):
+        result['status'] = 'metadata_invalid'
+        result['metadata_error'] = '更新清单格式无效。'
         return normalize_release(result)
     if inventory.get('version') and inventory['version'] != version:
         raise ValueError('更新清单与发布版本不一致。')
@@ -272,7 +306,12 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         bases = mirror_records(inventory.get('mirror_bases', []), base=True, immutable=True)
         combined = {row['base_url']: row for row in (*entry['mirror_bases'], *bases)}
         inventory['mirror_bases'] = list(combined.values())[:16]
-    result['update'] = compatible_update(inventory)
+    try:
+        result['update'] = compatible_update(inventory)
+    except OSError as exc:
+        result['status'] = 'incompatible_runtime'
+        result['metadata_error'] = str(exc)
+        result['update'] = None
     if inventory.get('full_package_required') is True:
         result['full_package_required'] = True
         result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
@@ -280,12 +319,7 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
 
 
 def _discover_channel(source, reader, requested_channel):
-    if source == 'direct':
-        urls = (CHANNELS_URL,)
-    elif source == 'modelscope' or (source == 'auto' and reader is read_small):
-        urls = (MODELSCOPE_CHANNELS_URL, CHANNELS_URL)
-    else:
-        urls = (CHANNELS_URL, MODELSCOPE_CHANNELS_URL)
+    urls = channel_sources(source)
     for url in urls:
         try:
             selected = _select_channel_entry(json.loads(reader(url, source)), requested_channel)
@@ -298,15 +332,12 @@ def _discover_channel(source, reader, requested_channel):
     return None
 
 
-def check_release(source='auto', reader=read_small, *, channel=None):
+def check_release(source='auto', reader=read_small, *, channel=None, check=None, timeout=None):
     """Read release metadata using static manifests first to avoid GitHub API rate limits.
 
-    - ``beta`` prefers the static dual-channel ``channels/channels.json`` manifest
-      (routed through normal release mirrors with zero REST API rate limit) and
-      falls back to ``releases/latest`` + REST API if the static manifest is not
-      yet published.
-    - ``stable`` prefers static ``releases/latest/download/release-assets.json``,
-      falling back to REST API and finally static ``channels/channels.json``.
+    - Routes explicitly by ``source`` (independent of whether ``reader`` is wrapped),
+      preferring ModelScope static ``channels/channels.json`` for ``auto`` / ``modelscope``
+      and ``beta`` subscribers before falling back to GitHub static manifests and REST API.
     - Forward-only Strategy 1: channel switches never downgrade; beta installs
       switched back to ``stable`` report ``awaiting_stable_graduation=True`` until
       a higher stable release ships.
@@ -314,21 +345,34 @@ def check_release(source='auto', reader=read_small, *, channel=None):
     source = normalize_source(source)
     requested_channel = normalize_channel(channel if channel is not None else current_channel())
     allow_pre = requested_channel != 'stable'
+    using_default_reader = reader is read_small
 
-    if reader is read_small:
+    if using_default_reader and (check is not None or timeout is not None):
+        def _bound_reader(url, route, **kwargs):
+            opts = dict(kwargs)
+            if timeout is not None:
+                opts.setdefault('timeout', timeout)
+            if check is not None:
+                opts.setdefault('check', check)
+            return read_small(url, route, **opts)
+        active_reader = _bound_reader
+    else:
+        active_reader = reader
+
+    if using_default_reader:
         from vwa.app import velopack_bridge
         if velopack_bridge.is_velopack_install():
-            return normalize_release(velopack_bridge.check_update(source, channel=requested_channel))
+            return normalize_release(velopack_bridge.check_update(source, channel=requested_channel, check=check))
 
-    if allow_pre or source == 'modelscope' or (source == 'auto' and reader is read_small):
-        selected = _discover_channel(source, reader, requested_channel)
+    if allow_pre or source in ('auto', 'modelscope'):
+        selected = _discover_channel(source, active_reader, requested_channel)
         if selected is not None:
-            return _release_from_channel_entry(selected, source, reader, requested_channel)
+            return _release_from_channel_entry(selected, source, active_reader, requested_channel)
 
     inventory_url = RELEASES + '/latest/download/release-assets.json'
     parsed = {}
     try:
-        inventory = json.loads(reader(inventory_url, source))
+        inventory = json.loads(active_reader(inventory_url, source))
         parsed = _release_from_inventory(inventory, requested_channel=requested_channel)
         if not allow_pre and (parsed.get('version') or parsed.get('legacy')):
             return parsed
@@ -339,7 +383,7 @@ def check_release(source='auto', reader=read_small, *, channel=None):
 
     if allow_pre:
         try:
-            choices = json.loads(reader(API.removesuffix('/latest') + '?per_page=12', source))
+            choices = json.loads(active_reader(API.removesuffix('/latest') + '?per_page=12', source))
             release = max((row for row in choices if isinstance(row, dict) and not row.get('draft')),
                           key=lambda row: version_key(row['tag_name']))
         except (ValueError, KeyError, TypeError, OSError) as error:
@@ -350,13 +394,13 @@ def check_release(source='auto', reader=read_small, *, channel=None):
             return parsed
     else:
         try:
-            release = json.loads(reader(API, source))
+            release = json.loads(active_reader(API, source))
         except InterruptedError:
             raise
         except (OSError, ValueError, json.JSONDecodeError):
-            selected = _discover_channel(source, reader, requested_channel)
+            selected = _discover_channel(source, active_reader, requested_channel)
             if selected is not None:
-                return _release_from_channel_entry(selected, source, reader, requested_channel)
+                return _release_from_channel_entry(selected, source, active_reader, requested_channel)
             raise
     if release.get('draft') or (release.get('prerelease') and not allow_pre):
         raise ValueError('没有可用的正式版本。')
@@ -369,14 +413,29 @@ def check_release(source='auto', reader=read_small, *, channel=None):
               **_channel_metadata(version, target_ch, requested_channel)})
     if result['available']:
         try:
-            inventory = json.loads(reader(asset_url(version, 'release-assets.json'), source))
+            inventory = json.loads(active_reader(asset_url(version, 'release-assets.json'), source))
         except InterruptedError:
             raise
-        except (OSError, json.JSONDecodeError):
+        except OSError as exc:
+            result['status'] = 'metadata_unavailable'
+            result['metadata_error'] = str(exc)
+            return normalize_release(result)
+        except json.JSONDecodeError as exc:
+            result['status'] = 'metadata_invalid'
+            result['metadata_error'] = str(exc)
+            return normalize_release(result)
+        if not isinstance(inventory, dict):
+            result['status'] = 'metadata_invalid'
+            result['metadata_error'] = '更新清单格式无效。'
             return normalize_release(result)
         if inventory.get('version') and inventory['version'] != version:
             raise ValueError('更新清单与发布版本不一致。')
-        result['update'] = compatible_update(inventory)
+        try:
+            result['update'] = compatible_update(inventory)
+        except OSError as exc:
+            result['status'] = 'incompatible_runtime'
+            result['metadata_error'] = str(exc)
+            result['update'] = None
         if inventory.get('full_package_required') is True:
             result['full_package_required'] = True
             result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
@@ -631,5 +690,8 @@ def restart_to_apply(plan):
     pythonw = Path(load_config()['python']).with_name('pythonw.exe')
     command = [str(pythonw), '-B', str(plan.parent / 'apply_helper.py'), '--plan', str(plan),
                '--parent', str(os.getpid()), '--launcher-parent', environment_value('VWA_LAUNCHER_PID', '0')]
+    compat_pid = environment_value('VWA_COMPAT_LAUNCHER_PID', '0')
+    if str(compat_pid or '').isdigit() and int(compat_pid) > 0:
+        command.extend(['--compat-launcher-parent', str(int(compat_pid))])
     subprocess.Popen(command, cwd=ROOT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                      env=dict(os.environ, PYTHONUTF8='1', PYTHONNOUSERSITE='1'))

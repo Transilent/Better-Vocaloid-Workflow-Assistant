@@ -102,7 +102,8 @@ Item {
                     onClicked: {
                         root.shell.discardChorusOnExit = true
                         chorusExit.close()
-                        root.shell.close()
+                        if (root.controller.discardChorusAndConfirmClose())
+                            root.shell.close()
                     }
                 }
                 Item { Layout.fillWidth: true }

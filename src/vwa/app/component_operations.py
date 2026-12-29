@@ -205,8 +205,37 @@ def _builtin_row(check=None):
     try:
         # Check the actual audio feature. The legacy UI and installer files
         # in the core manifest are not requirements of the separation engine.
-        profile = dependency_profiles.status(['core'], file_filter=_SEPARATION_PAYLOAD.__contains__, check=check)['core']
-        report = check_dependencies.check(features={'core'}, tool_paths=_SEPARATION_TOOL_PATHS)
+        statuses = dependency_profiles.status(
+            ['core', 'uvr_inst', 'builtin'],
+            file_filter=_SEPARATION_PAYLOAD.__contains__,
+            check=check,
+        )
+        groups = [statuses[k] for k in ('core', 'uvr_inst', 'builtin') if isinstance(statuses.get(k), dict)]
+        if len(groups) == 1:
+            profile = groups[0]
+        else:
+            missing_files = [item for g in groups for item in (g.get('missing') or ())]
+            errors = [g.get('error') for g in groups if g.get('state') == 'error' or g.get('error')]
+            damaged = any(g.get('state') == 'damaged' for g in groups)
+            req_total = sum(_nonnegative_int(g.get('bytes')) for g in groups)
+            inst_total = sum(_nonnegative_int(g.get('installed_bytes')) for g in groups)
+            all_ready = bool(groups) and all(
+                bool(g.get('ready', g.get('state') == 'ready' and not g.get('missing')))
+                for g in groups
+            )
+            state_val = (
+                'error' if errors else 'ready' if all_ready else 'damaged' if damaged
+                else 'partial' if inst_total else 'missing'
+            )
+            profile = {
+                'bytes': req_total,
+                'installed_bytes': inst_total,
+                'missing': missing_files,
+                'state': state_val,
+                'ready': all_ready,
+                'error': errors[0] if errors else '',
+            }
+        report = check_dependencies.check(features={'core', 'uvr_inst', 'builtin'}, tool_paths=_SEPARATION_TOOL_PATHS)
     except InterruptedError:
         raise
     except Exception as exc:

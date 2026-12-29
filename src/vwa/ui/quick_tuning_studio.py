@@ -335,7 +335,14 @@ class QuickTuningStudioMixin:
                     self._measure_reference(self._studio_reference)
                 return
             self._reference_step, self._reference_points = value if error is None else (None, [])
-            self._studio_notice = '' if error is None else tr('未能读取参考音高。请选择清晰的人声文件并重试。')
+            if error is None:
+                self._studio_notice = ''
+            elif isinstance(error, FileNotFoundError) and any(
+                tok in str(error) for tok in ('音高分析模型', 'RMVPE', 'rmvpe')
+            ):
+                self._studio_notice = tr('缺少音高分析模型（RMVPE），请前往「模型与组件」一键安装后重试。')
+            else:
+                self._studio_notice = tr('未能读取参考音高。请选择清晰的人声文件并重试。')
             self.studioReferencePitchChanged.emit()
             self.changed.emit()
 

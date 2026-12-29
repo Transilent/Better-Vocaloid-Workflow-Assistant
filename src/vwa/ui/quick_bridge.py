@@ -154,6 +154,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     toastRequested = Signal(str, str)
     toastActionRequested = Signal(str, str, str, str)
     closeReady = Signal()
+    updateExitNeedsDecision = Signal()
     shellAppearanceChanged = Signal()
     shellStatusChanged = Signal()
     shellUpdateBannerChanged = Signal()
@@ -276,6 +277,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self.selectionChanged.connect(self.componentRailChanged)
         self._tasks = RowsModel(self, tuple((key, key) for key in ('jobId', 'title', 'statusText', 'summary', 'sourceText')))
         self._exit_when_idle = False
+        self._pending_update_apply = False
         self._closed = False
         self._warm_cancel = Event()
         self._warm_thread = None
@@ -481,7 +483,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         from vwa.state.workspace_settings import load_update_recovery
         if tour_due(load_preferences(data_root)):
             self.quickGuideRequested.emit()
-        if load_config(False).get('check_for_updates', True) or load_update_recovery(data_root):
+        if load_config(False).get('check_for_updates', True) or any(load_update_recovery(data_root).values()):
             self.support.begin_startup()
 
     def _offer_update_reminder(self):
@@ -655,7 +657,11 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             self._operation_timer.stop()
         self.operationActivityChanged.emit()
         if not self.hasActiveOperations and self._exit_when_idle and not self._closed:
-            self.closeReady.emit()
+            if self._pending_update_apply and (support := self.loaded_panel('support')) is not None:
+                if not support._finalize_pending_update_apply():
+                    self._exit_when_idle = False
+            else:
+                self.closeReady.emit()
 
     def report_problem(self, kind, error, *, route='', code='', raw='', exit_code=None, phase='', stderr_tail=None):
         self.journal.problem(
@@ -1334,8 +1340,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         data = self.state.draft
         draft = data.fields
         plan = self.state.component_plan
-        required = plan['components']
-        separator = next((key for key in required if key in ('builtin', 'duality_kara2', 'roformer', 'roformer_onnx')), '')
+        required = plan.get('allRequired') or plan['components']
+        separator = next((key for key in required if key in ('duality_kara2', 'roformer_onnx', 'roformer', 'builtin', 'uvr_inst')), '')
         if not separator:
             lines = [tr('使用导入的分轨')]
         elif separator == 'duality_kara2':
@@ -1355,26 +1361,6 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                 lines.append('TiFA')
         rows = {row['id']: row for row in self.state.rows}
         missing = list(plan['missingIds'])
-        if plan['ready']:
-            core = ['ffmpeg']
-            if separator == 'builtin':
-                core.append('uvr_inst')
-            if data.injecting:
-                core.append('rmvpe')
-                if draft['project_formats']:
-                    core.append('export_engine')
-            elif draft['target'] != 'separation':
-                core.extend(('game', 'rmvpe'))
-                if draft['project_formats']:
-                    core.append('export_engine')
-                if draft['recognize_lyrics']:
-                    core.append('tifa')
-                    if draft['language'] == 'ja':
-                        core.extend(('romaji_asr', 'kashi_g2p'))
-            missing.extend(key for key in core if key in rows and rows[key]['status'] in ('missing', 'partial', 'damaged'))
-            missing = list(dict.fromkeys(missing))
-            if 'uvr_inst' in missing and 'builtin' in missing and rows.get('builtin', {}).get('status') == 'ready':
-                missing.remove('builtin')
         return {**plan, 'missingIds': missing, 'summary': ' · '.join(lines), 'missingComponents': [
             {
                 'id': key,
@@ -1595,6 +1581,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         """Save all active workspace drafts/projects, cleanly stop running work, and exit."""
         if not self._save_all_and_flush(notify=False):
             self._exit_when_idle = False
+            self._pending_update_apply = False
             self.pushToast(tr('保存失败，未关闭窗口，请检查文件权限或磁盘空间。'), 'error')
             return False
         self._exit_when_idle = True
@@ -1616,13 +1603,29 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             if lane is not self._work or not self.preparationBusy:
                 lane.cancel()
         if not self.hasActiveOperations and not self.mixPreviewLoading:
+            if self._pending_update_apply and (support := self.loaded_panel('support')) is not None:
+                if not support._finalize_pending_update_apply():
+                    self._exit_when_idle = False
+                    return False
+                return True
             self.closeReady.emit()
+        return True
+
+    @Slot(result=bool)
+    def discardChorusAndConfirmClose(self):
+        """Finalize an explicit user discard from the Chorus exit dialog (including pending update apply)."""
+        if self._pending_update_apply and (support := self.loaded_panel('support')) is not None:
+            self._preparation_writes.flush(SHUTDOWN_TIMEOUT)
+            support.flushSettings(SHUTDOWN_TIMEOUT)
+            support._finalize_pending_update_apply()
+            return False
         return True
 
     @Slot()
     def cancelPendingExit(self):
         """Clear sticky exit-when-idle intent after user cancels an exit confirmation."""
         self._exit_when_idle = False
+        self._pending_update_apply = False
 
     @Slot()
     def cancelAndClose(self):
@@ -1651,7 +1654,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self.audio_focus.close()
         self.piano_tone.stop()
         deadline = monotonic() + max(0.0, float(timeout))
-        warm = self._warm_thread
+        warm = getattr(self, '_warm_thread', None)
         if warm is not None and warm.is_alive():
             warm.join(timeout=max(0.0, min(2.0, deadline - monotonic())))
         self._task_safety_timer.stop()

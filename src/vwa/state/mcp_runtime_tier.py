@@ -77,6 +77,37 @@ def require(tier, name, action=None):
         raise RuntimeRequiredError(component)
 
 
+def check_tool_capabilities(name, payload=None):
+    """Evaluate desktop component readiness for an MCP tool call via CapabilityRegistry."""
+    from vwa.app.capability_inventory import probe_inventory
+    from vwa.app.capability_registry import DEFAULT_CAPABILITY_REGISTRY, CapabilityRequest, Requirement
+
+    if name == 'run_preparation' and isinstance(payload, dict):
+        from vwa.preparation.preparation_capabilities import evaluate_preparation, preparation_request
+        stages = {'audio', 'separation', 'midi', 'exports'}
+        if payload.get('imported_stems') or payload.get('voice_mode') == 'import':
+            stages.discard('separation')
+        if payload.get('target') == 'separation':
+            stages.discard('midi')
+            stages.discard('exports')
+        req = preparation_request(payload, stages)
+        inv = probe_inventory(r.component_id for r in req.requirements)
+        return evaluate_preparation(payload, stages, inv).to_dict()
+    if name == 'analyze_and_correct_chorus':
+        req = CapabilityRequest('chorus', 'analyze', (Requirement('rmvpe', stage='chorus'),))
+        inv = probe_inventory(('rmvpe',))
+        return DEFAULT_CAPABILITY_REGISTRY.plan(req, inv).to_dict()
+    if name == 'export_mixdown':
+        req = CapabilityRequest('mixdown', 'export', (Requirement('ffmpeg', stage='mixdown'),))
+        inv = probe_inventory(('ffmpeg',))
+        return DEFAULT_CAPABILITY_REGISTRY.plan(req, inv).to_dict()
+    if name == 'convert_score_project':
+        req = CapabilityRequest('converter', 'convert', (Requirement('export_engine', stage='convert'),))
+        inv = probe_inventory(('export_engine',))
+        return DEFAULT_CAPABILITY_REGISTRY.plan(req, inv).to_dict()
+    return None
+
+
 def diagnostics_summary(scope, server_version):
     from vwa.app.common import output_directory
 
@@ -85,14 +116,21 @@ def diagnostics_summary(scope, server_version):
     root = desktop_root()
     operations = []
     world = False
+    components_ready = {}
     if scope.tier == FULL:
         from vwa.analysis.expression_component import status
+        from vwa.app.capability_inventory import probe_inventory
         from vwa.app.operation_diagnostics import journal_for, support_lines
         from vwa.app.updater import current_version
 
         world = bool(status().get('ready'))
         operations = list(support_lines(journal_for().history()))
         server_version = current_version()
+        try:
+            inv = probe_inventory(('ffmpeg', 'export_engine', 'duality_kara2', 'uvr_inst', 'game', 'rmvpe', 'tifa', 'romaji_asr', 'kashi_g2p', 'chinese'))
+            components_ready = {cid: (h.state == 'ready') for cid, h in inv.items()}
+        except (OSError, ValueError, RuntimeError):
+            components_ready = {}
 
     def writable(path):
         while path and not path.exists() and path != path.parent:
@@ -103,6 +141,7 @@ def diagnostics_summary(scope, server_version):
                 effective_jobs_dir=str(jobs), effective_exchange_root=str(exchange) if exchange else None,
                 app_root=str(APP_ROOT), desktop_root=str(root) if root else None,
                 world_ready=world, export_runtime_ready=export_runtime(root or APP_ROOT) is not None,
+                components_ready=components_ready,
                 writable_check=dict(jobs_dir=writable(jobs), exchange_root=writable(exchange)))
 
 

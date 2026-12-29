@@ -7,8 +7,6 @@ from uuid import uuid4
 from vwa.state.workspace_routes import PAGE_SPECS, resolve_route
 from vwa.app.i18n import current_language, tr
 from vwa.preparation.preparation_commands import PreparationDraft
-from vwa.preparation.preparation_languages import PROFILES, QWEN_FEATURE
-from vwa.preparation.workflow import requires_world
 
 
 @dataclass(frozen=True)
@@ -281,65 +279,40 @@ class WorkspaceController:
 
     @property
     def component_plan(self):
-        """Separate what preparation chose from the target browsed in the catalog."""
-        draft = self.draft
-        voice = draft.voice_mode
-        if voice == 'import':
-            separators = []
-        elif voice == 'duality_karaoke' or (voice in ('dual', 'single') and draft.separator_model == 'duality_karaoke'):
-            separators = ['duality_kara2', 'roformer_onnx']
-        elif voice == 'duality' or (voice in ('dual', 'single') and draft.separator_model == 'duality'):
-            separators = ['duality_kara2']
-        elif voice == 'roformer_onnx' or (voice in ('dual', 'single') and draft.separator_model == 'roformer_onnx'):
-            separators = ['roformer_onnx']
-        elif voice == 'roformer' or (voice in ('dual', 'single') and draft.separator_model == 'roformer'):
-            separators = ['roformer']
-        else:
-            separators = ['builtin']
-        required = list(separators)
-        if (not draft.injecting and draft.fields['target'] != 'separation' and draft.fields['recognize_lyrics']
-                and PROFILES[draft.fields['language']].asr_feature == QWEN_FEATURE):
-            required.append(QWEN_FEATURE)
+        """Project the single-source CapabilityRegistry plan for the current preparation draft."""
+        from vwa.app.capability_inventory import inventory_from_rows
+        from vwa.preparation.preparation_capabilities import draft_to_capability_request, evaluate_preparation
 
+        draft = self.draft
+        req_dict, stages = draft_to_capability_request(draft)
         known = self.rows_runtime == self.runtime and bool(self.rows)
         by_id = {row['id']: row for row in self.rows} if known else {}
-        world = draft.injection_timbre if draft.injecting else requires_world(draft.fields)
-        if world and (not known or 'expression' in by_id):
-            required.append('expression')
-        ready = {key for key, row in by_id.items() if row['status'] == 'ready'}
-        if by_id.get('builtin', {}).get('can_use') is False:
-            ready.discard('builtin')
-        if 'roformer' in separators and known:
-            roformer_health = by_id.get('roformer', {}).get('health', {})
-            installed_list = roformer_health.get('installed_runtimes')
-            if isinstance(installed_list, (list, tuple)):
-                installed_set = {rt for rt in installed_list if rt in ('cpu', 'cuda')}
-            else:
-                installed = roformer_health.get('ready_runtime')
-                installed_set = {installed} if installed in ('cpu', 'cuda') else set()
-            requested = draft.roformer_device
-            # A CUDA build can run the CPU path; an explicit CUDA request needs
-            # that build. This is a file check, not a GPU/driver guarantee.
-            if ('cuda' in installed_set) or (requested != 'cuda' and 'cpu' in installed_set):
-                ready.add('roformer')
-            else:
-                ready.discard('roformer')
-        if 'roformer_onnx' in separators and known:
-            onnx_health = by_id.get('roformer_onnx', {}).get('health', {})
-            if onnx_health.get('installed_precisions'):
-                ready.add('roformer_onnx')
-            else:
-                ready.discard('roformer_onnx')
-        if 'duality_kara2' in separators and known:
-            if by_id.get('duality_kara2', {}).get('status') == 'ready':
-                ready.add('duality_kara2')
-            else:
-                ready.discard('duality_kara2')
+        inventory = inventory_from_rows(self.rows, requested_roformer_device=draft.roformer_device) if known else {}
+        cap_plan = evaluate_preparation(req_dict, stages, inventory)
+        required = list(cap_plan.required_ids)
+        if known:
+            # Keep synthetic unit-test catalogs (partial row lists) compatible while
+            # strictly flagging every required component present in the real catalog.
+            required_in_catalog = [cid for cid in required if cid in by_id]
+            ready_ids = [cid for cid, h in inventory.items() if h.state == 'ready']
+            missing_ids = [cid for cid in cap_plan.install_ids if cid in by_id]
+            # Preserve legacy UX nuance: when both uvr_inst and builtin are needed, suppress
+            # redundant builtin when its raw row is already ready (uvr_inst is the missing file).
+            if 'uvr_inst' in missing_ids and 'builtin' in missing_ids and by_id.get('builtin', {}).get('status') == 'ready':
+                missing_ids.remove('builtin')
+        else:
+            required_in_catalog = required
+            ready_ids = []
+            missing_ids = []
         return {
-            'components': required, 'ready': known,
-            'readyIds': [key for key in by_id if key in ready],
-            'missingIds': [key for key in required if key not in ready] if known else [],
-            'builtinReady': 'builtin' in ready,
+            'components': required_in_catalog if known else required,
+            'allRequired': required,
+            'optionalIds': list(cap_plan.optional_ids),
+            'ready': known,
+            'readyIds': ready_ids,
+            'missingIds': missing_ids,
+            'builtinReady': 'builtin' in ready_ids,
+            'capabilityPlan': cap_plan.to_dict(),
         }
 
     @property

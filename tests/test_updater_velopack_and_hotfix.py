@@ -101,9 +101,42 @@ class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
             )
 
     def test_p0_quick_support_reader_lambda_accepts_mirror_bases(self):
-        # Verify quick_support._check passes **kwargs through to read_small (no TypeError on mirror_bases)
-        source = (ROOT / "src" / "vwa" / "ui" / "quick_support.py").read_text(encoding="utf-8")
-        self.assertIn("reader=lambda url, route, **kwargs: read_small(url, route, timeout=5, check=stop.is_set, **kwargs)", source)
+        # Wave 0: GUI check_release must route auto+stable to ModelScope channels.json first
+        # even when a wrapped/custom reader or timeout/check kwargs are supplied.
+        seen_urls = []
+        channels_payload = json.dumps({
+            "schema": 1,
+            "channels": {
+                "stable": {
+                    "version": "9.9.9",
+                    "channel": "stable",
+                    "notes": "mirror-first",
+                    "mirror_bases": [{
+                        "id": "modelscope",
+                        "base_url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/" + ("a" * 40) + "/v9.9.9",
+                        "priority": 5,
+                        "region": "cn",
+                    }],
+                }
+            },
+        })
+        assets_payload = json.dumps({"version": "9.9.9", "channel": "stable", "full_package_required": True})
+
+        def wrapped_reader(url, route, **kwargs):
+            seen_urls.append((url, route, bool(kwargs.get("mirror_bases"))))
+            if url == updater.MODELSCOPE_CHANNELS_URL:
+                return channels_payload
+            if url.endswith("release-assets.json"):
+                return assets_payload
+            raise AssertionError(f"Unexpected fallback URL before ModelScope: {url}")
+
+        with patch.object(updater, "current_version", return_value="4.2.4"), \
+             patch.object(updater, "current_channel", return_value="stable"):
+            rel = updater.check_release("auto", reader=wrapped_reader, channel="stable")
+        self.assertEqual(seen_urls[0][0], updater.MODELSCOPE_CHANNELS_URL)
+        self.assertTrue(seen_urls[1][2], "release-assets.json request must receive mirror_bases")
+        self.assertEqual(rel["version"], "9.9.9")
+        self.assertEqual(rel["status"], "setup_required")
 
     def test_velopack_bridge_check_download_pending_apply_contract(self):
         with tempfile.TemporaryDirectory(prefix="vwa-stage2-bridge-", ignore_cleanup_errors=True) as tmp:

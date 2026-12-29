@@ -18,7 +18,6 @@ from vwa.state import storage, mcp_setup_helper as mcp
 from vwa.app import updater
 from vwa.app.updater_errors import classify_update_error, format_update_error
 from vwa.app.common import DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, environment_value, output_directory, registered_job_roots, resolve_component_path
-from vwa.preparation.download_sources import read_small
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import (
     LOG_DIR, clock_text, export_diagnostic_bundle, issue_diagnostics, issue_note_problem,
@@ -390,7 +389,7 @@ class QuickSupport(QObject):
             return False
         return self._refresh_activity_now()
 
-    def _apply_restart_plan(self):
+    def _launch_update_helper_and_close(self):
         if self.state.update_plan is None:
             self.state.invalidate_update_plan('更新计划已失效，请重新检查更新。')
             self.startupChanged.emit()
@@ -434,6 +433,49 @@ class QuickSupport(QObject):
         self.owner.closeReady.emit()
         return True
 
+    def _apply_restart_plan(self, *, from_auto_restart=False):
+        if self.state.update_plan is None:
+            self.state.invalidate_update_plan('更新计划已失效，请重新检查更新。')
+            self.startupChanged.emit()
+            return False
+        if not self.state.installed_quick_frontend():
+            self.state.invalidate_update_plan(
+                '当前运行入口未声明为 Quick 官方更新目标，请重新检查更新或从发布页获取完整包。')
+            self.startupChanged.emit()
+            return False
+        blockers = self._active_operation_names()
+        if blockers:
+            self.state.block_manual_restart(blockers)
+            self.startupChanged.emit()
+            return False
+        if bool(getattr(self.owner, 'chorusHasUnsavedChanges', False)):
+            if from_auto_restart:
+                self.state.defer_auto_restart('和声工程有未保存修改，已暂缓自动重启安装。')
+                self.startupChanged.emit()
+                return False
+            self.owner._pending_update_apply = True
+            self.state.update.update(
+                update_state='downloaded',
+                message='请先确认是否保存未保存的和声工程修改，再重启安装更新。',
+            )
+            self.startupChanged.emit()
+            if hasattr(self.owner, 'updateExitNeedsDecision'):
+                self.owner.updateExitNeedsDecision.emit()
+            return False
+        save_flush = getattr(self.owner, '_save_all_and_flush', None)
+        if callable(save_flush) and save_flush(notify=False) is False:
+            self.state.update.update(
+                update_state='downloaded',
+                message='保存当前草稿失败，已暂停重启安装；请检查磁盘空间或文件权限后重试。',
+            )
+            self.startupChanged.emit()
+            return False
+        return QuickSupport._launch_update_helper_and_close(self)
+
+    def _finalize_pending_update_apply(self):
+        self.owner._pending_update_apply = False
+        return QuickSupport._launch_update_helper_and_close(self)
+
     def _tick_auto_restart(self):
         if not self.state.auto_restart_active:
             self._restart_timer.stop()
@@ -448,7 +490,7 @@ class QuickSupport(QObject):
             return False
         self._restart_timer.stop()
         if apply_now:
-            self._apply_restart_plan()
+            self._apply_restart_plan(from_auto_restart=True)
         return apply_now
 
     @Property('QVariantMap', notify=diagnosticsChanged)
@@ -1402,8 +1444,9 @@ class QuickSupport(QObject):
                 return velopack_bridge.check_update(source, channel=channel, check=stop.is_set)
             return updater.check_release(
                 source,
-                reader=lambda url, route, **kwargs: read_small(url, route, timeout=5, check=stop.is_set, **kwargs),
                 channel=channel,
+                check=stop.is_set,
+                timeout=5,
             )
 
         self.discovery.start('update-check', run_check, complete)
@@ -1530,10 +1573,7 @@ class QuickSupport(QObject):
             self.state.invalidate_update_plan('更新计划已失效，请重新检查更新。')
             self.startupChanged.emit(); return
         self._restart_timer.stop(); self.state.auto_restart_active = False
-        save_flush = getattr(self.owner, '_save_all_and_flush', None)
-        if callable(save_flush):
-            save_flush(notify=False)
-        self._apply_restart_plan()
+        self._apply_restart_plan(from_auto_restart=False)
 
     def _import_legacy_folder(self, folder):
         from vwa.app.data_migration import is_legacy_flat_root, migrate_legacy_data
@@ -1584,7 +1624,8 @@ class QuickSupport(QObject):
 
     @Slot()
     def acknowledgeJustUpdated(self):
-        if self.state.acknowledge_just_updated(ROOT): self.startupChanged.emit()
+        if self.state.acknowledge_just_updated(effective_data_root(ROOT)):
+            self.startupChanged.emit()
 
     @Slot()
     def openRelease(self):

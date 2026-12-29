@@ -546,27 +546,28 @@ def validate_imported_stems(draft):
 
 
 def selected_component_issues(draft):
-    """Check only the optional components selected for this preparation."""
+    """Check optional/selected components using SeparationPlan as the single source of truth."""
+    from vwa.preparation.preparation_capabilities import draft_to_capability_request, separation_requirements
+
     data = draft.view
     issues = []
-    if draft.voice_mode == 'roformer' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'roformer'):
+    req, stages = draft_to_capability_request(draft)
+    sep_ids = {r.component_id for r in separation_requirements(req, stages)}
+    if 'roformer' in sep_ids:
         from vwa.app import optional_components
         if not optional_components.status()['ready']:
             issues.append('BS-RoFormer 尚未就绪。请安装组件，或改用内置分离。')
-    elif draft.voice_mode == 'roformer_onnx' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'roformer_onnx'):
-        from vwa.preparation import roformer_onnx_component
-        if not roformer_onnx_component.status()['ready']:
-            issues.append('BS-RoFormer ONNX 尚未就绪。请在模型与组件中单独下载，或改用内置分离。')
-    elif draft.voice_mode == 'duality' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'duality'):
+    if 'duality_kara2' in sep_ids:
         from vwa.preparation import roformer_onnx_component
         if not roformer_onnx_component.duality_status()['ready']:
             issues.append('Mel-Band RoFormer 三轨尚未就绪。请在模型与组件中安装，或改用内置分离。')
-    elif draft.voice_mode == 'duality_karaoke' or (draft.voice_mode in ('dual', 'single') and draft.separator_model == 'duality_karaoke'):
+    if 'roformer_onnx' in sep_ids:
         from vwa.preparation import roformer_onnx_component
-        if not roformer_onnx_component.duality_status()['ready']:
-            issues.append('Mel-Band RoFormer 三轨尚未就绪。请在模型与组件中安装，或改用内置分离。')
         if not roformer_onnx_component.status()['ready']:
-            issues.append('双段精修和声还需要 BS-RoFormer ONNX 组件，请在模型与组件中安装。')
+            if 'duality_kara2' in sep_ids:
+                issues.append('双段精修和声还需要 BS-RoFormer ONNX 组件，请在模型与组件中安装。')
+            else:
+                issues.append('BS-RoFormer ONNX 尚未就绪。请在模型与组件中单独下载，或改用内置分离。')
     needs_world = draft.injection_timbre if draft.injecting else workflow.requires_world(
         {**data, **workflow.expression_options(data)})
     if needs_world:

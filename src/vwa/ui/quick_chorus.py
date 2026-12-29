@@ -660,7 +660,12 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
                 if on_error is not None:
                     on_error(error)
             elif error is not None:
-                self._say(error, error=True)
+                if isinstance(error, FileNotFoundError) and any(
+                    tok in str(error) for tok in ('音高分析模型', 'RMVPE', 'rmvpe')
+                ):
+                    self._say('缺少音高分析模型（RMVPE），请前往「模型与组件」一键安装后再试。', error=True)
+                else:
+                    self._say(error, error=True)
                 if on_error is not None:
                     on_error(error)
             else:

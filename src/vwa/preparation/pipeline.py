@@ -1847,7 +1847,9 @@ def _run(job, until):
     enabled = {item[0] for item in steps}
     config = resolve_tools(request["tools"])
     keys = (['python', 'ffmpeg'] if enabled - {'metadata'} else []) + (['vocal2midi'] if 'midi' in enabled else [])
-    if 'separation' in enabled and not request.get('imported_stems'):
+    from vwa.preparation.preparation_capabilities import separation_uses_mdx
+    needs_mdx_vocals, needs_mdx_karaoke = separation_uses_mdx(request, enabled)
+    if needs_mdx_vocals:
         keys += ["mdx_model", "mdx_metadata"]
     status = read_preparation_status(job) or {"steps": {}}
     status["state"] = "running"
@@ -1879,7 +1881,7 @@ def _run(job, until):
         for key in keys:
             if not config.get(key) or not Path(config[key]).exists():
                 raise FileNotFoundError(f"工具路径不存在：{config.get(key, key)}（可编辑 config.json 后重做任务）")
-        if 'separation' in enabled and request.get("voice_mode") == "dual":
+        if needs_mdx_karaoke:
             for key in ("chorus_model", "chorus_metadata"):
                 if not config.get(key) or not resolve_component_path(config[key]).is_file():
                     raise FileNotFoundError(f"主唱/和声分离模型路径不存在：{config.get(key, key)}")

@@ -23,12 +23,12 @@ QWEN_MISSING_GUIDANCE = ('中文、粤语和英文歌词识别需要 Qwen3-ASR�
                          '下载可取消并继续。')
 
 
-def check(full=False, features=None, *, tool_paths=None):
+def check(full=False, features=None, *, tool_paths=None, core_only=False):
     started = time.monotonic()
     config = load_config()
     missing = []
-    selected = set(features) if features is not None else None
-    paths = tool_paths if tool_paths is not None else TOOL_PATHS if selected is None else ('python', 'ffmpeg')
+    selected = {'core'} if (core_only and features is None) else (set(features) if features is not None else None)
+    paths = tool_paths if tool_paths is not None else (TOOL_PATHS if selected is None else ('python', 'ffmpeg'))
     for key in paths:
         value = config.get(key)
         if not value or not Path(value).exists():
