@@ -23,6 +23,7 @@ $PngIconPath = Join-Path $RepoRoot 'assets\app.png'
 $ManifestPath = Join-Path $SrcDir 'app.manifest'
 $LockPath = Join-Path $RepoRoot 'packaging\webview2-sdk.lock.json'
 $PackPolicyPath = Join-Path $RepoRoot 'packaging\pack-policy.json'
+$SigningKeysPath = Join-Path $RepoRoot 'packaging\release-signing-keys.json'
 
 if (-not $Version) {
     $verJson = Get-Content -LiteralPath (Join-Path $RepoRoot 'packaging\version.json') -Raw | ConvertFrom-Json
@@ -157,6 +158,8 @@ $Sources = @(
     (Join-Path $SetupV2Dir 'RestartManager.cs'),
     (Join-Path $SetupV2Dir 'InstallLayout.cs'),
     (Join-Path $SetupV2Dir 'TransactionJournal.cs'),
+    (Join-Path $SetupV2Dir 'ManifestVerifier.cs'),
+    (Join-Path $SetupV2Dir 'UpdateEngine.cs'),
     (Join-Path $SetupV2Dir 'UninstallEngine.cs'),
     (Join-Path $SetupV2Dir 'SetupIpc.cs'),
     (Join-Path $SetupV2Dir 'WebViewBootstrap.cs')
@@ -182,6 +185,7 @@ $ArgsList = @(
     '/warn:4',
     ('/resource:{0},VwaMigration.Rules.json' -f (Join-Path $RepoRoot 'packaging\migration-rules.json')),
     ('/resource:{0},VwaSetup.PackPolicy.json' -f $PackPolicyPath),
+    ('/resource:{0},VwaSetup.ReleaseSigningKeys.json' -f $SigningKeysPath),
     ('/resource:{0},VwaSetup.WebView2Lock.json' -f $LockPath),
     ('/resource:{0},VwaSetup.AppIcon.png' -f $PngIconPath),
     ('/resource:{0},VwaSetup.Web.index.html' -f (Join-Path $WebDir 'index.html')),

@@ -74,7 +74,7 @@ class DualChannelUpdateTests(unittest.TestCase):
         }
 
         def reader(url, source):
-            if url == updater.CHANNELS_URL:
+            if url in (updater.MODELSCOPE_CHANNELS_URL, updater.CHANNELS_URL):
                 return json.dumps(channels_doc).encode("utf-8")
             if url.endswith("/v4.0.1/release-assets.json"):
                 return json.dumps({"version": "4.0.1", "channel": "stable"}).encode("utf-8")
@@ -91,6 +91,8 @@ class DualChannelUpdateTests(unittest.TestCase):
 
     def test_beta_switched_to_stable_waits_for_higher_stable_without_downgrade(self):
         def reader(url, source):
+            if url in (updater.MODELSCOPE_CHANNELS_URL, updater.CHANNELS_URL):
+                raise OSError("channels unavailable")
             if url.endswith("/latest/download/release-assets.json"):
                 return json.dumps({"version": "4.0.0", "channel": "stable", "release_notes": "stable"}).encode("utf-8")
             raise AssertionError(f"Unexpected URL: {url}")
@@ -117,6 +119,8 @@ class DualChannelUpdateTests(unittest.TestCase):
 
     def test_beta_switched_to_stable_graduates_when_stable_ships(self):
         def reader(url, source):
+            if url in (updater.MODELSCOPE_CHANNELS_URL, updater.CHANNELS_URL):
+                raise OSError("channels unavailable")
             if url.endswith("/latest/download/release-assets.json"):
                 return json.dumps({"version": "4.0.1", "channel": "stable", "release_notes": "stable"}).encode("utf-8")
             raise AssertionError(f"Unexpected URL: {url}")
@@ -148,7 +152,7 @@ class DualChannelUpdateTests(unittest.TestCase):
         def reader(url, source):
             if url.endswith("/latest/download/release-assets.json") or url == updater.API:
                 raise OSError("rate limited")
-            if url == updater.CHANNELS_URL:
+            if url in (updater.MODELSCOPE_CHANNELS_URL, updater.CHANNELS_URL):
                 return json.dumps(channels_doc).encode("utf-8")
             if url.endswith("/v4.0.2/release-assets.json"):
                 return json.dumps({"version": "4.0.2", "channel": "stable"}).encode("utf-8")

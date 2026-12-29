@@ -55,6 +55,20 @@ namespace VwaOnlineInstaller
             BackupsDir = Path.Combine(TxDir, "backups");
         }
 
+        public static TransactionJournal AttachExistingPlan(string installRoot, string txId, string kind)
+        {
+            var tx = new TransactionJournal(installRoot, txId, kind);
+            MigrationEngine.RetryIo(delegate
+            {
+                Directory.CreateDirectory(MigrationEngine.LongPath(tx.TxDir));
+                Directory.CreateDirectory(MigrationEngine.LongPath(tx.BackupsDir));
+            });
+            tx.Phase = "planned";
+            tx.FlushWal();
+            tx.AppendEvent("attached", "Attached prepared transaction plan", null);
+            return tx;
+        }
+
         public static TransactionJournal Begin(
             string installRoot,
             string kind,
@@ -386,55 +400,7 @@ namespace VwaOnlineInstaller
 
         public static int ExecutePreparedUpdateTransaction(string installRoot, string txId)
         {
-            string clean = Path.GetFullPath(DiskPlanner.StripExtendedPrefix(installRoot));
-            if (string.IsNullOrWhiteSpace(txId))
-                throw new ArgumentException("Missing --transaction <uuid>.");
-            string txDir = Path.Combine(clean, InstallLayout.MaintenanceSubdir, "transactions", txId);
-            string planPath = Path.Combine(txDir, "tx-plan.json");
-            if (!File.Exists(MigrationEngine.LongPath(planPath)))
-                throw new FileNotFoundException("Prepared update transaction plan not found: " + planPath, planPath);
-
-            var plan = Json.DeserializeObject(File.ReadAllText(MigrationEngine.LongPath(planPath), Encoding.UTF8).TrimStart('\uFEFF')) as Dictionary<string, object>;
-            if (plan == null) throw new InvalidDataException("Invalid tx-plan.json");
-
-            string stagedApp = ReleaseCatalog.GetString(plan, "staged_app_dir");
-            string targetVersion = ReleaseCatalog.GetString(plan, "target_version");
-            if (string.IsNullOrWhiteSpace(stagedApp))
-                stagedApp = Path.Combine(txDir, "staged-app");
-            if (!Directory.Exists(MigrationEngine.LongPath(stagedApp)))
-                throw new DirectoryNotFoundException("Staged update payload missing: " + stagedApp);
-
-            List<BlockingProcessInfo> blockers = RestartManager.InspectTargetDirectory(clean);
-            if (blockers.Count > 0)
-            {
-                RestartManager.RequestGracefulVwaExit(blockers, 6000);
-                blockers = RestartManager.InspectTargetDirectory(clean);
-                if (blockers.Count > 0)
-                    throw new IOException("Target installation is busy: " + RestartManager.FormatSummary(blockers));
-            }
-
-            var tx = new TransactionJournal(clean, txId, "apply_update");
-            tx.SetPhase("applying", "Applying prepared Protocol v2 update to v" + targetVersion);
-            try
-            {
-                string appDir = Path.Combine(clean, InstallLayout.AppSubdir);
-                tx.ExecuteAtomicReplace(stagedApp, appDir, true);
-
-                string stagedLauncher = Path.Combine(txDir, "VWA.exe");
-                if (File.Exists(MigrationEngine.LongPath(stagedLauncher)))
-                    tx.ExecuteAtomicReplace(stagedLauncher, Path.Combine(clean, InstallLayout.LauncherFile), false);
-
-                LayoutInspection insp = InstallLayout.Inspect(clean);
-                InstallLayout.WriteLayoutAndInstallMetadata(clean, insp.Mode, targetVersion, insp.InstalledPacks, insp.InstallId);
-                tx.CommitAndCleanupBackups();
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                tx.AppendEvent("apply_failed", ex.Message, null);
-                tx.Rollback();
-                throw;
-            }
+            return UpdateEngine.RunApplyUpdate(installRoot, txId, 0, 0, true, true);
         }
 
         private static void PruneOldCommittedTransactions(string installRoot, string keepTxId)

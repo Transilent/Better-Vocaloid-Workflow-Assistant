@@ -1,4 +1,4 @@
-"""Updater velopack and hotfix regression tests."""
+"""Updater, release orchestration, migration, and hotfix regression tests."""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,7 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from vwa.app import operation_diagnostics, updater, velopack_bridge
+from vwa.app import operation_diagnostics, updater
 from vwa.state.workspace_settings import SettingsState
 
 
@@ -81,18 +81,19 @@ class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
             vwa_io._VERSION_CACHE.invalidate((root / "version.json").resolve())
             self.assertIsNotNone(updater.compatible_update(inventory, root=root))
 
-    def test_p1_public_file_regex_covers_onnx_uvr_and_velopack_assets(self):
+    def test_p1_public_file_regex_covers_onnx_uvr_and_protocol_v2_assets(self):
         valid_names = (
             "bs_roformer_karaoke_frazer_becruily.fp16.onnx",
             "bs_roformer_karaoke_frazer_becruily.fp16_10s.onnx",
             "UVR-MDX-NET-Inst_HQ_3.onnx",
             "UVR_MDXNET_KARA_2.onnx",
-            "VWA-4.0.0-beta.4-full.nupkg",
-            "VWA-4.0.0-beta.5-delta.nupkg",
-            "VWA-win-Setup.exe",
-            "VWA-win-Portable.zip",
-            "releases.stable.json",
-            "releases.beta.json",
+            "VWA-Setup-4.3.0-x64.exe",
+            "VWA-Core-4.3.0-x64.zip",
+            "VWA-Delta-4.3.0-to-4.3.1.zip",
+            "release-assets.json",
+            "release-assets.json.sig",
+            "app-manifest.json",
+            "channels.json",
         )
         for name in valid_names:
             self.assertIsNotNone(
@@ -137,97 +138,6 @@ class Stage2VelopackAndUpdaterRegressionTests(unittest.TestCase):
         self.assertTrue(seen_urls[1][2], "release-assets.json request must receive mirror_bases")
         self.assertEqual(rel["version"], "9.9.9")
         self.assertEqual(rel["status"], "setup_required")
-
-    def test_velopack_bridge_check_download_pending_apply_contract(self):
-        with tempfile.TemporaryDirectory(prefix="vwa-stage2-bridge-", ignore_cleanup_errors=True) as tmp:
-            base = Path(tmp).resolve()
-            # Build a portable Velopack layout stub
-            (base / "Update.exe").write_bytes(b"stub")
-            (base / ".portable").write_text("", encoding="utf-8")
-            current = base / "current"
-            current.mkdir()
-            (current / "VWA.exe").write_bytes(b"stub")
-            self.assertTrue(velopack_bridge.is_velopack_install(current))
-            self.assertFalse(velopack_bridge.is_velopack_install(base))
-
-            # Mock VWA.exe JSON CLI responses to validate full Python bridge flow
-            check_stdout = json.dumps({
-                "ok": True,
-                "available": True,
-                "currentVersion": "4.0.0-beta.4",
-                "targetVersion": "4.0.0-beta.5",
-                "channel": "beta",
-                "isDelta": True,
-                "deltaCount": 1,
-                "downloadBytes": 8791,
-                "fullBytes": 22400000,
-                "notes": "Bug fixes",
-                "sourceBase": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/velopack/beta",
-                "routeTrace": ["FEED OK"],
-            })
-
-            class FakeCheckProc:
-                returncode = 0
-                def poll(self): return 0
-                def communicate(self, timeout=None): return check_stdout, ""
-                def terminate(self): pass
-                def kill(self): pass
-
-            with patch("subprocess.Popen", return_value=FakeCheckProc()), \
-                 patch.object(velopack_bridge, "_current_channel", return_value="beta"):
-                rel = velopack_bridge.check_update("auto", channel="beta", root=current)
-            self.assertTrue(rel["available"])
-            self.assertTrue(rel["velopack"])
-            self.assertEqual(rel["version"], "4.0.0-beta.5")
-            self.assertTrue(rel["update"]["is_delta"])
-            self.assertEqual(rel["update"]["download_bytes"], 8791)
-
-            # Download streaming progress + pending receipt
-            dl_lines = [
-                json.dumps({"event": "progress", "percent": 50, "done": 4395, "total": 8791}) + "\n",
-                json.dumps({"event": "ready", "ok": True, "version": "4.0.0-beta.5", "isDelta": True, "downloadedBytes": 8791}) + "\n",
-            ]
-
-            class FakeDownloadProc:
-                returncode = 0
-                stdout = iter(dl_lines)
-                stderr = type("S", (), {"read": lambda self: ""})()
-                def poll(self): return 0
-                def wait(self, timeout=None): return 0
-                def terminate(self): pass
-                def kill(self): pass
-
-            seen_progress = []
-            data_dir = base / "data"
-            with patch("subprocess.Popen", return_value=FakeDownloadProc()):
-                marker = velopack_bridge.download_update(
-                    rel,
-                    "auto",
-                    progress=lambda done, total, msg: seen_progress.append((done, total, msg)),
-                    root=current,
-                    data_root=data_dir,
-                )
-            self.assertTrue(marker.is_file())
-            self.assertEqual(marker.name, "velopack-pending.json")
-            self.assertTrue(any("增量更新" in m for _, _, m in seen_progress))
-
-            # pending_update discovers Velopack receipt
-            pending = updater.pending_update(data_dir)
-            self.assertIsNotNone(pending)
-            self.assertEqual(pending["version"], "4.0.0-beta.5")
-            self.assertEqual(pending["kind"], "velopack")
-
-            # apply_update invokes --vwa-update-apply and clears marker
-            class FakeApplyResult:
-                returncode = 0
-                stdout = json.dumps({"event": "applying", "ok": True, "version": "4.0.0-beta.5", "restart": True})
-                stderr = ""
-
-            with patch("subprocess.run", return_value=FakeApplyResult()) as run_mock:
-                res = velopack_bridge.apply_update(marker, root=current, data_root=data_dir)
-            self.assertTrue(res["ok"])
-            self.assertIn("--vwa-update-apply", run_mock.call_args.args[0])
-            self.assertIsNone(velopack_bridge.pending_velopack_update(data_dir))
 
 
 import hashlib
@@ -715,67 +625,15 @@ Write-Output 'CS_OVERLAY_E2E_OK'
 
 from unittest import mock
 
-
-from tools import build_velopack
 from vwa.app import data_migration, runtime_deps
 
 
-class Wave3AVelopackSecurityAndToolingTest(unittest.TestCase):
-    def test_modelscope_update_source_has_ssrf_and_immutable_guards(self):
-        src = (ROOT / "packaging/velopack-launcher/ModelScopeMirrorUpdateSource.cs").read_text(encoding="utf-8")
-        self.assertIn("AllowAutoRedirect = false", src)
-        self.assertIn("ValidateRedirectTarget", src)
-        self.assertIn("IsBlockedIpAddress", src)
-        self.assertIn("IsImmutableModelScopeUrl", src)
-        self.assertIn("VWA_MODELSCOPE_VELOPACK_COMMIT", src)
-        self.assertIn("MaxRedirects = 8", src)
-
-    def test_program_supports_require_immutable_modelscope_flag(self):
-        src = (ROOT / "packaging/velopack-launcher/Program.cs").read_text(encoding="utf-8")
-        self.assertIn("--require-immutable-modelscope", src)
-        self.assertIn("requireImmutableModelScopeAssets", src)
-
+class InstallerBytecodePrewarmTest(unittest.TestCase):
     def test_online_installer_has_bytecode_prewarm(self):
         src = (ROOT / "packaging/online-installer/DownloadEngine.cs").read_text(encoding="utf-8")
         self.assertIn("PrewarmBytecodeBestEffort", src)
         self.assertIn("PYTHONPYCACHEPREFIX", src)
         self.assertIn("compileall.compile_dir", src)
-
-    def test_build_velopack_has_no_hardcoded_poc_path_and_builds_immutable_feed(self):
-        src = (ROOT / "tools/build_velopack.py").read_text(encoding="utf-8")
-        self.assertNotIn("velopack-poc-20261206", src)
-        commit = "a" * 40
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            feed = Path(tmp) / "releases.beta.json"
-            feed.write_text(
-                json.dumps({
-                    "Assets": [
-                        {
-                            "FileName": "VWA-4.0.0-beta.5-full.nupkg",
-                            "SHA256": "deadbeef",
-                            "Size": 12345,
-                            "Type": "Full",
-                            "Version": "4.0.0-beta.5",
-                        }
-                    ]
-                }),
-                encoding="utf-8",
-            )
-            meta = build_velopack.build_immutable_feed_metadata(
-                feed,
-                commit_sha=commit,
-                channel="beta",
-            )
-            self.assertEqual(meta["modelscope_commit"], commit)
-            self.assertEqual(meta["channel"], "beta")
-            self.assertIn(f"/resolve/{commit}/velopack/beta", meta["feed_bases"][0])
-            self.assertEqual(len(meta["assets"]), 1)
-            with self.assertRaises(ValueError):
-                build_velopack.build_immutable_feed_metadata(
-                    feed,
-                    commit_sha="master",
-                    channel="beta",
-                )
 
 
 class Wave3AFirstRunMigrationTest(unittest.TestCase):

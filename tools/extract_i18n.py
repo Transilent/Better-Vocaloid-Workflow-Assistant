@@ -202,7 +202,7 @@ def file_to_domain(rel: str) -> str:
         "src/vwa/app/optional_components.py",
         "src/vwa/app/feature_components.py",
         "src/vwa/app/updater.py",
-        "src/vwa/app/velopack_bridge.py",
+        "src/vwa/app/release_signing.py",
         "src/vwa/app/data_migration.py",
         "src/vwa/app/mirror_probe.py",
         "src/vwa/app/http_transfer.py",

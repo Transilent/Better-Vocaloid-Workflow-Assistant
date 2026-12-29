@@ -317,6 +317,31 @@ def _verify_runtime_patch(catalog, folder, asset, runtime_sha):
             raise ValueError('Runtime patch must contain the verified target manifest')
 
 
+def _verify_v2_section(catalog, folder, v2):
+    if not isinstance(v2, dict):
+        raise ValueError('Protocol v2 section must be a JSON object')
+    if v2.get('schema') != 2 or v2.get('layout_schema') != 2 or v2.get('product') != 'Transilent.VWA':
+        raise ValueError('Invalid Protocol v2 schema, layout_schema, or product')
+    if v2.get('platform') != 'windows-x64':
+        raise ValueError('Invalid Protocol v2 platform')
+    for key in ('setup', 'app_manifest', 'core_archive', 'program_update', 'pack_catalog'):
+        asset = v2.get(key)
+        if asset is not None:
+            _verified_asset(folder, asset)
+    deltas = v2.get('deltas', [])
+    if not isinstance(deltas, list):
+        raise ValueError('v2.deltas must be a list')
+    seen_bases = set()
+    for delta in deltas:
+        _verified_asset(folder, delta)
+        base_sha = str(delta.get('base_manifest_sha256') or '').strip().lower()
+        if not re.fullmatch(r'[a-f0-9]{64}', base_sha):
+            raise ValueError('v2 delta missing valid base_manifest_sha256')
+        if base_sha in seen_bases:
+            raise ValueError('Duplicate v2 delta base_manifest_sha256')
+        seen_bases.add(base_sha)
+
+
 def verify_catalog_assets(catalog, folder, *, target_manifest=None):
     folder = Path(folder).resolve()
     if 'mirror_bases' in catalog:
@@ -348,6 +373,8 @@ def verify_catalog_assets(catalog, folder, *, target_manifest=None):
         _validate_portable_variants(folder, variants, runtime_sha)
     if 'archive' in catalog:
         _portable_variant_record(folder, 'full', catalog, runtime_sha)
+    if 'v2' in catalog:
+        _verify_v2_section(catalog, folder, catalog['v2'])
     return catalog
 
 
@@ -515,7 +542,7 @@ def stamp_mirrors(folder, version, mirror_bases, *, output='release-assets.json'
 def build(folder, version, *, program_update=None, runtime_patches=(), portable_variants=None,
           notes='', output='release-assets.json', target_manifest=None, mirror_bases=None,
           channel=None, channels_manifest=None, min_inplace_version='4.0.0',
-          full_package_required=False, full_package_notice=''):
+          full_package_required=False, full_package_notice='', v2=None):
     folder = Path(folder).resolve()
     metadata = json.loads((ROOT / 'packaging/version.json').read_text(encoding='utf-8'))
     resolved_channel = _infer_channel(version, channel)
@@ -534,6 +561,8 @@ def build(folder, version, *, program_update=None, runtime_patches=(), portable_
         result['runtime_patches'] = list(runtime_patches)
     if portable_variants:
         result['portable_variants'] = portable_variants
+    if v2 is not None:
+        result['v2'] = v2
     verify_catalog_assets(result, folder, target_manifest=target_manifest)
     atomic_json(validate_destination(folder, output), result)
     if channels_manifest is not None:
@@ -563,6 +592,7 @@ def main(argv=None):
                      help='Omit portable_variants from release-assets.json to safely neutralize legacy beta.3/beta.4 broken migrators while VWA-Setup uses standalone portable-metadata-*.json')
     cli.add_argument('--full-package-required', action='store_true')
     cli.add_argument('--full-package-notice', default='')
+    cli.add_argument('--v2-manifest', type=Path, help='Optional JSON object describing the Protocol v2 payload section')
     cli.add_argument('--mirror-bases', type=Path, help='JSON list of public mirror base routes')
     cli.add_argument('--stamp-mirrors', action='store_true', help='Stamp existing release metadata using --mirror-bases')
     cli.add_argument('--target-manifest', type=Path)
@@ -611,7 +641,8 @@ def main(argv=None):
                    channel=args.channel, channels_manifest=args.channels_manifest,
                    notes=args.notes, min_inplace_version=args.min_inplace_version,
                    full_package_required=args.full_package_required,
-                   full_package_notice=args.full_package_notice)
+                   full_package_notice=args.full_package_notice,
+                   v2=load(args.v2_manifest) if args.v2_manifest else None)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

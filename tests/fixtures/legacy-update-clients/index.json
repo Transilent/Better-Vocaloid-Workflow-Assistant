@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "description": "Frozen update client contracts for shipped VWA v4.0.0 through v4.2.4 installations verifying zero-breakage cutover to v4.3.0+ Protocol v2.",
+  "clients": [
+    {
+      "version": "4.0.0",
+      "contract": "4.0.0/client_contract.py",
+      "channel": "stable",
+      "qt_version": "6.10.3",
+      "desktop_frontend": "quick",
+      "allowed_mirror_keys": ["id", "base_url", "priority", "region"]
+    },
+    {
+      "version": "4.2.4",
+      "contract": "4.2.4/client_contract.py",
+      "channel": "stable",
+      "qt_version": "6.10.3",
+      "desktop_frontend": "quick",
+      "allowed_mirror_keys": ["id", "base_url", "priority", "region"]
+    }
+  ]
+}

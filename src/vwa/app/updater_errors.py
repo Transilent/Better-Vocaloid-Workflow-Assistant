@@ -15,6 +15,8 @@ UPDATE_ERROR_CODES = frozenset({
     'runtime_changed',
     'target_not_newer',
     'version_too_old',
+    'signature_invalid',
+    'base_manifest_mismatch',
     'package_integrity_failed',
     'plan_invalid',
     'missing_plan_version',
@@ -83,6 +85,10 @@ def classify_update_error(exc: BaseException | str | None, *, default: str = 'ap
         return 'installation_busy'
     if any(token in text for token in ('界面或 Qt', 'Qt 版本', 'Qt 运行库')):
         return 'desktop_identity_mismatch'
+    if any(token in text for token in ('signature_invalid', '数字签名', '签名校验', '签名无效')):
+        return 'signature_invalid'
+    if 'base_manifest_mismatch' in low:
+        return 'base_manifest_mismatch'
     if any(token in text for token in ('基础运行库版本已改变', '当前运行库版本已变化', '与当前运行库不匹配', '源版本不匹配')):
         return 'runtime_changed'
     if '不高于当前安装版本' in text or 'target_not_newer' in low:
@@ -93,7 +99,7 @@ def classify_update_error(exc: BaseException | str | None, *, default: str = 'ap
         return 'package_integrity_failed'
     if any(token in text for token in ('更新计划', '暂存目录', '目标版本', '待安装计划', '版本号无效')):
         return 'plan_invalid'
-    if isinstance(exc, OSError) or any(token in text for token in ('网络', '下载源', '连接', '发布清单', '版本信息', 'Velopack')):
+    if isinstance(exc, OSError) or any(token in text for token in ('网络', '下载源', '连接', '发布清单', '版本信息')):
         return 'network_error'
     return default
 
@@ -130,6 +136,10 @@ def format_update_error(
         return tr('待安装的目标版本不高于当前已安装版本，已自动跳过，请重新检查更新。')
     if canonical == 'version_too_old':
         return tr('当前版本跨度较大，请前往发布页下载最新完整包升级（保留原数据目录即可）。')
+    if canonical == 'signature_invalid':
+        return tr('更新清单的数字签名校验未通过，已拒绝安装并阻止降级。请检查网络环境或稍后重试。')
+    if canonical == 'base_manifest_mismatch':
+        return tr('本机程序清单与增量更新基线不一致，请重新检查更新以获取完整核心更新。')
     if canonical == 'package_integrity_failed':
         return tr('更新包文件校验未通过或已被修改，请切换下载源后重新下载。')
     if canonical == 'plan_invalid':

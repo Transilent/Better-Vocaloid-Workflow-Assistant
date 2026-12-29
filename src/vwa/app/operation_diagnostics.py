@@ -111,12 +111,12 @@ _HOSTS = ('huggingface.co', 'hf.co', 'hf-mirror.com', 'modelscope.cn',
 _PUBLIC_FILE = re.compile(
     r'(?:bs_roformer_karaoke_frazer_becruily(?:\.ckpt|\.fp16(?:_10s)?\.onnx)|config\.yaml|'
     r'qwen3_asr_(?:encoder_(?:back|front)end\.fp16\.onnx|llm\.f16\.gguf)|'
-    r'VWA-(?:App-Update|Program-Update|Runtime-Upgrade|Runtime-Patch|Repair|Windows-x64)'
-    r'(?:-(?:Core|JPN|Full|CPU|CUDA))?(?:-v?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)?'
-    r'(?:-[a-f0-9]{8,64})?\.zip(?:\.\d{3})?|'
+    r'VWA-(?:App-Update|Program-Update|Runtime-Upgrade|Runtime-Patch|Repair|Windows-x64|Core|Delta)'
+    r'(?:-(?:Core|JPN|Full|CPU|CUDA|x64))?(?:-v?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?(?:-to-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)?)?'
+    r'(?:-x64)?(?:-[a-f0-9]{8,64})?\.zip(?:\.\d{3})?|'
+    r'VWA-Setup-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-x64\.exe|'
     r'VWA-Repair-[a-z0-9]+(?:[_-][a-z0-9]+){0,3}-[a-f0-9]{16}\.zip|'
-    r'VWA-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-(?:(?:win|stable|beta)-)?(?:full|delta)\.nupkg|'
-    r'VWA-(?:win|stable|beta)-(?:Setup\.exe|Portable\.zip)|releases\.(?:stable|beta)\.json|'
+    r'release-assets\.json(?:\.sig)?|app-manifest\.json|pack-manifest\.json|channels\.json|'
     r'UVR[_-][a-zA-Z0-9_.-]{1,96}\.onnx|mdx-model-data\.json|jizura-pv-\d+\.\d+\.\d+\.zip|'
     r'(?:pymss(?:_core)?|av|filelock|networkx|jinja2|markupsafe|fsspec|sympy|torch|pyworld|onnxruntime_webgpu)'
     r'-[0-9][a-zA-Z0-9_.+\-]{1,96}\.whl)\Z')

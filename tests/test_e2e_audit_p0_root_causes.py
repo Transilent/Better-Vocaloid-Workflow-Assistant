@@ -128,6 +128,9 @@ class TestE2EAuditP0RootCauses(unittest.TestCase):
             lib = comp / 'dependencies' / 'export' / 'libresvip'
             lib.mkdir(parents=True)
             (lib / '__init__.py').write_text('# stub\n', encoding='utf-8')
+            pyd = comp / 'dependencies' / 'export' / 'pydantic'
+            pyd.mkdir(parents=True)
+            (pyd / '__init__.py').write_text('# stub\n', encoding='utf-8')
             with patch.dict(os.environ, {'VWA_COMPONENTS_DIR': str(comp)}, clear=False):
                 os.environ.pop('VWA_EXPORT_RUNTIME', None)
                 found = export_runtime(root)

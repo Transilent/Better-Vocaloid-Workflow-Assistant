@@ -19,15 +19,14 @@ description: Run a VWA 4.x hotfix or beta release safely (version bump, two-stag
 3. **Verify & push**:
    ```powershell
    .\VWA.ps1 check
-   .\VWA.ps1 run-test test_release_gate_and_catalog test_updater_velopack_and_hotfix
+   .\VWA.ps1 run-test test_release_gate_and_catalog test_protocol_v2_and_signing test_updater_velopack_and_hotfix
    .\VWA.ps1 git --worktree vwa add -- <explicit files>
-   .\VWA.ps1 git --worktree vwa commit -m "chore(release): freeze VWA 4.0.5 stable hotfix"
+   .\VWA.ps1 git --worktree vwa commit -m "chore(release): freeze VWA 4.3.0 release"
    .\VWA.ps1 git --worktree vwa push origin HEAD:refs/heads/main HEAD:refs/heads/dev/workspace-20261026
    ```
-4. **Build & two-stage ModelScope mirror** (clear `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` in-process; write release notes via UTF-8 file to avoid PowerShell 5.1 codepage issues):
-   - Run `tools/release_orchestrator.py --version 4.0.5 --mode hotfix --channel stable --notes <utf8> --through ms_stage2 --skip-ci-check`.
-   - Confirm `MODELSCOPE-RECEIPT.json` records 40-char `rev_payload` and `rev_meta`, and `channels.json` has `stable.mirror_bases[0]` pinned to **`rev_meta`** (NOT `rev_payload`).
-   - Write user-facing `C:\vwa\outputs\releases\v4.0.5\RELEASE_NOTES.md` with the pinned `rev_payload` direct link for `VWA-Setup-4.0.5-x64.exe`.
+4. **Build, sign & two-stage ModelScope mirror** (clear `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` in-process; write release notes via UTF-8 file):
+   - Use `--mode cutover` for v4.3.0 or `--mode native` for v4.3.1+ with `--signing-key C:\vwa\workspace\tools\signing\vwa-release-01.private.xml`.
+   - Confirm `MODELSCOPE-RECEIPT.json` records 40-char `rev_payload` and `rev_meta`, `release-assets.json.sig` verifies against `packaging/release-signing-keys.json`, and `channels.json` stays `schema: 1` with `mirror_bases[0]` pinned to **`rev_meta`**.
 5. **Wait for GitHub CI** (`VWA CI` + `CodeQL Security Analysis`) to pass green on the exact pushed 40-char SHA (`gh run watch <id> --exit-status`).
 6. **Publish & verify live E2E**:
    - Resume `release_orchestrator.py` without `--through` (`gh_publish` → `sync_channels` → `live_verify` → `finalize`). Include `--update-winget` to finalize the local Setup checksum from `UPLOAD_MANIFEST.json`.

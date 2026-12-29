@@ -704,15 +704,12 @@ class UpdateStateConsistencyTests(unittest.TestCase):
         self.assertFalse(stage.exists())
         self.assertFalse(archive.exists())
 
-    def test_discard_pending_plan_finds_data_root_for_velopack_marker(self):
-        data_root = self.base / 'data-root'
-        marker = data_root / 'cache/updates/velopack-pending.json'
-        marker.parent.mkdir(parents=True)
-        marker.write_text('{"kind":"velopack","version":"4.0.6"}', encoding='utf-8')
-        app_root = self.base / 'app-root'
-        app_root.mkdir()
-        updater.discard_pending_plan(app_root, marker)
-        self.assertFalse(marker.exists())
+    def test_discard_pending_plan_removes_matching_pending_receipt(self):
+        plan, _stage, _archive = write_pending(self.root, '4.0.6')
+        receipt_path = self.root / 'cache/updates/pending.json'
+        self.assertTrue(receipt_path.is_file())
+        updater.discard_pending_plan(self.root, plan)
+        self.assertFalse(receipt_path.exists())
 
     @unittest.skipIf(QuickSupport is None, f'QuickSupport unavailable: {QUICK_IMPORT_ERROR}')
     def test_apply_failure_rolls_back_all_plan_state_and_cache(self):

@@ -430,6 +430,19 @@ namespace VwaOnlineInstaller
                     url => activeRoute = ReleaseCatalog.RouteLabel(url, plan.OverlayUpdate), overlayDemoted).ConfigureAwait(false);
             }
 
+            // Stage 1c: If Protocol v2 declares an app-manifest.json asset, download & SHA-256 verify it.
+            string appManifestPath = null;
+            if (plan.AppManifest != null)
+            {
+                ct.ThrowIfCancellationRequested();
+                appManifestPath = Path.Combine(cacheRoot, plan.AppManifest.Name);
+                var mfCandidates = ReleaseCatalog.CandidateUrls(plan.AppManifest, opts.RouteSource, isLocal);
+                var mfDemoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                await DownloadOnePartAsync(
+                    client, plan.AppManifest, appManifestPath, mfCandidates, opts, delegate (long _done) { }, ct,
+                    url => activeRoute = ReleaseCatalog.RouteLabel(url, plan.AppManifest), mfDemoted).ConfigureAwait(false);
+            }
+
             // Stage 3: Safe Zip64 extraction into staging dir + optional overlay hotfix + transactional install/upgrade
             string stagingDir = Path.Combine(parentDir, "." + Path.GetFileName(targetDir) + ".staging-" + Process.GetCurrentProcess().Id);
             if (Directory.Exists(MigrationEngine.LongPath(stagingDir))) MigrationEngine.SafeDeleteTree(stagingDir);
@@ -447,6 +460,17 @@ namespace VwaOnlineInstaller
                 {
                     emit(3, 95, 100, I18n.T("status_verifying"));
                     ApplyOverlayUpdateVerified(overlayPath, stagingDir, plan.Version, ct);
+                }
+                if (appManifestPath != null && File.Exists(MigrationEngine.LongPath(appManifestPath)))
+                {
+                    string stagedManifest = Path.Combine(stagingDir, "app-manifest.json");
+                    MigrationEngine.RetryIo(delegate { File.Copy(MigrationEngine.LongPath(appManifestPath), MigrationEngine.LongPath(stagedManifest), true); });
+                    if (opts.SplitLayout)
+                    {
+                        string mfJson = File.ReadAllText(MigrationEngine.LongPath(stagedManifest), Encoding.UTF8);
+                        AppManifest parsedMf = ManifestVerifier.ParseAndValidateAppManifest(mfJson);
+                        ManifestVerifier.VerifyAppDirectoryAgainstManifest(stagingDir, parsedMf);
+                    }
                 }
 
                 // Keep the verified archive in cacheRoot until Stage 4 succeeds so clicking "Retry"
@@ -567,12 +591,12 @@ namespace VwaOnlineInstaller
                     InstallLayout.EnsureSplitDirectories(targetDir);
                 }
 
-                // 2. Separate root VWA.exe from stagingDir so app/ stays pure immutable payload without duplicate VWA.exe
+                // 2. Copy root VWA.exe from stagingDir so both <InstallDir>\VWA.exe and app\VWA.exe stay consistent with app-manifest.json
                 string stagedLauncher = Path.Combine(stagingDir, InstallLayout.LauncherFile);
                 string tempLauncher = Path.Combine(tx.TxDir, "staged-VWA.exe");
                 if (File.Exists(MigrationEngine.LongPath(stagedLauncher)))
                 {
-                    MigrationEngine.RetryIo(delegate { File.Move(MigrationEngine.LongPath(stagedLauncher), MigrationEngine.LongPath(tempLauncher)); });
+                    MigrationEngine.RetryIo(delegate { File.Copy(MigrationEngine.LongPath(stagedLauncher), MigrationEngine.LongPath(tempLauncher), true); });
                 }
 
                 // 3. Move any bundled model directories out of stagingDir into persistent components-data/

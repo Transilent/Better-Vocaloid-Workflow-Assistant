@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import hashlib
-from http.server import SimpleHTTPRequestHandler
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -20,7 +18,6 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from mirror_http_fixture import LoopbackServer
 from tools import release_gate, release_orchestrator as orchestrator, verify_qml_bindings
 from vwa.app import component_catalog, component_operations
 from vwa.preparation import download_sources
@@ -259,10 +256,9 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertFalse(hasattr(chorus_pitch_dsp, "_rubberband"))
         self.assertIn(chorus_pitch_dsp.resolve_pitch_engine("r3"), ("signalsmith", "vwa"))
 
-        # 2. Isolated copy sync_version_metadata updates all ten version targets (incl. 4-file Winget manifest)
+        # 2. Isolated copy sync_version_metadata updates all eight version targets (incl. 4-file Winget manifest)
         with tempfile.TemporaryDirectory(prefix="vwa-stage3-sync-", ignore_cleanup_errors=True) as tmp:
             fake = Path(tmp).resolve()
-            (fake / "packaging" / "velopack-launcher").mkdir(parents=True)
             for rel in (
                 *release_gate.WINGET_FILES,
                 "server.json",
@@ -271,8 +267,6 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
                 "packaging/version.json",
                 "packaging/migration-rules.json",
                 "packaging/MigrationRules.cs",
-                "packaging/Directory.Build.props",
-                "packaging/velopack-launcher/VwaLauncher.csproj",
                 "pyproject.toml",
             ):
                 (fake / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -282,7 +276,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             res = release_gate.sync_version_metadata("4.0.0-beta.9", root=fake)
             self.assertEqual(res["version"], "4.0.0-beta.9")
             self.assertEqual(res["channel"], "beta")
-            self.assertEqual(len(res["updated"]), 10)
+            self.assertEqual(len(res["updated"]), 8)
             for rel in release_gate.WINGET_FILES:
                 self.assertIn("PackageVersion: 4.0.0-beta.9", (fake / rel).read_text(encoding="utf-8"))
             installer_text = winget_installer.read_text(encoding="utf-8")
@@ -372,65 +366,60 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             orchestrator._finalize_winget(root, "4.5.0")
 
     def test_release_gate_verify_artifacts_and_live_http_mirror_check(self):
+        if os.name != "nt":
+            self.skipTest("Windows .NET 4.8 RSA signing required")
+        from vwa.app import release_signing
         with tempfile.TemporaryDirectory(prefix="vwa-stage3-rel-", ignore_cleanup_errors=True) as tmp:
             rel_dir = Path(tmp).resolve()
-            full_bytes = b"FULL_NUPKG_CONTENT_" * 4000
-            delta_bytes = b"DELTA_NUPKG_CONTENT" * 100
-            full_path = rel_dir / "VWA-4.0.0-beta.4-beta-full.nupkg"
-            delta_path = rel_dir / "VWA-4.0.0-beta.4-beta-delta.nupkg"
-            full_path.write_bytes(full_bytes)
+            priv_xml = rel_dir / "ephemeral.private.xml"
+            keys_file = rel_dir / "keys.json"
+            pub = release_signing.generate_keypair_with_dotnet(priv_xml, key_id="test-k1")
+            keys_file.write_text(json.dumps({"schema": 1, "keys": [pub]}), encoding="utf-8")
+
+            setup_bytes = b"MZ_SETUP_V2_" * 100
+            delta_bytes = b"PK_DELTA_V2_" * 100
+            setup_path = rel_dir / "VWA-Setup-4.3.1-x64.exe"
+            delta_path = rel_dir / "VWA-Delta-4.3.0-to-4.3.1.zip"
+            setup_path.write_bytes(setup_bytes)
             delta_path.write_bytes(delta_bytes)
-            (rel_dir / "VWA-beta-Setup.exe").write_bytes(b"MZ_SETUP")
-            (rel_dir / "VWA-beta-Portable.zip").write_bytes(b"PK_PORTABLE")
-            feed = {
-                "Assets": [
-                    {
-                        "PackageId": "VWA",
-                        "Version": "4.0.0-beta.4",
-                        "Type": "Full",
-                        "FileName": full_path.name,
-                        "SHA256": hashlib.sha256(full_bytes).hexdigest(),
-                        "Size": len(full_bytes),
-                    },
-                    {
-                        "PackageId": "VWA",
-                        "Version": "4.0.0-beta.4",
-                        "Type": "Delta",
-                        "FileName": delta_path.name,
-                        "SHA256": hashlib.sha256(delta_bytes).hexdigest(),
-                        "Size": len(delta_bytes),
-                    },
-                ]
+            catalog_doc = {
+                "version": "4.3.1",
+                "channel": "stable",
+                "full_package_required": True,
+                "v2": {
+                    "schema": 2,
+                    "product": "Transilent.VWA",
+                    "platform": "windows-x64",
+                    "layout_schema": 2,
+                    "setup": {"name": setup_path.name, "bytes": len(setup_bytes), "sha256": hashlib.sha256(setup_bytes).hexdigest()},
+                    "deltas": [{
+                        "name": delta_path.name,
+                        "bytes": len(delta_bytes),
+                        "sha256": hashlib.sha256(delta_bytes).hexdigest(),
+                        "base_manifest_sha256": "a" * 64,
+                    }],
+                },
             }
-            (rel_dir / "releases.beta.json").write_text(json.dumps(feed), encoding="utf-8")
+            cat_path = rel_dir / "release-assets.json"
+            cat_path.write_text(json.dumps(catalog_doc, indent=2) + "\n", encoding="utf-8")
+            release_signing.sign_file_with_dotnet(cat_path, priv_xml, key_id="test-k1")
 
             # Reject unpinned ModelScope branch URL
             bad = release_gate.verify_release_artifacts(
                 rel_dir,
-                channel="beta",
+                channel="stable",
                 expect_delta=True,
-                mirror_base="https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/velopack/beta",
+                mirror_base="https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/v4.3.1",
+                keys_path=keys_file,
             )
             self.assertFalse(bad["ok"])
             self.assertTrue(any("40-char commit SHA" in e for e in bad["errors"]))
 
-            # Pass against a real local HTTP server
-            class QuietHandler(SimpleHTTPRequestHandler):
-                def __init__(self, *a, **kw):
-                    super().__init__(*a, directory=str(rel_dir), **kw)
-                def log_message(self, *_a):
-                    pass
-
-            srv = LoopbackServer(("127.0.0.1", 0), QuietHandler)
-            threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': .02}, daemon=True).start()
-            try:
-                # Local SimpleHTTPRequestHandler serves full files; test local verification & small-file mirror parity
-                ok_local = release_gate.verify_release_artifacts(rel_dir, channel="beta", expect_delta=True)
-                self.assertTrue(ok_local["ok"], ok_local)
-                self.assertTrue(ok_local["has_full"] and ok_local["has_delta"])
-            finally:
-                srv.shutdown()
-                srv.server_close()
+            ok_local = release_gate.verify_release_artifacts(
+                rel_dir, channel="stable", expect_delta=True, keys_path=keys_file,
+            )
+            self.assertTrue(ok_local["ok"], ok_local)
+            self.assertTrue(ok_local["has_setup"] and ok_local["has_delta"])
 
     def test_release_docs_parity_catches_stale_version_and_retired_tokens(self):
         with tempfile.TemporaryDirectory(prefix="vwa-docs-gate-", ignore_cleanup_errors=True) as tmp:
@@ -848,8 +837,9 @@ class Tier2InfraTests(unittest.TestCase):
             sums_text = Path(out_paths["sha256sums"]).read_text(encoding="ascii")
             assert "VWA-Windows-x64.zip" in sums_text and "sbom.cdx.json" in sums_text
 
-        # Velopack launcher, 4-file winget manifest, signing docs & pytest conftest presence
-        assert (APP / "packaging/velopack-launcher/VwaLauncher.csproj").is_file()
+        # Native launcher, release signing public keys, 4-file winget manifest, signing docs & pytest conftest presence
+        assert (APP / "tools/windows/Launcher.cs").is_file()
+        assert (APP / "packaging/release-signing-keys.json").is_file()
         for rel in release_gate.WINGET_FILES:
             assert (APP / rel).is_file(), f"Missing {rel}"
         assert (APP / "docs/RELEASE_SIGNING.md").is_file()

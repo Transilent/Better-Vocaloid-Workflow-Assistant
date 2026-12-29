@@ -23,9 +23,9 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools import build_velopack
+from tools import build_windows_launcher
 from tools.verify_source_layout import verify as verify_source_layout
-from vwa.app import component_catalog
+from vwa.app import component_catalog, release_signing
 
 _SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 _COMMIT40 = re.compile(r"/resolve/[0-9a-f]{40}/")
@@ -139,36 +139,7 @@ def sync_version_metadata(version: str, *, channel: str | None = None, root: Pat
             cs_path.write_text(new_cs, encoding="utf-8")
             updated.append("packaging/MigrationRules.cs")
 
-    # 4. packaging/Directory.Build.props (MSBuild single source of truth)
-    props_path = root / "packaging" / "Directory.Build.props"
-    if props_path.is_file():
-        props_text = props_path.read_text(encoding="utf-8")
-        new_props = re.sub(
-            r'(<VwaVersion[^>]*>)[^<]+(</VwaVersion>)',
-            rf"\g<1>{ver}\g<2>",
-            props_text,
-        )
-        new_props = re.sub(
-            r'(<VwaAssemblyVersion[^>]*>)[^<]+(</VwaAssemblyVersion>)',
-            rf"\g<1>{asm_ver}\g<2>",
-            new_props,
-        )
-        if new_props != props_text:
-            props_path.write_text(new_props, encoding="utf-8")
-            updated.append("packaging/Directory.Build.props")
-
-    # 5. packaging/velopack-launcher/VwaLauncher.csproj
-    csproj_path = root / "packaging" / "velopack-launcher" / "VwaLauncher.csproj"
-    if csproj_path.is_file():
-        proj_text = csproj_path.read_text(encoding="utf-8")
-        new_proj = re.sub(r"<Version>[^<]+</Version>", f"<Version>{ver}</Version>", proj_text)
-        new_proj = re.sub(r"<AssemblyVersion>[^<]+</AssemblyVersion>", f"<AssemblyVersion>{asm_ver}</AssemblyVersion>", new_proj)
-        new_proj = re.sub(r"<FileVersion>[^<]+</FileVersion>", f"<FileVersion>{asm_ver}</FileVersion>", new_proj)
-        if new_proj != proj_text:
-            csproj_path.write_text(new_proj, encoding="utf-8")
-            updated.append("packaging/velopack-launcher/VwaLauncher.csproj")
-
-    # 6. Root pyproject.toml (PEP 440)
+    # 4. Root pyproject.toml (PEP 440)
     pyproj_path = root / "pyproject.toml"
     if pyproj_path.is_file():
         pep_ver = _semver_to_pep440(ver)
@@ -212,18 +183,6 @@ def check_version_sync(root: Path = ROOT) -> dict:
         cs_text = cs_path.read_text(encoding="utf-8")
         if f'AssemblyInformationalVersion("{ver}")' not in cs_text:
             errors.append(f"packaging/MigrationRules.cs missing AssemblyInformationalVersion({ver!r})")
-
-    csproj_path = root / "packaging" / "velopack-launcher" / "VwaLauncher.csproj"
-    if csproj_path.is_file():
-        proj_text = csproj_path.read_text(encoding="utf-8")
-        if f"<Version>{ver}</Version>" not in proj_text:
-            errors.append(f"VwaLauncher.csproj <Version> != {ver!r}")
-
-    props_path = root / "packaging" / "Directory.Build.props"
-    if props_path.is_file():
-        props_text = props_path.read_text(encoding="utf-8")
-        if f">{ver}</VwaVersion>" not in props_text:
-            errors.append(f"packaging/Directory.Build.props <VwaVersion> != {ver!r}")
 
     pyproj_path = root / "pyproject.toml"
     if pyproj_path.is_file():
@@ -516,27 +475,40 @@ def run_preflight(*, root: Path = ROOT, strict_mirrors: bool = False, check_laun
         ok = False
         gates["component_catalog"] = {"ok": False, "error": str(exc)}
 
-    # 6. Optional real .NET 8 Velopack launcher build check
+    # 5b. Release signing public key registry (fail if missing or if any private key leaked into repo)
+    try:
+        pub_keys = release_signing.load_public_keys(root=root)
+        active = [k for k, v in pub_keys.items() if v.get("status") != "revoked"]
+        leaked_priv = [
+            str(p.relative_to(root))
+            for p in (root / "packaging").rglob("*.private.*")
+            if p.is_file()
+        ]
+        keys_ok = bool(active) and not leaked_priv
+        gates["release_signing_keys"] = {
+            "ok": keys_ok,
+            "active_keys": sorted(active),
+            "leaked_private_files": leaked_priv,
+        }
+        if not keys_ok:
+            ok = False
+    except Exception as exc:
+        ok = False
+        gates["release_signing_keys"] = {"ok": False, "error": str(exc)}
+
+    # 6. Optional native .NET 4.8 VWA.exe launcher build check
     if check_launcher_build:
         try:
             with tempfile.TemporaryDirectory(prefix="vwa-gate-launcher-", ignore_cleanup_errors=True) as tmp:
-                ver = vs["version"] or "4.0.0-beta.4"
-                exe = build_velopack.publish_launcher(Path(tmp), version=ver)
-                info = subprocess.run(
-                    [str(exe), "--vwa-update-info"],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    timeout=15,
-                )
-                parsed = json.loads(info.stdout.strip().splitlines()[-1])
-                build_ok = info.returncode == 0 and bool(parsed.get("ok"))
-                gates["velopack_launcher"] = {"ok": build_ok, "appId": parsed.get("appId")}
+                exe = Path(tmp) / "VWA.exe"
+                build_windows_launcher.build(exe)
+                build_ok = exe.is_file() and exe.stat().st_size > 1024
+                gates["native_launcher"] = {"ok": build_ok, "bytes": exe.stat().st_size if exe.is_file() else 0}
                 if not build_ok:
                     ok = False
         except Exception as exc:
             ok = False
-            gates["velopack_launcher"] = {"ok": False, "error": str(exc)}
+            gates["native_launcher"] = {"ok": False, "error": str(exc)}
 
     return {"ok": ok, "mode": "preflight", "gates": gates}
 
@@ -555,54 +527,68 @@ def verify_release_artifacts(
     channel: str,
     expect_delta: bool = False,
     mirror_base: str | None = None,
+    keys_path: Path | None = None,
 ) -> dict:
-    """Verify local Velopack release artifacts and optionally live ModelScope HTTP 206 Range parity."""
+    """Verify Protocol v2 signed release artifacts and optionally live ModelScope HTTP 206 Range parity."""
     folder = Path(release_dir).resolve()
     errors: list[str] = []
-    feed_path = folder / f"releases.{channel}.json"
-    if not feed_path.is_file():
-        return {"ok": False, "errors": [f"Missing feed file: {feed_path}"]}
+    catalog_path = folder / "release-assets.json"
+    sig_path = folder / "release-assets.json.sig"
+    if not catalog_path.is_file():
+        return {"ok": False, "errors": [f"Missing release catalog: {catalog_path}"]}
+    if not sig_path.is_file():
+        return {"ok": False, "errors": [f"Missing release catalog signature: {sig_path}"]}
 
-    feed = json.loads(feed_path.read_text(encoding="utf-8-sig"))
-    assets = feed.get("Assets") or []
-    if not isinstance(assets, list) or not assets:
-        errors.append("Feed contains no Assets.")
+    raw_catalog = catalog_path.read_bytes()
+    try:
+        release_signing.verify_signature_document(raw_catalog, sig_path.read_bytes(), keys_path=keys_path, root=ROOT)
+    except Exception as exc:
+        errors.append(f"Signature verification failed: {exc}")
 
-    has_full = False
+    catalog = json.loads(raw_catalog.decode("utf-8-sig"))
+    v2 = catalog.get("v2")
+    if not isinstance(v2, dict) or v2.get("schema") != 2 or v2.get("layout_schema") != 2:
+        errors.append("release-assets.json missing valid Protocol v2 section.")
+        v2 = {}
+
+    has_setup = False
     has_delta = False
     verified_files: list[str] = []
 
-    for row in assets:
-        fname = str(row.get("FileName") or "")
-        expected_size = int(row.get("Size") or 0)
-        expected_sha = str(row.get("SHA256") or "").strip().lower()
+    def _check_asset(row: dict | None, label: str) -> None:
+        if not isinstance(row, dict):
+            return
+        fname = str(row.get("name") or "")
+        expected_size = int(row.get("bytes") or 0)
+        expected_sha = str(row.get("sha256") or "").strip().lower()
         fpath = folder / fname
-        if not fpath.is_file():
-            errors.append(f"Missing asset file referenced by feed: {fname}")
-            continue
+        if not fname or not fpath.is_file():
+            errors.append(f"Missing {label} asset referenced by catalog: {fname}")
+            return
         actual_size = fpath.stat().st_size
         if expected_size > 0 and actual_size != expected_size:
             errors.append(f"Size mismatch for {fname}: got {actual_size}, expected {expected_size}")
-            continue
-        if expected_sha:
-            actual_sha = _file_sha256(fpath)
-            if actual_sha != expected_sha:
-                errors.append(f"SHA-256 mismatch for {fname}: got {actual_sha}, expected {expected_sha}")
-                continue
-        if row.get("Type") == "Full" or fname.endswith("-full.nupkg"):
-            has_full = True
-        if row.get("Type") == "Delta" or fname.endswith("-delta.nupkg"):
-            has_delta = True
+            return
+        if expected_sha and _file_sha256(fpath) != expected_sha:
+            errors.append(f"SHA-256 mismatch for {fname}")
+            return
         verified_files.append(fname)
 
-    if not has_full:
-        errors.append("No Full .nupkg found in release feed.")
-    if expect_delta and not has_delta:
-        errors.append("Expected at least one Delta .nupkg in release feed (--expect-delta).")
+    if isinstance(v2.get("setup"), dict):
+        _check_asset(v2["setup"], "setup")
+        has_setup = True
+    for key in ("app_manifest", "core_archive", "program_update", "pack_catalog"):
+        _check_asset(v2.get(key), key)
+    deltas = v2.get("deltas") or []
+    if isinstance(deltas, list):
+        for row in deltas:
+            _check_asset(row, "delta")
+            has_delta = True
 
-    for bundle_name in (f"VWA-{channel}-Setup.exe", f"VWA-{channel}-Portable.zip"):
-        if not (folder / bundle_name).is_file():
-            errors.append(f"Missing installer/portable bundle: {bundle_name}")
+    if not has_setup:
+        errors.append("No v2.setup executable declared in release-assets.json.")
+    if expect_delta and not has_delta:
+        errors.append("Expected at least one v2 delta archive (--expect-delta).")
 
     # Optional live anonymous HTTP 206 Range verification against ModelScope mirror
     live_checks: list[dict] = []
@@ -612,7 +598,7 @@ def verify_release_artifacts(
         if "modelscope.cn" in host and not _COMMIT40.search(urlsplit(base_url).path + "/"):
             errors.append(f"ModelScope mirror_base MUST be pinned to an immutable 40-char commit SHA: {base_url}")
         else:
-            for check_name in (feed_path.name, *verified_files):
+            for check_name in (catalog_path.name, sig_path.name, *verified_files):
                 local = folder / check_name
                 if not local.is_file():
                     continue
@@ -647,7 +633,7 @@ def verify_release_artifacts(
         "mode": "verify-release",
         "channel": channel,
         "verified_assets": verified_files,
-        "has_full": has_full,
+        "has_setup": has_setup,
         "has_delta": has_delta,
         "live_checks": live_checks,
         "errors": errors,
@@ -693,8 +679,8 @@ def main(argv=None) -> int:
 
     if not args.release_dir:
         parser.error("--release-dir is required for --mode verify-release")
-    meta = build_velopack.read_version_meta()
-    ch = args.channel or meta["channel"]
+    ver_meta = json.loads((ROOT / "packaging" / "version.json").read_text(encoding="utf-8-sig"))
+    ch = args.channel or str(ver_meta.get("channel") or "stable")
     res = verify_release_artifacts(
         args.release_dir,
         channel=ch,

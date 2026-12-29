@@ -194,7 +194,7 @@ def assert_ci_workflow_guardrails(root):
         'tools/release_gate.py --mode qml-lint --require-qml-lint',
         'tests/run_tests.py --ci-qt6',
         'tools\\build_setup.ps1',
-        'dotnet build packaging/velopack-launcher/VwaLauncher.csproj',
+        'python -B tools/build_windows_launcher.py',
         'ruff check src tools tests',
         'tests/run_tests.py --ci-l0',
         'cmake -S src/native',

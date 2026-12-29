@@ -350,7 +350,7 @@ class Wave4RetirementTests(unittest.TestCase):
         runtime_src = (SRC / 'vwa/ui/quick_runtime.py').read_text(encoding='utf-8')
         self.assertNotIn('tools.update_apply', runtime_src)
 
-    def test_native_audio_manifest_provenance_and_directory_build_props(self):
+    def test_native_audio_manifest_provenance_and_version_sync(self):
         native_path = APP / 'components/native-audio/native-audio.json'
         if native_path.is_file():
             native = json.loads(native_path.read_text(encoding='utf-8-sig'))
@@ -360,8 +360,8 @@ class Wave4RetirementTests(unittest.TestCase):
                 self.assertNotIn('test_', Path(key).name)
 
         ver = json.loads((APP / 'packaging/version.json').read_text(encoding='utf-8-sig'))['version']
-        props = (APP / 'packaging/Directory.Build.props').read_text(encoding='utf-8')
-        self.assertIn(f'>{ver}</VwaVersion>', props)
+        rules = (APP / 'packaging/MigrationRules.cs').read_text(encoding='utf-8')
+        self.assertIn(f'AssemblyInformationalVersion("{ver}")', rules)
 
 
 class Wave4XmlAndExternalEngineTests(unittest.TestCase):

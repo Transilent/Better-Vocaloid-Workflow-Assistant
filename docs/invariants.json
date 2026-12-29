@@ -200,6 +200,33 @@
       ]
     },
     {
+      "id": "release.legacy_cutover",
+      "area": ["release", "updater", "compatibility"],
+      "severity": "must",
+      "rule": "v4.3.x releases MUST keep channels.json at schema=1 with only legacy mirror keys (id, base_url, priority, region) and keep top-level full_package_required=true in release-assets.json so shipped v4.0.0-v4.2.4 clients cleanly guide users to VWA-Setup without crashing or downloading v2 payloads.",
+      "anchor": "tests/fixtures/legacy-update-clients/index.json",
+      "guard": "tests/test_protocol_v2_and_signing.py::ProtocolV2AndSigningTests.test_frozen_legacy_v40_to_v424_cutover_compatibility_matrix"
+    },
+    {
+      "id": "release.signed_native_manifest",
+      "area": ["release", "updater", "security"],
+      "severity": "must",
+      "rule": "Protocol v2 release-assets.json MUST be paired with an RSA-SHA256 release-assets.json.sig verified identically by pure-Python release_signing.py and C# ManifestVerifier.cs against public keys in packaging/release-signing-keys.json (private keys NEVER committed); any verification failure MUST fail closed with signature_invalid without falling back to unsigned v1.",
+      "anchor": "src/vwa/app/release_signing.py",
+      "guard": "tests/test_protocol_v2_and_signing.py::ProtocolV2AndSigningTests.test_cross_language_rsa_signing_and_fail_closed_tamper_rejection"
+    },
+    {
+      "id": "release.delta_base_identity",
+      "area": ["release", "updater", "installer"],
+      "severity": "must",
+      "rule": "Protocol v2 app-manifest.json canonical runtime_id MUST match byte-for-byte between Python build_app_manifest.py and C# ManifestVerifier.cs, and file-level deltas MUST bind exact base_manifest_sha256, apply atomically via VWA-Setup.exe --apply-update under WAL, never delete unknown user files, and leave components-data/, data/, and jobs/ untouched.",
+      "anchor": "tools/build_delta.py",
+      "guard": [
+        "tests/test_protocol_v2_and_signing.py::ProtocolV2AndSigningTests.test_cross_language_canonical_runtime_id_parity",
+        "tests/test_protocol_v2_and_signing.py::ProtocolV2AndSigningTests.test_delta_e2e_apply_self_update_and_tampered_rollback"
+      ]
+    },
+    {
       "id": "diagnostics.bundle_attaches_redacted_failure_trace",
       "area": ["diagnostics", "support", "privacy"],
       "severity": "must",

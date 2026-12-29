@@ -81,9 +81,6 @@ VWA 是产品和包名变更，远程仓库及其 Release 地址仍为 `Transile
 
 ## 维护约束
 
-1. 保持 `packaging/update-clients.json`、已发布客户端固定素材及其哈希不变。
-2. 第一跳白名单固定为 `app.py`、`version.json` 和 `tools/update_apply.py`，不要向其中加入新界面模块。
-3. 当前 VWA 包通过 `portable_downloads.full` 与 `portable_downloads.jpn` 发布。分卷时发布对应的全量或 JPN 便携元数据及分卷，不得混用包型。
-4. 顶层 `release-assets.json` 的 `archive` 与 `parts` 必须继续兼容固定的 BVWA 根目录 `Install-Runtime` 路径；该入口与当前 VWA 包发现相互独立。
-5. 顶层旧版更新固定使用 `BVWA-App-Update.zip` 与 `BVWA-Program-Update.zip`。BVWA 名称的引导包别名必须与规范归档逐字节一致。
-6. 验证新包只包含 `VWA.exe`，隐藏的 `BVWA.exe` 别名只在迁移已有安装时创建。
+1. 保持 `tests/fixtures/legacy-update-clients/` 中冻结的 `v4.0.0–v4.2.4` 切口兼容素材不变，并通过 `tests/test_protocol_v2_and_signing.py` 与 `tests/test_updater_velopack_and_hotfix.py` 持续验证。Protocol v2 采用 RSA-SHA256 签名的 `release-assets.json` + `release-assets.json.sig`（公钥位于 `packaging/release-signing-keys.json`）、`app-manifest.json`（`schema: 2`）、文件级差量包 `VWA-Delta-*.zip` 与 `VWA-Setup.exe --apply-update --transaction <uuid>` 原子事务引擎。
+2. `channels.json` 严格维持 `schema: 1` 与原镜像白名单字段（`id`、`base_url`、`priority`、`region`）；v4.3.x 的 `release-assets.json` 顶层维持 `full_package_required: true`，引导 `v4.0–v4.2.4` 旧客户端下载新版 `VWA-Setup-<ver>-x64.exe`，同时 v2 客户端验签后读取 `"v2"` 对象。
+3. 严禁将 RSA 私钥提交入仓；任何签名校验失败均须以 `signature_invalid` 严格拒止，严禁静默回退未签名 v1 清单。

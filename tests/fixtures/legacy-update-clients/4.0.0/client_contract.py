@@ -1,0 +1,72 @@
+"""Frozen VWA v4.0.0 client update discovery & compatibility contract."""
+from __future__ import annotations
+
+import json
+import re
+
+ALLOWED_MIRROR_KEYS = frozenset(('id', 'base_url', 'priority', 'region'))
+MODELSCOPE_RELEASES = 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/files'
+GITHUB_RELEASES = 'https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/releases'
+_SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')
+
+
+def semver_key(ver: str):
+    m = _SEMVER_RE.fullmatch(str(ver or '').strip())
+    if not m:
+        raise ValueError(f'Invalid version: {ver!r}')
+    pre = m.group(4) or ''
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), 0 if pre else 1, pre)
+
+
+def validate_mirror_bases(rows):
+    if not isinstance(rows, list) or len(rows) > 16:
+        raise ValueError('Invalid mirror_bases list')
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('Invalid mirror record')
+        extra = set(row.keys()) - ALLOWED_MIRROR_KEYS
+        if extra:
+            raise ValueError(f'Unknown mirror_bases keys rejected by v4.0.0 vwa_net: {sorted(extra)}')
+        if not str(row.get('base_url') or '').startswith('https://'):
+            raise ValueError('Mirror base_url must be HTTPS')
+    return rows
+
+
+def evaluate_cutover(channels_bytes: bytes, assets_bytes: bytes, *, installed='4.0.0', channel='stable', source='auto'):
+    """Simulate a shipped v4.0.0 client reading v4.3.x channels.json + release-assets.json."""
+    ch_doc = json.loads(channels_bytes.decode('utf-8-sig'))
+    if not isinstance(ch_doc, dict) or ch_doc.get('schema') != 1:
+        raise ValueError('v4.0.0 requires channels.json schema == 1')
+    channels = ch_doc.get('channels') or {}
+    entry = channels.get(channel) or channels.get('stable')
+    if not isinstance(entry, dict):
+        raise ValueError(f'Missing channel {channel}')
+    if 'mirror_bases' in entry:
+        validate_mirror_bases(entry['mirror_bases'])
+
+    target = str(entry['version']).removeprefix('v')
+    available = semver_key(target) > semver_key(installed)
+    if not available:
+        return {'available': False, 'version': target, 'update': None, 'full_package_required': False}
+
+    try:
+        inv = json.loads(assets_bytes.decode('utf-8-sig'))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        return {'available': True, 'version': target, 'update': None, 'full_package_required': False, 'error': str(exc)}
+    if not isinstance(inv, dict):
+        return {'available': True, 'version': target, 'update': None, 'full_package_required': False, 'error': 'not_object'}
+    if 'mirror_bases' in inv:
+        validate_mirror_bases(inv['mirror_bases'])
+
+    full_required = inv.get('full_package_required') is True
+    # v4.0.0 MUST NOT attempt to download program_update when full_package_required is True
+    update = None if full_required else inv.get('program_update')
+    release_url = MODELSCOPE_RELEASES if source != 'direct' else f'{GITHUB_RELEASES}/tag/v{target}'
+    return {
+        'available': True,
+        'version': target,
+        'update': update,
+        'full_package_required': full_required,
+        'full_package_notice': str(inv.get('full_package_notice') or ''),
+        'release_url': release_url,
+    }

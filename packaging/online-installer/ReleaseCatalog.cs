@@ -33,6 +33,7 @@ namespace VwaOnlineInstaller
         public string ArchiveSha256;
         public List<AssetPart> Parts = new List<AssetPart>();
         public AssetPart OverlayUpdate;
+        public AssetPart AppManifest;
     }
 
     internal sealed class ReleaseInfo
@@ -373,10 +374,14 @@ namespace VwaOnlineInstaller
                     ? (ReleasesBase + "/latest/download/release-assets.json")
                     : AssetUrl(version, "release-assets.json", null));
 
+            byte[] releaseAssetsRaw = null;
             try
             {
                 var routes = MakePart("release-assets.json", 0, "", version, manifestBaseOverride, null, null, channelEntry);
-                releaseAssets = await FetchJsonAsync(client, invUrl, routeSource, local, ct, routes).ConfigureAwait(false);
+                Tuple<byte[], Dictionary<string, object>> fetched = await FetchJsonWithBytesAsync(
+                    client, invUrl, routeSource, local, ct, routes).ConfigureAwait(false);
+                releaseAssetsRaw = fetched.Item1;
+                releaseAssets = fetched.Item2;
                 if (releaseAssets != null)
                 {
                     if (string.IsNullOrEmpty(version)) version = GetString(releaseAssets, "version").TrimStart('v', 'V');
@@ -397,7 +402,13 @@ namespace VwaOnlineInstaller
                 if (string.IsNullOrEmpty(notes)) notes = GetString(apiDoc, "body");
                 if (releaseAssets == null && !string.IsNullOrEmpty(version))
                 {
-                    try { releaseAssets = await FetchJsonAsync(client, AssetUrl(version, "release-assets.json", null), routeSource, false, ct).ConfigureAwait(false); }
+                    try
+                    {
+                        Tuple<byte[], Dictionary<string, object>> fetched = await FetchJsonWithBytesAsync(
+                            client, AssetUrl(version, "release-assets.json", null), routeSource, false, ct).ConfigureAwait(false);
+                        releaseAssetsRaw = fetched.Item1;
+                        releaseAssets = fetched.Item2;
+                    }
                     catch (Exception) { ct.ThrowIfCancellationRequested(); }
                 }
             }
@@ -408,6 +419,33 @@ namespace VwaOnlineInstaller
             string declaredVersion = GetString(releaseAssets, "version").TrimStart('v', 'V');
             if (declaredVersion.Length != 0 && declaredVersion != version)
                 throw new InvalidDataException("Release catalog version does not match the selected version.");
+
+            // Fail-closed RSA-SHA256 verification whenever Protocol v2 is present in release-assets.json
+            if (releaseAssets != null && releaseAssets.ContainsKey("v2"))
+            {
+                string sigUrl = local
+                    ? (manifestBaseOverride.TrimEnd('/') + "/release-assets.json.sig")
+                    : AssetUrl(version, "release-assets.json.sig", null);
+                var sigRoutes = MakePart("release-assets.json.sig", 0, "", version, manifestBaseOverride, null, null, channelEntry ?? releaseAssets);
+                string sigText;
+                try
+                {
+                    sigText = await FetchTextAsync(client, sigUrl, routeSource, local, ct, sigRoutes).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    throw new InvalidDataException("signature_invalid: Failed to download release-assets.json.sig: " + ex.Message, ex);
+                }
+                Dictionary<string, SigningPublicKey> keys = null;
+                bool isTesting = string.Equals(Environment.GetEnvironmentVariable("VWA_TESTING"), "1", StringComparison.Ordinal);
+                string testKeysPath = isTesting ? Environment.GetEnvironmentVariable("VWA_TEST_SIGNING_KEYS") : null;
+                if (!string.IsNullOrWhiteSpace(testKeysPath) && File.Exists(testKeysPath))
+                {
+                    keys = ManifestVerifier.LoadPublicKeysFromJson(File.ReadAllText(testKeysPath, System.Text.Encoding.UTF8));
+                }
+                ManifestVerifier.VerifyReleaseAssetsSignature(releaseAssetsRaw, sigText, keys);
+            }
             object channelBases;
             if (channelEntry != null && channelEntry.TryGetValue("mirror_bases", out channelBases))
             {
@@ -484,7 +522,12 @@ namespace VwaOnlineInstaller
                 try { return ParseVariantPlan(meta, version, variant, manifestBaseOverride, releaseAssets); }
                 catch (InvalidDataException) { }
             }
-            if (releaseAssets != null && (releaseAssets.ContainsKey("portable_variants") || releaseAssets.ContainsKey("variants")))
+            if (variant == "core" && releaseAssets != null)
+            {
+                PortableVariantPlan v2Plan = TryParseV2CorePlan(releaseAssets, version, manifestBaseOverride);
+                if (v2Plan != null) return v2Plan;
+            }
+            if (releaseAssets != null && (releaseAssets.ContainsKey("portable_variants") || releaseAssets.ContainsKey("variants") || releaseAssets.ContainsKey("v2")))
                 return null;
             try
             {
@@ -495,6 +538,51 @@ namespace VwaOnlineInstaller
             }
             catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); return null; }
             catch (Exception) { return null; }
+        }
+
+        private static PortableVariantPlan TryParseV2CorePlan(
+            Dictionary<string, object> releaseAssets, string version, string manifestBaseOverride)
+        {
+            object rawV2;
+            if (releaseAssets == null || !releaseAssets.TryGetValue("v2", out rawV2) || !(rawV2 is Dictionary<string, object>))
+                return null;
+            var v2 = (Dictionary<string, object>)rawV2;
+            if (GetLong(v2, "schema") != 2 || GetLong(v2, "layout_schema") != 2)
+                return null;
+            object rawCore;
+            if (!v2.TryGetValue("core_archive", out rawCore) || !(rawCore is Dictionary<string, object>))
+                return null;
+            var core = (Dictionary<string, object>)rawCore;
+            string name = GetString(core, "name");
+            long bytes = GetLong(core, "bytes");
+            string sha = GetString(core, "sha256").Trim().ToLowerInvariant();
+            if (!SafeAssetName(name) || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || bytes <= 0 || !Sha256Regex.IsMatch(sha))
+                return null;
+
+            var plan = new PortableVariantPlan
+            {
+                Version = version,
+                BaseVersion = version,
+                Variant = "core",
+                ArchiveName = name,
+                TotalBytes = bytes,
+                ArchiveSha256 = sha
+            };
+            plan.Parts.Add(MakePart(name, bytes, sha, version, manifestBaseOverride, core, v2, releaseAssets, "mirror_bases"));
+
+            object rawManifest;
+            if (v2.TryGetValue("app_manifest", out rawManifest) && rawManifest is Dictionary<string, object>)
+            {
+                var mf = (Dictionary<string, object>)rawManifest;
+                string mName = GetString(mf, "name");
+                long mBytes = GetLong(mf, "bytes");
+                string mSha = GetString(mf, "sha256").Trim().ToLowerInvariant();
+                if (SafeAssetName(mName) && mBytes > 0 && Sha256Regex.IsMatch(mSha))
+                {
+                    plan.AppManifest = MakePart(mName, mBytes, mSha, version, manifestBaseOverride, mf, v2, releaseAssets, "mirror_bases");
+                }
+            }
+            return plan;
         }
 
         private static Dictionary<string, object> ExtractVariantFromInventory(Dictionary<string, object> inv, string variant)
@@ -606,7 +694,7 @@ namespace VwaOnlineInstaller
                 && !Regex.IsMatch(name, @"[<>:""/\\|?*\x00-\x1f\x7f]");
         }
 
-        private static async Task<Dictionary<string, object>> FetchJsonAsync(
+        private static async Task<Tuple<byte[], Dictionary<string, object>>> FetchJsonWithBytesAsync(
             HttpClient client, string url, string routeSource, bool isLocalOverride, CancellationToken ct, AssetPart asset = null)
         {
             Exception lastErr = null;
@@ -632,10 +720,11 @@ namespace VwaOnlineInstaller
                                     SetupLog.HttpRouteFailure(RouteLabel(target, asset), code, resp.ReasonPhrase ?? "");
                                     throw new IOException("HTTP " + code + " " + (resp.ReasonPhrase ?? "") + " from " + RouteLabel(target, asset));
                                 }
-                                string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                                string text = System.Text.Encoding.UTF8.GetString(rawBytes);
                                 if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
                                 var parsed = serializer.DeserializeObject(text) as Dictionary<string, object>;
-                                if (parsed != null) return parsed;
+                                if (parsed != null) return Tuple.Create(rawBytes, parsed);
                             }
                         }
                     }
@@ -648,6 +737,54 @@ namespace VwaOnlineInstaller
                 }
             }
             throw new IOException("Failed to fetch " + url + ": " + (lastErr != null ? lastErr.Message : "unknown error"), lastErr);
+        }
+
+        private static async Task<string> FetchTextAsync(
+            HttpClient client, string url, string routeSource, bool isLocalOverride, CancellationToken ct, AssetPart asset = null)
+        {
+            Exception lastErr = null;
+            var routes = asset == null ? CandidateUrls(url, routeSource, isLocalOverride)
+                : CandidateUrls(asset, routeSource, isLocalOverride);
+            foreach (string target in routes)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    using (var req = new HttpRequestMessage(HttpMethod.Get, target))
+                    {
+                        req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+                        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                        {
+                            cts.CancelAfter(TimeSpan.FromSeconds(18));
+                            using (HttpResponseMessage resp = await SendPublicAsync(client, req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false))
+                            {
+                                if (!resp.IsSuccessStatusCode)
+                                {
+                                    int code = (int)resp.StatusCode;
+                                    SetupLog.HttpRouteFailure(RouteLabel(target, asset), code, resp.ReasonPhrase ?? "");
+                                    throw new IOException("HTTP " + code + " " + (resp.ReasonPhrase ?? "") + " from " + RouteLabel(target, asset));
+                                }
+                                return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (ct.IsCancellationRequested) throw;
+                    SetupLog.HttpRouteFailure(RouteLabel(target, asset), 0, ex.GetType().Name + ": " + ex.Message);
+                    lastErr = ex;
+                }
+            }
+            throw new IOException("Failed to fetch " + url + ": " + (lastErr != null ? lastErr.Message : "unknown error"), lastErr);
+        }
+
+        private static async Task<Dictionary<string, object>> FetchJsonAsync(
+            HttpClient client, string url, string routeSource, bool isLocalOverride, CancellationToken ct, AssetPart asset = null)
+        {
+            Tuple<byte[], Dictionary<string, object>> fetched = await FetchJsonWithBytesAsync(
+                client, url, routeSource, isLocalOverride, ct, asset).ConfigureAwait(false);
+            return fetched.Item2;
         }
 
         public static string GetString(Dictionary<string, object> dict, string key)

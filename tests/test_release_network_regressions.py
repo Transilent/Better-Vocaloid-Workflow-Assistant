@@ -119,7 +119,7 @@ class ReleaseNetworkRegressionTests(unittest.TestCase):
 
         with patch.object(updater, 'is_newer', return_value=True), \
              patch.object(updater, 'compatible_update', return_value=None) as compatible:
-            self.assertEqual(updater.check_release('auto', reader, channel='beta')['version'], VERSION)
+            self.assertEqual(updater.check_release('gh-proxy', reader, channel='beta')['version'], VERSION)
         pinned = [{**BASE, 'priority': 100, 'region': 'global'}]
         self.assertEqual([call[0] for call in calls], [updater.CHANNELS_URL, updater.MODELSCOPE_CHANNELS_URL, ORIGIN])
         self.assertEqual(calls[-1][2]['mirror_bases'], pinned)
@@ -274,7 +274,7 @@ class ReleaseNetworkRegressionTests(unittest.TestCase):
         copy = update_apply.shutil.copy2
 
         def restore(source, destination):
-            if destination == blocked:
+            if Path(destination).name.startswith(blocked.name):
                 raise PermissionError('fixture locked file')
             return copy(source, destination)
 

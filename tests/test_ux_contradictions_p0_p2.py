@@ -237,9 +237,8 @@ class UxContradictionGuardsTests(unittest.TestCase):
             NoteEditEngine.run(fake_engine, 'add', {'placement_id': 'p0', 'note': {'onset': 0}})
         self.assertEqual(ctx.exception.code, 'INVALID_GEOMETRY')
 
-    def test_runtime_data_migration_preserves_legacy_jobs_root_and_pending_velopack_prunes_stale(self):
+    def test_runtime_data_migration_preserves_legacy_jobs_root(self):
         from vwa.app.data_migration import migrate_legacy_data
-        from vwa.app.velopack_bridge import VELOPACK_PENDING_REL, pending_velopack_update
         from vwa.app.vwa_config import load_validated_config
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -256,13 +255,6 @@ class UxContradictionGuardsTests(unittest.TestCase):
                 Path(migrated_cfg['network_storage']['default_jobs_dir']).resolve(),
                 (legacy / 'jobs').resolve(),
             )
-
-            # Stale pending Velopack marker matching installed version must be auto-cleared
-            marker = dst / VELOPACK_PENDING_REL
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(json.dumps({'kind': 'velopack', 'version': '4.2.0-beta.2'}), encoding='utf-8')
-            self.assertIsNone(pending_velopack_update(dst, installed_version='4.2.0-beta.2'))
-            self.assertFalse(marker.exists())
 
     @unittest.skipUnless(_HAS_PYSIDE6, 'PySide6 unavailable in --ci-l0')
     def test_runtime_recovery_triggers_lazy_panel_and_jizura_uses_qobject_receiver(self):

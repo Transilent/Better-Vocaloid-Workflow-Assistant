@@ -56,6 +56,8 @@ namespace VwaOnlineInstaller
             bool removeModels = false;
             bool doRecover = false;
             bool doApplyUpdate = false;
+            bool updateWorker = false;
+            int waitParentPid = 0;
             string transactionId = "";
             bool doInspectLocks = false;
 
@@ -81,6 +83,8 @@ namespace VwaOnlineInstaller
                 else if (a == "--remove-models") removeModels = true;
                 else if (a == "--recover") doRecover = true;
                 else if (a == "--apply-update") doApplyUpdate = true;
+                else if (a == "--update-worker") updateWorker = true;
+                else if (a == "--wait-parent-pid" && i + 1 < args.Length) int.TryParse(args[++i], out waitParentPid);
                 else if (a == "--inspect-locks") doInspectLocks = true;
                 else if (a == "--transaction" && i + 1 < args.Length) transactionId = args[++i];
                 else if (a == "--action" && i + 1 < args.Length) action = args[++i].ToLowerInvariant();
@@ -123,7 +127,7 @@ namespace VwaOnlineInstaller
                 else if (a == "--skip-qwen") migOpts.IncludeQwen = false;
             }
 
-            if (waitPid > 0 && !uninstallWorker) WaitForProcessExit(waitPid, 20000);
+            if (waitPid > 0 && !uninstallWorker && !doApplyUpdate) WaitForProcessExit(waitPid, 20000);
 
             if (doUninstall || uninstallWorker)
             {
@@ -171,8 +175,14 @@ namespace VwaOnlineInstaller
                 try { Console.OutputEncoding = new System.Text.UTF8Encoding(false); } catch (Exception) { }
                 try
                 {
-                    int rc = TransactionJournal.ExecutePreparedUpdateTransaction(targetDir, transactionId);
-                    Console.WriteLine("APPLY_UPDATE_OK tx=" + transactionId + " dir=" + targetDir);
+                    int rc = UpdateEngine.RunApplyUpdate(
+                        explicitTargetDir ? targetDir : "",
+                        transactionId,
+                        waitPid,
+                        waitParentPid,
+                        updateWorker,
+                        noLaunch);
+                    Console.WriteLine("APPLY_UPDATE_OK tx=" + transactionId + " dir=" + (explicitTargetDir ? targetDir : ""));
                     return rc;
                 }
                 catch (Exception ex)

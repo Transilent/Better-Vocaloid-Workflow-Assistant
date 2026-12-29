@@ -4,8 +4,7 @@
 2. **Single version entry**: Bump versions with `python -B tools/release_gate.py --mode sync-version --version <ver>`. Keep `README*.md`, `docs/Portable.*.md`, and `docs/UserGuide.*.md` free of hardcoded patch filenames so patch releases stay minimal.
 3. **Zero-dependency Windows utilities**: Standalone installers/migrators (`packaging/online-installer/`, `packaging/MigrationRules.cs`) MUST compile cleanly with built-in `.NET Framework 4.8` `csc.exe` (C# 5.0 syntax, `/warn:4`, zero external DLLs) and smart-merge/backup `config.json` rather than blind overwrite.
 4. **Canonical offline model filenames**: Always verify Qwen3-ASR / optional component filenames against `components/runtime-features.json` (never guess filenames).
-5. **Update contract & two-stage mirror**:
-   - Same-runtime `4.0.0+` hotfixes ship `VWA-Program-Update.zip` + `VWA-Setup-<ver>-x64.exe` without `full_package_required` or `portable_variants`.
-   - Use `tools/release_orchestrator.py`: Stage 1 pins binaries to 40-char `rev_payload`; Stage 2 pins metadata to `rev_meta` and automatically updates `channels.json` to `rev_meta` so clients never read stale `release-assets.json`.
-   - Silent background updates (`< 150 MB` threshold, `.partial` HTTP `Range` resume, busy-yield) apply on next launch only after flushing workspace drafts.
+5. **Protocol v2 update contract & two-stage mirror**:
+   - Releases ship via `tools/release_orchestrator.py` (`--mode cutover` for v4.3.0, `--mode native` for v4.3.1+): Stage 1 uploads `VWA-Setup-<ver>-x64.exe`, `VWA-Core-<ver>-x64.zip` / `VWA-Program-Update.zip` / `VWA-Delta-*.zip`, `app-manifest.json`, `pack-manifest.json` and locks 40-char `rev_payload`; Stage 2 signs `release-assets.json.sig` (RSA-SHA256, public keys in `packaging/release-signing-keys.json`), emits `SHA256SUMS.txt` + `sbom.cdx.json`, locks `rev_meta`, and pins `channels.json` (`schema: 1`) to `rev_meta`.
+   - `release-assets.json` keeps top-level `full_package_required: true` to guide `v4.0–v4.2.4` clients to `VWA-Setup`, while Protocol v2 clients verify `.sig` (fail-closed) and apply Delta/Program/Core via `VWA-Setup.exe --apply-update --transaction <uuid>` under WAL.
 6. **Release safety**: Never bundle personal `jobs/`, `cache/accounts/`, `config.json`, or private credentials. Building/publishing releases requires explicit user confirmation.

@@ -81,13 +81,13 @@ Choose GitHub directly, GitProxy, or automatic fallback. Check for updates, down
 
 ## Maintainer checks
 
-1. Keep `packaging/update-clients.json` and the released-client fixtures and hashes unchanged.
-   This registry records the 0.3.0, 0.4.0 and 0.4.1 snapshots of `src/updater.py` and
-   `tools/update_apply.py` with their historical root and tool allowlists. The 4.x updater
-   lives in `src/vwa/app/updater.py`. Its Velopack and hotfix tests live in
-   `tests/test_updater_velopack_and_hotfix.py` and do not load this registry.
-2. Preserve the first-hop allowlist as exactly `app.py`, `version.json`, and `tools/update_apply.py`; do not add new display modules to that hop.
-3. Publish canonical VWA packages through `portable_downloads.full` and `portable_downloads.jpn`. For split delivery, publish the matching full or JPN portable metadata and header without mixing variants.
-4. Keep top-level `release-assets.json` `archive` and `parts` compatible with the frozen BVWA-root `Install-Runtime` path. That projection is separate from canonical VWA package discovery.
-5. Keep `BVWA-App-Update.zip` and `BVWA-Program-Update.zip` as the fixed top-level legacy update names. Any BVWA-named bootstrap alias must be byte-identical to its canonical archive.
-6. Verify that a fresh package contains `VWA.exe` only and that a hidden `BVWA.exe` alias is created solely during migration of an existing installation.
+1. Keep frozen `v4.0.0–v4.2.4` cutover compatibility fixtures under `tests/fixtures/legacy-update-clients/`
+   intact and verify them via `tests/test_protocol_v2_and_signing.py` alongside `tests/test_updater_velopack_and_hotfix.py`.
+   Protocol v2 uses signed `release-assets.json` + `release-assets.json.sig` (RSA-SHA256, public keys in
+   `packaging/release-signing-keys.json`), `app-manifest.json` (`schema: 2`), file-level `VWA-Delta-*.zip`,
+   and `VWA-Setup.exe --apply-update --transaction <uuid>` WAL execution.
+2. Keep `channels.json` strictly `schema: 1` with only existing mirror fields (`id`, `base_url`, `priority`, `region`)
+   and keep top-level `full_package_required: true` in v4.3.x `release-assets.json` so `v4.0–v4.2.4` clients cleanly
+   guide users to `VWA-Setup-<ver>-x64.exe` while v2 clients verify the signature and consume `"v2"`.
+3. Never commit private RSA signing keys into the repository; store them only in local user-ACL signing directories
+   and fail closed (`signature_invalid`) without falling back to unsigned v1 on signature verification errors.

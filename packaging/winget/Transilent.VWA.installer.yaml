@@ -8,8 +8,8 @@ MinimumOSVersion: 10.0.17763.0
 InstallerType: exe
 Scope: user
 InstallerSwitches:
-  Silent: --headless --no-launch --variant core
-  SilentWithProgress: --headless --no-launch --variant core
+  Silent: --headless --no-launch --packs core,pack_ai_base,pack_ja_lyrics
+  SilentWithProgress: --headless --no-launch --packs core,pack_ai_base,pack_ja_lyrics
   InstallLocation: --target-dir "<INSTALLPATH>"
 UpgradeBehavior: install
 AppsAndFeaturesEntries:

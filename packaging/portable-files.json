@@ -274,6 +274,10 @@
       "source": "packaging/preset.schema.json"
     },
     {
+      "file": "packaging/release-signing-keys.json",
+      "source": "packaging/release-signing-keys.json"
+    },
+    {
       "file": "tools/Setup-AgentMCP.ps1",
       "source": "tools/Setup-AgentMCP.ps1"
     },
@@ -1082,6 +1086,10 @@
       "source": "src/vwa/app/process_control.py"
     },
     {
+      "file": "src/vwa/app/release_signing.py",
+      "source": "src/vwa/app/release_signing.py"
+    },
+    {
       "file": "src/vwa/app/runtime_deps.py",
       "source": "src/vwa/app/runtime_deps.py"
     },
@@ -1108,10 +1116,6 @@
     {
       "file": "src/vwa/app/v2m_runtime.py",
       "source": "src/vwa/app/v2m_runtime.py"
-    },
-    {
-      "file": "src/vwa/app/velopack_bridge.py",
-      "source": "src/vwa/app/velopack_bridge.py"
     },
     {
       "file": "src/vwa/app/vwa_config.py",

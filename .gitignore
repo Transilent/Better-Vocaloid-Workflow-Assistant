@@ -73,6 +73,5 @@ config.json.*.bak
 /build/
 .pytest_cache/
 .ruff_cache/
-packaging/velopack-launcher/bin/
-packaging/velopack-launcher/obj/
-*.nupkg
+*.private.xml
+*.private.pem

@@ -108,11 +108,11 @@ def resolve_layout_roots(app_root: Path | str | None = None,
                          env: Mapping[str, str] | None = None) -> LayoutRoots:
     """Resolve immutable APP_ROOT vs persistent DATA_ROOT / COMPONENTS_ROOT / DEFAULT_JOBS_ROOT.
 
-    In dev checkouts and legacy flat portable installs, all roots equal APP_ROOT (100% backward-compatible).
-    Under Velopack (`<InstallRoot>/current/` with sibling `Update.exe`):
-      - Portable mode (`.portable` marker beside `Update.exe`): data lives in `<InstallRoot>/data`.
-      - Installed mode (no `.portable`): data lives in `%LocalAppData%/VWA-Data` (outside `<InstallRoot>`,
-        proven in Stage 0 PoC to survive re-running `Setup.exe`), and default jobs live in `Documents/VWA/jobs`.
+    In Split Layout v2 (`layout.json` schema=2), immutable code lives in `app/`, user data in `data/`,
+    AI models in `components-data/`, and maintenance state in `.vwa/`.
+    In dev checkouts and legacy flat portable installs, all roots equal APP_ROOT.
+    Legacy `<InstallRoot>/current/` + `Update.exe` directories are recognized passively as migration
+    sources only (the Velopack update runtime is retired).
     Explicit environment variables (`VWA_DATA_DIR`, `VWA_COMPONENTS_DIR`, `VWA_JOBS_DIR`) always win.
     """
     env_map = os.environ if env is None else env

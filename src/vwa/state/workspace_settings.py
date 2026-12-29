@@ -577,6 +577,8 @@ class SettingsState:
                     else ''
                 )
                 msg = f'{heading}{kind_label}。'
+            elif metadata_status == 'signature_invalid':
+                msg = format_update_error('signature_invalid')
             elif metadata_status == 'metadata_unavailable':
                 msg = f'{heading}，但暂时无法读取更新清单（网络波动或下载源暂不可用）。请切换下载源或稍后重试。'
             elif metadata_status == 'metadata_invalid':
@@ -592,7 +594,8 @@ class SettingsState:
         else:
             msg = '暂无可用更新。'
         next_error_code = (
-            'network_error' if metadata_status == 'metadata_unavailable'
+            'signature_invalid' if metadata_status == 'signature_invalid'
+            else 'network_error' if metadata_status == 'metadata_unavailable'
             else 'package_integrity_failed' if metadata_status == 'metadata_invalid'
             else ''
         )
@@ -707,9 +710,6 @@ class SettingsState:
 
     @staticmethod
     def installed_quick_frontend():
-        from vwa.app import velopack_bridge
-        if velopack_bridge.is_velopack_install(ROOT):
-            return True
         from vwa.ui.quick_runtime import installed_for_program_update
         return installed_for_program_update(ROOT)
 

@@ -7,6 +7,7 @@ Modes:
   normal     Valid channels.json + release-assets.json + VWA-Program-Update.zip (SHA-256 matches).
   stale-sha  release-assets.json advertises a mismatched SHA-256 (client must reject and not apply).
   bad-html   Update URL returns an HTML error page instead of a ZIP (client must reject).
+  bad-sig    Protocol v2 release-assets.json.sig carries a tampered signature (client must fail closed).
   throttle   Valid response, streams ZIP at --throttle-kbps KB/s to inspect progress/cancel UI.
 
 Usage:
@@ -47,6 +48,9 @@ def build_payloads(
     mode: str,
     channel: str = "stable",
     runtime_sha: str | None = None,
+    protocol: int = 1,
+    signing_key: Path | None = None,
+    signing_key_id: str = "vwa-release-01",
 ) -> dict[str, bytes]:
     base = f"http://127.0.0.1:{port}"
     real_sha = _sha256_bytes(zip_bytes)
@@ -61,7 +65,7 @@ def build_payloads(
 
     tag = f"v{version}"
     mirror_base = f"{base}/mirror/{tag}"
-    assets_doc = {
+    assets_doc: dict = {
         "schema": 2,
         "version": version,
         "tag": tag,
@@ -80,6 +84,26 @@ def build_payloads(
             {"name": zip_name, "bytes": len(zip_bytes), "sha256": advertised_sha},
         ],
     }
+    if protocol == 2:
+        assets_doc["full_package_required"] = True
+        assets_doc["full_package_notice"] = f"Download VWA-Setup-{version}-x64.exe to upgrade."
+        assets_doc.pop("program_update", None)
+        assets_doc["v2"] = {
+            "schema": 2,
+            "product": "Transilent.VWA",
+            "platform": "windows-x64",
+            "layout_schema": 2,
+            "minimum_engine": version,
+            "minimum_inplace_version": "4.3.0",
+            "program_update": {
+                "name": zip_name,
+                "bytes": len(zip_bytes),
+                "sha256": advertised_sha,
+                "runtime_id": runtime_sha,
+            },
+            "deltas": [],
+        }
+
     channels_doc = {
         "schema": 1,
         "channels": {
@@ -98,12 +122,40 @@ def build_payloads(
         f"<body><h1>Mock Release {tag}</h1><p>Mode: {mode}</p></body></html>\n"
     ).encode("utf-8")
 
-    return {
+    assets_bytes = json.dumps(assets_doc, ensure_ascii=False, indent=2).encode("utf-8")
+    routes = {
         "/channels/channels.json": json.dumps(channels_doc, ensure_ascii=False, indent=2).encode("utf-8"),
-        f"/mirror/{tag}/release-assets.json": json.dumps(assets_doc, ensure_ascii=False, indent=2).encode("utf-8"),
+        f"/mirror/{tag}/release-assets.json": assets_bytes,
         f"/mirror/{tag}/{zip_name}": html_page if mode == "bad-html" else zip_bytes,
         f"/releases/tag/{tag}": html_page,
     }
+    if protocol == 2:
+        if mode == "bad-sig":
+            sig_doc = {
+                "schema": 1,
+                "algorithm": "rsa-sha256",
+                "key_id": signing_key_id,
+                "payload_sha256": _sha256_bytes(assets_bytes),
+                "signature": "AAAA",
+            }
+        elif signing_key is not None:
+            import sys
+            if str(ROOT / "src") not in sys.path:
+                sys.path.insert(0, str(ROOT / "src"))
+            from vwa.app import release_signing
+            sig_doc = release_signing.sign_bytes_with_dotnet(assets_bytes, signing_key, key_id=signing_key_id)
+        else:
+            sig_doc = {
+                "schema": 1,
+                "algorithm": "rsa-sha256",
+                "key_id": signing_key_id,
+                "payload_sha256": _sha256_bytes(assets_bytes),
+                "signature": "",
+            }
+        routes[f"/mirror/{tag}/release-assets.json.sig"] = (
+            json.dumps(sig_doc, ensure_ascii=False, indent=2) + "\n"
+        ).encode("utf-8")
+    return routes
 
 
 def make_handler(routes: dict[str, bytes], *, mode: str, throttle_kbps: int):
@@ -150,14 +202,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", default="9.9.9", help="Advertised version (default: 9.9.9)")
     parser.add_argument("--port", type=int, default=8765, help="Loopback TCP port (default: 8765)")
     parser.add_argument("--channel", choices=("stable", "beta"), default="stable")
-    parser.add_argument("--mode", choices=("normal", "stale-sha", "bad-html", "throttle"), default="normal")
+    parser.add_argument("--mode", choices=("normal", "stale-sha", "bad-html", "bad-sig", "throttle"), default="normal")
+    parser.add_argument("--protocol", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--signing-key", type=Path, default=None)
     parser.add_argument("--throttle-kbps", type=int, default=0, help="Throttle ZIP transfer in KB/s")
     parser.add_argument("--zip", dest="zip_path", type=Path, default=None, help="Existing VWA-Program-Update.zip (generates tiny dummy zip if omitted)")
     args = parser.parse_args(argv)
 
     version = args.version.strip().removeprefix("v")
     zip_bytes = args.zip_path.read_bytes() if args.zip_path else _make_dummy_zip(version)
-    routes = build_payloads(version=version, port=args.port, zip_bytes=zip_bytes, mode=args.mode, channel=args.channel)
+    routes = build_payloads(
+        version=version, port=args.port, zip_bytes=zip_bytes, mode=args.mode,
+        channel=args.channel, protocol=args.protocol, signing_key=args.signing_key,
+    )
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(routes, mode=args.mode, throttle_kbps=args.throttle_kbps))
     print(f"Serving mock VWA update at http://127.0.0.1:{args.port}", flush=True)
     print(f"  version  = {version} ({args.channel})", flush=True)

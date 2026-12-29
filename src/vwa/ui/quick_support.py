@@ -1439,10 +1439,7 @@ class QuickSupport(QObject):
                 self._start_silent_download(dict(self.state.release))
 
         def run_check(stop, _send):
-            from vwa.app import velopack_bridge
             channel = self.state.values.get('update_channel')
-            if velopack_bridge.is_velopack_install():
-                return velopack_bridge.check_update(source, channel=channel, check=stop.is_set)
             return updater.check_release(
                 source,
                 channel=channel,
@@ -1606,7 +1603,7 @@ class QuickSupport(QObject):
     @Slot()
     @Slot(QUrl)
     def startFullMigration(self, folder=None):
-        """Import legacy user data via data_migration or open the Velopack installer release page."""
+        """Import legacy user data via data_migration or open the VWA-Setup release page."""
         if folder is not None:
             self._import_legacy_folder(folder)
             return

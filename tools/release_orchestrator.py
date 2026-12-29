@@ -21,7 +21,8 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools import build_app_update, build_update_catalog, build_windows_launcher, release_gate
+from tools import build_app_manifest, build_app_update, build_delta, build_update_catalog, build_windows_launcher, generate_sbom, release_gate
+from vwa.app import release_signing
 
 STAGES = (
     "preflight",
@@ -212,7 +213,35 @@ def compute_stage_plan(
     """Compute exact Stage 1 binary payloads, Stage 2 metadata files, and GitHub Release upload list."""
     ver = version.strip().removeprefix("v")
     setup_name = f"VWA-Setup-{ver}-x64.exe"
+    core_name = f"VWA-Core-{ver}-x64.zip"
     stage1: list[str] = []
+    if mode in ("cutover", "native"):
+        full_package_required = True
+        stage1.append(setup_name)
+        if mode == "cutover" or rebuild_core:
+            stage1.append(core_name)
+        if mode == "native":
+            stage1.append("VWA-Program-Update.zip")
+        stage1.extend(["app-manifest.json", "pack-manifest.json"])
+        stage2 = [
+            "release-assets.json",
+            "release-assets.json.sig",
+            "SHA256SUMS.txt",
+            "sbom.cdx.json",
+        ]
+        return {
+            "version": ver,
+            "tag": f"v{ver}",
+            "mode": mode,
+            "protocol": 2,
+            "channel": channel,
+            "base_version": base_version.strip().removeprefix("v") if base_version else None,
+            "rebuild_core": bool(rebuild_core or mode == "cutover"),
+            "full_package_required": True,
+            "stage1_fixed_payloads": stage1,
+            "stage2_metadata": stage2,
+        }
+
     if not full_package_required:
         stage1.append("VWA-Program-Update.zip")
     stage1.append(setup_name)
@@ -237,6 +266,7 @@ def compute_stage_plan(
         "version": ver,
         "tag": f"v{ver}",
         "mode": mode,
+        "protocol": 1,
         "channel": channel,
         "base_version": base_version.strip().removeprefix("v") if base_version else None,
         "rebuild_core": bool(rebuild_core),
@@ -253,6 +283,9 @@ def _discover_stage1_payloads(assets_dir: Path, plan: dict) -> list[str]:
         if not parts:
             raise RuntimeError("No Full split parts (VWA-Windows-x64.zip.001...) found in assets/")
         names.extend(parts)
+    elif plan["mode"] in ("cutover", "native"):
+        deltas = sorted(p.name for p in assets_dir.glob("VWA-Delta-*.zip"))
+        names.extend(deltas)
     # Never include unsplit 5 GB VWA-Windows-x64.zip in upload lists.
     return [n for n in names if n != "VWA-Windows-x64.zip"]
 
@@ -399,6 +432,22 @@ Write-Output (ConvertTo-Json -Compress @{ ok = $true; checked = $checked })
         Path(ps_path).unlink(missing_ok=True)
 
 
+def _resolve_signing_key(args: argparse.Namespace, maint_root: Path, paths_cfg: dict) -> Path:
+    explicit = getattr(args, "signing_key", None)
+    if explicit:
+        return Path(explicit).resolve()
+    cfg_key = str(paths_cfg.get("signing_key") or "").strip()
+    if cfg_key:
+        p = Path(cfg_key)
+        return p if p.is_absolute() else (maint_root / "workspace" / p).resolve()
+    key_id = str(getattr(args, "signing_key_id", "vwa-release-01") or "vwa-release-01").strip()
+    return (maint_root / "workspace" / "tools" / "signing" / f"{key_id}.private.xml").resolve()
+
+
+def _asset_summary(path: Path) -> dict:
+    return {"name": path.name, "bytes": path.stat().st_size, "sha256": _sha256_file(path)}
+
+
 def run_orchestrator(args: argparse.Namespace) -> dict:
     version = args.version.strip().removeprefix("v")
     channel = args.channel or ("beta" if "-" in version else "stable")
@@ -480,17 +529,6 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         # before packing VWA-Program-Update.zip or portable archives so releases never ship a stale binary.
         build_windows_launcher.build(ROOT / "VWA.exe")
         prog_record = None
-        if not args.full_package_required:
-            prog_zip = assets_dir / "VWA-Program-Update.zip"
-            if prog_zip.exists():
-                prog_zip.unlink()
-            prev_inv = args.previous_inventory
-            if prev_inv is None and args.mode == "hotfix":
-                prev_inv = _previous_inventory(base_release_dir, release_dir)
-            prog_record = build_app_update.build(prog_zip, previous_inventory=prev_inv)
-            _write_json(release_dir / "program-update.json", prog_record)
-            data["program_update"] = prog_record
-
         setup_exe = assets_dir / f"VWA-Setup-{version}-x64.exe"
         _run([
             _powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -499,50 +537,122 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
             "-Version", version,
         ])
 
-        if args.mode == "hotfix":
-            assert base_release_dir is not None and prog_record is not None
-            # Derive overlay portable-metadata-full.json (and core unless --rebuild-core)
-            variants_to_derive = ["full"] if args.rebuild_core else ["core", "full"]
-            for var in variants_to_derive:
-                base_meta_path = base_release_dir / "assets" / f"portable-metadata-{var}.json"
-                base_meta = _load_json(base_meta_path)
-                eff_base_ver = str(base_meta.get("base_version") or base_meta.get("version") or base_version)
-                derived = build_update_catalog.derive_overlay_portable_metadata(
-                    base_meta,
-                    target_version=version,
-                    base_version=eff_base_ver,
-                    program_update=prog_record,
-                    variant=var,
+        if args.mode in ("cutover", "native"):
+            shutil.copyfile(ROOT / "packaging" / "pack-policy.json", assets_dir / "pack-manifest.json")
+            core_zip = assets_dir / f"VWA-Core-{version}-x64.zip"
+            if args.mode == "cutover" or args.rebuild_core:
+                _run([
+                    sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
+                    "--variant", "pure_core",
+                    "--output", str(core_zip),
+                    "--user-test-confirmed",
+                ])
+            app_dir = Path(args.app_dir).resolve() if getattr(args, "app_dir", None) else None
+            if app_dir is None and core_zip.is_file():
+                stage_app = release_dir / ".staged_app"
+                if stage_app.exists():
+                    shutil.rmtree(stage_app, ignore_errors=True)
+                stage_app.mkdir(parents=True)
+                with zipfile.ZipFile(core_zip, "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        parts = info.filename.split("/", 1)
+                        rel = parts[1] if len(parts) == 2 and parts[0].upper() == "VWA" else info.filename
+                        dest = stage_app / rel
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(zf.read(info.filename))
+                app_dir = stage_app
+            if app_dir is None or not app_dir.is_dir():
+                raise RuntimeError("cutover/native build requires --app-dir or a built VWA-Core-<ver>-x64.zip")
+            app_manifest_path = assets_dir / "app-manifest.json"
+            manifest_doc = build_app_manifest.build_app_manifest(app_dir, version=version, output=app_manifest_path)
+            data["runtime_id"] = manifest_doc["runtime_id"]
+            if core_zip.is_file():
+                with zipfile.ZipFile(core_zip, "r") as zcheck:
+                    names = set(zcheck.namelist())
+                if "VWA/app-manifest.json" not in names and "app-manifest.json" not in names:
+                    with zipfile.ZipFile(core_zip, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zappend:
+                        zappend.write(app_manifest_path, "VWA/app-manifest.json")
+
+            if args.mode == "native":
+                prog_zip = assets_dir / "VWA-Program-Update.zip"
+                if prog_zip.exists():
+                    prog_zip.unlink()
+                prog_record = build_app_update.build(
+                    prog_zip,
+                    previous_inventory=args.previous_inventory,
+                    runtime_id=manifest_doc["runtime_id"],
                 )
-                _write_json(assets_dir / f"portable-metadata-{var}.json", derived)
-            if args.rebuild_core:
-                base_core_zip = base_release_dir / "assets" / "VWA-Windows-x64-Core.zip"
-                cmd = [
-                    sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
-                    "--variant", "core",
-                    "--output", str(assets_dir / "VWA-Windows-x64-Core.zip"),
-                    "--portable-metadata", str(assets_dir / "portable-metadata-core.json"),
-                    "--user-test-confirmed",
-                ]
-                if base_core_zip.is_file():
-                    cmd.extend(["--base-zip", str(base_core_zip), "--base-sha256", _sha256_file(base_core_zip)])
-                _run(cmd)
+                _write_json(release_dir / "program-update.json", prog_record)
+                data["program_update"] = prog_record
+
+                delta_records = []
+                for base_m in (getattr(args, "base_app_manifest", None) or []):
+                    base_doc = _load_json(Path(base_m))
+                    from_ver = str(base_doc.get("version") or "").strip()
+                    if not from_ver or from_ver == version:
+                        continue
+                    delta_out = assets_dir / f"VWA-Delta-{from_ver}-to-{version}.zip"
+                    delta_records.append(build_delta.build_delta(base_m, app_manifest_path, app_dir, delta_out))
+                data["deltas"] = delta_records
+            else:
+                data["deltas"] = []
         else:
-            shutil.copyfile(ROOT / "tools" / "Merge-PortableParts.ps1", assets_dir / "Merge-PortableParts.ps1")
-            for var, extra in (("core", []), ("full", ["--split-mib", "1900"])):
-                out_name = "VWA-Windows-x64-Core.zip" if var == "core" else "VWA-Windows-x64.zip"
-                cmd = [
-                    sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
-                    "--variant", var,
-                    "--output", str(assets_dir / out_name),
-                    "--portable-metadata", str(assets_dir / f"portable-metadata-{var}.json"),
-                    "--user-test-confirmed",
-                    *extra,
-                ]
-                if base_release_dir and (base_release_dir / "assets" / out_name).is_file():
-                    bz = base_release_dir / "assets" / out_name
-                    cmd.extend(["--base-zip", str(bz), "--base-sha256", _sha256_file(bz)])
-                _run(cmd)
+            if not args.full_package_required:
+                prog_zip = assets_dir / "VWA-Program-Update.zip"
+                if prog_zip.exists():
+                    prog_zip.unlink()
+                prev_inv = args.previous_inventory
+                if prev_inv is None and args.mode == "hotfix":
+                    prev_inv = _previous_inventory(base_release_dir, release_dir)
+                prog_record = build_app_update.build(prog_zip, previous_inventory=prev_inv)
+                _write_json(release_dir / "program-update.json", prog_record)
+                data["program_update"] = prog_record
+
+            if args.mode == "hotfix":
+                assert base_release_dir is not None and prog_record is not None
+                variants_to_derive = ["full"] if args.rebuild_core else ["core", "full"]
+                for var in variants_to_derive:
+                    base_meta_path = base_release_dir / "assets" / f"portable-metadata-{var}.json"
+                    base_meta = _load_json(base_meta_path)
+                    eff_base_ver = str(base_meta.get("base_version") or base_meta.get("version") or base_version)
+                    derived = build_update_catalog.derive_overlay_portable_metadata(
+                        base_meta,
+                        target_version=version,
+                        base_version=eff_base_ver,
+                        program_update=prog_record,
+                        variant=var,
+                    )
+                    _write_json(assets_dir / f"portable-metadata-{var}.json", derived)
+                if args.rebuild_core:
+                    base_core_zip = base_release_dir / "assets" / "VWA-Windows-x64-Core.zip"
+                    cmd = [
+                        sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
+                        "--variant", "core",
+                        "--output", str(assets_dir / "VWA-Windows-x64-Core.zip"),
+                        "--portable-metadata", str(assets_dir / "portable-metadata-core.json"),
+                        "--user-test-confirmed",
+                    ]
+                    if base_core_zip.is_file():
+                        cmd.extend(["--base-zip", str(base_core_zip), "--base-sha256", _sha256_file(base_core_zip)])
+                    _run(cmd)
+            else:
+                shutil.copyfile(ROOT / "tools" / "Merge-PortableParts.ps1", assets_dir / "Merge-PortableParts.ps1")
+                for var, extra in (("core", []), ("full", ["--split-mib", "1900"])):
+                    out_name = "VWA-Windows-x64-Core.zip" if var == "core" else "VWA-Windows-x64.zip"
+                    cmd = [
+                        sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
+                        "--variant", var,
+                        "--output", str(assets_dir / out_name),
+                        "--portable-metadata", str(assets_dir / f"portable-metadata-{var}.json"),
+                        "--user-test-confirmed",
+                        *extra,
+                    ]
+                    if base_release_dir and (base_release_dir / "assets" / out_name).is_file():
+                        bz = base_release_dir / "assets" / out_name
+                        cmd.extend(["--base-zip", str(bz), "--base-sha256", _sha256_file(bz)])
+                    _run(cmd)
         mark("build")
 
     # 3. ms_stage1
@@ -599,60 +709,126 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         if not channels_path.is_file() and base_release_dir and (base_release_dir / "channels.json").is_file():
             shutil.copyfile(base_release_dir / "channels.json", channels_path)
 
-        prog_json = release_dir / "program-update.json"
-        build_update_catalog.build(
-            assets_dir,
-            version,
-            program_update=_load_json(prog_json) if prog_json.is_file() else None,
-            notes=args.notes or f"VWA v{version}",
-            mirror_bases=mirror_bases,
-            channel=channel,
-            channels_manifest=channels_path,
-            min_inplace_version=args.min_inplace_version,
-            full_package_required=args.full_package_required,
-        )
-        build_update_catalog.stamp_mirrors(
-            assets_dir,
-            version,
-            mirror_bases,
-            channels_manifest=channels_path,
-            channel=channel,
-        )
-
-        # Write clean SHA256SUMS.txt covering ONLY exact release upload assets (never unsplit 5 GB Full ZIP)
-        upload_assets = sorted(set(data["stage1_payloads"]) | {"portable-metadata-core.json", "portable-metadata-full.json", "release-assets.json"})
-        sum_lines = []
-        manifest_rows = []
-        for name in upload_assets:
-            p = assets_dir / name
-            h = _sha256_file(p)
-            sum_lines.append(f"{h}  {name}")
-            manifest_rows.append({"name": name, "bytes": p.stat().st_size, "sha256": h})
-        sha_path = assets_dir / "SHA256SUMS.txt"
-        sha_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
-        manifest_rows.append({"name": "SHA256SUMS.txt", "bytes": sha_path.stat().st_size, "sha256": _sha256_file(sha_path)})
-        _write_json(release_dir / "UPLOAD_MANIFEST.json", {"tag": f"v{version}", "mode": args.mode, "rev_payload": rev_payload, "assets": manifest_rows})
-
-        # Gate A (in-app hotfix routing)
-        if not args.full_package_required and base_version:
-            data["gate_a"] = _verify_gate_a_inapp_hotfix(
-                assets_dir=assets_dir, version=version, base_version=base_version, expected_base_url=target_base
+        if args.mode in ("cutover", "native"):
+            setup_exe = assets_dir / f"VWA-Setup-{version}-x64.exe"
+            core_zip = assets_dir / f"VWA-Core-{version}-x64.zip"
+            app_manifest_path = assets_dir / "app-manifest.json"
+            pack_manifest_path = assets_dir / "pack-manifest.json"
+            prog_json = release_dir / "program-update.json"
+            v2_doc = {
+                "schema": 2,
+                "product": "Transilent.VWA",
+                "platform": "windows-x64",
+                "layout_schema": 2,
+                "minimum_engine": version,
+                "minimum_inplace_version": str(args.min_inplace_version or "4.3.0"),
+                "setup": _asset_summary(setup_exe),
+                "app_manifest": _asset_summary(app_manifest_path),
+                "core_archive": _asset_summary(core_zip) if core_zip.is_file() else None,
+                "program_update": _load_json(prog_json) if prog_json.is_file() else None,
+                "deltas": list(data.get("deltas") or []),
+                "pack_catalog": _asset_summary(pack_manifest_path) if pack_manifest_path.is_file() else None,
+            }
+            cutover_notice = (
+                f"VWA v{version} 采用全新分离布局与清单差量更新架构。"
+                f"请从发布页下载 VWA-Setup-{version}-x64.exe 并选择原安装目录，安装器将自动复用已下载模型、工程与设置。"
+            )
+            build_update_catalog.build(
+                assets_dir,
+                version,
+                program_update=None,
+                notes=args.notes or f"VWA v{version}",
+                mirror_bases=mirror_bases,
+                channel=channel,
+                channels_manifest=channels_path,
+                min_inplace_version=str(args.min_inplace_version or "4.3.0"),
+                full_package_required=True,
+                full_package_notice=cutover_notice,
+                v2=v2_doc,
+            )
+            signing_key = _resolve_signing_key(args, maint_root, paths_cfg)
+            signing_key_id = str(getattr(args, "signing_key_id", "vwa-release-01") or "vwa-release-01").strip()
+            release_assets_path = assets_dir / "release-assets.json"
+            sig_path = assets_dir / "release-assets.json.sig"
+            release_signing.sign_file_with_dotnet(
+                release_assets_path, signing_key, key_id=signing_key_id, output_path=sig_path,
+            )
+            release_signing.verify_signature_document(
+                release_assets_path.read_bytes(), sig_path.read_bytes(), root=ROOT,
+            )
+            sbom_path = assets_dir / "sbom.cdx.json"
+            _write_json(sbom_path, generate_sbom.build_sbom(ROOT))
+            upload_assets = sorted(
+                set(data["stage1_payloads"])
+                | {"release-assets.json", "release-assets.json.sig", "sbom.cdx.json"}
+            )
+            sum_lines = []
+            manifest_rows = []
+            for name in upload_assets:
+                p = assets_dir / name
+                h = _sha256_file(p)
+                sum_lines.append(f"{h}  {name}")
+                manifest_rows.append({"name": name, "bytes": p.stat().st_size, "sha256": h})
+            sha_path = assets_dir / "SHA256SUMS.txt"
+            sha_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8", newline="\n")
+            manifest_rows.append({"name": "SHA256SUMS.txt", "bytes": sha_path.stat().st_size, "sha256": _sha256_file(sha_path)})
+            _write_json(release_dir / "UPLOAD_MANIFEST.json", {"tag": f"v{version}", "mode": args.mode, "protocol": 2, "rev_payload": rev_payload, "assets": manifest_rows})
+            mark("catalog_and_gates")
+        else:
+            prog_json = release_dir / "program-update.json"
+            build_update_catalog.build(
+                assets_dir,
+                version,
+                program_update=_load_json(prog_json) if prog_json.is_file() else None,
+                notes=args.notes or f"VWA v{version}",
+                mirror_bases=mirror_bases,
+                channel=channel,
+                channels_manifest=channels_path,
+                min_inplace_version=args.min_inplace_version,
+                full_package_required=args.full_package_required,
+            )
+            build_update_catalog.stamp_mirrors(
+                assets_dir,
+                version,
+                mirror_bases,
+                channels_manifest=channels_path,
+                channel=channel,
             )
 
-        # Gate B (VWA-Setup real reflection routing for Core, Full, and OverlayUpdate)
-        expected_part_bases = {}
-        for var in ("core", "full"):
-            mp = assets_dir / f"portable-metadata-{var}.json"
-            if mp.is_file():
-                meta = _load_json(mp)
-                if meta.get("base_mirror_bases"):
-                    expected_part_bases[var] = meta["base_mirror_bases"][0]["base_url"]
-                else:
-                    expected_part_bases[var] = target_base
-        data["gate_b"] = _verify_gate_b_setup_routing(
-            assets_dir=assets_dir, version=version, expected_target_base=target_base, expected_base_url_for_parts=expected_part_bases
-        )
-        mark("catalog_and_gates")
+            # Write clean SHA256SUMS.txt covering ONLY exact release upload assets (never unsplit 5 GB Full ZIP)
+            upload_assets = sorted(set(data["stage1_payloads"]) | {"portable-metadata-core.json", "portable-metadata-full.json", "release-assets.json"})
+            sum_lines = []
+            manifest_rows = []
+            for name in upload_assets:
+                p = assets_dir / name
+                h = _sha256_file(p)
+                sum_lines.append(f"{h}  {name}")
+                manifest_rows.append({"name": name, "bytes": p.stat().st_size, "sha256": h})
+            sha_path = assets_dir / "SHA256SUMS.txt"
+            sha_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
+            manifest_rows.append({"name": "SHA256SUMS.txt", "bytes": sha_path.stat().st_size, "sha256": _sha256_file(sha_path)})
+            _write_json(release_dir / "UPLOAD_MANIFEST.json", {"tag": f"v{version}", "mode": args.mode, "rev_payload": rev_payload, "assets": manifest_rows})
+
+            # Gate A (in-app hotfix routing)
+            if not args.full_package_required and base_version:
+                data["gate_a"] = _verify_gate_a_inapp_hotfix(
+                    assets_dir=assets_dir, version=version, base_version=base_version, expected_base_url=target_base
+                )
+
+            # Gate B (VWA-Setup real reflection routing for Core, Full, and OverlayUpdate)
+            expected_part_bases = {}
+            for var in ("core", "full"):
+                mp = assets_dir / f"portable-metadata-{var}.json"
+                if mp.is_file():
+                    meta = _load_json(mp)
+                    if meta.get("base_mirror_bases"):
+                        expected_part_bases[var] = meta["base_mirror_bases"][0]["base_url"]
+                    else:
+                        expected_part_bases[var] = target_base
+            data["gate_b"] = _verify_gate_b_setup_routing(
+                assets_dir=assets_dir, version=version, expected_target_base=target_base, expected_base_url_for_parts=expected_part_bases
+            )
+            mark("catalog_and_gates")
 
     # 5. ms_stage2
     if "ms_stage2" not in done and STAGES.index("ms_stage2") <= through_idx:
@@ -762,11 +938,17 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--version", required=True, help="Target release SemVer (e.g. 4.0.2)")
-    cli.add_argument("--mode", choices=("hotfix", "full"), default="hotfix", help="hotfix (small-package overlay) or full")
+    cli.add_argument("--version", required=True, help="Target release SemVer (e.g. 4.3.0)")
+    cli.add_argument("--mode", choices=("cutover", "native", "hotfix", "full"), default="native",
+                     help="cutover (v4.3.0), native (v4.3.1+ Protocol v2), or legacy hotfix/full")
     cli.add_argument("--channel", choices=("stable", "beta"), default=None)
     cli.add_argument("--base-release-dir", type=Path, default=None, help="Base release dir for hotfix overlay or --base-zip reuse")
     cli.add_argument("--base-version", default=None, help="Explicit base SemVer for hotfix overlay (inferred from base-release-dir if omitted)")
+    cli.add_argument("--base-app-manifest", type=Path, action="append", default=[],
+                     help="Previous release app-manifest.json(s) for generating Protocol v2 deltas in native mode")
+    cli.add_argument("--app-dir", type=Path, default=None, help="Optional staged app/ directory for app-manifest.json generation")
+    cli.add_argument("--signing-key", type=Path, default=None, help="Private RSA XML key path (outside git) for release-assets.json.sig")
+    cli.add_argument("--signing-key-id", default="vwa-release-01", help="Signing key_id declared in packaging/release-signing-keys.json")
     cli.add_argument("--previous-inventory", type=Path, default=None, help="Optional previous update-inventory.json for removed files")
     cli.add_argument("--rebuild-core", action="store_true", help="In hotfix mode, also rebuild standalone VWA-Windows-x64-Core.zip")
     cli.add_argument("--full-package-required", action="store_true")

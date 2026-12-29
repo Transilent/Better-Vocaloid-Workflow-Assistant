@@ -63,6 +63,7 @@ ROOT_FILES = {
     'packaging/agent-mcp.example.json',
     'packaging/migration-rules.json',
     'packaging/preset.schema.json',
+    'packaging/release-signing-keys.json',
     'version.json',
 }
 TOOL_FILES = {

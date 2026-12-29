@@ -197,7 +197,7 @@ def auto_migrate_on_first_run(
     layout_mode: str | None = None,
     candidates: Iterable[Path | str] | None = None,
 ) -> dict | None:
-    """Wire first-run non-destructive migration for split Velopack layouts.
+    """Wire first-run non-destructive migration for split layouts (and legacy migration sources).
 
     Returns the migration receipt dict when migration runs, or None when running
     in flat/dev mode, testing mode, or when DATA_ROOT is already initialized.
@@ -206,7 +206,7 @@ def auto_migrate_on_first_run(
         return None
     roots = resolve_layout_roots(app_root)
     mode = layout_mode or roots.mode
-    if mode not in ('velopack_installed', 'velopack_portable'):
+    if mode not in ('split_installed', 'split_portable', 'velopack_installed', 'velopack_portable'):
         return None
     target = Path(roots.data_root if data_root is None else data_root).expanduser().resolve()
     if (target / 'config.json').is_file() or (target / RECEIPT_REL).is_file():

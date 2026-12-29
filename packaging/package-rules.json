@@ -109,6 +109,7 @@
     "packaging/agent-mcp.example.json",
     "packaging/migration-rules.json",
     "packaging/preset.schema.json",
+    "packaging/release-signing-keys.json",
     "tools/Setup-AgentMCP.ps1",
     "tools/set_device.py",
     "tools/update_apply.py"

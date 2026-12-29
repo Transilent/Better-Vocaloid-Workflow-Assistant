@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "keys": [
+    {
+      "key_id": "vwa-release-01",
+      "algorithm": "rsa-sha256",
+      "modulus_b64": "3DTLsAb0sBUzzrNhprSRMYIZipIapweuKWXfBKTEG6RkYdCkEO/dXafSnCKdWsUF+Of3Hp8A9cRjn7rKVjkB9x4+7zI1ogIO+JqcKy/LyDxEJ0n95rwvOKJjKm4IYs51afJ+btQlcAUcULUvRMzlUoCqE1pmFv4GIkidwPeqobzRJyCTBItutBto3nHTmhTMwLwhphe+ssS9NVHZI8tUQhMEKBiiX8PFAWa2AJFSX98wdpABbI2gUikq564tcG3qb9OmFcjFZQ1OyQntq3/4Pt6IBMYp898HcqFaL8j6RP5f1llL9O0ttS1/J/Bs9caR7stcLLOSW9glOPCl7xXR+Q==",
+      "exponent_b64": "AQAB",
+      "status": "active",
+      "created_at": "2026-12-29T08:20:36Z"
+    }
+  ]
+}

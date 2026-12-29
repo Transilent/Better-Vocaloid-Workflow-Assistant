@@ -1,17 +1,18 @@
-"""Verified app updates; inference runtimes and user state remain local."""
+"""Verified app updates (Protocol v2 signed manifest deltas & flat v1 fallback); user state remains local."""
 import json
 import os
 from pathlib import Path
-
-from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key
 import subprocess
 from urllib.parse import quote
+import uuid
 
-from vwa.app.vwa_paths import effective_data_root
-from vwa.app.common import ROOT, file_hash, load_config, environment_value
+from vwa import resolve_layout_roots
+from vwa.app import release_signing
+from vwa.app.common import ROOT, environment_value, file_hash, load_config
+from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key
 from vwa.app.vwa_net import mirror_records, mirrored_asset
+from vwa.app.vwa_paths import effective_data_root, ensure_install_root_on_path
 from vwa.preparation.download_sources import normalize_source, read_small
-from vwa.app.vwa_paths import ensure_install_root_on_path
 
 
 ensure_install_root_on_path()
@@ -29,11 +30,12 @@ MODELSCOPE_RELEASES = 'https://www.modelscope.cn/datasets/Transilent/vwa-release
 UPDATE_NAME = 'VWA-App-Update.zip'
 PROGRAM_UPDATE_NAME = 'VWA-Program-Update.zip'
 MAX_UPDATE_BYTES = 64 * 1024**2
+_SPLIT_V2_MODES = frozenset(('split_installed', 'split_portable'))
 
 
 DEFAULT_FULL_PACKAGE_NOTICE = (
-    '本次更新包含底层架构、更新器或运行库升级，需前往发布页下载最新完整便携包。'
-    '迁移时请保留原目录中的 jobs、config.json 与 user-presets，即可完整保留任务与个人设置。'
+    '本次更新包含底层架构、更新器或运行库升级，需前往发布页下载最新 VWA-Setup 安装程序。'
+    '选择原安装目录即可自动复用已下载模型与个人工程配置，无需重新下载模型。'
 )
 
 
@@ -89,12 +91,112 @@ def legacy_release(inventory):
         raise OSError('暂时无法读取版本信息，请切换下载方式后重试。')
     return {'version': None, 'available': False, 'legacy': True, 'update': None,
             'url': RELEASES + '/latest',
-            'notes': '当前发布版尚未提供自动更新信息。请从发布页面查看版本并下载完整便携包。'}
+            'notes': '当前发布版尚未提供自动更新信息。请从发布页面查看版本并下载完整安装包。'}
+
+
+def _raw_bytes(payload):
+    if isinstance(payload, (bytes, bytearray)):
+        return bytes(payload)
+    return str(payload).encode('utf-8')
+
+
+def _is_split_v2_layout(root=None):
+    try:
+        layout = resolve_layout_roots(ROOT if root is None else root)
+        return layout.mode in _SPLIT_V2_MODES
+    except (OSError, ValueError):
+        return False
+
+
+def compatible_v2_update(inventory, *, root=None):
+    """Select the best Protocol v2 payload (Delta -> same runtime_id Program -> Core archive)."""
+    if not isinstance(inventory, dict):
+        return None
+    v2 = inventory.get('v2')
+    if not isinstance(v2, dict) or v2.get('schema') != 2 or v2.get('layout_schema') != 2:
+        return None
+    base_root = Path(ROOT if root is None else root).resolve()
+    layout = resolve_layout_roots(base_root)
+    version_meta = installation_version_data(layout.app_root)
+    installed_ver = version_meta.get('version')
+    target_ver = inventory.get('version')
+    if not isinstance(installed_ver, str) or not isinstance(target_ver, str):
+        return None
+    try:
+        if version_key(target_ver) <= version_key(installed_ver):
+            return None
+    except ValueError:
+        return None
+
+    min_inplace = v2.get('minimum_inplace_version')
+    if isinstance(min_inplace, str) and min_inplace.strip():
+        try:
+            if version_key(installed_ver) < version_key(min_inplace.strip()):
+                return None
+        except ValueError:
+            pass
+
+    mirror_bases = inventory.get('mirror_bases')
+    setup_meta = v2.get('setup') if isinstance(v2.get('setup'), dict) else None
+    min_engine = str(v2.get('minimum_engine') or '').strip()
+
+    local_manifest_sha = ''
+    local_runtime_id = ''
+    app_manifest_path = layout.app_root / 'app-manifest.json'
+    if app_manifest_path.is_file():
+        try:
+            local_manifest_sha = file_hash(app_manifest_path)
+            local_doc = json.loads(app_manifest_path.read_text(encoding='utf-8-sig'))
+            if isinstance(local_doc, dict) and local_doc.get('schema') == 2:
+                local_runtime_id = str(local_doc.get('runtime_id') or '').strip().lower()
+        except (OSError, ValueError, TypeError):
+            local_manifest_sha = ''
+            local_runtime_id = ''
+
+    def _decorate(asset, kind, *, is_delta=False):
+        rec = dict(asset)
+        rec['kind'] = kind
+        rec['is_delta'] = bool(is_delta)
+        rec['protocol'] = 2
+        if min_engine:
+            rec['minimum_engine'] = min_engine
+        if setup_meta is not None:
+            rec['setup'] = dict(setup_meta)
+        return mirrored_asset(rec, mirror_bases, immutable=True)
+
+    # Priority 1: Exact base_manifest_sha256 match in v2.deltas (smallest first)
+    deltas = v2.get('deltas')
+    if local_manifest_sha and isinstance(deltas, list):
+        matches = [
+            d for d in deltas
+            if isinstance(d, dict)
+            and str(d.get('base_manifest_sha256') or '').strip().lower() == local_manifest_sha
+            and isinstance(d.get('name'), str) and d.get('sha256')
+        ]
+        if matches:
+            best = min(matches, key=lambda d: int(d.get('bytes') or 0))
+            return _decorate(best, 'v2_delta', is_delta=True)
+
+    # Priority 2: Same runtime_id program_update
+    prog = v2.get('program_update')
+    if (local_runtime_id and isinstance(prog, dict)
+            and str(prog.get('runtime_id') or '').strip().lower() == local_runtime_id
+            and isinstance(prog.get('name'), str) and prog.get('sha256')):
+        return _decorate(prog, 'v2_program', is_delta=False)
+
+    # Priority 3: Core archive (models in components-data/ remain untouched)
+    core = v2.get('core_archive')
+    if isinstance(core, dict) and isinstance(core.get('name'), str) and core.get('sha256'):
+        return _decorate(core, 'v2_core', is_delta=False)
+
+    return None
 
 
 def compatible_update(inventory, *, root=None):
     from tools.update_apply import desktop_identity, require_inplace_versions, runtime_patch_name
     root = Path(ROOT if root is None else root).resolve()
+    if isinstance(inventory, dict) and isinstance(inventory.get('v2'), dict) and _is_split_v2_layout(root):
+        return compatible_v2_update(inventory, root=root)
     version_meta = installation_version_data(root)
     installed_ver = version_meta.get('version')
     target_ver = inventory.get('version')
@@ -177,6 +279,9 @@ def normalize_release(release):
         result['full_package_required'] = False
         result['full_package_notice'] = ''
         result['metadata_error'] = ''
+    elif result.get('status') == 'signature_invalid':
+        result['update'] = None
+        result['full_package_required'] = False
     elif result.get('full_package_required') is True:
         result['update'] = None
     if not isinstance(result.get('update'), dict):
@@ -241,29 +346,90 @@ def _select_channel_entry(manifest, requested_channel):
     candidates = [item for item in (stable_entry, beta_entry) if item is not None]
     if not candidates:
         return None
-    # Strategy 1 (natural forward graduation): beta subscribers also graduate
-    # to stable whenever stable has a higher SemVer than the latest beta.
     return max(candidates, key=lambda item: version_key(item['version']))
 
 
-def _release_from_inventory(inventory, *, requested_channel='stable'):
+def _apply_inventory_to_result(result, inventory, raw_bytes, *, version, source, reader, reader_options, root=None):
+    """Populate update selection on result, enforcing fail-closed RSA-SHA256 verification for Protocol v2."""
+    target_root = Path(ROOT if root is None else root).resolve()
+    use_v2 = _is_split_v2_layout(target_root) or isinstance(inventory.get('v2'), dict)
+    if use_v2:
+        sig_url = asset_url(version, 'release-assets.json.sig')
+        try:
+            raw_sig = _raw_bytes(reader(sig_url, source, **reader_options))
+            release_signing.verify_signature_document(raw_bytes, raw_sig, root=target_root)
+        except InterruptedError:
+            raise
+        except (OSError, ValueError, TypeError, release_signing.SignatureVerificationError) as exc:
+            # Fail-closed: NEVER fall back to unsigned v1 when signature is missing or invalid!
+            result['status'] = 'signature_invalid'
+            result['metadata_error'] = str(exc)
+            result['update'] = None
+            result['full_package_required'] = False
+            result['full_package_notice'] = ''
+            return normalize_release(result)
+
+        result['protocol'] = 2
+        result['signature_verified'] = True
+        v2_update = compatible_v2_update(inventory, root=target_root)
+        if v2_update is not None:
+            result['update'] = v2_update
+            result['full_package_required'] = False
+            result['full_package_notice'] = ''
+            result['_v2_raw_assets'] = raw_bytes
+            result['_v2_raw_sig'] = raw_sig
+            return normalize_release(result)
+
+        # Signed manifest verified, but no compatible v2 in-place update (e.g. below minimum_inplace_version)
+        if inventory.get('full_package_required') is True or isinstance(inventory.get('v2'), dict):
+            result['full_package_required'] = True
+            result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
+        return normalize_release(result)
+
+    # Flat-layout v1 compatibility path (when v2 is absent and running flat checkout/install)
+    try:
+        result['update'] = compatible_update(inventory, root=target_root)
+    except OSError as exc:
+        result['status'] = 'incompatible_runtime'
+        result['metadata_error'] = str(exc)
+        result['update'] = None
+    if inventory.get('full_package_required') is True:
+        result['full_package_required'] = True
+        result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
+    return normalize_release(result)
+
+
+def _release_from_inventory(inventory, *, requested_channel='stable', raw_bytes=None, source='auto', reader=None):
     version = inventory.get('version')
     if not version:
         return legacy_release(inventory)
     version_key(version)
+    available = is_newer(version)
+    result = {
+        'version': version,
+        'notes': inventory.get('release_notes', ''),
+        'url': RELEASES + '/tag/v' + version,
+        'available': available,
+        'update': None,
+        'full_package_required': False,
+        'full_package_notice': '',
+        **_channel_metadata(version, inventory.get('channel'), requested_channel),
+    }
+    if not available:
+        return normalize_release(result)
+    if reader is not None and raw_bytes is not None:
+        return _apply_inventory_to_result(
+            result, inventory, raw_bytes,
+            version=version, source=source, reader=reader, reader_options={},
+        )
     full_required = bool(inventory.get('full_package_required') is True)
     full_notice = str(inventory.get('full_package_notice') or '').strip()
     if full_required and not full_notice:
         full_notice = DEFAULT_FULL_PACKAGE_NOTICE
-    available = is_newer(version)
-    return normalize_release({
-        'version': version, 'notes': inventory.get('release_notes', ''),
-        'url': RELEASES + '/tag/v' + version, 'available': available,
-        'update': compatible_update(inventory) if available else None,
-        'full_package_required': full_required,
-        'full_package_notice': full_notice,
-        **_channel_metadata(version, inventory.get('channel'), requested_channel),
-    })
+    result['update'] = compatible_update(inventory)
+    result['full_package_required'] = full_required
+    result['full_package_notice'] = full_notice
+    return normalize_release(result)
 
 
 def _release_from_channel_entry(entry, source, reader, requested_channel):
@@ -282,16 +448,18 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
     if not available:
         return normalize_release(result)
     inventory_url = asset_url(version, 'release-assets.json')
+    options = {'mirror_bases': entry['mirror_bases']} if entry.get('mirror_bases') else {}
     try:
-        options = {'mirror_bases': entry['mirror_bases']} if entry.get('mirror_bases') else {}
-        inventory = json.loads(reader(inventory_url, source, **options))
+        raw_payload = reader(inventory_url, source, **options)
+        raw_bytes = _raw_bytes(raw_payload)
+        inventory = json.loads(raw_bytes.decode('utf-8-sig'))
     except InterruptedError:
         raise
     except OSError as exc:
         result['status'] = 'metadata_unavailable'
         result['metadata_error'] = str(exc)
         return normalize_release(result)
-    except json.JSONDecodeError as exc:
+    except (UnicodeError, json.JSONDecodeError) as exc:
         result['status'] = 'metadata_invalid'
         result['metadata_error'] = str(exc)
         return normalize_release(result)
@@ -307,16 +475,10 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         bases = mirror_records(inventory.get('mirror_bases', []), base=True, immutable=True)
         combined = {row['base_url']: row for row in (*entry['mirror_bases'], *bases)}
         inventory['mirror_bases'] = list(combined.values())[:16]
-    try:
-        result['update'] = compatible_update(inventory)
-    except OSError as exc:
-        result['status'] = 'incompatible_runtime'
-        result['metadata_error'] = str(exc)
-        result['update'] = None
-    if inventory.get('full_package_required') is True:
-        result['full_package_required'] = True
-        result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
-    return normalize_release(result)
+    return _apply_inventory_to_result(
+        result, inventory, raw_bytes,
+        version=version, source=source, reader=reader, reader_options=options,
+    )
 
 
 def _discover_channel(source, reader, requested_channel):
@@ -336,12 +498,11 @@ def _discover_channel(source, reader, requested_channel):
 def check_release(source='auto', reader=read_small, *, channel=None, check=None, timeout=None):
     """Read release metadata using static manifests first to avoid GitHub API rate limits.
 
-    - Routes explicitly by ``source`` (independent of whether ``reader`` is wrapped),
-      preferring ModelScope static ``channels/channels.json`` for ``auto`` / ``modelscope``
-      and ``beta`` subscribers before falling back to GitHub static manifests and REST API.
-    - Forward-only Strategy 1: channel switches never downgrade; beta installs
-      switched back to ``stable`` report ``awaiting_stable_graduation=True`` until
-      a higher stable release ships.
+    - Routes explicitly by ``source``, preferring ModelScope static ``channels/channels.json``
+      for ``auto`` / ``modelscope`` and ``beta`` subscribers.
+    - Enforces RSA-SHA256 signature verification (fail-closed) whenever Protocol v2 is present
+      or when running in Split Layout v2.
+    - Forward-only Strategy 1: channel switches never downgrade.
     """
     source = normalize_source(source)
     requested_channel = normalize_channel(channel if channel is not None else current_channel())
@@ -360,11 +521,6 @@ def check_release(source='auto', reader=read_small, *, channel=None, check=None,
     else:
         active_reader = reader
 
-    if using_default_reader:
-        from vwa.app import velopack_bridge
-        if velopack_bridge.is_velopack_install():
-            return normalize_release(velopack_bridge.check_update(source, channel=requested_channel, check=check))
-
     if allow_pre or source in ('auto', 'modelscope'):
         selected = _discover_channel(source, active_reader, requested_channel)
         if selected is not None:
@@ -373,13 +529,17 @@ def check_release(source='auto', reader=read_small, *, channel=None, check=None,
     inventory_url = RELEASES + '/latest/download/release-assets.json'
     parsed = {}
     try:
-        inventory = json.loads(active_reader(inventory_url, source))
-        parsed = _release_from_inventory(inventory, requested_channel=requested_channel)
+        raw_inv = _raw_bytes(active_reader(inventory_url, source))
+        inventory = json.loads(raw_inv.decode('utf-8-sig'))
+        parsed = _release_from_inventory(
+            inventory, requested_channel=requested_channel,
+            raw_bytes=raw_inv, source=source, reader=active_reader,
+        )
         if not allow_pre and (parsed.get('version') or parsed.get('legacy')):
             return parsed
     except InterruptedError:
         raise
-    except (OSError, KeyError, ValueError, json.JSONDecodeError):
+    except (OSError, KeyError, ValueError, UnicodeError, json.JSONDecodeError):
         pass
 
     if allow_pre:
@@ -414,14 +574,15 @@ def check_release(source='auto', reader=read_small, *, channel=None, check=None,
               **_channel_metadata(version, target_ch, requested_channel)})
     if result['available']:
         try:
-            inventory = json.loads(active_reader(asset_url(version, 'release-assets.json'), source))
+            raw_inv = _raw_bytes(active_reader(asset_url(version, 'release-assets.json'), source))
+            inventory = json.loads(raw_inv.decode('utf-8-sig'))
         except InterruptedError:
             raise
         except OSError as exc:
             result['status'] = 'metadata_unavailable'
             result['metadata_error'] = str(exc)
             return normalize_release(result)
-        except json.JSONDecodeError as exc:
+        except (UnicodeError, json.JSONDecodeError) as exc:
             result['status'] = 'metadata_invalid'
             result['metadata_error'] = str(exc)
             return normalize_release(result)
@@ -431,15 +592,10 @@ def check_release(source='auto', reader=read_small, *, channel=None, check=None,
             return normalize_release(result)
         if inventory.get('version') and inventory['version'] != version:
             raise ValueError('更新清单与发布版本不一致。')
-        try:
-            result['update'] = compatible_update(inventory)
-        except OSError as exc:
-            result['status'] = 'incompatible_runtime'
-            result['metadata_error'] = str(exc)
-            result['update'] = None
-        if inventory.get('full_package_required') is True:
-            result['full_package_required'] = True
-            result['full_package_notice'] = str(inventory.get('full_package_notice') or DEFAULT_FULL_PACKAGE_NOTICE)
+        return _apply_inventory_to_result(
+            result, inventory, raw_inv,
+            version=version, source=source, reader=active_reader, reader_options={},
+        )
     return normalize_release(result)
 
 
@@ -460,13 +616,88 @@ def update_download_bytes(release):
 
 
 def is_silent_download_eligible(release, max_bytes=SILENT_UPDATE_MAX_BYTES):
-    """True when an available program/patch update is small enough for silent background download."""
+    """True when an available program/delta/patch update is small enough for silent background download."""
     if not isinstance(release, dict) or not release.get('available'):
         return False
     if not isinstance(release.get('update'), dict):
         return False
     size = update_download_bytes(release)
     return 0 < size < int(max_bytes)
+
+
+def _prepare_v2_update(release, item, root, source, progress, check, fetch):
+    """Download, verify, and build a Protocol v2 transaction plan under <InstallDir>/.vwa/transactions/<tx-id>/."""
+    version = release['version']
+    layout = resolve_layout_roots(root)
+    updates_dir = effective_data_root(root) / 'cache/updates'
+    updates_dir.mkdir(parents=True, exist_ok=True)
+
+    downloaded = Path(fetch(item, updates_dir, progress, check, source)).resolve()
+    if not downloaded.is_file():
+        raise FileNotFoundError(f'更新归档未下载成功：{downloaded}')
+    expected_sha = str(item.get('sha256') or '').strip().lower()
+    if not expected_sha or file_hash(downloaded) != expected_sha:
+        raise ValueError('更新包文件校验失败（SHA-256 不匹配）。')
+
+    tx_id = str(uuid.uuid4())
+    tx_dir = layout.maintenance_root / 'transactions' / tx_id
+    tx_dir.mkdir(parents=True, exist_ok=True)
+
+    kind_map = {'v2_delta': 'delta', 'v2_program': 'program', 'v2_core': 'core'}
+    update_kind = kind_map.get(str(item.get('kind') or ''), 'delta')
+
+    plan_doc = {
+        'schema': 2,
+        'protocol': 2,
+        'transaction_id': tx_id,
+        'kind': 'apply_update',
+        'update_kind': update_kind,
+        'install_root': str(layout.install_root.resolve()),
+        'target_version': version,
+        'archive_path': str(downloaded),
+        'archive_sha256': expected_sha,
+    }
+
+    # Optional self-update of VWA-Setup.exe when minimum_engine exceeds installed version
+    min_engine = str(item.get('minimum_engine') or '').strip()
+    setup_meta = item.get('setup') if isinstance(item.get('setup'), dict) else None
+    installed = _installed_version(root)
+    if min_engine and setup_meta and setup_meta.get('name') and setup_meta.get('sha256'):
+        try:
+            need_setup = version_key(min_engine) > version_key(installed)
+        except ValueError:
+            need_setup = False
+        if need_setup:
+            setup_record = mirrored_asset(dict(setup_meta), item.get('mirror_bases'), immutable=True)
+            staged_setup = Path(fetch(setup_record, tx_dir, progress, check, source)).resolve()
+            setup_sha = str(setup_meta['sha256']).strip().lower()
+            if not staged_setup.is_file() or file_hash(staged_setup) != setup_sha:
+                raise ValueError('更新安装程序（VWA-Setup.exe）校验失败。')
+            plan_doc['staged_setup_exe'] = str(staged_setup)
+            plan_doc['staged_setup_sha256'] = setup_sha
+
+    raw_assets = release.get('_v2_raw_assets')
+    raw_sig = release.get('_v2_raw_sig')
+    if isinstance(raw_assets, (bytes, bytearray)) and isinstance(raw_sig, (bytes, bytearray)):
+        assets_file = tx_dir / 'release-assets.json'
+        sig_file = tx_dir / 'release-assets.json.sig'
+        assets_file.write_bytes(bytes(raw_assets))
+        sig_file.write_bytes(bytes(raw_sig))
+        plan_doc['release_assets_path'] = str(assets_file)
+        plan_doc['release_assets_sig_path'] = str(sig_file)
+        plan_doc['require_signature'] = True
+
+    tx_plan = tx_dir / 'tx-plan.json'
+    atomic_json(tx_plan, plan_doc)
+    atomic_json(updates_dir / 'pending.json', {
+        'protocol': 2,
+        'transaction_id': tx_id,
+        'version': version,
+        'plan': str(tx_plan),
+        'plan_sha256': file_hash(tx_plan),
+        'install_root': str(layout.install_root.resolve()),
+    })
+    return tx_plan
 
 
 def prepare_update(release, source='auto', progress=lambda *args: None, check=None,
@@ -482,15 +713,9 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
     installed = _installed_version(root)
     if not is_newer(version, installed):
         raise ValueError(f'更新目标 {version} 不高于当前安装版本 {installed}，无需下载；请重新检查更新。')
-    if (downloader is None
-            and (release.get('velopack')
-                 or (isinstance(release.get('update'), dict)
-                     and release['update'].get('kind') == 'velopack'))):
-        from vwa.app import velopack_bridge
-        return velopack_bridge.download_update(release, source, progress, check=check)
     from vwa.app.optional_components import download
-    from tools.update_apply import prepare_program_update, prepare_runtime_patch
     item = mirrored_asset(dict(release.get('update') or {}), immutable=True)
+
     def fetch(record, folder, report, cancel, selected_source):
         record = dict(record, url=asset_url(version, record['name']))
         if downloader is not None:
@@ -500,10 +725,16 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
             workers=workers,
             source=selected_source,
         )
-    if item.get('kind') == 'runtime_patch':
-        plan = prepare_runtime_patch(version, item, root, progress, check, source, fetch)
+
+    if item.get('protocol') == 2 or str(item.get('kind') or '').startswith('v2_'):
+        plan = _prepare_v2_update(release, item, root, source, progress, check, fetch)
     else:
-        plan = prepare_program_update(version, item, root, progress, check, source, fetch)
+        from tools.update_apply import prepare_program_update, prepare_runtime_patch
+        if item.get('kind') == 'runtime_patch':
+            plan = prepare_runtime_patch(version, item, root, progress, check, source, fetch)
+        else:
+            plan = prepare_program_update(version, item, root, progress, check, source, fetch)
+
     notes = str(release.get('notes') or '')[:200000]
     try:
         _write_cache_json(root, 'last-notice.json', {'version': version, 'notes': notes})
@@ -515,7 +746,8 @@ def prepare_update(release, source='auto', progress=lambda *args: None, check=No
 
 
 def _installed_version(root):
-    data = installation_version_data(Path(root))
+    layout = resolve_layout_roots(Path(root))
+    data = installation_version_data(layout.app_root)
     if not isinstance(data, dict):
         raise ValueError('当前程序版本信息无效。')
     version = data.get('version')
@@ -543,32 +775,23 @@ def discard_pending_plan(root, plan):
         target = Path(plan).resolve()
     except (OSError, TypeError, ValueError):
         return 0
-    if target.name == 'velopack-pending.json':
-        if target.parent.name == 'updates' and target.parent.parent.name == 'cache':
-            root = target.parent.parent.parent
+    if (target.name == 'plan.json' and target.parent.name.startswith(
+            ('stage-', 'runtime-stage-', 'patch-stage-'))
+            and target.parent.parent.name == 'updates'
+            and target.parent.parent.parent.name == 'cache'):
+        root = target.parents[3]
+    path = effective_data_root(root) / 'cache/updates/pending.json'
+    try:
+        receipt = json.loads(path.read_text(encoding='utf-8-sig'))
+        matches = (isinstance(receipt, dict) and isinstance(receipt.get('plan'), str)
+                   and Path(receipt['plan']).resolve() == target)
+    except (OSError, ValueError, KeyError, TypeError):
+        matches = False
+    if matches:
         try:
-            from vwa.app import velopack_bridge
-            velopack_bridge.clear_pending_velopack_update(root)
-        except (OSError, ValueError, ImportError):
+            path.unlink(missing_ok=True)
+        except OSError:
             pass
-    else:
-        if (target.name == 'plan.json' and target.parent.name.startswith(
-                ('stage-', 'runtime-stage-', 'patch-stage-'))
-                and target.parent.parent.name == 'updates'
-                and target.parent.parent.parent.name == 'cache'):
-            root = target.parents[3]
-        path = effective_data_root(root) / 'cache/updates/pending.json'
-        try:
-            receipt = json.loads(path.read_text(encoding='utf-8-sig'))
-            matches = (isinstance(receipt, dict) and isinstance(receipt.get('plan'), str)
-                       and Path(receipt['plan']).resolve() == target)
-        except (OSError, ValueError, KeyError, TypeError):
-            matches = False
-        if matches:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
     return cleanup_stale_updates(root)
 
 
@@ -587,8 +810,6 @@ def _discard_matching_pending(root, plan, version):
 
 def _reject_pending(root, plan, receipt, installed, reason, message, *, superseded=False):
     target = receipt.get('version') if isinstance(receipt, dict) else None
-    # Remove only the receipt that points at this rejected plan. Staged files,
-    # archives and a concurrently replaced pending receipt are left untouched.
     _discard_matching_pending(root, plan, target)
     diagnostic = {'state': 'superseded' if superseded else 'rejected', 'error_code': reason,
                   'reason': reason, 'plan': str(plan),
@@ -604,28 +825,10 @@ def _reject_pending(root, plan, receipt, installed, reason, message, *, supersed
 
 
 def pending_update(root=None):
-    explicit_root = root
     root = Path(ROOT if root is None else root).resolve()
     if root == effective_data_root(ROOT).resolve():
         root = Path(ROOT).resolve()
-    from vwa.app import velopack_bridge
-    from vwa import resolve_layout_roots
-    try:
-        installed_ver = str(installation_version_data(root).get('version') or '')
-    except (OSError, ValueError):
-        installed_ver = str(current_version() or '') if explicit_root is None else ''
-    data_dir = effective_data_root(root)
-    vpk_pending = velopack_bridge.pending_velopack_update(
-        data_dir, installed_version=installed_ver,
-    )
-    if vpk_pending is None and explicit_root is not None:
-        layout_data = resolve_layout_roots(root).data_root
-        if layout_data != data_dir:
-            vpk_pending = velopack_bridge.pending_velopack_update(
-                layout_data, installed_version=installed_ver,
-            )
-    if vpk_pending is not None:
-        return vpk_pending
+    layout = resolve_layout_roots(root)
     try:
         receipt = json.loads((effective_data_root(root) / 'cache/updates/pending.json').read_text(encoding='utf-8'))
         if (not isinstance(receipt, dict) or not isinstance(receipt.get('plan'), str)
@@ -633,6 +836,38 @@ def pending_update(root=None):
             return None
         version_key(receipt['version'])
         plan = Path(receipt['plan']).resolve()
+
+        # Protocol v2 transaction plan under <InstallDir>/.vwa/transactions/<tx-id>/tx-plan.json
+        if receipt.get('protocol') == 2 or plan.name == 'tx-plan.json':
+            tx_root = (layout.maintenance_root / 'transactions').resolve()
+            if not plan.is_relative_to(tx_root) or plan.name != 'tx-plan.json' or not plan.is_file():
+                return None
+            if receipt.get('plan_sha256') != file_hash(plan):
+                _reject_pending(root, plan, receipt, None, 'invalid_plan',
+                                '更新事务计划校验失败，已忽略该 pending 回执。')
+                return None
+            data = json.loads(plan.read_text(encoding='utf-8-sig'))
+            if (not isinstance(data, dict) or data.get('schema') != 2
+                    or not isinstance(data.get('install_root'), str)
+                    or Path(data['install_root']).resolve() != layout.install_root.resolve()):
+                _reject_pending(root, plan, receipt, None, 'invalid_plan',
+                                '更新事务计划目录无效，已忽略该 pending 回执。')
+                return None
+            if data.get('target_version') != receipt['version']:
+                _reject_pending(root, plan, receipt, None, 'version_mismatch',
+                                '更新回执与事务计划的目标版本不一致，已忽略该 pending 回执。')
+                return None
+            installed = _installed_version(root)
+            if not is_newer(receipt['version'], installed):
+                _reject_pending(
+                    root, plan, receipt, installed, 'target_not_newer',
+                    f'更新目标 {receipt["version"]} 不高于当前安装版本 {installed}，该旧计划已失效，已忽略 pending。',
+                    superseded=True,
+                )
+                return None
+            return receipt
+
+        # Legacy flat-layout v1 plan.json under data_root/cache/updates/
         if not plan.is_relative_to(effective_data_root(root) / 'cache/updates') or plan.name != 'plan.json' or not plan.is_file():
             return None
         data = json.loads(plan.read_text(encoding='utf-8-sig'))
@@ -681,15 +916,34 @@ def pending_update(root=None):
 
 def restart_to_apply(plan):
     plan = Path(plan).resolve()
-    if plan.name == 'velopack-pending.json':
-        from vwa.app import velopack_bridge
-        velopack_bridge.apply_update(plan)
-        return
-    if not plan.is_relative_to(effective_data_root(ROOT) / 'cache/updates'):
-        raise ValueError('更新计划路径无效。')
     receipt = pending_update(ROOT)
     if not receipt or Path(receipt['plan']).resolve() != plan:
         raise ValueError('待安装计划已变化，请重新检查更新。')
+
+    # Protocol v2 handoff to <InstallDir>/VWA-Setup.exe --apply-update --transaction <tx-id>
+    if receipt.get('protocol') == 2 or plan.name == 'tx-plan.json':
+        layout = resolve_layout_roots(ROOT)
+        setup_exe = layout.install_root / 'VWA-Setup.exe'
+        if not setup_exe.is_file():
+            raise FileNotFoundError(f'未找到维护安装程序：{setup_exe}')
+        tx_id = str(receipt.get('transaction_id') or plan.parent.name)
+        command = [
+            str(setup_exe),
+            '--apply-update',
+            '--transaction', tx_id,
+            '--target-dir', str(layout.install_root.resolve()),
+            '--wait-pid', str(os.getpid()),
+        ]
+        subprocess.Popen(
+            command,
+            cwd=layout.install_root,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        return
+
+    # Flat-layout v1 apply_helper.py path (dev/test checkouts without layout.json)
+    if not plan.is_relative_to(effective_data_root(ROOT) / 'cache/updates'):
+        raise ValueError('更新计划路径无效。')
     pythonw = Path(load_config()['python']).with_name('pythonw.exe')
     command = [str(pythonw), '-B', str(plan.parent / 'apply_helper.py'), '--plan', str(plan),
                '--parent', str(os.getpid()), '--launcher-parent', environment_value('VWA_LAUNCHER_PID', '0')]
