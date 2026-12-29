@@ -873,8 +873,9 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
                 "pack_catalog": _asset_summary(pack_manifest_path) if pack_manifest_path.is_file() else None,
             }
             cutover_notice = (
-                f"VWA v{version} 采用全新分离布局与清单差量更新架构。"
-                f"请从发布页下载 VWA-Setup-{version}-x64.exe 并选择原安装目录，安装器将自动复用已下载模型、工程与设置。"
+                f"VWA v{version} 采用全新分离布局与签名差量更新架构。"
+                f"请在打开的魔搭镜像页进入 v{version} 文件夹（或前往 GitHub Release 页）下载 VWA-Setup-{version}-x64.exe，"
+                f"安装时选择原安装目录即可自动复用已下载模型、工程与设置。"
             )
             build_update_catalog.build(
                 assets_dir,
