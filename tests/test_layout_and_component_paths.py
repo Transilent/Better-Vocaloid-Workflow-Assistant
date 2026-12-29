@@ -45,6 +45,19 @@ class SplitLayoutTests(unittest.TestCase):
                                          DEFAULT_JOBS_ROOT=layout.default_jobs_root,
                                          MAINTENANCE_ROOT=layout.maintenance_root))
 
+    def test_user_jobs_and_pack_root_override(self):
+        put(self.marker, json.dumps(dict(LAYOUT, mode='user')))
+        env = {'VWA_INSTALL_ROOT': str(self.install), 'USERPROFILE': str(self.base / 'profile')}
+        put(self.install / 'jobs/song/input.wav')
+        self.assertEqual(resolve_layout_roots(env=env).default_jobs_root, self.install / 'jobs')
+        declared = self.base / 'project-library'
+        put(self.install / '.vwa/install.json', json.dumps({'effective_jobs_root': str(declared)}))
+        self.assertEqual(resolve_layout_roots(env=env).default_jobs_root, declared)
+        put(self.marker, json.dumps(LAYOUT))
+        self.assertEqual(resolve_layout_roots(env=env).default_jobs_root, self.install / 'jobs')
+        with self.assertRaises(ValueError):
+            resolve_layout_roots(env={'VWA_INSTALL_ROOT': str(self.base)})
+
     def test_layout_relocation_and_precedence(self):
         for drive in ('USB-E', 'USB-F'):
             moved = self.base / drive

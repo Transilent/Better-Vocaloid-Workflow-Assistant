@@ -21,7 +21,7 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools import build_app_manifest, build_app_update, build_delta, build_update_catalog, build_windows_launcher, generate_sbom, release_gate
+from tools import build_app_manifest, build_app_update, build_delta, build_portable, build_update_catalog, build_windows_launcher, generate_sbom, release_gate
 from vwa.app import release_signing
 
 STAGES = (
@@ -191,14 +191,16 @@ def _finalize_winget(release_dir: Path, version: str) -> None:
 
 
 def load_state(release_dir: Path) -> dict:
-    p = release_dir / "RELEASE-STATE.json"
+    p = release_dir / "orchestrator-state.json"
+    if not p.exists():
+        p = release_dir / "RELEASE-STATE.json"
     if p.is_file():
         return _load_json(p)
     return {"completed_stages": [], "data": {}}
 
 
 def save_state(release_dir: Path, state: dict) -> None:
-    _write_json(release_dir / "RELEASE-STATE.json", state)
+    _write_json(release_dir / "orchestrator-state.json", state)
 
 
 def compute_stage_plan(
@@ -213,13 +215,12 @@ def compute_stage_plan(
     """Compute exact Stage 1 binary payloads, Stage 2 metadata files, and GitHub Release upload list."""
     ver = version.strip().removeprefix("v")
     setup_name = f"VWA-Setup-{ver}-x64.exe"
-    core_name = f"VWA-Core-{ver}-x64.zip"
+    core_name = build_portable.core_archive_name(ver)
     stage1: list[str] = []
     if mode in ("cutover", "native"):
         full_package_required = True
         stage1.append(setup_name)
-        if mode == "cutover" or rebuild_core:
-            stage1.append(core_name)
+        stage1.append(core_name)
         if mode == "native":
             stage1.append("VWA-Program-Update.zip")
         stage1.extend(["app-manifest.json", "pack-manifest.json"])
@@ -236,7 +237,7 @@ def compute_stage_plan(
             "protocol": 2,
             "channel": channel,
             "base_version": base_version.strip().removeprefix("v") if base_version else None,
-            "rebuild_core": bool(rebuild_core or mode == "cutover"),
+            "rebuild_core": True,
             "full_package_required": True,
             "stage1_fixed_payloads": stage1,
             "stage2_metadata": stage2,
@@ -370,18 +371,77 @@ def _verify_gate_a_inapp_hotfix(
         return {"ok": True, "item": item["name"], "bytes": item["bytes"], "candidate0": urls[0]}
 
 
+def _verify_gate_a_v2(assets, version, channel, rev_meta, rev_payload, *, live=False):
+    from vwa.app import updater
+    from vwa.app.vwa_net import mirrored_asset
+    from vwa.preparation.download_sources import component_download_urls
+
+    prefix = f"https://www.modelscope.cn/datasets/{MS_REPO}/resolve"
+    meta = f"{prefix}/{rev_meta}/v{version}"
+    payload = f"{prefix}/{rev_payload}/v{version}"
+    catalog = _load_json(assets / "release-assets.json")
+    v2 = catalog["v2"]
+    reads = set()
+
+    def reader(url, source, **options):
+        if url.endswith("channels.json"):
+            if live:
+                return updater.read_small(url, source, **options)
+            return (assets.parent / "channels.json").read_bytes()
+        name = url.rsplit("/", 1)[-1]
+        if name not in ("release-assets.json", "release-assets.json.sig") or options["mirror_bases"][0]["base_url"] != meta:
+            raise RuntimeError(f"Gate A metadata routing failed: {url}")
+        reads.add(name)
+        expected = (assets / name).read_bytes()
+        if live:
+            req = urllib.request.Request(f"{meta}/{name}", headers=UA)
+            with urllib.request.urlopen(req, timeout=60) as response:
+                if response.read(len(expected) + 1) != expected:
+                    raise RuntimeError(f"Live metadata mismatch: {name}")
+        return expected
+
+    with tempfile.TemporaryDirectory(prefix="vwa-v2-gate-", ignore_cleanup_errors=True) as tmp:
+        sim = Path(tmp)
+        base = v2["minimum_inplace_version"]
+        if updater.version_key(base) >= updater.version_key(version):
+            base = "4.2.4"
+        (sim / "version.json").write_text(_simulation_version(ROOT, base, channel), encoding="utf-8")
+        shutil.copyfile(ROOT / "packaging/release-signing-keys.json", sim / "release-signing-keys.json")
+        with patch.object(updater, "ROOT", sim):
+            result = updater.check_release(source="modelscope", channel=channel, reader=reader)
+        if len(reads) != 2 or not result.get("signature_verified") or result.get("version") != version:
+            raise RuntimeError("Gate A failed to authenticate the selected release")
+        if base != "4.2.4" and not result.get("update"):
+            raise RuntimeError("Gate A found no compatible update")
+    items = [v2["core_archive"], v2["setup"], v2["app_manifest"], v2.get("program_update"), *v2.get("deltas", [])]
+    for item in filter(None, items):
+        asset = mirrored_asset(item, catalog["mirror_bases"], immutable=True)
+        routes = component_download_urls(dict(asset, url=updater.asset_url(version, item["name"])), "modelscope")
+        first = routes[0] if isinstance(routes[0], str) else routes[0][1]
+        if first != payload + "/" + item["name"]:
+            raise RuntimeError(f"Gate A payload routing failed: {first}")
+        if live:
+            with urllib.request.urlopen(urllib.request.Request(first, headers=UA), timeout=90) as response:
+                digest = hashlib.file_digest(response, "sha256").hexdigest()
+            if digest != item["sha256"]:
+                raise RuntimeError(f"Live payload checksum mismatch: {first}")
+    return {"ok": True, "rev_meta": rev_meta, "rev_payload": rev_payload}
+
+
 def _verify_gate_b_setup_routing(
     *,
     assets_dir: Path,
     version: str,
     expected_target_base: str,
     expected_base_url_for_parts: dict[str, str],
+    test_keys: Path | None = None,
 ) -> dict:
     setup_exe = assets_dir / f"VWA-Setup-{version}-x64.exe"
     if not setup_exe.is_file():
         raise RuntimeError(f"Gate B failed: missing {setup_exe}")
     ps = r"""
-param($SetupExe, $AssetsDir, $Version, $ExpectedMapJson, $ExpectedOverlayBase)
+param($SetupExe, $AssetsDir, $Version, $ExpectedMapJson, $ExpectedOverlayBase, $TestKeys)
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Web.Extensions
 $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $expectedMap = $ser.DeserializeObject($ExpectedMapJson)
@@ -393,6 +453,22 @@ $cand = $rc.GetMethod('CandidateUrls', [System.Reflection.BindingFlags]'Public,N
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $cat = $ser.DeserializeObject([System.IO.File]::ReadAllText((Join-Path $AssetsDir 'release-assets.json'), $utf8))
 $checked = @()
+if ($cat.ContainsKey('v2')) {
+    $verifier = $asm.GetType('VwaOnlineInstaller.ManifestVerifier')
+    $raw = [System.IO.File]::ReadAllBytes((Join-Path $AssetsDir 'release-assets.json'))
+    $sig = [System.IO.File]::ReadAllText((Join-Path $AssetsDir 'release-assets.json.sig'), $utf8)
+    $keys = $null
+    if ($TestKeys) { $keys = [System.IO.File]::ReadAllText($TestKeys, $utf8) }
+    $null = $verifier.GetMethod('VerifyReleaseAssetsSignatureFromJsonKeys').Invoke($null, [object[]]@($raw, $sig, $keys))
+    $parseV2 = $rc.GetMethod('TryParseV2CorePlan', [System.Reflection.BindingFlags]'NonPublic,Static')
+    $plan = $parseV2.Invoke($null, [object[]]@($cat, $Version, $null))
+    if (!$plan -or !$plan.AppManifest) { throw "Invalid signed Core plan" }
+    foreach ($part in @($plan.Parts[0], $plan.AppManifest)) {
+        $urls = $cand.Invoke($null, [object[]]@($part, 'auto', $false))
+        if ($urls[0] -ne "$ExpectedOverlayBase/$($part.Name)") { throw "Wrong v2 route: $($urls[0])" }
+        $checked += $urls[0]
+    }
+}
 foreach ($variant in @('core', 'full')) {
     $mp = Join-Path $AssetsDir ("portable-metadata-$variant.json")
     if (-not (Test-Path -LiteralPath $mp)) { continue }
@@ -424,7 +500,7 @@ Write-Output (ConvertTo-Json -Compress @{ ok = $true; checked = $checked })
             _powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps_path,
             str(setup_exe), str(assets_dir), version,
             json.dumps(expected_base_url_for_parts, ensure_ascii=False),
-            expected_target_base,
+            expected_target_base, *([str(test_keys)] if test_keys else []),
         ], capture=True)
         line = proc.stdout.strip().splitlines()[-1]
         return json.loads(line)
@@ -448,11 +524,57 @@ def _asset_summary(path: Path) -> dict:
     return {"name": path.name, "bytes": path.stat().st_size, "sha256": _sha256_file(path)}
 
 
+def _bind_state(state, mode, version, channel, head):
+    identity = {"mode": mode, "version": version, "channel": channel, "commit_sha": head}
+    if not re.fullmatch("[0-9a-fA-F]{40}", head):
+        raise RuntimeError("Invalid release commit SHA")
+    if state.get("completed_stages") or "mode" in state:
+        if any(state.get(key) != value for key, value in identity.items()):
+            raise RuntimeError("Release identity changed. Use a separate release directory.")
+    state.update(identity)
+    state["data"]["commit_sha"] = head
+
+
+def _verify_metadata(assets, version, names, revisions):
+    rev = revisions.get("release-assets.json")
+    if not re.fullmatch("[0-9a-fA-F]{40}", rev or "") or any(revisions.get(n) != rev for n in names):
+        raise RuntimeError("Incomplete or mixed Stage 2 rev_meta revisions")
+    for name in names:
+        path = assets / name
+        url = f"https://www.modelscope.cn/datasets/{MS_REPO}/resolve/{rev}/v{version}/{name}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as response:
+            body = response.read(path.stat().st_size + 1)
+        if hashlib.sha256(body).hexdigest() != _sha256_file(path):
+            raise RuntimeError(f"Stage 2 anonymous SHA mismatch: {name}")
+    return rev
+
+
+def _verify_draft(manifest, view):
+    expected = sorted((row["name"], row["bytes"]) for row in manifest["assets"])
+    actual = sorted((row["name"], row["size"]) for row in view["assets"])
+    if actual != expected:
+        raise RuntimeError(f"Draft asset mismatch: {actual} != {expected}")
+
+
+def _merge_live_channels(path, channel):
+    url = f"https://github.com/{REPO}/releases/download/channels/channels.json"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as response:
+        live = build_update_catalog.verify_channels_manifest(json.load(response))
+    doc = _load_json(path) if path.is_file() else {"schema": 1, "channels": {}}
+    for name, entry in live["channels"].items():
+        if name != channel:
+            doc["channels"][name] = entry
+    _write_json(path, doc)
+
+
 def run_orchestrator(args: argparse.Namespace) -> dict:
     version = args.version.strip().removeprefix("v")
     channel = args.channel or ("beta" if "-" in version else "stable")
     maint_root = Path(args.maint_root).resolve()
     paths_cfg = _load_paths_config(maint_root)
+    preview = maint_root / "workspace" / "preview" / "vwa"
+    runtime_dir = Path(args.runtime_dir or (preview if preview.is_dir() else
+                       paths_cfg.get("desktop_runtime") or paths_cfg.get("preview") or ROOT)).resolve()
     release_dir = Path(args.release_dir).resolve() if args.release_dir else (maint_root / "outputs" / "releases" / f"v{version}")
     assets_dir = release_dir / "assets"
 
@@ -479,7 +601,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
     )
 
     if args.dry_run:
-        return {"dry_run": True, "release_dir": str(release_dir), "base_release_dir": str(base_release_dir) if base_release_dir else None, "plan": plan, "stages": list(STAGES)}
+        return {"dry_run": True, "runtime_dir": str(runtime_dir), "release_dir": str(release_dir), "base_release_dir": str(base_release_dir) if base_release_dir else None, "plan": plan, "stages": list(STAGES)}
 
     release_dir.mkdir(parents=True, exist_ok=True)
     assets_dir.mkdir(parents=True, exist_ok=True)
@@ -489,6 +611,9 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
     through_idx = STAGES.index(args.through) if args.through else len(STAGES) - 1
 
     git_exe = str(paths_cfg.get("git") or "git")
+    head = _run([git_exe, "-C", str(ROOT), "rev-parse", "HEAD"], capture=True).stdout.strip()
+    _bind_state(state, args.mode, version, channel, head)
+    save_state(release_dir, state)
     gh_exe = str(paths_cfg.get("gh") or "gh")
     gh_cfg = str(paths_cfg.get("gh_config_dir") or "")
     ms_packages = str(args.ms_packages or (maint_root / "work" / "component-mirror-20261206" / ".ms-packages"))
@@ -508,8 +633,6 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         _run([sys.executable, "-B", str(ROOT / "tools" / "verify_invariants.py")])
         _run([sys.executable, "-B", str(ROOT / "tools" / "ci_hygiene_check.py")])
         _run([sys.executable, "-B", str(ROOT / "tools" / "verify_packaging_safety.py")])
-        head = _run([git_exe, "-C", str(ROOT), "rev-parse", "HEAD"], capture=True).stdout.strip()
-        data["commit_sha"] = head
         if not args.skip_ci_check:
             runs_raw = _run(
                 [gh_exe, "run", "list", "--repo", REPO, "--commit", head, "--json", "workflowName,status,conclusion"],
@@ -539,10 +662,14 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
 
         if args.mode in ("cutover", "native"):
             shutil.copyfile(ROOT / "packaging" / "pack-policy.json", assets_dir / "pack-manifest.json")
-            core_zip = assets_dir / f"VWA-Core-{version}-x64.zip"
-            if args.mode == "cutover" or args.rebuild_core:
+            core_zip = assets_dir / build_portable.core_archive_name(version)
+            if args.core_archive:
+                supplied = args.core_archive.resolve()
+                if supplied != core_zip.resolve():
+                    shutil.copyfile(supplied, core_zip)
+            elif not (args.app_dir and core_zip.is_file()):
                 _run([
-                    sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
+                    sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"), "--runtime-dir", str(runtime_dir),
                     "--variant", "pure_core",
                     "--output", str(core_zip),
                     "--user-test-confirmed",
@@ -560,17 +687,31 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
                         parts = info.filename.split("/", 1)
                         rel = parts[1] if len(parts) == 2 and parts[0].upper() == "VWA" else info.filename
                         dest = stage_app / rel
+                        if not dest.resolve().is_relative_to(stage_app.resolve()):
+                            raise ValueError("Unsafe Core archive path")
                         dest.parent.mkdir(parents=True, exist_ok=True)
-                        dest.write_bytes(zf.read(info.filename))
+                        with zf.open(info) as source, dest.open("xb") as target:
+                            shutil.copyfileobj(source, target)
                 app_dir = stage_app
             if app_dir is None or not app_dir.is_dir():
                 raise RuntimeError("cutover/native build requires --app-dir or a built VWA-Core-<ver>-x64.zip")
             app_manifest_path = assets_dir / "app-manifest.json"
             manifest_doc = build_app_manifest.build_app_manifest(app_dir, version=version, output=app_manifest_path)
             data["runtime_id"] = manifest_doc["runtime_id"]
+            if _load_json(app_dir / "version.json")["version"] != version:
+                raise RuntimeError("Core version mismatch")
             if core_zip.is_file():
                 with zipfile.ZipFile(core_zip, "r") as zcheck:
                     names = set(zcheck.namelist())
+                    if "VWA/VWA.exe" not in names or "VWA/version.json" not in names:
+                        raise RuntimeError("Invalid Core archive")
+                    if args.app_dir:
+                        for row in manifest_doc["files"]:
+                            with zcheck.open("VWA/" + row["path"]) as member:
+                                if hashlib.file_digest(member, "sha256").hexdigest() != row["sha256"]:
+                                    raise RuntimeError("Core archive differs from --app-dir")
+                    if "VWA/app-manifest.json" in names and zcheck.read("VWA/app-manifest.json") != app_manifest_path.read_bytes():
+                        raise RuntimeError("Embedded Core manifest mismatch")
                 if "VWA/app-manifest.json" not in names and "app-manifest.json" not in names:
                     with zipfile.ZipFile(core_zip, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zappend:
                         zappend.write(app_manifest_path, "VWA/app-manifest.json")
@@ -583,6 +724,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
                     prog_zip,
                     previous_inventory=args.previous_inventory,
                     runtime_id=manifest_doc["runtime_id"],
+                    app_dir=app_dir,
                 )
                 _write_json(release_dir / "program-update.json", prog_record)
                 data["program_update"] = prog_record
@@ -628,7 +770,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
                 if args.rebuild_core:
                     base_core_zip = base_release_dir / "assets" / "VWA-Windows-x64-Core.zip"
                     cmd = [
-                        sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
+                        sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"), "--runtime-dir", str(runtime_dir),
                         "--variant", "core",
                         "--output", str(assets_dir / "VWA-Windows-x64-Core.zip"),
                         "--portable-metadata", str(assets_dir / "portable-metadata-core.json"),
@@ -642,7 +784,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
                 for var, extra in (("core", []), ("full", ["--split-mib", "1900"])):
                     out_name = "VWA-Windows-x64-Core.zip" if var == "core" else "VWA-Windows-x64.zip"
                     cmd = [
-                        sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"),
+                        sys.executable, "-B", str(ROOT / "tools" / "build_portable.py"), "--runtime-dir", str(runtime_dir),
                         "--variant", var,
                         "--output", str(assets_dir / out_name),
                         "--portable-metadata", str(assets_dir / f"portable-metadata-{var}.json"),
@@ -675,7 +817,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
             files = json.loads(resp.read().decode("utf-8"))["Data"]["Files"]
         by_name = {f["Name"]: f for f in files}
         revs = sorted({by_name[n]["Revision"] for n in payloads if n in by_name})
-        if len(revs) != 1 or len(revs[0]) != 40:
+        if set(payloads) - by_name.keys() or len(revs) != 1 or not re.fullmatch("[0-9a-fA-F]{40}", revs[0]):
             raise RuntimeError(f"Expected single 40-char rev_payload for {payloads}, got {revs}")
         rev_payload = revs[0]
         base_url = f"https://www.modelscope.cn/datasets/{MS_REPO}/resolve/{rev_payload}/v{version}"
@@ -708,10 +850,11 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         channels_path = release_dir / "channels.json"
         if not channels_path.is_file() and base_release_dir and (base_release_dir / "channels.json").is_file():
             shutil.copyfile(base_release_dir / "channels.json", channels_path)
+        _merge_live_channels(channels_path, channel)
 
         if args.mode in ("cutover", "native"):
             setup_exe = assets_dir / f"VWA-Setup-{version}-x64.exe"
-            core_zip = assets_dir / f"VWA-Core-{version}-x64.zip"
+            core_zip = assets_dir / build_portable.core_archive_name(version)
             app_manifest_path = assets_dir / "app-manifest.json"
             pack_manifest_path = assets_dir / "pack-manifest.json"
             prog_json = release_dir / "program-update.json"
@@ -724,7 +867,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
                 "minimum_inplace_version": str(args.min_inplace_version or "4.3.0"),
                 "setup": _asset_summary(setup_exe),
                 "app_manifest": _asset_summary(app_manifest_path),
-                "core_archive": _asset_summary(core_zip) if core_zip.is_file() else None,
+                "core_archive": _asset_summary(core_zip),
                 "program_update": _load_json(prog_json) if prog_json.is_file() else None,
                 "deltas": list(data.get("deltas") or []),
                 "pack_catalog": _asset_summary(pack_manifest_path) if pack_manifest_path.is_file() else None,
@@ -773,6 +916,11 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
             sha_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8", newline="\n")
             manifest_rows.append({"name": "SHA256SUMS.txt", "bytes": sha_path.stat().st_size, "sha256": _sha256_file(sha_path)})
             _write_json(release_dir / "UPLOAD_MANIFEST.json", {"tag": f"v{version}", "mode": args.mode, "protocol": 2, "rev_payload": rev_payload, "assets": manifest_rows})
+            verified = release_gate.verify_release_artifacts(assets_dir, channel=channel)
+            if not verified["ok"]:
+                raise RuntimeError(f"Release artifacts failed: {verified['errors']}")
+            data["gate_b"] = _verify_gate_b_setup_routing(
+                assets_dir=assets_dir, version=version, expected_target_base=target_base, expected_base_url_for_parts={})
             mark("catalog_and_gates")
         else:
             prog_json = release_dir / "program-update.json"
@@ -784,7 +932,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
                 mirror_bases=mirror_bases,
                 channel=channel,
                 channels_manifest=channels_path,
-                min_inplace_version=args.min_inplace_version,
+                min_inplace_version=args.min_inplace_version or "4.0.0",
                 full_package_required=args.full_package_required,
             )
             build_update_catalog.stamp_mirrors(
@@ -847,8 +995,10 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         with urllib.request.urlopen(urllib.request.Request(api, headers=UA), timeout=30) as resp:
             files = json.loads(resp.read().decode("utf-8"))["Data"]["Files"]
         by_name = {f["Name"]: f.get("Revision") for f in files}
-        rev_meta = by_name.get("release-assets.json")
+        rev_meta = _verify_metadata(assets_dir, version, plan["stage2_metadata"], by_name)
         _require_pin(release_dir, channel, version, rev_meta)
+        if args.mode in ("native", "cutover"):
+            data["gate_a"] = _verify_gate_a_v2(assets_dir, version, channel, rev_meta, data["rev_payload"])
         data["rev_meta"] = rev_meta
         receipt = {
             "tag": f"v{version}",
@@ -874,8 +1024,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         for name in upload_names:
             _run([gh_exe, "release", "upload", f"v{version}", str(assets_dir / name), "--repo", REPO], env=net_env)
         view = json.loads(_run([gh_exe, "release", "view", f"v{version}", "--repo", REPO, "--json", "assets"], env=net_env, capture=True).stdout)
-        if len(view.get("assets", [])) != len(upload_names):
-            raise RuntimeError(f"Draft asset count mismatch: expected {len(upload_names)}, got {len(view.get('assets', []))}")
+        _verify_draft(manifest, view)
         edit_cmd = [gh_exe, "release", "edit", f"v{version}", "--repo", REPO, "--draft=false"]
         edit_cmd.append("--latest" if channel == "stable" else "--prerelease")
         _run(edit_cmd, env=net_env)
@@ -888,6 +1037,7 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
         if not rev_meta and receipt_path.is_file():
             rev_meta = _load_json(receipt_path).get("rev_meta")
         _require_pin(release_dir, channel, version, rev_meta)
+        _merge_live_channels(release_dir / "channels.json", channel)
         _sync_ms_channels(release_dir / "channels.json", ms_packages, net_env,
                           f"Update channels.json {channel} to VWA v{version}")
         _run([gh_exe, "release", "upload", "channels", str(release_dir / "channels.json"),
@@ -897,7 +1047,10 @@ def run_orchestrator(args: argparse.Namespace) -> dict:
     # 8. live_verify
     if "live_verify" not in done and STAGES.index("live_verify") <= through_idx:
         _verify_live_channels((release_dir / "channels.json").read_bytes())
-        if not args.full_package_required and base_version:
+        if args.mode in ("native", "cutover"):
+            data["live_v2"] = _verify_gate_a_v2(
+                assets_dir, version, channel, data["rev_meta"], data["rev_payload"], live=True)
+        elif not args.full_package_required and base_version:
             from vwa.app import updater
             with tempfile.TemporaryDirectory(prefix="vwa-live-", ignore_cleanup_errors=True) as tmp:
                 sim = Path(tmp) / "sim"
@@ -946,13 +1099,15 @@ def main(argv: list[str] | None = None) -> int:
     cli.add_argument("--base-version", default=None, help="Explicit base SemVer for hotfix overlay (inferred from base-release-dir if omitted)")
     cli.add_argument("--base-app-manifest", type=Path, action="append", default=[],
                      help="Previous release app-manifest.json(s) for generating Protocol v2 deltas in native mode")
+    cli.add_argument("--runtime-dir", type=Path)
+    cli.add_argument("--core-archive", type=Path)
     cli.add_argument("--app-dir", type=Path, default=None, help="Optional staged app/ directory for app-manifest.json generation")
     cli.add_argument("--signing-key", type=Path, default=None, help="Private RSA XML key path (outside git) for release-assets.json.sig")
     cli.add_argument("--signing-key-id", default="vwa-release-01", help="Signing key_id declared in packaging/release-signing-keys.json")
     cli.add_argument("--previous-inventory", type=Path, default=None, help="Optional previous update-inventory.json for removed files")
     cli.add_argument("--rebuild-core", action="store_true", help="In hotfix mode, also rebuild standalone VWA-Windows-x64-Core.zip")
     cli.add_argument("--full-package-required", action="store_true")
-    cli.add_argument("--min-inplace-version", default="4.0.0")
+    cli.add_argument("--min-inplace-version")
     cli.add_argument("--notes", default="")
     cli.add_argument("--notes-file", type=Path, help="Use an existing GitHub release notes file verbatim")
     cli.add_argument("--release-dir", type=Path, default=None)

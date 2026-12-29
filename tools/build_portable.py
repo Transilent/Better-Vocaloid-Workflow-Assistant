@@ -309,8 +309,20 @@ def portable_plan(variant='full', layout_root=DEFAULT_LAYOUT_ROOT, runtime=ROOT)
             'omitted': omitted, 'omitted_bytes': sum(item['bytes'] for item in omitted), 'entries': entries}
 
 
+_CORE_NAME = re.compile(r'VWA-Core-(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)-x64\.zip')
+
+
+def core_archive_name(version):
+    name = f'VWA-Core-{version}-x64.zip'
+    if not _CORE_NAME.fullmatch(name):
+        raise ValueError('Invalid Core archive version')
+    return name
+
+
 def _check_output_variant(output, variant, layout_root=DEFAULT_LAYOUT_ROOT):
     _layout_root(layout_root)
+    if variant == 'pure_core' and _CORE_NAME.fullmatch(output.name):
+        return
     suffix = _variant(variant)['archive_suffix']
     if output.suffix.lower() != '.zip' or (suffix and not output.stem.casefold().endswith(suffix.casefold())):
         raise ValueError('Portable archive must have the edition-specific ZIP name: ' + portable_archive_name(variant))

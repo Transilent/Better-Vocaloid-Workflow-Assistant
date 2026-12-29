@@ -562,6 +562,10 @@ namespace VwaOnlineInstaller
                             SplitLayout = true,
                             InstallMode = _installMode,
                             SelectedPacks = new List<string>(_selectedPacks),
+                            PackState = (id, status) => EmitNotification("pack.state", new Dictionary<string, object>
+                            {
+                                { "pack", id }, { "state", status }
+                            }),
                             PauseGate = _pauseGate
                         };
 
@@ -588,6 +592,8 @@ namespace VwaOnlineInstaller
                             { "version", rel.Version },
                             { "target_dir", _targetDir }
                         });
+                        if (_launchAfter && Environment.GetEnvironmentVariable("VWA_TESTING") != "1")
+                            WindowsIntegration.LaunchVwa(_targetDir);
                     }
                 }
                 catch (OperationCanceledException)

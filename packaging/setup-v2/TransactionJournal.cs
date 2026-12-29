@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
+using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 
 namespace VwaOnlineInstaller
@@ -55,9 +57,42 @@ namespace VwaOnlineInstaller
             BackupsDir = Path.Combine(TxDir, "backups");
         }
 
+        internal static bool IsMaintenanceCopy(string exe)
+        {
+            if (string.IsNullOrEmpty(exe) || Path.GetFileName(exe) != "engine.exe") return false;
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VWA", "maintenance");
+            return string.Equals(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(exe))), root, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Mutex ownership is thread-affine. Async installation uses a synchronous owner thread.
+        internal sealed class InstallationLock : IDisposable
+        {
+            private readonly Mutex mutex;
+
+            public InstallationLock(string root)
+            {
+                string path = Path.GetFullPath(DiskPlanner.StripExtendedPrefix(root)).TrimEnd('\\', '/').ToLowerInvariant();
+                using (var hash = SHA256.Create())
+                    mutex = new Mutex(false, @"Local\VWA-InstallLock-" + BitConverter.ToString(
+                        hash.ComputeHash(Encoding.UTF8.GetBytes(path))).Replace("-", "").Substring(0, 32));
+                try { if (mutex.WaitOne(0)) return; }
+                catch (AbandonedMutexException) { return; }
+                mutex.Dispose();
+                throw new IOException("installation_busy: " + path);
+            }
+
+            public void Dispose()
+            {
+                mutex.ReleaseMutex();
+                mutex.Dispose();
+            }
+        }
+
         public static TransactionJournal AttachExistingPlan(string installRoot, string txId, string kind)
         {
             var tx = new TransactionJournal(installRoot, txId, kind);
+            if (File.Exists(MigrationEngine.LongPath(tx.WalPath)))
+                throw new IOException("Transaction already journaled: " + txId);
             MigrationEngine.RetryIo(delegate
             {
                 Directory.CreateDirectory(MigrationEngine.LongPath(tx.TxDir));
@@ -176,8 +211,16 @@ namespace VwaOnlineInstaller
 
         public void CommitAndCleanupBackups()
         {
+            string previousPhase = Phase;
             Phase = "committed";
-            FlushWal();
+            try { FlushWal(); }
+            catch { Phase = previousPhase; throw; }
+            try { CleanupCommitted(); }
+            catch (Exception ex) { SetupLog.Warn("TX", "Post-commit cleanup: " + ex.Message); }
+        }
+
+        private void CleanupCommitted()
+        {
             AppendEvent("committed", "Transaction committed cleanly", null);
             SetupLog.Info("TX", "Committed tx=" + TransactionId);
 
@@ -191,6 +234,11 @@ namespace VwaOnlineInstaller
 
         public int Rollback()
         {
+            if (Phase == "committed")
+            {
+                SetupLog.Warn("TX", "Refusing rollback of committed transaction " + TransactionId);
+                return 0;
+            }
             Phase = "rolling_back";
             FlushWal();
             AppendEvent("rolling_back", "Starting LIFO rollback", null);
@@ -320,6 +368,13 @@ namespace VwaOnlineInstaller
         }
 
         public static RecoverySummary RecoverPendingTransactions(string installRoot)
+        {
+            if (string.IsNullOrWhiteSpace(installRoot)) return new RecoverySummary();
+            using (new InstallationLock(installRoot))
+                return RecoverLocked(installRoot);
+        }
+
+        private static RecoverySummary RecoverLocked(string installRoot)
         {
             var summary = new RecoverySummary();
             if (string.IsNullOrWhiteSpace(installRoot)) return summary;

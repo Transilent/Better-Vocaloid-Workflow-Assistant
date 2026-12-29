@@ -1237,6 +1237,9 @@ namespace VwaOnlineInstaller
             var opts = new InstallOptions
             {
                 Variant = _selectedVariant,
+                SplitLayout = ReleaseCatalog.UsesSplitLayout(plan),
+                InstallMode = "user",
+                SelectedPacks = new System.Collections.Generic.List<string> { "core", "pack_ai_base", "pack_ja_lyrics" },
                 TargetDir = _txtTargetDir.Text.Trim(),
                 RouteSource = SelectedRouteKey(),
                 ProxyMode = SelectedProxyKey(),

@@ -4,6 +4,22 @@
   "description": "Canonical VWA 4.0 domain invariants anchored to repository-relative paths. Verified by CI so stale anchors are caught immediately.",
   "invariants": [
     {
+      "id": "release.signed_transaction_assets",
+      "area": ["installation", "updates"],
+      "severity": "must",
+      "rule": "Every Protocol v2 update must bind the target version, archive, optional Setup executable and Program manifest to the authenticated release catalog before publication.",
+      "anchor": "packaging/setup-v2/UpdateEngine.cs",
+      "guard": "tests/test_protocol_v2_and_signing.py::ProtocolV2AndSigningTests.test_program_and_core_signed_catalog_binding"
+    },
+    {
+      "id": "installation.irreversible_commit",
+      "area": ["installation", "updates"],
+      "severity": "must",
+      "rule": "Only the installation lock owner may recover a transaction. Once committed, receipt or launch failures must never roll back the published application.",
+      "anchor": "packaging/setup-v2/TransactionJournal.cs",
+      "guard": "tests/test_setup_transactions_and_ui.py::SetupTransactionsAndUiTests.test_wal_crash_recovery_rolls_back_and_restores_previous_app"
+    },
+    {
       "id": "layout.split.component_resolution",
       "area": ["installation", "components"],
       "severity": "must",

@@ -18,10 +18,6 @@ _SRC_ROOT = str(Path(__file__).resolve().parents[2])
 if _SRC_ROOT not in sys.path:
     sys.path.insert(0, _SRC_ROOT)
 
-from vwa import APP_ROOT, resolve_layout_roots
-from vwa.app import component_operations
-from vwa.preparation.download_sources import normalize_component_source
-
 _DEFAULT_PACK_COMPONENTS: dict[str, tuple[str, ...]] = {
     'core': ('ffmpeg', 'export_engine', 'expression'),
     'pack_ai_base': ('ort_webgpu', 'duality_kara2', 'game', 'rmvpe', 'tifa'),
@@ -30,11 +26,13 @@ _DEFAULT_PACK_COMPONENTS: dict[str, tuple[str, ...]] = {
 }
 # Order keeps lightweight packs first and streams large Qwen3-ASR last.
 _PACK_ORDER: tuple[str, ...] = ('pack_ai_base', 'pack_ja_lyrics', 'pack_zh_lyrics')
-_INSTALLABLE_IDS = frozenset(component_operations.COMPONENT_IDS)
 
 
 def load_pack_components(root: Path | str | None = None) -> dict[str, tuple[str, ...]]:
     """Return canonical pack_id -> executable component_id tuple from pack-policy.json."""
+    from vwa import APP_ROOT
+    from vwa.app import component_operations
+
     base = Path(APP_ROOT if root is None else root).resolve()
     raw_map = dict(_DEFAULT_PACK_COMPONENTS)
     for rel in (Path('packaging/pack-policy.json'), Path('pack-policy.json')):
@@ -61,7 +59,7 @@ def load_pack_components(root: Path | str | None = None) -> dict[str, tuple[str,
     for pid, comps in raw_map.items():
         # Filter implicit shared-runtime markers (ort_webgpu is installed by duality_kara2,
         # qwen_runtime is installed by chinese) to executable component_operations IDs.
-        resolved[pid] = tuple(cid for cid in comps if cid in _INSTALLABLE_IDS)
+        resolved[pid] = tuple(cid for cid in comps if cid in component_operations.COMPONENT_IDS)
     return resolved
 
 
@@ -94,21 +92,14 @@ def _apply_proxy_override(proxy_mode: str, proxy_url: str) -> None:
     mode = str(proxy_mode or '').strip().lower()
     if not mode:
         return
-    try:
-        from vwa.app import vwa_config
-        cfg = vwa_config.load_config()
-        if isinstance(cfg, dict):
-            changed = False
-            if cfg.get('proxy_mode') != mode:
-                cfg['proxy_mode'] = mode
-                changed = True
-            if mode == 'custom' and proxy_url and cfg.get('proxy_url') != proxy_url:
-                cfg['proxy_url'] = proxy_url
-                changed = True
-            if changed:
-                vwa_config.save_config(cfg)
-    except (OSError, ValueError, TypeError, ImportError):
-        pass
+    from vwa.app import vwa_config
+
+    cfg, _ = vwa_config.load_validated_config()
+    changes = {'network_proxy_mode': mode}
+    if mode == 'custom':
+        changes['network_proxy_url'] = proxy_url
+    if any(cfg.get(key) != value for key, value in changes.items()):
+        vwa_config.save_config_changes(changes)
 
 
 def install_packs(
@@ -126,11 +117,8 @@ def install_packs(
     sink = emit if callable(emit) else _emit
     target_packs = normalize_requested_packs(requested_packs)
     pack_map = load_pack_components(root)
-    installed_set = {'core'}
-    for prev in existing_installed:
-        p = str(prev or '').strip().lower()
-        if p in ('core', *_PACK_ORDER):
-            installed_set.add(p)
+    from vwa.app import component_operations
+    from vwa.preparation.download_sources import normalize_component_source
 
     source = normalize_component_source(_map_setup_route(route))
     get_catalog = catalog_fn or component_operations.catalog
@@ -223,12 +211,23 @@ def install_packs(
                 })
                 break
 
-        if pack_ok:
-            installed_set.add(pid)
         sink({'event': 'pack_done', 'pack': pid, 'ok': pack_ok})
 
-    # Re-verify which packs are genuinely installed on disk in canonical order.
-    installed_ordered = ['core', *(pid for pid in _PACK_ORDER if pid in installed_set)]
+    # Receipts are hints only. Components can be removed between runs.
+    ready = {row['id'] for row in get_catalog(check=check) if row.get('status') == 'ready'}
+    failed = {row['pack'] for row in failed_packs}
+    installed_ordered = ['core']
+    for pid in _PACK_ORDER:
+        if pid in failed:
+            continue
+        components = pack_map.get(pid, ())
+        if components and ready.issuperset(components):
+            installed_ordered.append(pid)
+        elif pid in target_packs:
+            missing = next((cid for cid in components if cid not in ready), '')
+            failure = {'pack': pid, 'component': missing, 'error': 'Component readiness check failed'}
+            failed_packs.append(failure)
+            sink({'event': 'pack_error', **failure})
     summary = {
         'event': 'summary',
         'ok': len(failed_packs) == 0,
@@ -249,15 +248,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--install-root', type=Path, default=None, help='Optional Split Layout v2 install root')
     args = parser.parse_args(argv)
 
-    if args.install_root is not None:
-        os.environ['VWA_INSTALL_ROOT'] = str(args.install_root.resolve())
-        resolve_layout_roots(args.install_root.resolve())
-
-    _apply_proxy_override(args.proxy_mode, args.proxy_url)
-
     requested = [p.strip() for p in str(args.packs or '').split(',') if p.strip()]
     existing = [p.strip() for p in str(args.existing_packs or 'core').split(',') if p.strip()]
     try:
+        if args.install_root is not None:
+            os.environ['VWA_INSTALL_ROOT'] = str(args.install_root.resolve())
+            from vwa import resolve_layout_roots
+            resolve_layout_roots()
+        _apply_proxy_override(args.proxy_mode, args.proxy_url)
         summary = install_packs(requested, route=args.route, existing_installed=existing)
         return 0 if summary['ok'] else 1
     except InterruptedError as exc:

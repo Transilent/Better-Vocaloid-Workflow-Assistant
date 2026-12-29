@@ -110,6 +110,8 @@ def verify_rsa_pkcs1v15_sha256(
         exp_bytes = base64.b64decode(exponent_b64, validate=True)
     except (ValueError, TypeError):
         return False
+    if not mod_bytes or mod_bytes[0] == 0:
+        return False
     n = int.from_bytes(mod_bytes, 'big')
     e = int.from_bytes(exp_bytes, 'big')
     bits = n.bit_length()

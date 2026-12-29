@@ -41,7 +41,8 @@ namespace VwaOnlineInstaller
 
             if (!isWorker && runningInsideTarget)
             {
-                return SpawnDetachedMaintenanceCopy(selfExe, cleanTarget, quiet, removeModels);
+                using (new TransactionJournal.InstallationLock(cleanTarget))
+                    return SpawnDetachedMaintenanceCopy(selfExe, cleanTarget, quiet, removeModels);
             }
 
             if (waitPid > 0)
@@ -49,7 +50,11 @@ namespace VwaOnlineInstaller
                 WaitForPid(waitPid, 20000);
             }
 
-            return ExecuteUninstallWorker(cleanTarget, quiet, removeModels, isWorker ? selfExe : "");
+            using (new TransactionJournal.InstallationLock(cleanTarget))
+            {
+                TransactionJournal.RecoverPendingTransactions(cleanTarget);
+                return ExecuteUninstallWorker(cleanTarget, quiet, removeModels, isWorker ? selfExe : "");
+            }
         }
 
         private static int SpawnDetachedMaintenanceCopy(string selfExe, string cleanTarget, bool quiet, bool removeModels)
@@ -98,7 +103,6 @@ namespace VwaOnlineInstaller
         {
             if (!Directory.Exists(MigrationEngine.LongPath(cleanTarget)))
             {
-                RemoveShortcutsAndArp(cleanTarget);
                 Console.WriteLine("UNINSTALL_OK dir=" + cleanTarget + " note=already_absent");
                 return 0;
             }
@@ -118,6 +122,8 @@ namespace VwaOnlineInstaller
                 }
             }
 
+            LayoutInspection layout = InstallLayout.Inspect(cleanTarget);
+            bool userInstall = layout.Kind == "split" && layout.Mode == "user";
             bool isSplit = File.Exists(MigrationEngine.LongPath(Path.Combine(cleanTarget, "layout.json")));
 
             // Remove ONLY registered application binaries & maintenance dirs; NEVER blindly wipe <InstallDir>, data/, or jobs/.
@@ -150,7 +156,7 @@ namespace VwaOnlineInstaller
                 DeleteFileWithRetry(Path.Combine(cleanTarget, InstallLayout.SetupFile));
             }
 
-            RemoveShortcutsAndArp(cleanTarget);
+            if (userInstall) RemoveShortcutsAndArp(cleanTarget);
 
             // Remove <InstallDir> ONLY if completely empty (i.e. no preserved data/, jobs/, or unknown user files)
             try
@@ -162,7 +168,7 @@ namespace VwaOnlineInstaller
             catch (Exception) { }
 
             // Schedule best-effort self-deletion of temporary maintenance engine copy
-            if (!string.IsNullOrEmpty(selfTempExe) && File.Exists(selfTempExe))
+            if (TransactionJournal.IsMaintenanceCopy(selfTempExe) && File.Exists(selfTempExe))
             {
                 ScheduleSelfCleanup(selfTempExe);
             }
@@ -196,8 +202,28 @@ namespace VwaOnlineInstaller
         {
             try
             {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(WindowsIntegration.UninstallKey))
+                {
+                    if (key == null) return;
+                    string regLoc = key.GetValue("InstallLocation") as string;
+                    if (string.IsNullOrWhiteSpace(regLoc) ||
+                        !string.Equals(Path.GetFullPath(regLoc.Trim()).TrimEnd('\\'),
+                            Path.GetFullPath(targetDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+                    Registry.CurrentUser.DeleteSubKeyTree(WindowsIntegration.UninstallKey, false);
+                }
+            }
+            catch (Exception) { return; }
+            if (Environment.GetEnvironmentVariable("VWA_TESTING") == "1") return;
+
+            try
+            {
                 string startMenuDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "VWA");
-                if (Directory.Exists(startMenuDir)) MigrationEngine.SafeDeleteTree(startMenuDir);
+                if (Directory.Exists(startMenuDir) && !MigrationEngine.IsReparsePoint(startMenuDir))
+                {
+                    foreach (string link in new[] { "VWA.lnk", "VWA Diagnostics.lnk" })
+                        File.Delete(Path.Combine(startMenuDir, link));
+                    if (Directory.GetFileSystemEntries(startMenuDir).Length == 0) Directory.Delete(startMenuDir);
+                }
             }
             catch (Exception) { }
 
@@ -205,23 +231,6 @@ namespace VwaOnlineInstaller
             {
                 string desktopLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "VWA.lnk");
                 if (File.Exists(desktopLnk)) File.Delete(desktopLnk);
-            }
-            catch (Exception) { }
-
-            try
-            {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA"))
-                {
-                    if (key != null)
-                    {
-                        string regLoc = key.GetValue("InstallLocation") as string;
-                        bool matches = string.IsNullOrWhiteSpace(regLoc) ||
-                            string.Equals(Path.GetFullPath(regLoc.Trim()).TrimEnd('\\'),
-                                Path.GetFullPath(targetDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-                        if (matches)
-                            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA", false);
-                    }
-                }
             }
             catch (Exception) { }
         }

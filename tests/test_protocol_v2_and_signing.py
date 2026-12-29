@@ -140,6 +140,13 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
             self.assertTrue(verified['ok'])
             self.assertEqual(verified['key_id'], 'test-key-01')
 
+            import base64
+            padded = dict(pub, modulus_b64=base64.b64encode(bytes(1) + base64.b64decode(pub['modulus_b64'])).decode())
+            padded_path = base / 'padded.json'
+            padded_path.write_text(json.dumps({'schema': 1, 'keys': [padded]}), encoding='utf-8')
+            with self.assertRaises(release_signing.SignatureVerificationError):
+                release_signing.verify_signature_document(payload, sig_doc, keys_path=padded_path)
+
             # 2. Tampering 1 byte fails closed in Python
             tampered = bytearray(payload)
             tampered[10] ^= 0x01
@@ -371,7 +378,7 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
             tx_id = pending['transaction_id']
 
             # 5. Execute <InstallDir>\VWA-Setup.exe --apply-update --transaction <tx_id> --no-launch
-            env = dict(os.environ, VWA_TESTING='1', VWA_TEST_SIGNING_KEYS=str(keys_path))
+            env = dict(os.environ, VWA_TESTING='1', VWA_TEST_SIGNING_KEYS=str(keys_path), VWA_TEST_SKIP_REGISTRATION='1')
             apply_proc = subprocess.run(
                 [
                     str(install_root / 'VWA-Setup.exe'),
@@ -539,6 +546,12 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
         )
         self.assertEqual(native_plan['protocol'], 2)
         self.assertTrue(native_plan['full_package_required'])
+        from tools import build_portable
+        self.assertIn('VWA-Core-4.3.1-x64.zip', native_plan['stage1_fixed_payloads'])
+        for filename in ('VWA-Core-4.3.0-x64.zip', 'VWA-Windows-x64-PureCore.zip'):
+            build_portable._check_output_variant(Path(filename), 'pure_core')
+        with self.assertRaises(ValueError):
+            build_portable._check_output_variant(Path('VWA-Core-wrong-x64.zip'), 'pure_core')
         self.assertIn('VWA-Setup-4.3.1-x64.exe', native_plan['stage1_fixed_payloads'])
         self.assertIn('VWA-Program-Update.zip', native_plan['stage1_fixed_payloads'])
         self.assertIn('release-assets.json.sig', native_plan['stage2_metadata'])
@@ -607,6 +620,7 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
             files_430 = {
                 'version.json': json.dumps({'version': '4.3.0', 'channel': 'stable', 'desktop_frontend': 'quick', 'qt_version': '6.10.3'}).encode('utf-8'),
                 'VWA.exe': b'MZ-LAUNCHER-430',
+                'models/\u6765\u6e90\u8bf4\u660e.md': b'notice',
                 'src/launch.py': b'print("v4.3.0-fresh")\n',
                 'src/vwa/__init__.py': b'__version__ = "4.3.0"\n',
                 'components/native-audio/vwa_native_output.dll': b'MZ-NATIVE-430',
@@ -661,7 +675,7 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                env = dict(os.environ, VWA_TESTING='1', VWA_TEST_SIGNING_KEYS=str(keys_path))
+                env = dict(os.environ, VWA_TESTING='1', VWA_TEST_SIGNING_KEYS=str(keys_path), VWA_TEST_SKIP_REGISTRATION='1')
                 install_dir = base / 'FreshVwa430'
                 manifest_base = f'http://127.0.0.1:{port}'
 
@@ -679,18 +693,27 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
                 self.assertNotEqual(bad_proc.returncode, 0, 'Tampered v2 release-assets.json should fail-closed')
                 self.assertIn('signature_invalid', bad_proc.stdout + bad_proc.stderr)
 
+                assets_path.write_text(json.dumps({'version': '4.3.0', 'portable_variants': {
+                    'core': {'version': '4.3.0', 'variant': 'core', 'archive': assets_doc['v2']['core_archive']},
+                }}), encoding='utf-8')
+                stripped = subprocess.run(bad_proc.args, env=env, capture_output=True, timeout=30)
+                self.assertNotEqual(stripped.returncode, 0)
+                self.assertIn(b'signature_invalid', stripped.stderr + stripped.stdout)
+
                 # 3. Restore signed release-assets.json -> Setup installs Split Layout v2 cleanly!
                 assets_path.write_bytes(good_bytes)
                 ok_proc = subprocess.run(
                     [
-                        str(self.setup_exe), '--headless', '--layout', 'split', '--packs', 'core',
+                        str(self.setup_exe), '--headless',
                         '--manifest-base', manifest_base, '--target-dir', str(install_dir),
                         '--no-shortcuts', '--no-launch',
                     ],
                     env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45,
                 )
                 self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + '\n' + ok_proc.stderr)
-                self.assertTrue((install_dir / 'layout.json').is_file())
+                from vwa import resolve_layout_roots
+                self.assertEqual(json.loads((install_dir / 'layout.json').read_bytes())['mode'], 'user')
+                self.assertEqual(resolve_layout_roots(install_dir, {}).default_jobs_root, install_dir / 'jobs')
                 self.assertTrue((install_dir / 'VWA.exe').is_file())
                 self.assertTrue((install_dir / 'app/VWA.exe').is_file())
                 self.assertTrue((install_dir / 'app/app-manifest.json').is_file())
@@ -715,6 +738,12 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
                 tx_id = 'tx-fresh-cutover-delta-431'
                 tx_dir = install_dir / '.vwa/transactions' / tx_id
                 tx_dir.mkdir(parents=True, exist_ok=True)
+                signed = tx_dir / 'release-assets.json'
+                signed.write_text(json.dumps({'version': '4.3.1', 'v2': {
+                    'schema': 2, 'layout_schema': 2, 'deltas': [delta_rec],
+                }}), encoding='utf-8')
+                release_signing.sign_file_with_dotnet(
+                    signed, priv_xml, key_id='cutover-k1', output_path=tx_dir / 'release-assets.json.sig')
                 (tx_dir / 'tx-plan.json').write_text(json.dumps({
                     'schema': 2, 'protocol': 2, 'transaction_id': tx_id, 'kind': 'apply_update',
                     'update_kind': 'delta', 'install_root': str(install_dir),
@@ -736,6 +765,142 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_program_and_core_signed_catalog_binding(self):
+        if self.setup_exe is None:
+            self.skipTest('Windows Setup required')
+        import shutil
+        from tools import build_app_update
+        from tools.update_apply import QUICK_PROGRAM_REQUIRED
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp)
+            install = base / 'install'
+            files = {name: b'program' for name in QUICK_PROGRAM_REQUIRED}
+            files.update({'VWA.exe': b'MZ-base', 'dependencies/manifest.json': b'{}'})
+            _make_split_install(install, '4.3.0', files)
+            private = base / 'test.private.xml'
+            keys = base / 'keys.json'
+            public = release_signing.generate_keypair_with_dotnet(private, key_id='local', key_size=2048)
+            keys.write_text(json.dumps({'schema': 1, 'keys': [public]}), encoding='utf-8')
+            env = dict(os.environ, VWA_TESTING='1', VWA_TEST_SIGNING_KEYS=str(keys))
+            prefix = f'https://www.modelscope.cn/datasets/{release_orchestrator.MS_REPO}/resolve'
+            for kind, version in [('program', '4.3.1'), ('core', '4.3.2')]:
+                assets = base / version / 'assets'
+                assets.mkdir(parents=True)
+                stage = base / version / 'app'
+                shutil.copytree(install / 'app', stage)
+                (stage / 'version.json').write_text(
+                    release_orchestrator._simulation_version(ROOT, version, 'stable'), encoding='utf-8')
+                (stage / 'VWA.exe').write_bytes(b'MZ-' + version.encode())
+                (stage / 'release-inventory.json').write_bytes(version.encode())
+                mf = assets / 'app-manifest.json'
+                doc = build_app_manifest.build_app_manifest(stage, version=version, output=mf)
+                setup = assets / f'VWA-Setup-{version}-x64.exe'
+                shutil.copyfile(self.setup_exe, setup)
+                core = assets / f'VWA-Core-{version}-x64.zip'
+                with zipfile.ZipFile(core, 'w') as archive:
+                    for row in doc['files']:
+                        archive.write(stage / row['path'], 'VWA/' + row['path'])
+                    archive.write(mf, 'VWA/app-manifest.json')
+                summary = release_orchestrator._asset_summary
+                v2 = {'schema': 2, 'layout_schema': 2, 'minimum_engine': version,
+                      'minimum_inplace_version': '4.3.0', 'setup': summary(setup),
+                      'app_manifest': summary(mf), 'core_archive': summary(core)}
+                if kind == 'program':
+                    v2['program_update'] = build_app_update.build(
+                        assets / 'VWA-Program-Update.zip', runtime_id=doc['runtime_id'], app_dir=stage)
+                payload = prefix + '/' + 'a' * 40 + '/v' + version
+                meta = prefix + '/' + 'b' * 40 + '/v' + version
+                catalog = {'version': version, 'channel': 'stable', 'full_package_required': True,
+                           'v2': v2, 'mirror_bases': [{'id': 'modelscope', 'base_url': payload, 'priority': 10}]}
+                signed = assets / 'release-assets.json'
+                signed.write_text(json.dumps(catalog), encoding='utf-8')
+                release_signing.sign_file_with_dotnet(
+                    signed, private, key_id='local', output_path=assets / 'release-assets.json.sig')
+                build_update_catalog.update_channels_manifest(
+                    assets.parent / 'channels.json', version=version, channel='stable',
+                    mirror_bases=[{'id': 'modelscope', 'base_url': meta, 'priority': 10}])
+                with patch.dict(os.environ, env):
+                    self.assertTrue(release_orchestrator._verify_gate_a_v2(
+                        assets, version, 'stable', 'b' * 40, 'a' * 40)['ok'])
+                    import io
+
+                    def pinned_read(request, timeout):
+                        url, name = request.full_url.rsplit('/', 1)
+                        self.assertEqual(url, meta if name.startswith('release-assets.') else payload)
+                        return io.BytesIO((assets / name).read_bytes())
+
+                    with patch.object(updater, 'read_small', return_value=(assets.parent / 'channels.json').read_bytes()), \
+                            patch.object(release_orchestrator.urllib.request, 'urlopen', pinned_read):
+                        self.assertTrue(release_orchestrator._verify_gate_a_v2(
+                            assets, version, 'stable', 'b' * 40, 'a' * 40, live=True)['ok'])
+                self.assertTrue(release_orchestrator._verify_gate_b_setup_routing(
+                    assets_dir=assets, version=version, expected_target_base=payload,
+                    expected_base_url_for_parts={}, test_keys=keys)['ok'])
+
+                def reader(url, source, **kwargs):
+                    if url.endswith('channels.json'):
+                        return (assets.parent / 'channels.json').read_bytes()
+                    self.assertEqual(kwargs['mirror_bases'][0]['base_url'], meta)
+                    return (assets / url.rsplit('/', 1)[1]).read_bytes()
+
+                def download(record, folder, progress, check, source):
+                    self.assertEqual(record['mirrors'][0]['url'], payload + '/' + record['name'])
+                    return assets / record['name']
+
+                with patch.dict(os.environ, env), patch.object(updater, 'ROOT', install / 'app'):
+                    release = updater.check_release(source='modelscope', reader=reader, channel='stable')
+                    self.assertEqual(release['update']['kind'], 'v2_' + kind)
+                    plan = updater.prepare_update(release, root=install / 'app', downloader=download)
+                original = plan.read_bytes()
+                info = json.loads(original)
+                cmd = [str(self.setup_exe), '--apply-update', '--update-worker', '--transaction',
+                       info['transaction_id'], '--target-dir', str(install), '--no-launch']
+                if kind == 'program':
+                    for key, digest in [('archive_path', 'archive_sha256'),
+                                        ('staged_setup_exe', 'staged_setup_sha256'),
+                                        ('target_app_manifest_path', 'target_app_manifest_sha256')]:
+                        bad = dict(info, require_signature=False)
+                        bad[key], bad[digest] = str(core), summary(core)['sha256']
+                        plan.write_text(json.dumps(bad), encoding='utf-8')
+                        failed = subprocess.run(cmd, env=env, capture_output=True, timeout=30)
+                        self.assertNotEqual(failed.returncode, 0)
+                        self.assertIn(b'signature_invalid', failed.stderr + failed.stdout)
+                        self.assertEqual((install / 'VWA.exe').read_bytes(), b'MZ-LAUNCHER-BASE')
+                    # The detached path must reject an untrusted executable before starting it.
+                    shutil.copyfile(self.setup_exe, install / 'VWA-Setup.exe')
+                    bad = dict(info, staged_setup_exe=str(core), staged_setup_sha256=summary(core)['sha256'])
+                    plan.write_text(json.dumps(bad), encoding='utf-8')
+                    detached = subprocess.run([str(install / 'VWA-Setup.exe'), '--apply-update', *cmd[3:]],
+                                              env=env, capture_output=True, timeout=30)
+                    self.assertNotEqual(detached.returncode, 0)
+                    self.assertIn(b'signature_invalid', detached.stderr + detached.stdout)
+                    plan.write_bytes(original)
+                result = subprocess.run(cmd, env=env, capture_output=True, timeout=45)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                receipt = json.loads((install / 'data/cache/updates/last-result.json').read_bytes())
+                self.assertEqual(receipt['state'], 'passed')
+                self.assertEqual((install / 'app/app-manifest.json').read_bytes(), mf.read_bytes())
+                self.assertEqual((install / 'VWA.exe').read_bytes(), (stage / 'VWA.exe').read_bytes())
+
+    def test_embedded_pack_proxy_and_install_root(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            _make_split_install(root, '4.3.0', {})
+            env = {k: v for k, v in os.environ.items() if k not in
+                   ('VWA_INSTALL_ROOT', 'VWA_DATA_DIR', 'VWA_COMPONENTS_DIR', 'VWA_DESKTOP_ROOT')}
+            for mode in ('direct', 'custom', 'system'):
+                result = subprocess.run([
+                    sys.executable, '-B', str(ROOT / 'src/vwa/app/pack_installer.py'),
+                    '--install-root', str(root), '--packs', 'core', '--proxy-mode', mode,
+                    '--proxy-url', 'http://localhost:3128',
+                ], env=env, capture_output=True, timeout=45)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                cfg = json.loads((root / 'data/config.json').read_bytes())
+                self.assertEqual(cfg['network_storage']['proxy_mode'], mode)
+                if mode == 'custom':
+                    self.assertEqual(cfg['network_storage']['proxy_url'], 'http://localhost:3128')
+
     def test_pack_installer_unit_contract_and_setup_v2_pack_handoff(self):
         """Verify pack_installer SSOT + honest installed_packs tracking and real VWA-Setup pack handoff."""
         from vwa.app import pack_installer
@@ -744,8 +909,10 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
         events = []
         installed_calls = []
 
+        installed_calls_ready = []
+
         def fake_catalog(check=None):
-            return [{'id': 'game', 'status': 'ready'}]
+            return [{'id': cid, 'status': 'ready'} for cid in ['game', *installed_calls_ready]]
 
         def fake_install(cid, *, source='auto', progress=None, check=None):
             installed_calls.append((cid, source))
@@ -753,6 +920,7 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
                 progress(50, 100, f'installing {cid}')
             if cid == 'kashi_g2p':
                 raise OSError('simulated mirror timeout')
+            installed_calls_ready.append(cid)
             if progress:
                 progress(100, 100, f'done {cid}')
 
@@ -760,6 +928,7 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
             ['pack_ja_lyrics', 'pack_ai_base', 'core'],
             route='modelscope',
             root=ROOT,
+            existing_installed=['core', 'pack_ja_lyrics', 'pack_zh_lyrics'],
             emit=events.append,
             catalog_fn=fake_catalog,
             install_fn=fake_install,
@@ -872,6 +1041,7 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
                     VWA_TESTING='1',
                     VWA_TEST_SIGNING_KEYS=str(keys_path),
                     VWA_SETUP_PACK_PYTHON=sys.executable,
+                    VWA_TEST_SKIP_REGISTRATION='1',
                 )
                 # 2a. Full success: both selected packs downloaded into components-data/ and recorded in install.json
                 ok_dir = base / 'InstalledOk'
@@ -910,6 +1080,10 @@ class ProtocolV2AndSigningTests(unittest.TestCase):
                 self.assertFalse((fail_dir / 'components-data/pack-markers/pack_ja_lyrics.ready').exists())
                 partial_meta = json.loads((fail_dir / '.vwa/install.json').read_text(encoding='utf-8'))
                 self.assertEqual(partial_meta['installed_packs'], ['core', 'pack_ai_base'])
+                core_zip.rename(serve_dir / 'offline.zip')
+                retry = subprocess.run(proc_fail.args, env=base_env, capture_output=True, timeout=30)
+                self.assertEqual(retry.returncode, 0, retry.stderr)
+                self.assertTrue((fail_dir / 'components-data/pack-markers/pack_ja_lyrics.ready').is_file())
             finally:
                 server.shutdown()
                 server.server_close()

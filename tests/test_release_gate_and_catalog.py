@@ -30,6 +30,56 @@ class ReleaseNotesTests(unittest.TestCase):
         self.changelog = self.root / "CHANGELOG.md"
         self.notes = self.root / "RELEASE_NOTES.md"
 
+    def test_stage2_metadata_and_draft_membership(self):
+        import io
+
+        names = orchestrator.compute_stage_plan(
+            version='4.3.1', mode='native', channel='stable', base_version='4.3.0')['stage2_metadata']
+        revisions = dict.fromkeys(names, 'a' * 40)
+        for name in names:
+            (self.root / name).write_bytes(name.encode())
+
+        def read(req, timeout):
+            self.assertIn('/resolve/' + 'a' * 40 + '/', req.full_url)
+            return io.BytesIO(req.full_url.split('/')[-1].encode())
+
+        verify = orchestrator._verify_metadata
+        with patch.object(orchestrator.urllib.request, 'urlopen', read):
+            self.assertEqual(verify(self.root, '4.3.1', names, revisions), 'a' * 40)
+            for name in names:
+                with self.assertRaises(RuntimeError):
+                    verify(self.root, '4.3.1', names, {k: v for k, v in revisions.items() if k != name})
+                with self.assertRaises(RuntimeError):
+                    verify(self.root, '4.3.1', names, {**revisions, name: 'b' * 40})
+            (self.root / names[-1]).write_bytes(b'tampered')
+            with self.assertRaises(RuntimeError):
+                verify(self.root, '4.3.1', names, revisions)
+        manifest = {'assets': [{'name': 'a', 'bytes': 1}]}
+        for name, size in [('b', 1), ('a', 2)]:
+            with self.assertRaises(RuntimeError):
+                orchestrator._verify_draft(manifest, {'assets': [{'name': name, 'size': size}]})
+
+    def test_resume_identity_and_preserved_channels(self):
+        import io
+
+        state = orchestrator.load_state(self.root)
+        identity = ['native', '4.3.1', 'stable', 'a' * 40]
+        orchestrator._bind_state(state, *identity)
+        orchestrator.save_state(self.root, state)
+        for i, other in enumerate(['cutover', '4.3.2', 'beta', 'b' * 40]):
+            changed = identity.copy()
+            changed[i] = other
+            with self.assertRaises(RuntimeError):
+                orchestrator._bind_state(orchestrator.load_state(self.root), *changed)
+        path = self.root / 'channels.json'
+        path.write_bytes(b'{"schema":1,"channels":{"stable":{"version":"4.3.1"}}}')
+        live = io.BytesIO(b'{"schema":1,"channels":{"stable":{"version":"4.3.0"},"beta":{"version":"4.4.0-beta.1"}}}')
+        with patch.object(orchestrator.urllib.request, 'urlopen', return_value=live):
+            orchestrator._merge_live_channels(path, 'stable')
+        channels = json.loads(path.read_bytes())['channels']
+        self.assertEqual(channels['stable']['version'], '4.3.1')
+        self.assertEqual(channels['beta']['version'], '4.4.0-beta.1')
+
     def test_exact_version_section_preserves_nested_markdown(self):
         for heading in ("[4.2.3]", "[v4.2.3]", "4.2.3", "v4.2.3"):
             with self.subTest(heading=heading):
@@ -60,18 +110,21 @@ class ReleaseNotesTests(unittest.TestCase):
     def test_resumed_publish_uses_only_pinned_payloads_or_explicit_file(self):
         self.changelog.write_text("## 4.2.3\nChanges\n", encoding="utf-8")
         payloads = ["VWA-Setup-4.2.3-x64.exe", "VWA-Program-Update.zip"]
-        assets = [{"name": name} for name in [*payloads, "release-assets.json"]]
+        assets = [{"name": name, "bytes": 12, "size": 12} for name in [*payloads, "release-assets.json"]]
         orchestrator._write_json(self.root / "UPLOAD_MANIFEST.json", {"assets": assets})
         data = {"commit_sha": "c" * 40, "rev_payload": "a" * 40, "rev_meta": "b" * 40, "stage1_payloads": payloads}
         custom = self.root / "custom.md"
         custom.write_bytes(b"Custom")
         for extra, expected in [([], self.notes), (["--notes-file", str(custom)], custom)]:
-            orchestrator.save_state(self.root, {"completed_stages": list(orchestrator.STAGES[:5]), "data": data})
+            orchestrator.save_state(self.root, {"completed_stages": list(orchestrator.STAGES[:5]), "data": data,
+                                               "version": "4.2.3", "channel": "stable", "mode": "full",
+                                               "commit_sha": data["commit_sha"]})
             with patch.object(orchestrator, "_run") as run:
-                run.return_value.stdout = json.dumps({"assets": assets})
+                run.side_effect = lambda cmd, **kw: subprocess.CompletedProcess(
+                    cmd, 0, data["commit_sha"] if "rev-parse" in cmd else json.dumps({"assets": assets}))
                 orchestrator.main(["--mode", "full", "--version", "4.2.3", "--maint-root", str(self.root),
                                    "--release-dir", str(self.root), "--through", "gh_publish", *extra])
-                command = run.call_args_list[0].args[0]
+                command = run.call_args_list[1].args[0]
                 self.assertEqual(command[command.index("--notes-file") + 1], str(expected))
         text = self.notes.read_text(encoding="utf-8")
         self.assertIn("Changes", text)
@@ -311,7 +364,8 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         plan = orchestrator.compute_stage_plan(version="4.5.0", mode="full", channel="stable", base_version=None)
         for name in plan["stage2_metadata"]:
             (root / "assets" / name).write_text("{}")
-        orchestrator.save_state(root, {"completed_stages": list(orchestrator.STAGES[:4]), "data": {}})
+        orchestrator.save_state(root, {"mode": "full", "version": "4.5.0", "channel": "stable",
+                                       "commit_sha": "a" * 40, "completed_stages": list(orchestrator.STAGES[:4]), "data": {}})
         with patch.object(orchestrator.urllib.request, "urlopen") as request:
             request.return_value.__enter__.return_value.read.return_value = b'{"Data":{"Files":[]}}'
             with self.assertRaisesRegex(RuntimeError, "rev_meta"):
@@ -320,12 +374,13 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         for rev in (None, "short", "x" * 40):
             with self.assertRaisesRegex(RuntimeError, "rev_meta"):
                 orchestrator._require_pin(root, "stable", "4.5.0", rev)
-        orchestrator.save_state(root, {"completed_stages": list(orchestrator.STAGES[:6]),
+        orchestrator.save_state(root, {"mode": "full", "version": "4.5.0", "channel": "stable",
+                                       "commit_sha": "a" * 40, "completed_stages": list(orchestrator.STAGES[:6]),
                                        "data": {"rev_meta": "a" * 40}})
         run.reset_mock()
-        with patch.object(orchestrator, "_sync_ms_channels"):
+        with patch.object(orchestrator, "_sync_ms_channels"), patch.object(orchestrator, "_merge_live_channels"):
             orchestrator.main([*args, "--through", "sync_channels"])
-        run.assert_called_once()
+        self.assertEqual(run.call_count, 2)
         command = run.call_args.args[0]
         self.assertEqual(command[1:4], ["release", "upload", "channels"])
         self.assertIn("--clobber", command)
@@ -353,8 +408,10 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
         self.assertEqual(simulation["qt_version"], "6.99")
         manifest = {"tag": "v4.5.0", "assets": [{"name": "VWA-Setup-4.5.0-x64.exe", "sha256": "ab" * 32}]}
         orchestrator._write_json(root / "UPLOAD_MANIFEST.json", manifest)
-        orchestrator.save_state(root, {"completed_stages": list(orchestrator.STAGES[:-1]), "data": {}})
-        with patch.object(orchestrator, "ROOT", root):
+        orchestrator.save_state(root, {"mode": "full", "version": "4.5.0", "channel": "stable",
+                                       "commit_sha": "a" * 40, "completed_stages": list(orchestrator.STAGES[:-1]), "data": {}})
+        with patch.object(orchestrator, "ROOT", root), patch.object(orchestrator, "_run") as run:
+            run.return_value.stdout = "a" * 40
             orchestrator.main(["--mode", "full", "--version", "4.5.0", "--maint-root", str(root),
                                "--release-dir", str(root), "--update-winget"])
         self.assertIn("InstallerSha256: " + "AB" * 32, winget_installer.read_text(encoding="utf-8"))

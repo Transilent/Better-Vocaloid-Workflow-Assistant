@@ -39,7 +39,9 @@ def _make_core_zip(zip_path: Path, version: str = '4.3.0', *, pad_bytes: int = 3
         zf.writestr('VWA/VWA.exe', b'MZ-vwa-4.3.0-launcher-stub')
         zf.writestr('VWA/src/launch.py', b'print("vwa 4.3.0")\n')
         zf.writestr('VWA/src/vwa/__init__.py', b'__version__ = "4.3.0"\n')
-        zf.writestr('VWA/config.example.json', json.dumps({
+        zf.writestr('VWA/models/weights.onnx', b'bundled')
+        zf.writestr('VWA/config.json', json.dumps({
+            'seed_from_app': True,
             'schema_version': 4,
             'general': {'language': 'zh_CN', 'theme': 'dark'},
             'network_storage': {'preferred_mirror': 'modelscope', 'proxy_mode': 'system'},
@@ -149,11 +151,11 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp)
             archive = 'VWA-Windows-x64-Core.zip'
-            raw = _make_core_zip(base / archive, version='4.3.0')
+            raw = _make_core_zip(base / archive, version='4.2.4')
             files = {
-                'release-assets.json': json.dumps({'version': '4.3.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.2.4'}).encode('utf-8'),
                 'portable-metadata-core.json': json.dumps({
-                    'version': '4.3.0', 'variant': 'core',
+                    'version': '4.2.4', 'variant': 'core',
                     'archive': {'name': archive, 'bytes': len(raw), 'sha256': _sha256(raw)},
                 }).encode('utf-8'),
                 archive: raw,
@@ -165,7 +167,7 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', url,
-                        '--version', '4.3.0',
+                        '--version', '4.2.4',
                         '--layout', 'split',
                         '--install-mode', 'portable',
                         '--packs', 'core,pack_ai_base,pack_ja_lyrics',
@@ -195,11 +197,11 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                 self.assertTrue((target / 'app/version.json').is_file())
                 self.assertTrue((target / 'app/src/launch.py').is_file())
                 self.assertTrue((target / 'components-data').is_dir())
-                self.assertTrue((target / 'data/config.json').is_file())
+                self.assertTrue(json.loads((target / 'data/config.json').read_bytes())['seed_from_app'])
                 self.assertTrue((target / 'jobs').is_dir())
 
                 install_meta = json.loads((target / '.vwa/install.json').read_text(encoding='utf-8'))
-                self.assertEqual(install_meta['version'], '4.3.0')
+                self.assertEqual(install_meta['version'], '4.2.4')
                 # Stub archive has no bundled Python/model packs, so install.json must honestly record only ['core']
                 self.assertEqual(install_meta['installed_packs'], ['core'])
 
@@ -262,6 +264,26 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                 }],
             }), encoding='utf-8')
 
+            import ctypes
+            import hashlib
+
+            # Another process must never treat the active owner's WAL as abandoned.
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.CreateMutexW.restype = ctypes.c_void_p
+            digest = hashlib.sha256(str(root.resolve()).lower().encode()).hexdigest()[:32].upper()
+            handle = kernel.CreateMutexW(None, True, 'Local\\VWA-InstallLock-' + digest)
+            self.assertTrue(handle)
+            try:
+                busy = subprocess.run(
+                    [str(self.exe_path), '--recover', '--target-dir', str(root)],
+                    capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=10)
+                self.assertNotEqual(busy.returncode, 0)
+                self.assertIn('installation_busy', busy.stdout + busy.stderr)
+                self.assertTrue(bak_app.is_dir())
+            finally:
+                kernel.ReleaseMutex(ctypes.c_void_p(handle))
+                kernel.CloseHandle(ctypes.c_void_p(handle))
+
             res = subprocess.run(
                 [str(self.exe_path), '--recover', '--target-dir', str(root)],
                 capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
@@ -292,13 +314,19 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
             }), encoding='utf-8')
             (upd_dir / 'tx-plan.json').write_text(json.dumps({
                 'schema': 2, 'transaction_id': upd_tx, 'kind': 'apply_update',
-                'target_version': '4.3.1', 'staged_app_dir': str(staged_app),
+                'update_kind': 'staged', 'target_version': '4.3.1', 'staged_app_dir': str(staged_app),
             }), encoding='utf-8')
 
+            updates = root / 'data/cache/updates'
+            (updates / 'last-result.json').mkdir(parents=True, exist_ok=True)
+            (updates / 'pending.json').write_text('{}', encoding='utf-8')
+            (staged_app / 'VWA.exe').write_bytes(b'new launcher')
             upd_res = subprocess.run(
                 [str(self.exe_path), '--apply-update', '--transaction', upd_tx, '--target-dir', str(root)],
                 capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
             )
+            self.assertEqual((root / 'VWA.exe').read_bytes(), b'new launcher')
+            self.assertTrue((updates / 'pending.json').is_file())
             self.assertEqual(upd_res.returncode, 0, upd_res.stdout + '\n' + upd_res.stderr)
             self.assertEqual(json.loads((root / 'app/version.json').read_text(encoding='utf-8'))['version'], '4.3.1')
 
@@ -371,15 +399,20 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                 'custom_keep': 42,
             }), encoding='utf-8')
 
+            (flat_dir / 'models').mkdir()
+            (flat_dir / 'models/weights.onnx').write_bytes(b'existing')
+            (flat_dir / 'song.wav').write_bytes(b'RIFF')
+            (flat_dir / 'my-project').mkdir()
+            (flat_dir / 'my-project/score.mid').write_bytes(b'MThd')
             orig_vocal_ino = vocal_wav.stat().st_ino
             orig_rmvpe_ino = rmvpe.stat().st_ino
 
             archive = 'VWA-Windows-x64-Core.zip'
-            raw = _make_core_zip(base / archive, version='4.3.0')
+            raw = _make_core_zip(base / archive, version='4.2.4')
             files = {
-                'release-assets.json': json.dumps({'version': '4.3.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.2.4'}).encode('utf-8'),
                 'portable-metadata-core.json': json.dumps({
-                    'version': '4.3.0', 'variant': 'core',
+                    'version': '4.2.4', 'variant': 'core',
                     'archive': {'name': archive, 'bytes': len(raw), 'sha256': _sha256(raw)},
                 }).encode('utf-8'),
                 archive: raw,
@@ -390,9 +423,9 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', url,
-                        '--version', '4.3.0',
+                        '--version', '4.2.4',
                         '--layout', 'split',
-                        '--install-mode', 'portable',
+                        '--install-mode', 'user',
                         '--packs', 'core,pack_ai_base',
                         '--variant', 'core',
                         '--target-dir', str(flat_dir),
@@ -400,6 +433,7 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                         '--proxy-mode', 'direct',
                         '--no-shortcuts', '--no-launch',
                     ],
+                    env=dict(os.environ, VWA_TESTING='1', VWA_TEST_SKIP_REGISTRATION='1'),
                     capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
                 )
                 self.assertEqual(res.returncode, 0, res.stdout + '\n' + res.stderr)
@@ -409,8 +443,15 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
 
             self.assertTrue((flat_dir / 'layout.json').is_file())
             self.assertFalse((flat_dir / 'BVWA.exe').exists(), 'Legacy v3 BVWA.exe must be removed on split migration')
-            self.assertEqual(json.loads((flat_dir / 'app/version.json').read_text(encoding='utf-8'))['version'], '4.3.0')
+            self.assertEqual(json.loads((flat_dir / 'app/version.json').read_text(encoding='utf-8'))['version'], '4.2.4')
 
+            from vwa import resolve_layout_roots
+            roots = resolve_layout_roots(flat_dir, env={})
+            self.assertEqual(roots.mode, 'split_installed')
+            self.assertEqual(roots.default_jobs_root, flat_dir / 'jobs')
+            saved = flat_dir / 'data/migrated-unclassified'
+            self.assertEqual((saved / 'song.wav').read_bytes(), b'RIFF')
+            self.assertEqual((saved / 'my-project/score.mid').read_bytes(), b'MThd')
             migrated_vocal = flat_dir / 'jobs/song_alpha/vocal.wav'
             migrated_rmvpe = flat_dir / 'components-data/dependencies/vocal2midi/experiments/RMVPE/rmvpe.onnx'
             migrated_duality = flat_dir / 'components-data/dependencies/optional/duality-kara2-onnx/current/model.onnx'
@@ -427,6 +468,14 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
             self.assertEqual(merged_cfg['general']['theme'], 'light')
             self.assertEqual(merged_cfg['general']['language'], 'ja')
             self.assertEqual(merged_cfg['custom_keep'], 42)
+            self.assertTrue(merged_cfg['seed_from_app'])
+            self.assertEqual((flat_dir / 'components-data/models/weights.onnx').read_bytes(), b'existing')
+            self.assertFalse((flat_dir / 'app/models/weights.onnx').exists())
+            journal = next((flat_dir / '.vwa/transactions').glob('*/tx-wal.json'))
+            moves = [op['dst'] for op in json.loads(journal.read_bytes())['operations'] if op['kind'] == 'move']
+            self.assertIn(str(saved / 'song.wav'), moves)
+            self.assertIn(flat_dir / 'components-data/dependencies/optional/duality-kara2-onnx',
+                          [Path(path) for path in moves])
 
     def test_headless_uninstall_preserves_user_data_and_cleans_arp(self):
         if self.exe_path is None:
@@ -437,31 +486,19 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=APP / 'work', ignore_cleanup_errors=True) as tmp:
             base = Path(tmp)
             archive = 'VWA-Windows-x64-Core.zip'
-            raw = _make_core_zip(base / archive, version='4.3.0')
+            raw = _make_core_zip(base / archive, version='4.2.4')
             files = {
-                'release-assets.json': json.dumps({'version': '4.3.0'}).encode('utf-8'),
+                'release-assets.json': json.dumps({'version': '4.2.4'}).encode('utf-8'),
                 'portable-metadata-core.json': json.dumps({
-                    'version': '4.3.0', 'variant': 'core',
+                    'version': '4.2.4', 'variant': 'core',
                     'archive': {'name': archive, 'bytes': len(raw), 'sha256': _sha256(raw)},
                 }).encode('utf-8'),
                 archive: raw,
             }
-            # Preserve any existing HKCU Uninstall\VWA entry on the developer machine
-            arp_subkey = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA'
-            saved_arp: dict[str, tuple[object, int]] | None = None
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, arp_subkey, 0, winreg.KEY_READ) as k:
-                    saved_arp = {}
-                    idx = 0
-                    while True:
-                        try:
-                            name, val, vtype = winreg.EnumValue(k, idx)
-                            saved_arp[name] = (val, vtype)
-                            idx += 1
-                        except OSError:
-                            break
-            except FileNotFoundError:
-                saved_arp = None
+            import uuid
+            test_id = uuid.uuid4().hex
+            arp_subkey = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA-Test-' + test_id
+            env = dict(os.environ, VWA_TESTING='1', VWA_TEST_ARP_ID=test_id)
 
             srv, url = _start_server(files)
             try:
@@ -470,7 +507,7 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                     [
                         str(self.exe_path), '--headless',
                         '--manifest-base', url,
-                        '--version', '4.3.0',
+                        '--version', '4.2.4',
                         '--layout', 'split',
                         '--install-mode', 'user',
                         '--packs', 'core',
@@ -480,7 +517,7 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                         '--proxy-mode', 'direct',
                         '--no-shortcuts', '--no-launch',
                     ],
-                    capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
+                    env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
                 )
                 self.assertEqual(inst.returncode, 0, inst.stdout + '\n' + inst.stderr)
 
@@ -489,6 +526,20 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                     q_uninst, _ = winreg.QueryValueEx(k, 'QuietUninstallString')
                     self.assertIn('--uninstall --quiet', q_uninst)
                     self.assertIn(str(target / 'VWA-Setup.exe'), q_uninst)
+
+                # Neither a portable copy nor a secondary user install owns this registration.
+                for mode in ('portable', 'user'):
+                    copy = base / ('secondary-' + mode)
+                    copy.mkdir()
+                    marker = json.loads((target / 'layout.json').read_bytes())
+                    marker['mode'] = mode
+                    (copy / 'layout.json').write_text(json.dumps(marker), encoding='utf-8')
+                    other = subprocess.run(
+                        [str(self.exe_path), '--uninstall', '--quiet', '--target-dir', str(copy)],
+                        env=env, capture_output=True, timeout=30)
+                    self.assertEqual(other.returncode, 0, other.stderr)
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, arp_subkey) as key:
+                        self.assertEqual(Path(winreg.QueryValueEx(key, 'InstallLocation')[0]), target)
 
                 # Seed user data, jobs, model, and unknown user file that MUST survive uninstall
                 (target / 'jobs/my_song').mkdir(parents=True, exist_ok=True)
@@ -500,7 +551,7 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
                 # Run self-deleting uninstaller directly from <InstallDir>\VWA-Setup.exe!
                 uninst = subprocess.run(
                     [str(target / 'VWA-Setup.exe'), '--uninstall', '--quiet'],
-                    capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
+                    env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
                 )
                 self.assertEqual(uninst.returncode, 0, uninst.stdout + '\n' + uninst.stderr)
 
@@ -533,11 +584,26 @@ class SetupTransactionsAndUiTests(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
-                # Restore prior developer HKCU ARP key if one existed
-                if saved_arp is not None:
-                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, arp_subkey) as k:
-                        for name, (val, vtype) in saved_arp.items():
-                            winreg.SetValueEx(k, name, 0, vtype, val)
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, arp_subkey)
+                except FileNotFoundError:
+                    pass
+
+    def test_split_entry_points_and_pack_events(self):
+        installer = APP / 'packaging/online-installer'
+        wpf = (installer / 'InstallerWindow.cs').read_text(encoding='utf-8')
+        headless = (installer / 'Program.cs').read_text(encoding='utf-8')
+        for entry in (wpf, headless):
+            self.assertIn('ReleaseCatalog.UsesSplitLayout(plan)', entry)
+        self.assertIn('InstallMode = "user"', wpf)
+        self.assertIn('"core", "pack_ai_base", "pack_ja_lyrics"', wpf)
+        ipc = (APP / 'packaging/setup-v2/SetupIpc.cs').read_text(encoding='utf-8')
+        script = (APP / 'packaging/setup-v2/web/setup.js').read_text(encoding='utf-8')
+        self.assertIn('EmitNotification("pack.state"', ipc)
+        self.assertIn('if (_launchAfter && Environment.GetEnvironmentVariable("VWA_TESTING") != "1")', ipc)
+        self.assertIn('state.packStates[p.pack] = p.state', script)
+        self.assertIn('state.packStates[id]', script)
+        self.assertNotIn('4.3.0', script)
 
     def test_webview2_and_wpf_capture_and_ipc_security_guards(self):
         # Static security guards (run on every platform)

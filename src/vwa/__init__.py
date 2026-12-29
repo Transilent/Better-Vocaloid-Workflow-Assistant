@@ -101,7 +101,7 @@ def _split_layout(base: Path):
                 raise ValueError(f'invalid {key} path')
     except (OSError, ValueError, RuntimeError) as error:
         raise ValueError(f'Invalid layout.json at {install}: {error}') from error
-    return install, layout['mode']
+    return install, layout['mode'], layout.get('effective_jobs_root')
 
 
 def resolve_layout_roots(app_root: Path | str | None = None,
@@ -118,7 +118,12 @@ def resolve_layout_roots(app_root: Path | str | None = None,
     env_map = os.environ if env is None else env
     base = Path(os.path.abspath(APP_ROOT if app_root is None else Path(app_root)))
 
+    override = _env_get(env_map, 'VWA_INSTALL_ROOT') if app_root is None else ''
+    if override:
+        base = Path(os.path.abspath(Path(override).expanduser()))
     split = _split_layout(base)
+    if override and (not split or split[0] != base):
+        raise ValueError(f'Invalid VWA_INSTALL_ROOT: {base}')
     if split:
         base = split[0] / 'app'
     explicit_data = _env_get(env_map, 'VWA_DATA_DIR')
@@ -178,8 +183,24 @@ def resolve_layout_roots(app_root: Path | str | None = None,
         user_profile = _env_get(env_map, 'USERPROFILE')
         home = Path(os.path.abspath(user_profile)) if user_profile else Path.home()
         documents_jobs = home / 'Documents' / 'VWA' / 'jobs'
-        if cross_tree and desktop_layout:
-            candidate_jobs = desktop_layout[0] / 'jobs' if desktop_layout[1] == 'portable' else documents_jobs
+        active_split = split or (desktop_layout if cross_tree else None)
+        if active_split:
+            local_jobs = active_split[0] / 'jobs'
+            candidate_jobs = local_jobs if active_split[1] == 'portable' else documents_jobs
+            try:
+                if local_jobs.is_dir() and any(local_jobs.iterdir()):
+                    candidate_jobs = local_jobs
+                layout_jobs = active_split[2]
+                if active_split[1] == 'user' and isinstance(layout_jobs, str) and Path(layout_jobs).is_absolute():
+                    candidate_jobs = Path(layout_jobs)
+                receipt = active_split[0] / '.vwa/install.json'
+                if active_split[1] == 'user' and receipt.is_file():
+                    doc = json.loads(receipt.read_text(encoding='utf-8-sig'))
+                    declared = doc.get('effective_jobs_root') if isinstance(doc, dict) else None
+                    if isinstance(declared, str) and Path(declared).is_absolute():
+                        candidate_jobs = Path(declared)
+            except (OSError, ValueError):
+                candidate_jobs = local_jobs if local_jobs.is_dir() else candidate_jobs
         elif mode in ('velopack_portable', 'split_portable'):
             candidate_jobs = base.parent / 'jobs'
         elif mode in ('velopack_installed', 'split_installed'):
@@ -205,7 +226,7 @@ def resolve_layout_roots(app_root: Path | str | None = None,
     )
 
 
-LAYOUT = resolve_layout_roots(APP_ROOT)
+LAYOUT = resolve_layout_roots()
 APP_ROOT = LAYOUT.app_root
 INSTALL_ROOT = LAYOUT.install_root
 MAINTENANCE_ROOT = LAYOUT.maintenance_root

@@ -111,6 +111,7 @@ namespace VwaOnlineInstaller
 
                 string cfgPath = Path.Combine(dataRoot, "config.json");
                 string exPath = Path.Combine(appRoot, "config.example.json");
+                if (!File.Exists(MigrationEngine.LongPath(exPath))) exPath = Path.Combine(appRoot, MigrationRules.ConfigFile);
                 string cfgLong = MigrationEngine.LongPath(cfgPath);
                 string exLong = MigrationEngine.LongPath(exPath);
 
@@ -183,6 +184,19 @@ namespace VwaOnlineInstaller
             return section;
         }
 
+        internal static string UninstallKey
+        {
+            get
+            {
+                const string path = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA";
+                Guid testId;
+                if (Environment.GetEnvironmentVariable("VWA_TESTING") == "1" &&
+                    Guid.TryParse(Environment.GetEnvironmentVariable("VWA_TEST_ARP_ID"), out testId))
+                    return path + "-Test-" + testId.ToString("N");
+                return path;
+            }
+        }
+
         public static void CreateShortcutsAndUninstall(string targetDir, string version, bool startMenu, bool desktop)
         {
             bool isSplit = File.Exists(Path.Combine(DiskPlanner.StripExtendedPrefix(targetDir), "layout.json"));
@@ -192,6 +206,9 @@ namespace VwaOnlineInstaller
         public static void CreateShortcutsAndUninstall(
             string targetDir, string version, bool startMenu, bool desktop, string installMode, bool isSplit)
         {
+            if (Environment.GetEnvironmentVariable("VWA_TESTING") == "1" &&
+                Environment.GetEnvironmentVariable("VWA_TEST_SKIP_REGISTRATION") == "1") return;
+
             // Portable mode must NEVER write ARP registry keys or Windows shortcuts.
             if (string.Equals(installMode, "portable", StringComparison.OrdinalIgnoreCase))
             {
@@ -251,7 +268,7 @@ namespace VwaOnlineInstaller
 
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\VWA"))
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
                 {
                     if (key != null)
                     {

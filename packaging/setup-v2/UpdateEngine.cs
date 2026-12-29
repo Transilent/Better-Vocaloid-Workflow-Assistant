@@ -33,7 +33,7 @@ namespace VwaOnlineInstaller
                 else
                     targetDir = WindowsIntegration.DefaultInstallDir();
             }
-            if (string.IsNullOrWhiteSpace(txId))
+            if (string.IsNullOrWhiteSpace(txId) || txId == "." || txId == ".." || txId != Path.GetFileName(txId))
                 throw new ArgumentException("Missing --transaction <uuid>.");
 
             string cleanTarget = Path.GetFullPath(DiskPlanner.StripExtendedPrefix(targetDir)).TrimEnd('\\');
@@ -51,7 +51,11 @@ namespace VwaOnlineInstaller
             if (waitPid > 0) WaitForPid(waitPid, 20000);
             if (waitParentPid > 0) WaitForPid(waitParentPid, 20000);
 
-            return ExecuteUpdateWorker(cleanTarget, txId, noLaunch, isWorker ? selfExe : "");
+            using (new TransactionJournal.InstallationLock(cleanTarget))
+            {
+                TransactionJournal.RecoverPendingTransactions(cleanTarget);
+                return ExecuteUpdateWorker(cleanTarget, txId, noLaunch, isWorker ? selfExe : "");
+            }
         }
 
         private static int SpawnDetachedUpdateWorker(
@@ -67,6 +71,7 @@ namespace VwaOnlineInstaller
                 throw new FileNotFoundException("Prepared update transaction plan not found: " + planPath, planPath);
 
             var plan = ReadJsonObject(planPath);
+            VerifyTransactionSignature(plan, txDir);
             string sourceEngine = selfExe;
             string stagedSetup = ReleaseCatalog.GetString(plan, "staged_setup_exe");
             string stagedSetupSha = ReleaseCatalog.GetString(plan, "staged_setup_sha256").Trim().ToLowerInvariant();
@@ -88,7 +93,7 @@ namespace VwaOnlineInstaller
             string srcSha = DownloadEngine.ComputeSha256(MigrationEngine.LongPath(sourceEngine), CancellationToken.None);
             MigrationEngine.RetryIo(delegate { File.Copy(MigrationEngine.LongPath(sourceEngine), engineCopy, true); });
             string copySha = DownloadEngine.ComputeSha256(engineCopy, CancellationToken.None);
-            if (!string.Equals(srcSha, copySha, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(srcSha, copySha, StringComparison.OrdinalIgnoreCase) || (sourceEngine != selfExe && copySha != stagedSetupSha))
                 throw new InvalidDataException("Detached maintenance engine copy SHA-256 verification failed.");
 
             int selfPid = Process.GetCurrentProcess().Id;
@@ -131,8 +136,8 @@ namespace VwaOnlineInstaller
 
             try
             {
-                // 1. Fail-closed RSA-SHA256 verification of release-assets.json.sig when present/required
-                VerifyTransactionSignatureIfPresent(plan, txDir);
+                // Authenticate the catalog and bind all payloads before staging.
+                VerifyTransactionSignature(plan, txDir);
 
                 // 2. Prepare verified staged-app directory according to update_kind
                 string stagedApp = PrepareStagedApp(plan, txDir, appDir, targetVersion, updateKind);
@@ -154,7 +159,7 @@ namespace VwaOnlineInstaller
                 tx.ExecuteAtomicReplace(stagedApp, appDir, true);
 
                 string stagedLauncher = Path.Combine(txDir, InstallLayout.LauncherFile);
-                if (File.Exists(MigrationEngine.LongPath(stagedLauncher)))
+                if (updateKind == "staged" && File.Exists(MigrationEngine.LongPath(stagedLauncher)))
                 {
                     tx.ExecuteAtomicReplace(stagedLauncher, Path.Combine(cleanTarget, InstallLayout.LauncherFile), false);
                 }
@@ -180,6 +185,8 @@ namespace VwaOnlineInstaller
                         throw new InvalidDataException("staged_setup_exe checksum mismatch.");
                     string setupCopy = Path.Combine(txDir, "VWA-Setup.exe.staged");
                     MigrationEngine.RetryIo(delegate { File.Copy(MigrationEngine.LongPath(stagedSetup), MigrationEngine.LongPath(setupCopy), true); });
+                    if (!string.Equals(DownloadEngine.ComputeSha256(MigrationEngine.LongPath(setupCopy), CancellationToken.None), stagedSetupSha, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Setup copy checksum mismatch.");
                     tx.ExecuteAtomicReplace(setupCopy, Path.Combine(cleanTarget, InstallLayout.SetupFile), false);
                 }
 
@@ -201,26 +208,6 @@ namespace VwaOnlineInstaller
                 InstallLayout.WriteLayoutAndInstallMetadata(cleanTarget, mode, targetVersion, insp.InstalledPacks, insp.InstallId);
                 tx.CommitAndCleanupBackups();
 
-                // 8. Write structured last-result.json and clear matching pending.json
-                WriteLastResult(cleanTarget, new Dictionary<string, object>
-                {
-                    { "state", "passed" },
-                    { "protocol", 2 },
-                    { "transaction_id", txId },
-                    { "update_kind", string.IsNullOrEmpty(updateKind) ? "staged" : updateKind },
-                    { "version", targetVersion },
-                    { "health_verified", true }
-                });
-                ClearPendingReceipt(cleanTarget, txId);
-
-                if (!string.IsNullOrEmpty(selfTempExe) && File.Exists(selfTempExe))
-                    ScheduleSelfCleanup(selfTempExe);
-
-                bool isTesting = string.Equals(Environment.GetEnvironmentVariable("VWA_TESTING"), "1", StringComparison.Ordinal);
-                if (!noLaunch && !isTesting)
-                    WindowsIntegration.LaunchVwa(cleanTarget);
-
-                return 0;
             }
             catch (Exception ex)
             {
@@ -255,12 +242,44 @@ namespace VwaOnlineInstaller
                 catch (Exception) { }
                 throw;
             }
+            try
+            {
+                // 8. Write structured last-result.json and clear matching pending.json
+                WriteLastResult(cleanTarget, new Dictionary<string, object>
+                {
+                    { "state", "passed" },
+                    { "protocol", 2 },
+                    { "transaction_id", txId },
+                    { "update_kind", string.IsNullOrEmpty(updateKind) ? "staged" : updateKind },
+                    { "version", targetVersion },
+                    { "health_verified", true }
+                });
+            }
+            catch (Exception ex) { SetupLog.Warn("UPDATE", "Post-commit receipt: " + ex.Message); }
+            ClearPendingReceipt(cleanTarget, txId);
+            try
+            {
+
+                if (TransactionJournal.IsMaintenanceCopy(selfTempExe) && File.Exists(selfTempExe))
+                    ScheduleSelfCleanup(selfTempExe);
+
+                bool isTesting = string.Equals(Environment.GetEnvironmentVariable("VWA_TESTING"), "1", StringComparison.Ordinal);
+                if (!noLaunch && !isTesting)
+                    WindowsIntegration.LaunchVwa(cleanTarget);
+
+            }
+            catch (Exception ex) { SetupLog.Warn("UPDATE", "Post-commit launch: " + ex.Message); }
+            return 0;
         }
 
-        private static void VerifyTransactionSignatureIfPresent(Dictionary<string, object> plan, string txDir)
+        private static void VerifyTransactionSignature(Dictionary<string, object> plan, string txDir)
         {
             string assetsPath = ReleaseCatalog.GetString(plan, "release_assets_path");
             string sigPath = ReleaseCatalog.GetString(plan, "release_assets_sig_path");
+            string kind = ReleaseCatalog.GetString(plan, "update_kind").Trim().ToLowerInvariant();
+            bool legacyStage = kind == "staged" && ReleaseCatalog.GetLong(plan, "protocol") != 2
+                && string.IsNullOrEmpty(ReleaseCatalog.GetString(plan, "staged_setup_exe"))
+                && string.IsNullOrEmpty(ReleaseCatalog.GetString(plan, "target_app_manifest_path"));
             object reqObj;
             bool requireSig = plan.TryGetValue("require_signature", out reqObj) && reqObj is bool && (bool)reqObj;
 
@@ -275,7 +294,7 @@ namespace VwaOnlineInstaller
                 if (File.Exists(MigrationEngine.LongPath(defaultSig))) sigPath = defaultSig;
             }
 
-            if (!requireSig && string.IsNullOrWhiteSpace(assetsPath) && string.IsNullOrWhiteSpace(sigPath))
+            if (legacyStage && !requireSig && string.IsNullOrWhiteSpace(assetsPath) && string.IsNullOrWhiteSpace(sigPath))
                 return;
 
             if (string.IsNullOrWhiteSpace(assetsPath) || !File.Exists(MigrationEngine.LongPath(assetsPath)))
@@ -294,6 +313,54 @@ namespace VwaOnlineInstaller
                 keys = ManifestVerifier.LoadPublicKeysFromJson(File.ReadAllText(testKeysPath, Encoding.UTF8));
             }
             ManifestVerifier.VerifyReleaseAssetsSignature(payloadBytes, sigJson, keys);
+            var catalog = Json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(payloadBytes).TrimStart('\uFEFF'));
+            var v2 = Asset(catalog, "v2");
+            if (ReleaseCatalog.GetLong(v2, "schema") != 2 || ReleaseCatalog.GetLong(v2, "layout_schema") != 2 ||
+                ReleaseCatalog.GetString(catalog, "version") != ReleaseCatalog.GetString(plan, "target_version"))
+                throw new InvalidDataException("signature_invalid: Catalog version mismatch.");
+
+            string digest = ReleaseCatalog.GetString(plan, "archive_sha256");
+            bool matches = false;
+            if (kind == "delta")
+            {
+                object rows;
+                if (v2.TryGetValue("deltas", out rows) && rows is System.Collections.IList)
+                    foreach (object row in (System.Collections.IList)rows)
+                        if (MatchesDigest(row as Dictionary<string, object>, digest)) matches = true;
+            }
+            else if (kind == "program" || kind == "core")
+                matches = MatchesDigest(Asset(v2, kind == "program" ? "program_update" : "core_archive"), digest);
+            if (!matches)
+                throw new InvalidDataException("signature_invalid: Archive not in signed catalog.");
+
+            if (!string.IsNullOrEmpty(ReleaseCatalog.GetString(plan, "staged_setup_exe")))
+                VerifyBoundFile(plan, v2, "setup", "staged_setup_exe", "staged_setup_sha256");
+            if (kind == "program" || !string.IsNullOrEmpty(ReleaseCatalog.GetString(plan, "target_app_manifest_path")))
+                VerifyBoundFile(plan, v2, "app_manifest", "target_app_manifest_path", "target_app_manifest_sha256");
+        }
+
+        private static Dictionary<string, object> Asset(Dictionary<string, object> doc, string key)
+        {
+            object value;
+            if (doc != null && doc.TryGetValue(key, out value) && value is Dictionary<string, object>)
+                return (Dictionary<string, object>)value;
+            throw new InvalidDataException("signature_invalid: Missing catalog asset " + key);
+        }
+
+        private static bool MatchesDigest(Dictionary<string, object> asset, string digest)
+        {
+            return asset != null && digest.Length == 64 &&
+                string.Equals(ReleaseCatalog.GetString(asset, "sha256"), digest, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void VerifyBoundFile(Dictionary<string, object> plan, Dictionary<string, object> v2,
+            string key, string pathKey, string digestKey)
+        {
+            string path = MigrationEngine.LongPath(ReleaseCatalog.GetString(plan, pathKey));
+            string digest = ReleaseCatalog.GetString(plan, digestKey);
+            if (!MatchesDigest(Asset(v2, key), digest) || !File.Exists(path) ||
+                !string.Equals(DownloadEngine.ComputeSha256(path, CancellationToken.None), digest, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("signature_invalid: File not in signed catalog: " + key);
         }
 
         private static string PrepareStagedApp(
@@ -306,7 +373,7 @@ namespace VwaOnlineInstaller
             string archivePath = ReleaseCatalog.GetString(plan, "archive_path");
             string archiveSha = ReleaseCatalog.GetString(plan, "archive_sha256").Trim().ToLowerInvariant();
             string stagedApp = ReleaseCatalog.GetString(plan, "staged_app_dir");
-            if (string.IsNullOrWhiteSpace(stagedApp))
+            if (updateKind != "staged" || string.IsNullOrWhiteSpace(stagedApp))
                 stagedApp = Path.Combine(txDir, "staged-app");
 
             if (string.IsNullOrEmpty(updateKind) || updateKind == "staged")
@@ -337,6 +404,14 @@ namespace VwaOnlineInstaller
             {
                 CopyDirectoryRecursive(currentAppDir, stagedApp);
                 DownloadEngine.ApplyOverlayUpdateVerified(archivePath, stagedApp, targetVersion, CancellationToken.None);
+                string manifestPath = MigrationEngine.LongPath(Path.Combine(stagedApp, "app-manifest.json"));
+                File.Copy(MigrationEngine.LongPath(ReleaseCatalog.GetString(plan, "target_app_manifest_path")), manifestPath, true);
+                if (!string.Equals(DownloadEngine.ComputeSha256(manifestPath, CancellationToken.None),
+                    ReleaseCatalog.GetString(plan, "target_app_manifest_sha256"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Program manifest checksum mismatch.");
+                var manifest = ManifestVerifier.ParseAndValidateAppManifest(File.ReadAllText(manifestPath, Encoding.UTF8));
+                if (manifest.Version != targetVersion) throw new InvalidDataException("Program manifest version mismatch.");
+                ManifestVerifier.VerifyAppDirectoryAgainstManifest(stagedApp, manifest);
                 return stagedApp;
             }
             if (updateKind == "core")
@@ -505,10 +580,10 @@ namespace VwaOnlineInstaller
                 if (!File.Exists(lp)) return;
                 var doc = ReadJsonObject(path);
                 string recTx = ReleaseCatalog.GetString(doc, "transaction_id");
-                if (string.IsNullOrEmpty(recTx) || string.Equals(recTx, txId, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(recTx, txId, StringComparison.Ordinal))
                     File.Delete(lp);
             }
-            catch (Exception) { }
+            catch (Exception ex) { SetupLog.Warn("UPDATE", "Pending receipt cleanup: " + ex.Message); }
         }
 
         private static string ClassifyErrorCode(Exception ex)

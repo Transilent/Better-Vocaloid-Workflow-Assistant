@@ -52,6 +52,7 @@ namespace VwaOnlineInstaller
         public bool SplitLayout = false;
         public string InstallMode = "user";
         public List<string> SelectedPacks = new List<string>();
+        public Action<string, string> PackState = delegate { };
         public ManualResetEventSlim PauseGate = null;
     }
 
@@ -235,7 +236,18 @@ namespace VwaOnlineInstaller
             return sb.ToString();
         }
 
-        public static async Task ExecuteInstallAsync(
+        public static Task ExecuteInstallAsync(
+            HttpClient client, PortableVariantPlan plan, InstallOptions opts,
+            Action<InstallProgress> report, CancellationToken ct)
+        {
+            return Task.Run(delegate
+            {
+                using (new TransactionJournal.InstallationLock(opts.TargetDir.Trim()))
+                    ExecuteLockedAsync(client, plan, opts, report, ct).GetAwaiter().GetResult();
+            }, ct);
+        }
+
+        private static async Task ExecuteLockedAsync(
             HttpClient client,
             PortableVariantPlan plan,
             InstallOptions opts,
@@ -270,18 +282,6 @@ namespace VwaOnlineInstaller
 
             string cacheBase = Path.Combine(parentDir, ".vwa-installer-cache");
             string cacheRoot = Path.Combine(cacheBase, plan.Version + "-" + plan.Variant);
-
-            // Per-volume accurate peak disk space check using Win32 GetDiskFreeSpaceExW
-            long extractedEst = (long)(plan.TotalBytes * 1.15);
-            VolumeBudget volBudget = DiskPlanner.EvaluateInstallVolume(
-                targetDir, parentDir, plan.TotalBytes, extractedEst, plan.Parts.Count, "");
-            if (!volBudget.SpaceUnknown && !volBudget.Sufficient)
-            {
-                throw new IOException(I18n.F("err_disk_space",
-                    ReleaseCatalog.FormatBytes(volBudget.FreeBytes), ReleaseCatalog.FormatBytes(volBudget.RequiredPeakBytes)));
-            }
-
-            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(cacheRoot)); });
 
             bool isLocal = !string.IsNullOrEmpty(opts.ManifestBaseOverride);
             var sw = Stopwatch.StartNew();
@@ -334,6 +334,48 @@ namespace VwaOnlineInstaller
                     Message = msg
                 });
             };
+
+            if (opts.SplitLayout && plan.AppManifest != null && opts.SelectedPacks.Count > 1)
+            {
+                LayoutInspection existing = InstallLayout.Inspect(targetDir);
+                string app = Path.Combine(targetDir, InstallLayout.AppSubdir);
+                string manifest = MigrationEngine.LongPath(Path.Combine(app, "app-manifest.json"));
+                if (existing.Kind == "split" && existing.Version == plan.Version && existing.Mode == opts.InstallMode
+                    && File.Exists(manifest) && File.Exists(Path.Combine(targetDir, InstallLayout.LauncherFile))
+                    && string.Equals(ComputeSha256(manifest, ct), plan.AppManifest.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool ready = false;
+                    try
+                    {
+                        var parsed = ManifestVerifier.ParseAndValidateAppManifest(File.ReadAllText(manifest, Encoding.UTF8));
+                        ManifestVerifier.VerifyAppDirectoryAgainstManifest(app, parsed);
+                        ready = parsed.Version == plan.Version;
+                    }
+                    catch (IOException ex) { SetupLog.Warn("PACK", "Repairing Core: " + ex.Message); }
+                    catch (InvalidDataException ex) { SetupLog.Warn("PACK", "Invalid Core: " + ex.Message); }
+                    if (ready)
+                    {
+                        opts.PackState("core", "done");
+                        InstallSelectedModelPacks(targetDir, plan.Version, new SplitPublishResult {
+                            InstallMode = existing.Mode, InstallId = existing.InstallId, InstalledPacks = existing.InstalledPacks
+                        }, opts, emit, ct);
+                        emit(4, 100, 100, I18n.F("status_done", plan.Version));
+                        return;
+                    }
+                }
+            }
+
+            // Per-volume accurate peak disk space check using Win32 GetDiskFreeSpaceExW
+            long extractedEst = (long)(plan.TotalBytes * 1.15);
+            VolumeBudget volBudget = DiskPlanner.EvaluateInstallVolume(
+                targetDir, parentDir, plan.TotalBytes, extractedEst, plan.Parts.Count, "");
+            if (!volBudget.SpaceUnknown && !volBudget.Sufficient)
+            {
+                throw new IOException(I18n.F("err_disk_space",
+                    ReleaseCatalog.FormatBytes(volBudget.FreeBytes), ReleaseCatalog.FormatBytes(volBudget.RequiredPeakBytes)));
+            }
+
+            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(cacheRoot)); });
 
             // Stage 1 & 2: Reuse already-verified merged archive on retry if present; otherwise download & merge parts.
             string preMergedArchive = Path.Combine(cacheRoot, plan.ArchiveName);
@@ -488,6 +530,7 @@ namespace VwaOnlineInstaller
                 if (opts.SplitLayout)
                 {
                     SplitPublishResult pub = ApplyStagingToSplitTarget(stagingDir, targetDir, plan, opts, ct);
+                    opts.PackState("core", "done");
                     emit(4, 45, 100, I18n.T("status_shortcuts"));
                     InstallSelectedModelPacks(targetDir, plan.Version, pub, opts, emit, ct);
                 }
@@ -592,6 +635,10 @@ namespace VwaOnlineInstaller
                         string entry = DiskPlanner.StripExtendedPrefix(entryLong);
                         string name = Path.GetFileName(entry);
                         if (string.Equals(name, InstallLayout.MaintenanceSubdir, StringComparison.OrdinalIgnoreCase)) continue;
+                        // jobs/ already has its final path. Moving it out and merging into a new
+                        // empty jobs/ would obstruct restoration of the original tree on rollback.
+                        if (string.Equals(name, MigrationRules.Jobs, StringComparison.OrdinalIgnoreCase)
+                            && Directory.Exists(entryLong)) continue;
                         string dst = Path.Combine(flatBackup, name);
                         bool isDir = Directory.Exists(entryLong);
                         WalOperation moveOp = tx.RecordIntent("move", entry, dst, "", isDir);
@@ -603,7 +650,8 @@ namespace VwaOnlineInstaller
                         tx.MarkOperationState(moveOp, "completed");
                     }
                     InstallLayout.EnsureSplitDirectories(targetDir);
-                    MigrationEngine.MigrateFlatToSplit(flatBackup, targetDir, tx, ct);
+                    MigrationEngine.MigrateFlatToSplit(flatBackup, targetDir, tx, ct, stagingDir);
+                    MigrationEngine.PreserveUnclassified(flatBackup, targetDir, tx);
                 }
                 else
                 {
@@ -618,31 +666,31 @@ namespace VwaOnlineInstaller
                     MigrationEngine.RetryIo(delegate { File.Copy(MigrationEngine.LongPath(stagedLauncher), MigrationEngine.LongPath(tempLauncher), true); });
                 }
 
-                // 3. Move any bundled model directories out of stagingDir into persistent components-data/
+                // Manifest-owned files remain immutable even inside model directories.
+                string mfPath = MigrationEngine.LongPath(Path.Combine(stagingDir, "app-manifest.json"));
+                AppManifest manifest = File.Exists(mfPath)
+                    ? ManifestVerifier.ParseAndValidateAppManifest(File.ReadAllText(mfPath, Encoding.UTF8)) : null;
+                var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (manifest != null)
+                    foreach (var file in manifest.Files) declared.Add(file.Path.Replace('/', '\\'));
+                var bundled = new HashSet<string>(MigrationEngine.QwenWeightFiles, StringComparer.OrdinalIgnoreCase);
                 foreach (string rel in MigrationEngine.BaseModelDirectories)
                 {
-                    string src = Path.Combine(stagingDir, rel);
-                    if (!Directory.Exists(MigrationEngine.LongPath(src))) continue;
-                    string dst = Path.Combine(compRoot, rel);
-                    if (!Directory.Exists(MigrationEngine.LongPath(dst)))
-                    {
-                        string parent = Path.GetDirectoryName(dst);
-                        if (!string.IsNullOrEmpty(parent))
-                            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(parent)); });
-                        MigrationEngine.RetryIo(delegate { Directory.Move(MigrationEngine.LongPath(src), MigrationEngine.LongPath(dst)); });
-                    }
+                    string src = MigrationEngine.LongPath(Path.Combine(stagingDir, rel));
+                    if (!Directory.Exists(src)) continue;
+                    foreach (string file in Directory.GetFiles(src, "*", SearchOption.AllDirectories))
+                        bundled.Add(DiskPlanner.StripExtendedPrefix(file).Substring(stagingDir.TrimEnd('\\').Length + 1));
                 }
-                foreach (string rel in MigrationEngine.QwenWeightFiles)
+                foreach (string rel in bundled)
                 {
-                    string src = Path.Combine(stagingDir, rel);
+                    ct.ThrowIfCancellationRequested();
+                    if (declared.Contains(rel.Replace('/', '\\'))) continue;
+                    string src = MigrationEngine.LongPath(Path.Combine(stagingDir, rel));
+                    if (!File.Exists(src)) continue;
                     string dst = Path.Combine(compRoot, rel);
-                    if (File.Exists(MigrationEngine.LongPath(src)) && !File.Exists(MigrationEngine.LongPath(dst)))
-                    {
-                        string parent = Path.GetDirectoryName(dst);
-                        if (!string.IsNullOrEmpty(parent))
-                            MigrationEngine.RetryIo(delegate { Directory.CreateDirectory(MigrationEngine.LongPath(parent)); });
-                        MigrationEngine.RetryIo(delegate { File.Move(MigrationEngine.LongPath(src), MigrationEngine.LongPath(dst)); });
-                    }
+                    Directory.CreateDirectory(MigrationEngine.LongPath(Path.GetDirectoryName(dst)));
+                    if (File.Exists(MigrationEngine.LongPath(dst))) File.Delete(src);
+                    else File.Move(src, MigrationEngine.LongPath(dst));
                 }
 
                 // 4. Atomically publish app/ and root VWA.exe via WAL
@@ -651,6 +699,9 @@ namespace VwaOnlineInstaller
                 {
                     tx.ExecuteAtomicReplace(tempLauncher, launcherTarget, false);
                 }
+
+                if (manifest != null)
+                    ManifestVerifier.VerifyAppDirectoryAgainstManifest(appTarget, manifest);
 
                 // 5. Copy verified VWA-Setup.exe into <InstallDir>\VWA-Setup.exe for maintenance/uninstall
                 string selfExe = Assembly.GetExecutingAssembly().Location;
@@ -713,7 +764,7 @@ namespace VwaOnlineInstaller
                 if (!string.Equals(raw, "core", StringComparison.OrdinalIgnoreCase))
                     extraPacks.Add(raw);
             }
-            if (extraPacks.Count == 0) return;
+            if (extraPacks.Count == 0 && pub.InstalledPacks.Count <= 1) return;
 
             string appDir = Path.Combine(targetDir, InstallLayout.AppSubdir);
             string packModule = Path.Combine(appDir, "src", "vwa", "app", "pack_installer.py");
@@ -765,9 +816,12 @@ namespace VwaOnlineInstaller
             psi.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"] = "1";
             psi.EnvironmentVariables["PYTHONPATH"] = Path.Combine(appDir, "src");
             psi.EnvironmentVariables["VWA_INSTALL_ROOT"] = DiskPlanner.StripExtendedPrefix(targetDir);
+            psi.EnvironmentVariables.Remove("VWA_DATA_DIR");
+            psi.EnvironmentVariables.Remove("VWA_COMPONENTS_DIR");
 
             var ser = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
-            var verifiedPacks = new List<string>(pub.InstalledPacks);
+            var verifiedPacks = new List<string> { "core" };
+            bool receivedSummary = false;
             var failedMessages = new List<string>();
             var stderrBuf = new StringBuilder();
 
@@ -801,6 +855,11 @@ namespace VwaOnlineInstaller
                         catch (Exception) { continue; }
                         if (ev == null) continue;
                         string evType = ReleaseCatalog.GetString(ev, "event");
+                        string packId = ReleaseCatalog.GetString(ev, "pack");
+                        if (evType == "pack_start" || evType == "progress") opts.PackState(packId, "active");
+                        if (evType == "pack_error") opts.PackState(packId, "error");
+                        if (evType == "pack_done" && ReleaseCatalog.GetString(ev, "ok") == "True")
+                            opts.PackState(packId, "done");
                         if (evType == "progress")
                         {
                             double pct = 0;
@@ -840,6 +899,7 @@ namespace VwaOnlineInstaller
                                 foreach (object item in (System.Collections.IEnumerable)rawInst)
                                     if (item != null) parsed.Add(Convert.ToString(item, CultureInfo.InvariantCulture));
                                 verifiedPacks = InstallLayout.NormalizeSelectedPacks(parsed);
+                                receivedSummary = true;
                             }
                         }
                     }
@@ -852,7 +912,7 @@ namespace VwaOnlineInstaller
                 InstallLayout.WriteLayoutAndInstallMetadata(targetDir, pub.InstallMode, version, verifiedPacks, pub.InstallId);
                 pub.InstalledPacks = verifiedPacks;
 
-                if (proc.ExitCode != 0 || failedMessages.Count > 0)
+                if (!receivedSummary || proc.ExitCode != 0 || failedMessages.Count > 0)
                 {
                     string detail = failedMessages.Count > 0
                         ? string.Join("; ", failedMessages.ToArray())

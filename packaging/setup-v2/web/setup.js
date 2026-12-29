@@ -242,7 +242,8 @@
     selected_packs: ["core", "pack_ai_base", "pack_ja_lyrics"],
     packs: [],
     target: { valid: true, layout_kind: "none", existing_version: "", free_formatted: "", is_onedrive: false, is_protected: false },
-    release_version: "4.3.0",
+    release_version: "",
+    packStates: {},
     installing: false,
     paused: false,
     installed: false,
@@ -315,6 +316,9 @@
         if (logLines.length > 250) logLines.shift();
         renderLogs();
       }
+    } else if (method === "pack.state") {
+      state.packStates[p.pack] = p.state;
+      renderChecklist(4, false, false);
     } else if (method === "install.progress") {
       var pct = Math.max(highWaterPct, Number(p.percent || 0));
       highWaterPct = Math.min(100, pct);
@@ -330,6 +334,7 @@
       renderChecklist(p.stage || 1, false, false);
     } else if (method === "install.state") {
       if (p.state === "running") {
+        state.packStates = {};
         state.installing = true;
         state.paused = false;
         state.installed = false;
@@ -501,11 +506,12 @@
       var id = items[i];
       var dotCls = "status-dot";
       var lbl = t("state_queued");
-      if (allDone) { dotCls += " done"; lbl = t("state_done"); }
-      else if (failed && i === 0) { dotCls += " error"; lbl = t("state_error"); }
-      else if (i === 0 && stage >= 1 && stage < 4) { dotCls += " active"; lbl = t("state_active"); }
-      else if (i === 0 && stage >= 4) { dotCls += " done"; lbl = t("state_done"); }
-      else if (stage >= 2 && i === 1) { dotCls += " active"; lbl = t("state_active"); }
+      var status = allDone ? "done" : state.packStates[id];
+      if (!status && id === "core") status = failed ? "error" : "active";
+      if (status) {
+        dotCls += " " + status;
+        lbl = t("state_" + status);
+      }
       var row = document.createElement("div");
       row.className = "chk-row";
       row.innerHTML =
@@ -726,7 +732,7 @@
   }
 
   function init() {
-    document.getElementById("versionPill").textContent = "v" + (state.release_version || "4.3.0");
+    document.getElementById("versionPill").textContent = state.release_version ? "v" + state.release_version : "";
     document.getElementById("selRoute").value = state.route || "modelscope";
     document.getElementById("selProxy").value = state.proxy_mode || "system";
     document.getElementById("txtProxyUrl").value = state.proxy_url || "";
@@ -738,6 +744,7 @@
     callRpc("ui.ready", {}).then(function (snap) {
       if (snap && typeof snap === "object" && snap.target_dir) {
         state = Object.assign(state, snap);
+        if (state.release_version) document.getElementById("versionPill").textContent = "v" + state.release_version;
         if (boot.theme) state.theme = boot.theme;
         if (boot.lang) state.lang = boot.lang;
         applyTheme();

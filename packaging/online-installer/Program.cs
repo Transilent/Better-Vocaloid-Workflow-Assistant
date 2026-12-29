@@ -249,7 +249,7 @@ namespace VwaOnlineInstaller
                     return 2;
                 }
                 return RunHeadlessInstall(pinnedVersion, manifestBase, variant, explicitVariant, targetDir, route, proxyMode, proxyUrl,
-                    workers, chunkBytes, parallelMin, !noShortcuts, !noLaunch, splitLayout, installMode, selectedPacks);
+                    workers, chunkBytes, parallelMin, !noShortcuts, !noLaunch, splitLayout, installMode, selectedPacks, layoutArg);
             }
 
             if (string.IsNullOrEmpty(initialTab))
@@ -347,7 +347,7 @@ namespace VwaOnlineInstaller
         private static int RunHeadlessInstall(
             string pinnedVersion, string manifestBase, string variant, bool explicitVariant, string targetDir,
             string route, string proxyMode, string proxyUrl, int workers, int chunkBytes, long parallelMin,
-            bool shortcuts, bool launch, bool splitLayout, string installMode, List<string> selectedPacks)
+            bool shortcuts, bool launch, bool splitLayout, string installMode, List<string> selectedPacks, string layoutArg)
         {
             try
             {
@@ -367,6 +367,8 @@ namespace VwaOnlineInstaller
                     if (plan == null)
                         throw new InvalidOperationException("Variant '" + variant + "' is not available in v" + rel.Version);
 
+                    splitLayout = !string.Equals(layoutArg, "flat", StringComparison.OrdinalIgnoreCase)
+                        && (splitLayout || ReleaseCatalog.UsesSplitLayout(plan));
                     var opts = new InstallOptions
                     {
                         Variant = variant,

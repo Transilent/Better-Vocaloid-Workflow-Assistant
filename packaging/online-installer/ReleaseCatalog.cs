@@ -61,6 +61,17 @@ namespace VwaOnlineInstaller
         private const string ChannelsUrl = ReleasesBase + "/download/channels/channels.json";
         private const string ModelScopeChannelsUrl =
             "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/channels/channels.json";
+        internal static bool RequiresV2(string version)
+        {
+            Version parsed;
+            return !Version.TryParse(version.Split('-')[0], out parsed) || parsed >= new Version(4, 3, 0);
+        }
+
+        internal static bool UsesSplitLayout(PortableVariantPlan plan)
+        {
+            return plan.AppManifest != null || RequiresV2(plan.Version);
+        }
+
         private static readonly Regex VersionRegex = new Regex(@"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$");
         public static readonly string UserAgent = "VWA-OnlineInstaller/" + MigrationRules.TargetVersion;
 
@@ -420,7 +431,8 @@ namespace VwaOnlineInstaller
             if (declaredVersion.Length != 0 && declaredVersion != version)
                 throw new InvalidDataException("Release catalog version does not match the selected version.");
 
-            // Fail-closed RSA-SHA256 verification whenever Protocol v2 is present in release-assets.json
+            if (RequiresV2(version) && (declaredVersion != version || releaseAssets == null || !releaseAssets.ContainsKey("v2")))
+                throw new InvalidDataException("signature_invalid: Protocol v2 catalog required.");
             if (releaseAssets != null && releaseAssets.ContainsKey("v2"))
             {
                 string sigUrl = local
@@ -445,6 +457,9 @@ namespace VwaOnlineInstaller
                     keys = ManifestVerifier.LoadPublicKeysFromJson(File.ReadAllText(testKeysPath, System.Text.Encoding.UTF8));
                 }
                 ManifestVerifier.VerifyReleaseAssetsSignature(releaseAssetsRaw, sigText, keys);
+                var core = TryParseV2CorePlan(releaseAssets, version, manifestBaseOverride);
+                if (core == null || core.AppManifest == null)
+                    throw new InvalidDataException("signature_invalid: Invalid v2 Core or manifest.");
             }
             object channelBases;
             if (channelEntry != null && channelEntry.TryGetValue("mirror_bases", out channelBases))

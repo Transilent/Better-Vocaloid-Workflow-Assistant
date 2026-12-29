@@ -161,7 +161,9 @@ def compatible_v2_update(inventory, *, root=None):
         if min_engine:
             rec['minimum_engine'] = min_engine
         if setup_meta is not None:
-            rec['setup'] = dict(setup_meta)
+            rec['setup'] = mirrored_asset(dict(setup_meta), mirror_bases, immutable=True)
+        if kind == 'v2_program' and isinstance(v2.get('app_manifest'), dict):
+            rec['app_manifest'] = mirrored_asset(dict(v2['app_manifest']), mirror_bases, immutable=True)
         return mirrored_asset(rec, mirror_bases, immutable=True)
 
     # Priority 1: Exact base_manifest_sha256 match in v2.deltas (smallest first)
@@ -471,7 +473,7 @@ def _release_from_channel_entry(entry, source, reader, requested_channel):
         raise ValueError('更新清单与发布版本不一致。')
     if inventory.get('release_notes') and not result['notes']:
         result['notes'] = inventory['release_notes']
-    if entry.get('mirror_bases'):
+    if entry.get('mirror_bases') and 'v2' not in inventory:
         bases = mirror_records(inventory.get('mirror_bases', []), base=True, immutable=True)
         combined = {row['base_url']: row for row in (*entry['mirror_bases'], *bases)}
         inventory['mirror_bases'] = list(combined.values())[:16]
@@ -658,6 +660,18 @@ def _prepare_v2_update(release, item, root, source, progress, check, fetch):
         'archive_sha256': expected_sha,
     }
 
+    if update_kind == 'program':
+        manifest = item.get('app_manifest') or {}
+        if not manifest.get('sha256'):
+            raise ValueError('Missing signed target app manifest')
+        downloaded_manifest = Path(fetch(manifest, tx_dir, progress, check, source))
+        target = tx_dir / 'target-app-manifest.json'
+        target.write_bytes(downloaded_manifest.read_bytes())
+        if file_hash(target) != manifest['sha256'].lower():
+            raise ValueError('Target app manifest SHA-256 mismatch')
+        plan_doc['target_app_manifest_path'] = str(target)
+        plan_doc['target_app_manifest_sha256'] = manifest['sha256']
+
     # Optional self-update of VWA-Setup.exe when minimum_engine exceeds installed version
     min_engine = str(item.get('minimum_engine') or '').strip()
     setup_meta = item.get('setup') if isinstance(item.get('setup'), dict) else None
@@ -668,7 +682,7 @@ def _prepare_v2_update(release, item, root, source, progress, check, fetch):
         except ValueError:
             need_setup = False
         if need_setup:
-            setup_record = mirrored_asset(dict(setup_meta), item.get('mirror_bases'), immutable=True)
+            setup_record = setup_meta
             staged_setup = Path(fetch(setup_record, tx_dir, progress, check, source)).resolve()
             setup_sha = str(setup_meta['sha256']).strip().lower()
             if not staged_setup.is_file() or file_hash(staged_setup) != setup_sha:

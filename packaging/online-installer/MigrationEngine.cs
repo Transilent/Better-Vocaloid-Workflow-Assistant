@@ -972,7 +972,7 @@ namespace VwaOnlineInstaller
             return string.Equals(name, "pedalboard", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static int MoveTreeMerge(string srcDir, string dstDir, UpgradeMoveJournal journal, CancellationToken ct, bool skipRetiredTopSubdirs = false)
+        private static int MoveTreeMerge(string srcDir, string dstDir, UpgradeMoveJournal journal, CancellationToken ct, bool skipRetiredTopSubdirs = false, TransactionJournal tx = null)
         {
             ct.ThrowIfCancellationRequested();
             string srcLong = LongPath(srcDir);
@@ -987,7 +987,9 @@ namespace VwaOnlineInstaller
             {
                 string parent = Path.GetDirectoryName(dstDir);
                 if (!string.IsNullOrEmpty(parent)) RetryIo(delegate { Directory.CreateDirectory(LongPath(parent)); });
+                WalOperation op = tx == null ? null : tx.RecordIntent("move", srcDir, dstDir, "", true);
                 RetryIo(delegate { Directory.Move(srcLong, dstLong); });
+                if (tx != null) tx.MarkOperationState(op, "completed");
                 journal.Record(srcDir, dstDir, true);
                 return 1;
             }
@@ -1006,7 +1008,9 @@ namespace VwaOnlineInstaller
                 string dstFileLong = LongPath(dstFile);
                 if (!File.Exists(dstFileLong))
                 {
+                    WalOperation op = tx == null ? null : tx.RecordIntent("move", srcFile, dstFile, "", false);
                     RetryIo(delegate { File.Move(LongPath(srcFile), dstFileLong); });
+                    if (tx != null) tx.MarkOperationState(op, "completed");
                     journal.Record(srcFile, dstFile, false);
                     moved++;
                 }
@@ -1015,7 +1019,7 @@ namespace VwaOnlineInstaller
             {
                 string subName = Path.GetFileName(sub);
                 if (skipRetiredTopSubdirs && IsRetiredOptionalSubdir(subName)) continue;
-                moved += MoveTreeMerge(Path.Combine(srcDir, subName), Path.Combine(dstDir, subName), journal, ct, false);
+                moved += MoveTreeMerge(Path.Combine(srcDir, subName), Path.Combine(dstDir, subName), journal, ct, false, tx);
             }
             return moved;
         }
@@ -1025,7 +1029,7 @@ namespace VwaOnlineInstaller
         /// Uses Win32 volume identity (DiskPlanner.SameVolume) for instant zero-copy O(1) moves on same volume.
         /// </summary>
         public static MigrationResult MigrateFlatToSplit(
-            string flatRoot, string splitRoot, TransactionJournal tx, CancellationToken ct)
+            string flatRoot, string splitRoot, TransactionJournal tx, CancellationToken ct, string stagedApp = null)
         {
             flatRoot = Path.GetFullPath(DiskPlanner.StripExtendedPrefix(flatRoot));
             splitRoot = Path.GetFullPath(DiskPlanner.StripExtendedPrefix(splitRoot));
@@ -1037,13 +1041,14 @@ namespace VwaOnlineInstaller
             string dataRoot = Path.Combine(splitRoot, InstallLayout.DataSubdir);
             string jobsRoot = Path.Combine(splitRoot, InstallLayout.JobsSubdir);
             string compRoot = Path.Combine(splitRoot, InstallLayout.ComponentsSubdir);
-            string appRoot = Path.Combine(splitRoot, InstallLayout.AppSubdir);
+            string appRoot = stagedApp ?? Path.Combine(splitRoot, InstallLayout.AppSubdir);
 
             var res = new MigrationResult();
             var journal = new UpgradeMoveJournal();
 
             // 1. Smart-merge config.json into data/config.json (using app/config.example.json if present)
             string appExample = Path.Combine(appRoot, MigrationRules.ConfigExampleFile);
+            if (!File.Exists(LongPath(appExample))) appExample = Path.Combine(appRoot, MigrationRules.ConfigFile);
             string dataExample = Path.Combine(dataRoot, MigrationRules.ConfigExampleFile);
             bool copiedTempExample = false;
             try
@@ -1053,7 +1058,7 @@ namespace VwaOnlineInstaller
                     RetryIo(delegate { File.Copy(LongPath(appExample), LongPath(dataExample), false); });
                     copiedTempExample = true;
                 }
-                res.ConfigMerged = MergeConfigJson(flatRoot, dataRoot, splitRoot, createBackup: true);
+                res.ConfigMerged = MergeConfigJson(stagedApp == null ? flatRoot : splitRoot, dataRoot, splitRoot, true, flatRoot);
             }
             finally
             {
@@ -1137,27 +1142,46 @@ namespace VwaOnlineInstaller
             return res;
         }
 
+        internal static void PreserveUnclassified(string flatRoot, string targetDir, TransactionJournal tx)
+        {
+            var programDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                "src", "runtime", "assets", "dependencies", "components", "tools", "packaging",
+                "docs", "vendor", "__pycache__", "cache"
+            };
+            var programFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                "VWA.exe", "BVWA.exe", "VWA-Setup.exe", "version.json", "release-inventory.json",
+                "config.example.json", "launch.py", "LICENSE"
+            };
+            string saved = Path.Combine(targetDir, InstallLayout.DataSubdir, "migrated-unclassified");
+            foreach (string path in Directory.GetFileSystemEntries(LongPath(flatRoot)))
+            {
+                string name = Path.GetFileName(path);
+                bool dir = Directory.Exists(path);
+                if (dir ? programDirs.Contains(name) : programFiles.Contains(name)) continue;
+                if (!dir && name.Equals(MigrationRules.ConfigFile, StringComparison.OrdinalIgnoreCase)
+                    && File.Exists(LongPath(Path.Combine(targetDir, InstallLayout.DataSubdir, name)))) continue;
+                if (dir && name.Equals(MigrationRules.Jobs, StringComparison.OrdinalIgnoreCase)
+                    && Directory.GetFileSystemEntries(path).Length == 0) continue;
+                Directory.CreateDirectory(LongPath(saved));
+                string src = DiskPlanner.StripExtendedPrefix(path);
+                string dst = Path.Combine(saved, name);
+                WalOperation op = tx.RecordIntent("move", src, dst, "", dir);
+                RetryIo(delegate {
+                    if (dir) Directory.Move(path, LongPath(dst));
+                    else File.Move(path, LongPath(dst));
+                });
+                tx.MarkOperationState(op, "completed");
+                tx.AppendEvent("preserved", dst, null);
+                SetupLog.Info("MIGRATE", "Preserved " + dst);
+            }
+        }
+
         private static int TransferTreeForSplit(
             string srcDir, string dstDir, bool sameVol, UpgradeMoveJournal journal, TransactionJournal tx,
             CancellationToken ct, bool skipRetiredTopSubdirs)
         {
             if (sameVol)
-            {
-                string srcLong = LongPath(srcDir);
-                string dstLong = LongPath(dstDir);
-                if (!Directory.Exists(srcLong)) return 0;
-                if (!Directory.Exists(dstLong) && !skipRetiredTopSubdirs)
-                {
-                    string parent = Path.GetDirectoryName(dstDir);
-                    if (!string.IsNullOrEmpty(parent)) RetryIo(delegate { Directory.CreateDirectory(LongPath(parent)); });
-                    WalOperation op = tx != null ? tx.RecordIntent("move", srcDir, dstDir, "", true) : null;
-                    RetryIo(delegate { Directory.Move(srcLong, dstLong); });
-                    if (tx != null) tx.MarkOperationState(op, "completed");
-                    journal.Record(srcDir, dstDir, true);
-                    return 1;
-                }
-                return MoveTreeMerge(srcDir, dstDir, journal, ct, skipRetiredTopSubdirs);
-            }
+                return MoveTreeMerge(srcDir, dstDir, journal, ct, skipRetiredTopSubdirs, tx);
             CopyTreeMerge(srcDir, dstDir, ct, skipRetiredTopSubdirs);
             return 1;
         }
@@ -1746,9 +1770,9 @@ namespace VwaOnlineInstaller
             }
         }
 
-        private static bool MergeConfigJson(string oldRoot, string dstWriteRoot, string rewriteTargetRoot, bool createBackup)
+        private static bool MergeConfigJson(string oldRoot, string dstWriteRoot, string rewriteTargetRoot, bool createBackup, string configSource = null)
         {
-            string oldCfgPath = Path.Combine(oldRoot, MigrationRules.ConfigFile);
+            string oldCfgPath = Path.Combine(configSource ?? oldRoot, MigrationRules.ConfigFile);
             string oldCfgLong = LongPath(oldCfgPath);
             if (!File.Exists(oldCfgLong)) return false;
 
