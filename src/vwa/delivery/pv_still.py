@@ -49,8 +49,24 @@ def detect_h264_encoder(ffmpeg_path: str) -> tuple[str, list[str]]:
     return 'libx264', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p']
 
 
+def probe_sample_clock(audio_path: Path) -> tuple[int, int] | None:
+    """Return native sample rate and frame count for sample-addressable media."""
+    if audio_path.suffix.lower() in ('.wav', '.flac', '.ogg'):
+        try:
+            import soundfile
+            info = soundfile.info(str(audio_path))
+            if info.samplerate > 0 and info.frames > 0:
+                return info.samplerate, info.frames
+        except (ImportError, OSError, RuntimeError, ValueError):
+            return None
+    return None
+
+
 def probe_audio_duration(ffmpeg_path: str, audio_path: Path) -> float:
-    """Measure audio duration in seconds via ffprobe or ffmpeg stderr fallback."""
+    """Prefer exact native sample counts, then ffprobe or ffmpeg."""
+    clock = probe_sample_clock(Path(audio_path))
+    if clock:
+        return clock[1] / clock[0]
     creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     ffprobe = Path(ffmpeg_path).with_name('ffprobe.exe' if Path(ffmpeg_path).suffix.lower() == '.exe' else 'ffprobe')
     if ffprobe.is_file():
@@ -230,7 +246,7 @@ def render_still_pv(
             cur = '[subbed]'
 
         filter_graph = ';'.join(filters)
-        input_fps = str(target_fps if (subtle_zoom or spectrum_bar) else 2)
+        input_fps = str(target_fps if animated else 2)
         cmd = [
             ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
             '-loop', '1', '-framerate', input_fps, '-i', str(tmp_img),

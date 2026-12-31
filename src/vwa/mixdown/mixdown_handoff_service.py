@@ -177,6 +177,8 @@ def build_export_receipt(report: dict[str, Any], context: dict[str, Any],
         'output': {'path': str(output), 'bytes': info.st_size,
                    'mtime_ns': info.st_mtime_ns,
                    'sha256': report.get('output_sha256')},
+        'output_sha256': report.get('output_sha256'),
+        'timeline': copy.deepcopy(report.get('timeline')),
         'render_result': {
             'sample_rate': report.get('sample_rate'),
             'duration_seconds': report.get('duration_seconds'),

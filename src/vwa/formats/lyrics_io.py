@@ -38,32 +38,55 @@ def validate(cues):
 
 
 def lrc(text, duration=None):
+    """Consume the file offset here once, returning absolute line and word times."""
     offset = re.search(r'\[offset:\s*([+-]?\d+)\]', text, re.I)
     offset = int(offset[1]) / 1000 if offset else 0
+    def absolute(tag):
+        if float(tag[2]) >= 60:
+            raise ValueError('Invalid LRC seconds')
+        return max(0, int(tag[1]) * 60 + float(tag[2]) + offset)
+
+    inline = re.compile(r'<(\d+):(\d+(?:\.\d+)?)>')
+    timed = {}
     items = []
     for line in text.splitlines():
         tags = list(re.finditer(r'\[(\d+):(\d{1,2}(?:\.\d+)?)\]', line))
         if not tags:
             continue
-        words = line[tags[-1].end():].strip()
-        words = re.sub(r'<\d+:\d+(?:\.\d+)?>', '', words).strip()
+        body = line[tags[-1].end():].strip()
+        words = inline.sub('', body).strip()
+        markers = list(inline.finditer(body))
         for tag in tags:
-            if float(tag[2]) >= 60:
-                raise ValueError('LRC 时间戳的秒数应小于 60。')
-            items.append((max(0, int(tag[1]) * 60 + float(tag[2]) + offset), words))
+            start = absolute(tag)
+            items.append((start, words))
+            if markers and len(tags) == 1:
+                timed[start] = [(absolute(mark), body[mark.end():markers[i + 1].start()
+                                 if i + 1 < len(markers) else None].strip())
+                                for i, mark in enumerate(markers)]
     merged = {}
     for start, words in sorted(items):
         merged.setdefault(start, [])
         if words and words not in merged[start]:
             merged[start].append(words)
     items = [(start, '\n'.join(words)) for start, words in merged.items()]
-    cues = [Cue(start, items[i+1][0] if i+1 < len(items) else duration if duration and duration > start else start+3, words)
-            for i, (start, words) in enumerate(items) if words]
+    cues = []
+    for i, (start, text) in enumerate(items):
+        if not text:
+            continue
+        end = items[i+1][0] if i+1 < len(items) else duration if duration and duration > start else start+3
+        markers = timed.get(start, [])
+        words = tuple(TimedWord(left, right, word)
+                      for (left, word), (right, _) in zip(markers, markers[1:] + [(end, '')])
+                      if word and start <= left < right <= end)
+        cues.append(Cue(start, end, text, words))
     return validate(cues)
 
 
 def timed_csv(text):
     rows = csv.DictReader(io.StringIO(text))
+    if {'onset', 'offset', 'pitch', 'lyric'} <= set(rows.fieldnames or []):
+        return validate(score_cues(((float(row['onset']), float(row['offset']), row['lyric'])
+                                    for row in rows), float))
     if not {'start', 'end', 'text'} <= set(rows.fieldnames or []):
         raise ValueError('CSV 需要 start、end、text 三列，时间单位为秒。')
     return validate([Cue(float(r['start']), float(r['end']), r['text']) for r in rows])
@@ -165,7 +188,10 @@ def midi_cues(path, track=None, *, reference_lines=None, language=None):
         end = max(releases.get(start, start + fallback) for start, _, _ in group)
         if i+1 < len(groups):
             end = min(end, groups[i+1][0][0])
-        cues.append(Cue(group[0][0], end, (' ' if roman else '').join(s for _, s, _ in group)))
+        words = tuple(TimedWord(start, min(end, releases.get(start, following)), text)
+                      for (start, text, _), (following, _, _) in zip(group, group[1:] + [(end, '', 0)])
+                      if start < min(end, releases.get(start, following)))
+        cues.append(Cue(group[0][0], end, (' ' if roman else '').join(s for _, s, _ in group), words))
     return validate(cues)
 
 
@@ -249,9 +275,11 @@ def score_cues(notes, to_seconds, *, ignore_slurs=True):
         left, right = to_seconds(start), to_seconds(end)
         if right <= left:
             continue
+        word = TimedWord(left, right, text)
         if rows and left < rows[-1].end:
             previous = rows[-1]
-            rows[-1] = Cue(previous.start, max(previous.end, right), f'{previous.text} {text}')
+            rows[-1] = Cue(previous.start, max(previous.end, right), f'{previous.text} {text}',
+                           previous.words + (word,))
         else:
-            rows.append(Cue(left, right, text))
+            rows.append(Cue(left, right, text, (word,)))
     return rows

@@ -34,15 +34,19 @@ STAGES = {
                'style_id': '', 'params': {'strength': .7, 'dynamics': .6, 'tension': .3, 'breathiness': .2},
                'segments': [], 'manual_overrides': {}},
     'chorus': {'tracks': [], 'midi_ref_path': '', 'review_items': [], 'last_export_paths': []},
-    'mixdown': {'tracks': [], 'master': {'target_lufs': -14.0}, 'last_export_path': ''},
+    'mixdown': {'tracks': [], 'master': {'target_lufs': -14.0}, 'last_export_path': '',
+                'timeline': None, 'output_sha256': ''},
     'delivery': {'mix_audio_path': '', 'video_path': '', 'offset_ms': 0, 'cover_path': '',
+                 'pv_mode': 'remux', 'pv_aspect': '16:9', 'pv_lyrics_path': '', 'pv_auto_lyrics_path': '',
+                 'pv_still_image': '', 'pv_still_subtitles': True, 'pv_still_zoom': False,
+                 'pv_still_spectrum': True, 'pv_jizura_use_cover': False,
                  'platform': 'bilibili', 'title': '', 'description': '', 'tags': [],
                  'reference_bv': '', 'reference_info': {},
                  'ai_declaration': True, 'last_mp4_path': '', 'last_pack_dir': '', 'export_provenance': None},
 }
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
-                'last_export_paths', 'projects', 'stems', 'imported_stems'}
+                'pv_still_image', 'last_export_paths', 'projects', 'stems', 'imported_stems'}
 from vwa.formats.conversion_registry import PROJECT_PRIMARY_SUFFIXES as PREPARATION_SCORE_SUFFIXES
 
 

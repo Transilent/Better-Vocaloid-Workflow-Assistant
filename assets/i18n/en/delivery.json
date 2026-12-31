@@ -180,6 +180,7 @@
   "无法可靠确认自动对齐偏移。": "The automatic-alignment offset could not be established reliably.",
   "无法安全读取 MusicXML 主谱。": "The MusicXML score could not be read safely.",
   "无法打开图片，请更换封面。": "Could not open the image. Please choose a different cover.",
+  "无法生成歌词字幕，请检查歌词文件和时间轴。": "Could not create subtitles. Check the lyrics file and its timing.",
   "无法读取原视频。请重新选择可播放的视频。": "Could not read the source video. Choose a playable file.",
   "无法读取有效的 X Studio 3 工程，请选择原始 .svip3 文件。": "Choose a valid, original X Studio 3 .svip3 project.",
   "无法读取此 ACEP；请在 ACE Studio 通过「导出 MIDI」选择 UFData。": "Cannot read this ACEP. Choose UFData in ACE Studio’s Export MIDI dialog.",

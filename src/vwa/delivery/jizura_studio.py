@@ -14,12 +14,14 @@ import secrets
 import shutil
 import subprocess
 import threading
-from typing import Any, Callable
+from types import MappingProxyType
+from typing import Any, Callable, Literal
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 import zipfile
 
 from vwa.app import component_health
+from vwa.app.vwa_io import replace_file
 from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
 from vwa.app.optional_components import (
     cancelled as check_cancelled,
@@ -117,6 +119,14 @@ def _build_bridge_script(token: str) -> str:
     el.className = 'vwa-status' + (kind ? (' ' + kind) : '');
   }}
 
+  function saveLocal(filename, blob) {{
+    const link = document.createElement('a');
+    link.href = origCreateObj(blob);
+    link.download = filename;
+    origClick.call(link);
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }}
+
   async function postToVwa(kind, filename, blob) {{
     setStatus('正在将 ' + filename + ' 回传至 VWA 交付页…', '');
     try {{
@@ -133,6 +143,7 @@ def _build_bridge_script(token: str) -> str:
         setStatus('工程已保存到当前歌曲目录：' + (data.filename || filename), 'ok');
       }}
     }} catch (err) {{
+      saveLocal(filename, blob);
       setStatus('回传 VWA 失败（已保留本地下载）：' + String(err), 'err');
     }}
   }}
@@ -146,11 +157,27 @@ def _build_bridge_script(token: str) -> str:
       if (blob && dl) {{
         const low = dl.toLowerCase();
         if (low.endsWith('.mp4')) {{
+          blobRegistry.delete(href);
           postToVwa('mp4', dl, blob);
           return;
         }}
+        if (low.endsWith('.zip')) {{
+          blobRegistry.delete(href);
+          postToVwa('png_zip', dl, blob);
+          return;
+        }}
         if (low.endsWith('.json')) {{
-          postToVwa('project', dl, blob);
+          blobRegistry.delete(href);
+          blob.text().then(JSON.parse).then(data => {{
+            const ae = Array.isArray(data.cuts) && data.version === 2 && data.width > 0 && data.height > 0;
+            const project = data.version === 1 && typeof data.lyrics === 'string'
+              && !('cuts' in data) && !('fontTable' in data) && !/[_-]ae[.]json$/.test(low);
+            if (!ae && !project) throw new Error('Unknown JIZURA JSON');
+            return postToVwa(ae ? 'ae_json' : 'project', dl, blob);
+          }}).catch(() => {{
+            saveLocal(dl, blob);
+            setStatus('Unknown JIZURA JSON. Saved locally.', 'err');
+          }});
           return;
         }}
       }}
@@ -508,6 +535,9 @@ def render_offline_html(html_path: Path, token: str) -> bytes:
     """Strip external Google Fonts links/URLs and inject offline CJK font fallbacks + VWA bridge script."""
     html = html_path.read_text(encoding='utf-8')
     html = _GOOGLE_FONTS_LINK_RE.sub('', html)
+    # JIZURA restores localStorage before the bridge can inject the manifest.
+    storage_key = 'jizura.project.v1.' + hashlib.sha256(token.encode()).hexdigest()[:24]
+    html = html.replace('jizura.project.v1', storage_key)
     # Neutralize dynamic Google Fonts stylesheet fetches inside inline JS so zero external requests fire offline
     html = html.replace('https://fonts.googleapis.com/css2', 'data:text/css,')
     html = html.replace('https://fonts.googleapis.com', '')
@@ -532,6 +562,24 @@ def _safe_filename(name: str, default_stem: str, suffix: str) -> str:
     return f'{stem[:80]}{suffix}'
 
 
+def classify_jizura_json(payload: dict, filename: str) -> Literal['project', 'ae_json', 'unknown']:
+    """Match JIZURA 0.14 defaultProject and planForAE, even for mislabeled downloads."""
+    if not isinstance(payload, dict) or type(payload.get('version')) is not int:
+        return 'unknown'
+    if (payload['version'] == 2 and isinstance(payload.get('cuts'), list)
+            and all(type(payload.get(k)) is int and payload[k] > 0 for k in ('width', 'height'))):
+        return 'ae_json'
+    if (payload['version'] == 1 and isinstance(payload.get('lyrics'), str)
+            and not {'cuts', 'fontTable', 'layers', 'composition'} & payload.keys()
+            and not filename.lower().endswith(('_ae.json', '-ae.json'))):
+        return 'project'
+    return 'unknown'
+
+
+def _project_inputs(session):
+    return {key: session[key] for key in ('mix_sha256', 'lyrics_sha256', 'lrc_sha256', 'choreography_sha256')}
+
+
 class JizuraBridgeServer:
     """Localhost-only token-authenticated bridge serving offline JIZURA + song assets + MP4 save callback."""
 
@@ -542,18 +590,56 @@ class JizuraBridgeServer:
         session: dict[str, Any],
         on_mp4_saved: Callable[[Path], None] | None = None,
         on_project_saved: Callable[[Path], None] | None = None,
+        on_ae_json_saved: Callable[[Path], None] | None = None,
+        on_saved: Callable[[str, Path, str, str], None] | None = None,
     ) -> None:
         self.install_dir = Path(install_dir).resolve()
-        self.session = dict(session)
-        self.token = secrets.token_urlsafe(24)
-        self.on_mp4_saved = on_mp4_saved
-        self.on_project_saved = on_project_saved
+        self._sessions = {}
+        self._lock = threading.Lock()
+        self.update_session(session)
+        self._callbacks = {'mp4': on_mp4_saved, 'project': on_project_saved, 'ae_json': on_ae_json_saved}
+        self._on_saved = on_saved
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int = 0
 
+    @property
+    def session(self):
+        with self._lock:
+            return self._sessions[self.token]
+
     def update_session(self, session: dict[str, Any]) -> None:
-        self.session = dict(session)
+        data = {key: value for key, value in session.items()
+                if isinstance(value, (str, int, float, bool, Path)) or value is None}
+        out = Path(data['output_dir']).resolve()
+        project = out / 'pv.jizura.json'
+        audio = data.get('audio_path')
+        data.update(output_dir=str(out), project_path=str(project), session_id=secrets.token_hex(16))
+        data.setdefault('job_dir', str(out.parent))
+        data.setdefault('song_id', data['job_dir'])
+        data.setdefault('choreography_sha256', '')
+        if not data.get('mix_sha256'):
+            data['mix_sha256'] = file_hash(audio) if audio and Path(audio).is_file() else ''
+        data['lrc_sha256'] = hashlib.sha256((data.get('lrc_text') or '').encode()).hexdigest()
+        data.setdefault('lyrics_sha256', data['lrc_sha256'])
+        if not data.get('restore_mode'):
+            try:
+                receipt = json.loads((out / 'pv.jizura.receipt.json').read_bytes())
+                matches = receipt == dict(_project_inputs(data), project_sha256=file_hash(project))
+            except (OSError, ValueError):
+                matches = False
+            data['restore_mode'] = 'resume' if matches else 'fresh'
+        if data['restore_mode'] not in ('fresh', 'resume'):
+            raise ValueError('Unknown JIZURA restore mode')
+        with self._lock:
+            if self._sessions:
+                # Retain just the identifier to return 409 to old tabs.
+                previous = self._sessions[self.token]
+                self._sessions[self.token] = MappingProxyType({'session_id': previous['session_id']})
+            self.token = secrets.token_urlsafe(24)
+            self._sessions[self.token] = MappingProxyType(data)
+            if len(self._sessions) > 16:
+                del self._sessions[next(iter(self._sessions))]
 
     def start(self) -> str:
         if self._server is not None:
@@ -578,25 +664,31 @@ class JizuraBridgeServer:
                 self._send_bytes(status, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                                  'application/json; charset=utf-8')
 
-            def _auth(self, qs: dict[str, list[str]]) -> bool:
-                tok = (qs.get('token') or [''])[0]
-                return bool(tok) and secrets.compare_digest(tok, owner.token)
+            def _session(self, qs):
+                token = (qs.get('token') or [''])[0]
+                with owner._lock:
+                    session = owner._sessions.get(token)
+                    if session and token == owner.token:
+                        return session
+                self.close_connection = True
+                self._send_json(HTTPStatus.CONFLICT if session else HTTPStatus.FORBIDDEN,
+                                {'ok': False, 'error': 'stale session' if session else 'invalid token'})
+                return None
 
             def do_GET(self) -> None:  # noqa: N802
                 parsed = urlsplit(self.path)
                 qs = parse_qs(parsed.query)
-                if not self._auth(qs):
-                    self._send_json(HTTPStatus.FORBIDDEN, {'ok': False, 'error': 'invalid token'})
+                sess = self._session(qs)
+                if sess is None:
                     return
                 route = parsed.path
-                sess = owner.session
                 if route in ('/', '/index.html'):
                     lang = (qs.get('lang') or [sess.get('lang') or 'zh-CN'])[0]
                     fname = 'en.html' if lang == 'en' else ('ja.html' if lang == 'ja' else 'zh-hans.html')
                     html_file = owner.install_dir / fname
                     if not html_file.is_file():
                         html_file = owner.install_dir / 'zh-hans.html'
-                    body = render_offline_html(html_file, owner.token)
+                    body = render_offline_html(html_file, qs['token'][0])
                     self._send_bytes(HTTPStatus.OK, body, 'text/html; charset=utf-8')
                     return
                 if route == '/api/manifest':
@@ -614,7 +706,8 @@ class JizuraBridgeServer:
                         'has_cover': bool(cover_p and cover_p.is_file()),
                         'cover_name': cover_p.name if cover_p else '',
                         'use_cover': bool(sess.get('use_cover')),
-                        'has_project': bool(proj_p and proj_p.is_file()),
+                        'restore_mode': sess['restore_mode'],
+                        'has_project': sess['restore_mode'] == 'resume' and bool(proj_p and proj_p.is_file()),
                     })
                     return
                 if route == '/api/lyrics':
@@ -626,7 +719,7 @@ class JizuraBridgeServer:
                     return
                 if route == '/api/project':
                     proj_p = Path(sess['project_path']) if sess.get('project_path') else None
-                    if not proj_p or not proj_p.is_file():
+                    if sess['restore_mode'] != 'resume' or not proj_p or not proj_p.is_file():
                         self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'no saved project'})
                         return
                     self._send_bytes(HTTPStatus.OK, proj_p.read_bytes(), 'application/json; charset=utf-8')
@@ -657,8 +750,8 @@ class JizuraBridgeServer:
             def do_POST(self) -> None:  # noqa: N802
                 parsed = urlsplit(self.path)
                 qs = parse_qs(parsed.query)
-                if not self._auth(qs):
-                    self._send_json(HTTPStatus.FORBIDDEN, {'ok': False, 'error': 'invalid token'})
+                sess = self._session(qs)
+                if sess is None:
                     return
                 if parsed.path != '/api/save':
                     self._send_json(HTTPStatus.NOT_FOUND, {'ok': False, 'error': 'unknown route'})
@@ -673,20 +766,14 @@ class JizuraBridgeServer:
                     self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': 'invalid content length'})
                     return
 
-                out_dir = Path(owner.session['output_dir'])
+                out_dir = Path(sess['output_dir'])
                 out_dir.mkdir(parents=True, exist_ok=True)
-                if kind == 'project':
-                    target = out_dir / 'pv.jizura.json'
-                elif kind == 'mp4':
-                    fname = _safe_filename(raw_name, owner.session.get('default_stem') or 'VWA-PV', '.mp4')
-                    target = out_dir / fname
-                    if target.exists():
-                        target = out_dir / f'{target.stem}-{secrets.token_hex(3)}.mp4'
-                else:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': 'invalid kind'})
+                suffix = {'mp4': '.mp4', 'png_zip': '.zip', 'project': '.json', 'ae_json': '.json'}.get(kind)
+                if not suffix or not raw_name.lower().endswith(suffix):
+                    self.close_connection = True
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': 'invalid kind or filename'})
                     return
-
-                pending = target.with_name('.' + target.name + f'.{secrets.token_hex(4)}.tmp')
+                pending = out_dir / f'.{secrets.token_hex(12)}.tmp'
                 remaining = length
                 try:
                     with pending.open('wb') as fh:
@@ -698,16 +785,44 @@ class JizuraBridgeServer:
                             remaining -= len(chunk)
                     if remaining != 0:
                         raise IOError('传输未完整结束')
-                    pending.replace(target)
+                    if suffix == '.json':
+                        payload = json.loads(pending.read_bytes())
+                        detected = classify_jizura_json(payload, raw_name)
+                        if detected == 'unknown' or (kind == 'ae_json' and detected != kind):
+                            raise ValueError('Unknown or inconsistent JIZURA JSON')
+                        kind = detected
+                        target = out_dir / ('pv.jizura.json' if kind == 'project' else 'jizura-ae.json')
+                    else:
+                        if kind == 'png_zip' and not zipfile.is_zipfile(pending):
+                            raise ValueError('Invalid PNG archive')
+                        if kind == 'mp4':
+                            with pending.open('rb') as stream:
+                                if stream.read(8)[4:] != b'ftyp':
+                                    raise ValueError('Invalid MP4')
+                        target = out_dir / _safe_filename(raw_name, sess.get('default_stem') or 'VWA-PV', suffix)
+                    with owner._lock:
+                        if qs['token'][0] != owner.token:
+                            self._send_json(HTTPStatus.CONFLICT, {'ok': False, 'error': 'stale session'})
+                            return
+                        if suffix != '.json' and target.exists():
+                            target = target.with_stem(f'{target.stem}-{secrets.token_hex(4)}')
+                        replace_file(pending, target)
+                        if kind == 'project':
+                            atomic_json(out_dir / 'pv.jizura.receipt.json',
+                                        dict(_project_inputs(sess), project_sha256=file_hash(target)))
+                except (ValueError, RecursionError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': str(exc)})
+                    return
                 except Exception as exc:
-                    pending.unlink(missing_ok=True)
                     self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {'ok': False, 'error': str(exc)})
                     return
+                finally:
+                    pending.unlink(missing_ok=True)
 
-                if kind == 'mp4' and owner.on_mp4_saved:
-                    owner.on_mp4_saved(target)
-                elif kind == 'project' and owner.on_project_saved:
-                    owner.on_project_saved(target)
+                if callback := owner._callbacks.get(kind):
+                    callback(target)
+                if owner._on_saved:
+                    owner._on_saved(kind, target, sess['song_id'], sess['session_id'])
                 self._send_json(HTTPStatus.OK, {'ok': True, 'path': str(target), 'filename': target.name})
 
         self._server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -717,8 +832,10 @@ class JizuraBridgeServer:
         return self.url()
 
     def url(self, lang: str | None = None) -> str:
-        chosen_lang = lang or self.session.get('lang') or 'zh-CN'
-        return f'http://127.0.0.1:{self.port}/?token={self.token}&lang={chosen_lang}'
+        with self._lock:
+            token = self.token
+            chosen_lang = lang or self._sessions[token].get('lang') or 'zh-CN'
+        return f'http://127.0.0.1:{self.port}/?token={token}&lang={chosen_lang}'
 
     def close(self) -> None:
         if self._server is not None:

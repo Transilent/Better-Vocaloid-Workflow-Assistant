@@ -65,3 +65,8 @@ Before editing code for any real bug report, answer three questions:
 - **Root Cause**: 7 call sites passed bare `ROOT`/`APP_ROOT` to `load_ui_state`/`save_ui_state` while `workspace_state()` read `effective_data_root(ROOT)`, dropping preparation memory under Split Layout v2; `ShellTopBar` `syncPipelinePill()` broke on the first `active || currentStage` node and lagged behind `workPage`.
 - **Fix & Sweep**: Routed all 7 `ui-state` call sites through `effective_data_root(...)`; prioritized `active > pressedStage > activeWorkPage` with layout coordinates and `OutCubic` easing in `ShellTopBar.qml` / `StagePeekPopover.qml`.
 - **Guard**: `test_ui_state_never_uses_bare_app_root` in `test_architecture_guards.py`, Split Layout round-trip in `test_storage_paths_and_recovery.py`, and offscreen pill tracking in `test_ui_experience_regressions.py`.
+
+### PM-064 — Delivery lost render origin, subtitle timing and browser session identity
+- **Root Cause**: Render receipts omitted selection origin, subtitle extraction failures and low input cadence hid timing errors, and shared browser state treated every JSON download as the current song's project.
+- **Fix & Sweep**: Carry hash-bound PCM origins through export and registration, retain word boundaries, fail requested subtitles explicitly, and bind project, AE and media saves to immutable sessions.
+- **Guard**: The delivery timebase, choreography, PV timing and JIZURA session suites exercise selection, drift, stale inputs, JSON classification and queued callbacks.

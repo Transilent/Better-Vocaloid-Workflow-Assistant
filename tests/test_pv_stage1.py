@@ -306,14 +306,14 @@ class Stage1PvTests(unittest.TestCase):
                 # 4. Save project & save MP4 callbacks write atomically and notify VWA
                 req_p = urllib.request.Request(
                     f'{base}/api/save?token={tok}&kind=project&name=pv.jizura.json',
-                    data=b'{"seed": 42}',
+                    data=b'{"version": 1, "lyrics": "test", "seed": 42}',
                     method='POST',
                     headers={'Content-Type': 'application/json'},
                 )
                 resp_p = json.loads(urllib.request.urlopen(req_p, timeout=5).read())
                 self.assertTrue(resp_p['ok'])
                 self.assertEqual(len(saved_proj), 1)
-                self.assertEqual(saved_proj[0].read_bytes(), b'{"seed": 42}')
+                self.assertEqual(saved_proj[0].read_bytes(), b'{"version": 1, "lyrics": "test", "seed": 42}')
 
                 req_m = urllib.request.Request(
                     f'{base}/api/save?token={tok}&kind=mp4&name=test-out.mp4',

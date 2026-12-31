@@ -578,5 +578,8 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
             'duration_seconds': frames / rate, 'peak_dbfs': 20. * math.log10(peak) if peak else -144.,
             'quality': loudness, 'integrated_lufs': loudness['integrated_lufs'],
             'true_peak_dbtp': loudness['true_peak_dbtp'], 'output_bytes': output_bytes,
+            'timeline': {'schema': 'vwa.mix_timeline/v1', 'sample_rate': rate,
+                         'render_start_frame': begin, 'render_end_frame': begin + frames,
+                         'rendered_frames': frames, 'source_domain': 'mix_graph'},
             'source_sha256': hashes, 'output_sha256': output_sha256,
             'export_guard_warnings': export_guard_warnings(request), 'warnings': []}

@@ -1266,6 +1266,18 @@
       "source": "src/vwa/delivery/__init__.py"
     },
     {
+      "file": "src/vwa/delivery/choreography.py",
+      "source": "src/vwa/delivery/choreography.py"
+    },
+    {
+      "file": "src/vwa/delivery/choreography_sources.py",
+      "source": "src/vwa/delivery/choreography_sources.py"
+    },
+    {
+      "file": "src/vwa/delivery/choreography_worker.py",
+      "source": "src/vwa/delivery/choreography_worker.py"
+    },
+    {
       "file": "src/vwa/delivery/contact_sheet.py",
       "source": "src/vwa/delivery/contact_sheet.py"
     },
@@ -1288,6 +1300,10 @@
     {
       "file": "src/vwa/delivery/pv_still.py",
       "source": "src/vwa/delivery/pv_still.py"
+    },
+    {
+      "file": "src/vwa/delivery/timebase.py",
+      "source": "src/vwa/delivery/timebase.py"
     },
     {
       "file": "src/vwa/delivery/video_mixdown.py",

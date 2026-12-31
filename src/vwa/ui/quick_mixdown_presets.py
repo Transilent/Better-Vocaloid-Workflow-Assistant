@@ -116,7 +116,8 @@ class QuickMixdownPresetsMixin:
                 if exported_path and songs is not None and hasattr(songs, 'record_stage_output'):
                     songs.record_stage_output(
                         'mixdown',
-                        {'last_export_path': exported_path},
+                        {'last_export_path': exported_path, 'timeline': receipt.get('timeline'),
+                         'output_sha256': receipt.get('output_sha256')},
                         job=source_job,
                         source=exported_path,
                     )
@@ -208,7 +209,8 @@ class QuickMixdownPresetsMixin:
             if songs is not None and hasattr(songs, 'record_stage_output'):
                 songs.record_stage_output(
                     'mixdown',
-                    {'last_export_path': str(destination)},
+                    {'last_export_path': str(destination), 'timeline': receipt.get('timeline'),
+                     'output_sha256': receipt.get('output_sha256')},
                     job=job,
                     source=destination,
                 )
