@@ -6,7 +6,7 @@ import VwaTheme
 import "core"
 
 // Local-only 2026 Creative Recap keepsake card in Prism Frost Liquid Glass aesthetic.
-UiDialog {
+UiPopover {
     id: dialog
     objectName: "yearRecapDialog"
     required property var shell
@@ -31,6 +31,8 @@ UiDialog {
         : Qt.rgba(0.16, 0.20, 0.34, 0.10)
 
     pageScoped: false
+    showCloseButton: false
+    blurSource: dialog.visible ? dialog.backdropSource : null
     padding: 0
     topPadding: 0
     bottomPadding: 0
