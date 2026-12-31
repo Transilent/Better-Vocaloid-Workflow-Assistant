@@ -263,7 +263,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         # the atomic view for the selected component.
         self._component_inspection_revision = 0
         self._preparation_writes = DeferredPreferenceWrites(
-            self, lambda changes: save_ui_state(changes, preparation.ROOT), self._error)
+            self, lambda changes: save_ui_state(changes, effective_data_root(preparation.ROOT)), self._error)
         self._rows = RowsModel(self, (('componentId', 'id'), ('title', 'title'), ('summary', 'summary'),
                                      ('status', 'status'), ('statusText', 'status_text'),
                                      ('componentGroup', 'component_group')))

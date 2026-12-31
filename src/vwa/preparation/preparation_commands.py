@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from vwa.preparation import workflow
 from vwa.state.ui_state import save_ui_state
-from vwa.app.common import ROOT, app_path, load_config, native_path, workspace_state
+from vwa.app.common import ROOT, app_path, effective_data_root, load_config, native_path, workspace_state
 from vwa.formats.conversion_registry import PROJECT_FORMATS
 from vwa.preparation.preparation_languages import (
     KASHI_G2P_MODEL, LANGUAGES, PROFILES, QWEN_FEATURE, TIFA_MODEL, effective_preparation_options,
@@ -394,7 +394,7 @@ class PreparationDraft:
 def save_draft_settings(draft):
     """Persist reusable preparation choices in common workspace settings."""
     if changes := draft_settings_changes(draft):
-        save_ui_state(changes, ROOT)
+        save_ui_state(changes, effective_data_root(ROOT))
 
 
 def draft_settings_changes(draft):

@@ -760,6 +760,41 @@ def test_no_qml_loader_inner_layout_margins():
     )
 
 
+def test_ui_state_never_uses_bare_app_root():
+    """Ensure load_ui_state/save_ui_state never receive bare APP_ROOT/ROOT (must use effective_data_root/DATA_ROOT)."""
+    offenders = []
+    targets = (*sorted((SRC / 'vwa').rglob('*.py')), *sorted((ROOT / 'tools').glob('*.py')))
+    for path in targets:
+        for node in _nodes(path)[ast.Call]:
+            func_name = (
+                node.func.id if isinstance(node.func, ast.Name)
+                else node.func.attr if isinstance(node.func, ast.Attribute)
+                else ''
+            )
+            if func_name not in ('load_ui_state', 'save_ui_state'):
+                continue
+            root_arg = None
+            if func_name == 'load_ui_state' and node.args:
+                root_arg = node.args[0]
+            elif func_name == 'save_ui_state' and len(node.args) >= 2:
+                root_arg = node.args[1]
+            for kw in node.keywords:
+                if kw.arg == 'root':
+                    root_arg = kw.value
+            if root_arg is None:
+                continue
+            is_bare_root = (
+                (isinstance(root_arg, ast.Name) and root_arg.id in ('ROOT', 'APP_ROOT'))
+                or (isinstance(root_arg, ast.Attribute) and root_arg.attr in ('ROOT', 'APP_ROOT'))
+            )
+            if is_bare_root:
+                offenders.append(f'{path.relative_to(ROOT).as_posix()}:{node.lineno}')
+    assert not offenders, (
+        'load_ui_state/save_ui_state must target effective_data_root(...) or DATA_ROOT, '
+        f'never bare ROOT/APP_ROOT (breaks Split Layout v2 persistence): {offenders}'
+    )
+
+
 def main():
     # The snapshot lives for the entire run. Avoid repeated GC scans of retained ASTs.
     enabled = gc.isenabled()
@@ -808,6 +843,7 @@ def _run_guards():
     test_export_processed_project_uses_replace_file()
     test_i18n_json_lf_and_postmortem_registry()
     test_no_qml_loader_inner_layout_margins()
+    test_ui_state_never_uses_bare_app_root()
     print('PASS test_architecture_guards')
 
 

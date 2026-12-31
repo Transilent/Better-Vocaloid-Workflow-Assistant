@@ -1,7 +1,7 @@
 """Small validated workflow graphs and private, portable processing presets."""
 import copy
 import math
-from vwa.app.common import ROOT, workspace_state, load_config
+from vwa.app.common import ROOT, effective_data_root, workspace_state, load_config
 from vwa.state.ui_state import save_ui_state
 from vwa.preparation.preparation_languages import (
     DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, LANGUAGES, effective_preparation_options,
@@ -218,4 +218,4 @@ def save_state(graph, options, presets, name='自定义'):
     validate_graph(graph)
     workflow = {'graph': copy.deepcopy(graph), 'options': validate_options(options),
                          'presets': copy.deepcopy(presets), 'preset': name}
-    save_ui_state({'workflow': workflow}, ROOT)
+    save_ui_state({'workflow': workflow}, effective_data_root(ROOT))

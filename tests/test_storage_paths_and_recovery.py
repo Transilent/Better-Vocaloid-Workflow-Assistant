@@ -150,6 +150,18 @@ ui_state.save_ui_state({"last_page": "tuning"})
 assert (data_dir / "cache/ui-state.json").is_file()
 assert ui_state.load_last_route() == "tuning"
 
+# Preparation draft & workflow settings must round-trip strictly via DATA_ROOT (not APP_ROOT)
+from vwa.preparation import preparation_commands as prep_cmd, workflow as prep_workflow
+draft = prep_cmd.PreparationDraft().edit("language", "ja").edit("project_formats", ["svp", "ustx"]).edit("expression_tier", "full_reference")
+prep_cmd.save_draft_settings(draft)
+restored = prep_cmd.restore_draft_settings(prep_cmd.PreparationDraft())
+assert restored.view["language"] == "ja", restored.view["language"]
+assert set(restored.view["project_formats"]) == {"svp", "ustx"}, restored.view["project_formats"]
+assert restored.view["expression_tier"] == "full_reference", restored.view["expression_tier"]
+assert not (APP_ROOT / "cache/ui-state.json").samefile(data_dir / "cache/ui-state.json") if (APP_ROOT / "cache/ui-state.json").exists() else True
+prep_workflow.save_state(prep_workflow.default_graph(), {**prep_workflow.DEFAULT_OPTIONS, "language": "en"}, {}, "自定义")
+assert prep_workflow.read_state()["options"]["language"] == "en"
+
 task_index.sync_entries(entries={})
 assert (data_dir / "cache/tasks-index.sqlite3").is_file()
 

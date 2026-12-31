@@ -298,7 +298,7 @@ def create_workspace(app, *, root=ROOT, show=True, viewport=None, scale=None, de
         ui_state = None
         if os.environ.get('VWA_TESTING') != '1':
             from vwa.state.ui_state import VALID_RESTORE_ROUTES, load_ui_state
-            ui_state = load_ui_state(root)
+            ui_state = load_ui_state(effective_data_root(root))
             raw_route = ui_state.get('last_page')
             route = raw_route if isinstance(raw_route, str) and raw_route in VALID_RESTORE_ROUTES else 'processing'
             controller.restore_shell('processing' if controller.isStageTool(route) else route,

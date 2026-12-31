@@ -7,7 +7,7 @@ import subprocess
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from vwa.app.common import ROOT, app_path, job_directories, remember_job
+from vwa.app.common import ROOT, app_path, effective_data_root, job_directories, remember_job
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state import legacy_reader
@@ -207,7 +207,7 @@ class QuickSongWorkspace(QObject):
         self._file_timer.setInterval(150)
         self._file_timer.timeout.connect(self._refresh_files)
         bridge.preparationTaskChanged.connect(self._preparation_changed)
-        state = load_ui_state(ROOT)
+        state = load_ui_state(effective_data_root(ROOT))
         saved = state.get('last_song_path')
         if saved:
             try:
@@ -334,7 +334,7 @@ class QuickSongWorkspace(QObject):
             if job:
                 remember_job(job)
             else:
-                save_ui_state({'last_song_id': '', 'last_song_path': ''}, ROOT)
+                save_ui_state({'last_song_id': '', 'last_song_path': ''}, effective_data_root(ROOT))
         self._guidance = {}
         self._job, self._project, self._files = job, project, []
         self._applied.clear()
