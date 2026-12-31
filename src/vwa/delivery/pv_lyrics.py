@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from pathlib import Path
 import re
 from typing import Iterable
@@ -313,98 +312,16 @@ def render_jizura_lrc(
     *,
     interlude_threshold_s: float = 4.0,
     offset_seconds: float = 0.0,
+    **options,
 ) -> tuple[str, int]:
-    """Render JIZURA-ready LRC with automatic [interlude N] markers for long instrumental gaps.
-
-    Returns ``(lrc_text, interlude_count)``.
-    """
-    ordered = validate_cues(list(cues))
-    lines: list[str] = []
-    interludes = 0
-
-    def _stamp(sec: float) -> str:
-        total_cs = max(0, round(sec * 100))
-        mins, cs = divmod(total_cs, 6000)
-        secs, frac = divmod(cs, 100)
-        return f'[{mins:02d}:{secs:02d}.{frac:02d}]'
-
-    prev_end = 0.0
-    for idx, cue in enumerate(ordered):
-        start = max(0.0, cue.start + offset_seconds)
-        end = max(start + 0.1, cue.end + offset_seconds)
-        gap = start - prev_end
-        if gap >= interlude_threshold_s:
-            dur_int = max(2, int(round(gap)))
-            interlude_at = 0.0 if idx == 0 else prev_end + 0.15
-            if interlude_at < start - 0.5:
-                lines.append(f'{_stamp(interlude_at)}[interlude {dur_int}]')
-                interludes += 1
-        text = ' '.join(cue.text.split())
-        if text:
-            lines.append(f'{_stamp(start)}{text}')
-        prev_end = max(prev_end, end)
-    return '\n'.join(lines) + '\n', interludes
+    from vwa.delivery.pv_director import render_directed_jizura_lrc
+    return render_directed_jizura_lrc(cues, interlude_threshold_s=interlude_threshold_s,
+                                      offset_seconds=offset_seconds, **options)
 
 
-def _ass_time(seconds: float) -> str:
-    total_cs = max(0, int(round(seconds * 100)))
-    hours, rem = divmod(total_cs, 360000)
-    minutes, rem = divmod(rem, 6000)
-    secs, cs = divmod(rem, 100)
-    return f'{hours}:{minutes:02d}:{secs:02d}.{cs:02d}'
-
-
-def _escape_ass(text: str) -> str:
-    cleaned = text.replace('\\', r'\\').replace('{', r'\{').replace('}', r'\}')
-    return cleaned.replace('\r\n', r'\N').replace('\n', r'\N').strip()
-
-
-def render_ass(
-    cues: Iterable[Cue],
-    *,
-    width: int = 1920,
-    height: int = 1080,
-    font_name: str = 'Microsoft YaHei',
-    offset_seconds: float = 0.0,
-) -> str:
-    """Render clean, readable ASS subtitles scaled for 16:9 or 9:16 video canvases."""
-    ordered = validate_cues(list(cues))
-    portrait = height > width
-    font_size = 54 if portrait else 58
-    margin_v = 240 if portrait else 74
-    margin_lr = 70 if portrait else 110
-    header = (
-        '[Script Info]\n'
-        'ScriptType: v4.00+\n'
-        f'PlayResX: {int(width)}\n'
-        f'PlayResY: {int(height)}\n'
-        'ScaledBorderAndShadow: yes\n'
-        'WrapStyle: 2\n\n'
-        '[V4+ Styles]\n'
-        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, '
-        'Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, '
-        'Alignment, MarginL, MarginR, MarginV, Encoding\n'
-        f'Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000FFFF,&H00181822,&H88000000,'
-        f'-1,0,0,0,100,100,1.5,0,1,3.2,1.6,2,{margin_lr},{margin_lr},{margin_v},1\n\n'
-        '[Events]\n'
-        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
-    )
-    rows: list[str] = []
-    for cue in ordered:
-        start = cue.start + offset_seconds
-        end = cue.end + offset_seconds
-        if end <= 0.0 or end <= start:
-            continue
-        start = max(0.0, start)
-        if not math.isfinite(start) or not math.isfinite(end):
-            continue
-        text = _escape_ass(cue.text)
-        if not text:
-            continue
-        # Subtle 120 ms fade in/out for polished PV appearance
-        rows.append(
-            f'Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{{\\fad(120,120)}}{text}'
-        )
-    if not rows:
-        raise ValueError('字幕在当前时间范围内没有可显示的歌词行。')
-    return header + '\n'.join(rows) + '\n'
+def render_ass(cues: Iterable[Cue], *, width=1920, height=1080, font_name='Microsoft YaHei',
+               offset_seconds=0.0, style_mode='line', translation_cues=None, sample_rate=48000):
+    from vwa.delivery.handoff_subtitles import render_karaoke_ass
+    return render_karaoke_ass(cues, width=width, height=height, font_name=font_name,
+                              offset_seconds=offset_seconds, style_mode=style_mode,
+                              translation_cues=translation_cues, sample_rate=sample_rate)

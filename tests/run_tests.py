@@ -29,6 +29,7 @@ SHARED_TEST_MODULES = ('factories.py', 'qt_harness.py')
 # Hybrid Qt6 tests retain pure-Python coverage in L0 and exercise Qt in full runs.
 CI_L0_HYBRID_TESTS: frozenset[str] = frozenset({
     'test_amd_gpu_foundation.py',
+    'test_delivery_wave_p1.py',
     'test_feedback_channel.py',
     'test_feedback_v2_client.py',
     'test_perf_p0p1_startup_and_nav.py',
@@ -69,6 +70,7 @@ CI_QT6_TESTS = frozenset({
     'test_perf_p0p1_startup_and_nav.py',
     'test_qml_loader_and_dialog_matrix.py',
     'test_delivery_preflight_presentation.py',
+    'test_delivery_wave_p1.py',
     'test_feedback_v2_client.py',
     'test_feedback_channel.py',
     'test_ux_contradictions_p0_p2.py',

@@ -11,7 +11,9 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 
 from vwa.app.common import DATA_ROOT, extract_bv
 from vwa.app.i18n import tr
-from vwa.delivery import publication
+from vwa.delivery import publication, pv_sections, pv_templates
+from vwa.delivery.pv_still import probe_sample_clock
+from vwa.delivery.choreography_sources import build_song_choreography
 from vwa.delivery.choreography_sources import cues_for_rendered_mix
 from vwa.app.vwa_io import cached_file_hash, json_digest, resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
@@ -68,12 +70,17 @@ def _pv_inputs(mode, draft):
     values = {**STAGES['delivery'], **draft}
     options = ['pv_aspect']
     if mode == 'still':
-        options.extend(('pv_still_subtitles', 'pv_still_zoom', 'pv_still_spectrum'))
+        options.extend(('pv_still_subtitles', 'pv_still_zoom', 'pv_still_spectrum', 'pv_template',
+                        'pv_lyric_style', 'pv_audio_visual', 'pv_range_mode', 'pv_range_start_frame',
+                        'pv_range_end_frame'))
     elif mode == 'jizura':
-        options.append('pv_jizura_use_cover')
+        options.extend(('pv_jizura_use_cover', 'pv_director_enabled', 'pv_flash_enabled',
+                        'pv_jizura_restore_mode'))
     else:
         options = ['offset_ms']
     preset = {key: values[key] for key in options}
+    if mode != 'remux':
+        preset['translation_sha256'] = _digest(values['pv_translation_path'])
     lyrics = values['pv_lyrics_path'] or values['pv_auto_lyrics_path']
     image = values['pv_still_image'] or values['cover_path']
     if mode == 'still' and not values['pv_still_subtitles']:
@@ -87,7 +94,7 @@ def _pv_inputs(mode, draft):
                 lyrics_sha256=_digest(lyrics), image_sha256=_digest(image),
                 choreography_sha256=_digest(choreography),
                 preset_sha256=json_digest(preset),
-                renderer_version=JIZURA_SPEC['version'] if mode == 'jizura' else '1',
+                renderer_version=values.get('jizura_version') or JIZURA_SPEC['version'] if mode == 'jizura' else '1',
                 lyrics_path=lyrics, choreography_path=choreography)
 
 
@@ -158,6 +165,19 @@ def _export_status(draft):
     return 'current' if verified else 'unknown'
 
 
+def _range(view):
+    if view.get('pv_range_mode', 'full') == 'full':
+        return None, None
+    return view['pv_range_start_frame'], view['pv_range_end_frame']
+
+
+def _translations(view, job):
+    path = view.get('pv_translation_path')
+    if not path:
+        return []
+    return cues_for_rendered_mix(job, view['mix_audio_path'], _pv_lyrics.load_timed_cues(path))
+
+
 class QuickDelivery(QObject):
     changed = Signal()
 
@@ -167,6 +187,8 @@ class QuickDelivery(QObject):
         self._probe_worker = WorkerLane(self, 'vwa-delivery-probe')
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
+        self._clips = []
+        self._timing = ""
         self.audio_options = []
         self._suggested_offset = self._preview_input = None
         self.prepared_bv = ""
@@ -194,6 +216,7 @@ class QuickDelivery(QObject):
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
         media = (draft['video_path'], draft['mix_audio_path'], draft['offset_ms'])
         suggestion = self._suggested_offset
+        draft['jizura_version'] = (self._jizura_ready_cache or jizura_studio.jizura_status()).get('version')
         export_status = _export_status(draft)
         stale = export_status == 'stale'
         blocker = publication.pack_blocker(draft)
@@ -220,6 +243,7 @@ class QuickDelivery(QObject):
                 'title_limit': publication.DELIVERY_TITLE_LIMITS.get(draft['platform'], 80),
                 'jizura_ready': bool(j_stat.get('ready')),
                 'jizura_version': str(j_stat.get('version') or j_stat.get('expected_version') or ''),
+                'pv_recommended_clips': self._clips, 'pv_timing_level': self._timing,
                 'pv_lyric_options': self.lyric_sources,
                 'pv_effective_lyrics': effective_lyrics,
                 'pv_effective_still_image': effective_still_img,
@@ -232,6 +256,8 @@ class QuickDelivery(QObject):
         if job != self.job:
             self.flush()
             self.job = job
+            self._clips = []
+            self._timing = ""
             self.draft, self.info = {}, {}
             self.message = self.cover_preview = self._probed = ''
             self._probe_error = ''
@@ -276,6 +302,8 @@ class QuickDelivery(QObject):
             self._jizura_server = None
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
+        self._clips = []
+        self._timing = ""
         self.audio_options = []
         self._suggested_offset = self._preview_input = None
         self.prepared_bv = ''
@@ -379,6 +407,11 @@ class QuickDelivery(QObject):
         values = {key: value for key, value in values.items() if self.draft.get(key) != value}
         if not values:
             return
+        if 'mix_audio_path' in values:
+            values.update(pv_range_mode='full', pv_range_start_frame=0, pv_range_end_frame=None)
+        if 'mix_audio_path' in values or 'pv_lyrics_path' in values:
+            self._clips = []
+            self._timing = ''
         self.draft.update(values)
         self.pending.update(values)
         if self.job:
@@ -402,6 +435,21 @@ class QuickDelivery(QObject):
             self._change(offset_ms=max(-3600000, min(3600000, offset)))
         elif key == 'ai_declaration':
             self._change(ai_declaration=bool(value))
+        elif key == 'delivery_task' and value in ('render', 'handoff'):
+            self._change(delivery_task=value)
+        elif key == 'pv_template' and value in pv_templates.PV_TEMPLATES:
+            config = pv_templates.resolve_template_config(value)
+            self._change(pv_template=value, pv_aspect=config['aspect'], pv_lyric_style=config['lyric_style'])
+        elif key == 'pv_lyric_style' and value in pv_templates.LYRIC_STYLES:
+            self._change(pv_lyric_style=value)
+        elif key == 'pv_audio_visual' and value in pv_templates.AUDIO_VISUAL_MODES:
+            self._change(pv_audio_visual=value, pv_still_spectrum=value != 'none')
+        elif key == 'pv_translation_path' and not value:
+            self._change(pv_translation_path='')
+        elif key == 'pv_jizura_restore_mode' and value in ('auto', 'resume', 'fresh'):
+            self._change(pv_jizura_restore_mode=value)
+        elif key in ('pv_director_enabled', 'pv_flash_enabled', 'handoff_include_cover', 'handoff_include_stems'):
+            self._change(**{key: bool(value)})
         elif key == 'pv_mode' and value in ('remux', 'jizura', 'still'):
             self._change(pv_mode=value)
         elif key == 'pv_aspect' and value in ('16:9', '9:16'):
@@ -417,6 +465,7 @@ class QuickDelivery(QObject):
             'cover_path': {'.png', '.jpg', '.jpeg', '.webp'},
             'pv_still_image': IMAGE_EXTENSIONS,
             'pv_lyrics_path': LYRIC_SOURCE_EXTENSIONS,
+            'pv_translation_path': {'.lrc', '.srt', '.vtt', '.csv', '.yrc'},
         }
         if not isinstance(url, QUrl):
             url = QUrl(url) if isinstance(url, str) else QUrl()
@@ -703,6 +752,78 @@ class QuickDelivery(QObject):
         self._start('export', '封装成品 MP4', work, finish,
                     '未能封装 MP4，请检查原视频、混音文件和输出目录。')
 
+    @Slot()
+    def recommendClips(self):
+        view = self.view
+        audio = view['mix_audio_path']
+        job = self.job or Path(audio).parent
+
+        def work(stop, send):
+            ir = build_song_choreography(job, mix_audio_path=audio, lyrics_source=view['pv_lyrics_path'])
+            clips = pv_sections.recommend_clip_ranges(ir, audio)
+            return clips, any(line.tokens for line in ir.lyrics), bool(ir.lyrics)
+
+        def finish(result):
+            self._clips, words, lyrics = result
+            self._timing = 'word' if words else 'line' if lyrics else 'none'
+
+        self._start('clips', tr('分析推荐片段'), work, finish, tr('无法分析片段，请检查混音和歌词。'))
+
+    @Slot(float, float, str)
+    def applyClipRange(self, start_frame, end_frame, mode):
+        if mode == 'full':
+            self._change(pv_range_mode='full', pv_range_start_frame=0, pv_range_end_frame=None)
+        elif mode in ('custom', 'recommended') and 0 <= round(start_frame) < round(end_frame):
+            self._change(pv_range_mode=mode, pv_range_start_frame=round(start_frame),
+                         pv_range_end_frame=round(end_frame))
+
+    @Slot(float, float)
+    def applyClipSeconds(self, start, end):
+        audio = self.view['mix_audio_path']
+
+        def work(stop, send):
+            rate, frames = probe_sample_clock(Path(audio)) or (0, 0)
+            if not 0 <= round(start * rate) < round(end * rate) <= frames:
+                raise ValueError('Invalid range')
+            return start * rate, end * rate
+
+        self._start('range', tr('设置片段'), work, lambda pair: self.applyClipRange(*pair, 'custom'),
+                    tr('请检查片段起止时间和混音采样率。'))
+
+    @Slot(QUrl)
+    def exportHandoffPack(self, url):
+        from vwa.delivery.handoff import build_handoff_pack
+        view, job = self.view, self.job
+        folder = url.toLocalFile() if isinstance(url, QUrl) and url.isLocalFile() else None
+        if not view['mix_audio_path'] or not (job or folder):
+            return
+        start, end = _range(view)
+
+        def work(stop, send):
+            return build_handoff_pack(
+                job, output_dir=folder, mix_audio_path=view['mix_audio_path'], lyrics_source=view['pv_lyrics_path'],
+                start_frame=start, end_frame=end, cover_path=view['cover_path'] or view['pv_still_image'],
+                include_cover=view['handoff_include_cover'], include_stems=view['handoff_include_stems'],
+                translation_cues=_translations(view, job), aspect=view['pv_aspect'],
+                lyric_style=view['pv_lyric_style'], cancel=stop.is_set)
+
+        def finish(path):
+            changes = dict(last_handoff_path=str(path))
+            self._change(**changes)
+            if job:
+                self.flush()
+                self.bridge.songs.record_stage_output('delivery', changes, job=job)
+            self.bridge.songs.refreshFiles()
+            self.bridge.pushToast(tr('剪辑交接包已生成。'), 'success')
+
+        self._start('handoff', tr('生成交接包'), work, finish, tr('交接包生成失败，请检查素材和输出目录。'))
+
+    @Slot()
+    def openHandoffFolder(self):
+        path = self.view['last_handoff_path']
+        if path and Path(path).is_dir():
+            self._open(path)
+
     @Slot(QUrl)
     def exportStillPv(self, url):
         from vwa.delivery import pv_lyrics, pv_still
@@ -726,11 +847,15 @@ class QuickDelivery(QObject):
         aspect = view.get('pv_aspect', '16:9')
         use_subs = bool(view.get('pv_still_subtitles'))
         use_zoom = bool(view.get('pv_still_zoom'))
-        use_spectrum = bool(view.get('pv_still_spectrum'))
+        start, end = _range(view)
+        template = view.get('pv_template', 'classic')
+        aspect = pv_templates.resolve_template_config(template, aspect=aspect)['aspect']
         lyrics_src = view.get('pv_lyrics_path', '')
         job_dir = self.job
 
         def work(stop, send):
+            clock = probe_sample_clock(Path(audio))
+            rate = clock[0] if clock else None
             ass_text = None
             source = ''
             if use_subs:
@@ -740,7 +865,13 @@ class QuickDelivery(QObject):
                     if not cues:
                         raise ValueError('No timed lyrics')
                     w, h = pv_still.ASPECT_DIMENSIONS[aspect]
-                    ass_text = pv_lyrics.render_ass(cues, width=w, height=h)
+                    translations = _translations(view, job_dir)
+                    if start is not None:
+                        cues = pv_sections.slice_cues_range(cues, start / rate, end / rate)
+                        translations = pv_sections.slice_cues_range(translations, start / rate, end / rate)
+                    ass_text = pv_lyrics.render_ass(
+                        cues, width=w, height=h, style_mode=view.get('pv_lyric_style', 'karaoke'),
+                        translation_cues=translations, sample_rate=rate or 48000)
                     if not ass_text or not ass_text.strip():
                         raise ValueError('No ASS events')
                 except Exception as exc:
@@ -761,7 +892,8 @@ class QuickDelivery(QObject):
                 receipt = pv_still.render_still_pv(
                     image, audio, output,
                     aspect=aspect, ass_text=ass_text,
-                    subtle_zoom=use_zoom, spectrum_bar=use_spectrum,
+                    subtle_zoom=use_zoom, template=template, audio_visual=view.get('pv_audio_visual'),
+                    start_frame=start, end_frame=end, sample_rate=rate if start is not None else None,
                     progress=progress, cancel=stop.is_set,
                 )
 
@@ -842,6 +974,7 @@ class QuickDelivery(QObject):
         song_title = (view.get('title') or (Path(self.job).name if self.job else 'VWA-PV')).strip()
         out_dir = Path(self.job) / 'delivery' if self.job else DATA_ROOT / 'cache' / 'delivery-pv'
         proj_path = out_dir / 'pv.jizura.json'
+        restore_mode = restore_mode or view['pv_jizura_restore_mode']
         lang = current_language()
         job_dir = self.job
 
@@ -862,12 +995,18 @@ class QuickDelivery(QObject):
                 cues, source = pv_lyrics.extract_song_cues(job_dir, lyrics_src or None)
                 cues = cues_for_rendered_mix(job_dir, audio, cues)
                 if cues:
-                    lrc_text, interlude_count = pv_lyrics.render_jizura_lrc(cues)
+                    directed = view['pv_director_enabled']
+                    translated = _translations(view, job_dir) if directed else []
+                    notes = {i: t.text for i, c in enumerate(cues) for t in translated
+                             if t.start <= c.start < t.end}
+                    lrc_text, interlude_count = pv_lyrics.render_jizura_lrc(
+                        cues, enable_director=directed, enable_flash=view['pv_flash_enabled'], translation_map=notes)
                     cue_count = len(cues)
             except (OSError, ValueError, RuntimeError) as exc:
                 import logging
                 logging.getLogger(__name__).debug('JIZURA auto lyric preload skipped: %s', exc)
-            inputs = _pv_inputs('jizura', dict(view, pv_auto_lyrics_path=source))
+            inputs = _pv_inputs('jizura', dict(view, pv_auto_lyrics_path=source, pv_jizura_restore_mode=restore_mode,
+                                                jizura_version=stat_info.get('version')))
             return {
                 'status': stat_info,
                 'inputs': inputs,

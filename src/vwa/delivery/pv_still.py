@@ -9,7 +9,8 @@ import subprocess
 from typing import Any, Callable
 
 from vwa.app.common import atomic_json, file_hash, load_config
-from vwa.app.vwa_io import resilient_tempdir
+from vwa.app.vwa_io import resilient_tempdir, replace_file
+from vwa.delivery.pv_templates import resolve_template_config
 
 ASPECT_DIMENSIONS = {
     '16:9': (1920, 1080),
@@ -58,7 +59,12 @@ def probe_sample_clock(audio_path: Path) -> tuple[int, int] | None:
             if info.samplerate > 0 and info.frames > 0:
                 return info.samplerate, info.frames
         except (ImportError, OSError, RuntimeError, ValueError):
-            return None
+            import wave
+            try:
+                with wave.open(str(audio_path), 'rb') as stream:
+                    return stream.getframerate(), stream.getnframes()
+            except (wave.Error, OSError, EOFError):
+                return None
     return None
 
 
@@ -160,6 +166,50 @@ def _run_ffmpeg_progress(
         raise RuntimeError(f'FFmpeg PV 渲染失败：{detail[-600:] if detail else proc.returncode}')
 
 
+def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, audio_visual='none',
+                             start_frame=None, end_frame=None, subtle_zoom=False, ass_file=None):
+    target_fps = int(fps)
+    if target_fps <= 0:
+        raise ValueError('Invalid frame rate')
+    audio = '[1:a]'
+    if start_frame is not None or end_frame is not None:
+        if start_frame is None or end_frame is None or not 0 <= start_frame < end_frame:
+            raise ValueError('Invalid frame range')
+        audio += f'atrim=start_sample={start_frame}:end_sample={end_frame},asetpts=PTS-STARTPTS,'
+    audio += 'anull[a_out]' if audio_visual == 'none' else 'asplit=2[a_out][a_vis]'
+    filters: list[str] = [
+        f'[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},'
+        f'boxblur=24:4,eq=brightness=-0.12:saturation=0.85[bg]',
+        f'[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg]',
+        '[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[base]',
+    ]
+    cur = '[base]'
+    if subtle_zoom:
+        total_frames = max(2, int(round(duration * target_fps)))
+        filters.append(
+            f"{cur}zoompan=z='1+0.05*(on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d=1:s={width}x{height}:fps={target_fps}[zoomed]"
+        )
+        cur = '[zoomed]'
+
+    filters.insert(0, audio)
+    if audio_visual != 'none':
+        visual = {'waveform': 'showwaves', 'spectrum': 'showfreqs'}[audio_visual]
+        mode = 'cline' if visual == 'showwaves' else 'bar'
+        w, h = int(width * .72), int(height * .055)
+        y = int(height * (.81 if height > width else .93))
+        filters.append(f'[a_vis]{visual}=s={w}x{h}:mode={mode}:colors=0xFFFFFF@0.68:rate={target_fps},'
+                       f'format=rgba,fps={target_fps}[wave]')
+        filters.append(f'{cur}[wave]overlay=(W-w)/2:{y}:eof_action=pass[waved]')
+        cur = '[waved]'
+    if ass_file is not None:
+        escaped = _escape_ffmpeg_filter_path(Path(ass_file))
+        filters.append(f"{cur}ass='{escaped}'[subbed]")
+        cur = '[subbed]'
+    filters.append(f'{cur}null[v_out]')
+    return ';'.join(filters)
+
+
 def render_still_pv(
     image_path: str | Path,
     audio_path: str | Path,
@@ -169,6 +219,11 @@ def render_still_pv(
     ass_text: str | None = None,
     subtle_zoom: bool = False,
     spectrum_bar: bool = False,
+    template: str = 'classic',
+    audio_visual: str | None = None,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+    sample_rate: int | None = None,
     fps: int = 30,
     ffmpeg_path: str | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
@@ -185,9 +240,23 @@ def render_still_pv(
     if aspect not in ASPECT_DIMENSIONS:
         raise ValueError('画幅仅支持 16:9 或 9:16。')
 
+    if audio_visual is None:
+        audio_visual = 'waveform' if spectrum_bar else 'none'
+    aspect = resolve_template_config(template, aspect=aspect, audio_visual=audio_visual)['aspect']
     width, height = ASPECT_DIMENSIONS[aspect]
     ffmpeg = str(ffmpeg_path or load_config()['ffmpeg'])
-    duration = probe_audio_duration(ffmpeg, aud)
+    if start_frame is not None or end_frame is not None:
+        native = probe_sample_clock(aud)
+        if not native or sample_rate not in (None, native[0]):
+            raise ValueError('A matching native audio clock is required')
+        sample_rate, length = native
+        start_frame = 0 if start_frame is None else start_frame
+        end_frame = length if end_frame is None else end_frame
+        if not 0 <= start_frame < end_frame <= length:
+            raise ValueError('Invalid clip range')
+        duration = (end_frame - start_frame) / sample_rate
+    else:
+        duration = probe_audio_duration(ffmpeg, aud)
 
     from vwa.state.storage import require_free_space
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -195,7 +264,7 @@ def render_still_pv(
 
     encoder_name, encoder_flags = detect_h264_encoder(ffmpeg)
     # Use static low input fps when no zoom/spectrum/subtitles; full fps when animated/subtitled
-    animated = bool(subtle_zoom or spectrum_bar or ass_text)
+    animated = bool(subtle_zoom or audio_visual != 'none' or ass_text)
     target_fps = int(fps) if animated else 24
 
     pending = out.with_name(out.stem + '.pending.mp4')
@@ -211,51 +280,19 @@ def render_still_pv(
             ass_file = tmp / 'lyrics.ass'
             ass_file.write_text(ass_text, encoding='utf-8')
 
-        # Build filter_complex:
-        # 1) Blurred cover backdrop filling WxH (no ugly black letterbox bars!)
-        # 2) Sharp centered illustration fitted inside WxH
-        # 3) Optional gentle Ken Burns zoom (1.0 -> 1.05 over full song)
-        # 4) Optional sleek bottom waveform bar
-        # 5) Optional crisp ASS lyric subtitles
-        filters: list[str] = [
-            f'[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},'
-            f'boxblur=24:4,eq=brightness=-0.12:saturation=0.85[bg]',
-            f'[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg]',
-            '[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[base]',
-        ]
-        cur = '[base]'
-        if subtle_zoom:
-            total_frames = max(2, int(round(duration * target_fps)))
-            filters.append(
-                f"{cur}zoompan=z='1+0.05*(on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-                f"d=1:s={width}x{height}:fps={target_fps}[zoomed]"
-            )
-            cur = '[zoomed]'
-        if spectrum_bar:
-            wave_w = int(width * 0.78)
-            wave_h = 96 if height > width else 84
-            wave_y = height - wave_h - (110 if height > width else 18)
-            filters.append(
-                f'[1:a]showwaves=s={wave_w}x{wave_h}:mode=cline:colors=0xFFFFFF@0.68:rate={target_fps}[wave]'
-            )
-            filters.append(f'{cur}[wave]overlay=(W-w)/2:{wave_y}:shortest=1[waved]')
-            cur = '[waved]'
-        if ass_file is not None:
-            escaped = _escape_ffmpeg_filter_path(ass_file)
-            filters.append(f"{cur}ass='{escaped}'[subbed]")
-            cur = '[subbed]'
-
-        filter_graph = ';'.join(filters)
+        filter_graph = build_still_filter_graph(
+            width=width, height=height, duration=duration, fps=target_fps, audio_visual=audio_visual,
+            start_frame=start_frame, end_frame=end_frame, subtle_zoom=subtle_zoom, ass_file=ass_file)
         input_fps = str(target_fps if animated else 2)
         cmd = [
             ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
             '-loop', '1', '-framerate', input_fps, '-i', str(tmp_img),
             '-i', str(aud),
             '-filter_complex', filter_graph,
-            '-map', cur, '-map', '1:a:0',
+            '-map', '[v_out]', '-map', '[a_out]',
             '-r', str(target_fps),
             *encoder_flags,
-            '-c:a', 'aac', '-b:a', '320k', '-ar', '44100',
+            '-c:a', 'aac', '-b:a', '320k', '-ar', str(sample_rate or 44100),
             '-t', f'{duration:.6f}',
             '-shortest', '-movflags', '+faststart',
             '-progress', 'pipe:1',
@@ -280,7 +317,7 @@ def render_still_pv(
                 raise RuntimeError(f'成品视频校验失败：{(check.stderr or "").strip()[:400]}')
             if cancel and cancel():
                 raise InterruptedError('已取消 PV 导出。')
-            pending.replace(out)
+            replace_file(pending, out)
         finally:
             pending.unlink(missing_ok=True)
 
@@ -296,7 +333,9 @@ def render_still_pv(
         'duration_seconds': round(duration, 3),
         'has_subtitles': bool(ass_text and ass_text.strip()),
         'subtle_zoom': bool(subtle_zoom),
-        'spectrum_bar': bool(spectrum_bar),
+        'spectrum_bar': audio_visual != 'none',
+        'template': template, 'audio_visual': audio_visual,
+        'start_frame': start_frame, 'end_frame': end_frame, 'sample_rate': sample_rate,
     }
     atomic_json(out.with_suffix('.mixdown.json'), receipt)
     return receipt

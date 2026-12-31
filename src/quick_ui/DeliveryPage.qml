@@ -10,6 +10,7 @@ Item {
     required property QtObject theme
     required property QtObject controller
     readonly property var draft: controller ? controller.view : ({})
+    readonly property bool handoff: draft.delivery_task === "handoff"
     readonly property bool busy: !!draft.busy
     readonly property bool hasVideo: !!draft.video_path
     readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy && !draft.probing && !draft.video_probe_error
@@ -61,11 +62,22 @@ Item {
                     ToolTip.delay: 500
                     ToolTip.text: qsTr("合成成品视频（换音轨 / 做歌词 PV / 一图流），并一键整理投稿封面与文案。")
                 }
+                UiSegmentedControl {
+                    objectName: "deliveryTaskSwitch"
+                    theme: page.theme
+                    enabled: !page.busy
+                    labels: [qsTr("快速成片"), qsTr("专业交接")]
+                    currentIndex: page.handoff ? 1 : 0
+                    onActivated: idx => page.controller.edit("delivery_task", idx ? "handoff" : "render")
+                }
                 Item { Layout.fillWidth: true }
             }
         }
         masterContent: DeliveryVideoPanel { page: page; referenceText: publication.referenceText }
-        detailContent: DeliveryPublicationPanel { id: publication; page: page }
+        detailContent: Item {
+            DeliveryPublicationPanel { id: publication; page: page; anchors.fill: parent; visible: !page.handoff }
+            DeliveryHandoffPanel { page: page; anchors.fill: parent; visible: page.handoff }
+        }
         footerContent: DeliveryControls.Caption {
             objectName: "deliveryMessage"
             Layout.fillWidth: true

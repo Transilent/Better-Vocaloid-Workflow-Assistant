@@ -26,4 +26,17 @@ QtObject {
         explainTruncation: true
         helpText: leadingGlyph || trailingGlyph || glyph ? text : ""
     }
+    component MediaDrop: DropArea {
+        required property var page
+        required property string purpose
+        keys: ["text/uri-list"]
+        enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && !page.busy
+        onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropMedia(purpose, drag.urls)
+        onDropped: event => {
+            if (event.hasUrls && page.controller.canDropMedia(purpose, event.urls)) {
+                page.controller.pick(purpose, event.urls[0])
+                event.acceptProposedAction()
+            }
+        }
+    }
 }

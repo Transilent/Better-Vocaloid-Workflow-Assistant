@@ -1,0 +1,181 @@
+"""Stage a portable, self-verifying editor handoff independently of publication."""
+from dataclasses import replace
+import hashlib
+import itertools
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import wave
+
+from vwa.app.vwa_io import canonical_json, file_hash, resilient_tempdir
+from vwa.delivery import handoff_subtitles as subs
+from vwa.delivery.choreography_sources import build_song_choreography
+from vwa.delivery.pv_sections import choreography_cues, slice_choreography_range, slice_cues_range
+from vwa.delivery.pv_still import ASPECT_DIMENSIONS, probe_sample_clock
+
+_GUIDE = """剪辑交接包 / Editor handoff
+将 audio/Master.wav 放在时间线起点。所有字幕、分轨和标记均以该文件的第一帧为零点，无需再减去截取时间。
+Premiere / DaVinci Resolve / 剪映：导入 Lyrics.srt，与主音频起点对齐。译文可放在独立轨道。
+After Effects (AE) / AviUtl2 / YMM4：导入音频和插画，按编辑器支持的脚本或插件读取字幕。
+ASS 保留排版，增强 LRC 保留逐字时间。CSV 供核对或脚本读取，帧号指音频采样帧。
+Keep the folders together. Place all tracks at the same origin. Check the project timecode before importing SRT.
+See manifest.json for the original sample range, hashes, and warnings.
+"""
+
+
+def _audio(source, target, left, right, clock, check):
+    if probe_sample_clock(source) != (clock.sample_rate, clock.duration_frames):
+        raise ValueError('Audio clock mismatch')
+    if left == 0 and right == clock.duration_frames and source.suffix.lower() == '.wav':
+        shutil.copyfile(source, target)
+        if file_hash(source, check=check) != file_hash(target, check=check):
+            raise ValueError('Audio copy failed')
+    else:
+        try:
+            import soundfile as sf
+        except ImportError:
+            with wave.open(str(source), 'rb') as src, wave.open(str(target), 'wb') as dst:
+                dst.setparams(src.getparams())
+                src.setpos(left)
+                for pos in range(left, right, 65536):
+                    check()
+                    dst.writeframesraw(src.readframes(min(65536, right - pos)))
+        else:
+            with sf.SoundFile(str(source)) as src:
+                subtype = src.subtype if sf.check_format('WAV', src.subtype) else 'FLOAT'
+                with sf.SoundFile(str(target), 'w', src.samplerate, src.channels, subtype=subtype) as dst:
+                    src.seek(left)
+                    for block in src.blocks(blocksize=65536, frames=right-left, dtype='float64'):
+                        check()
+                        dst.write(block)
+    if probe_sample_clock(target) != (clock.sample_rate, right - left):
+        raise ValueError('Incorrect output frame count')
+
+
+def _cover(source, target):
+    if source.suffix.lower() == '.png':
+        shutil.copyfile(source, target)
+        if file_hash(source) != file_hash(target):
+            raise ValueError('Artwork copy failed')
+    else:
+        from vwa.app.common import load_config
+        subprocess.run([str(load_config()['ffmpeg']), '-nostdin', '-loglevel', 'error', '-i', str(source),
+                        '-frames:v', '1', str(target)], check=True, timeout=60,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+
+def _markers(ir):
+    rate = ir.clock.sample_rate
+    for name, rows, field in [('Sections', ir.sections, 'label'), ('Lyrics', ir.lyrics, 'text')]:
+        yield name, subs.render_markers_csv(
+            (dict(start_frame=r.start, end_frame=r.end, start_seconds=r.start / rate,
+                  end_seconds=r.end / rate, **{field: getattr(r, field)}) for r in rows),
+            columns=['start_frame', 'end_frame', 'start_seconds', 'end_seconds', field])
+    yield 'Beats', subs.render_markers_csv(
+        (dict(frame=b.frame, seconds=b.frame / rate, strength=b.strength) for b in ir.beats),
+        columns=['frame', 'seconds', 'strength'])
+
+
+def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, translation_cues=None,
+                       start_frame=None, end_frame=None, cover_path=None, include_cover=True,
+                       include_stems=False, stems=None, output_dir=None, cancel=None,
+                       aspect='16:9', lyric_style='karaoke'):
+    """Return the final directory after validating all staged payloads."""
+    def check():
+        if cancel and cancel():
+            raise InterruptedError('Handoff cancelled')
+
+    check()
+    mix = Path(mix_audio_path).resolve()
+    root = Path(job_dir).resolve() if job_dir else mix.parent
+    parent = Path(output_dir) if output_dir else root / 'delivery/handoff'
+    ir = ir or build_song_choreography(root, mix_audio_path=mix, lyrics_source=lyrics_source)
+    if ir.assets['mix']['sha256'] != file_hash(mix, check=check):
+        raise ValueError('Choreography belongs to another mix')
+    rate = ir.clock.sample_rate
+    left = start_frame if start_frame is not None else 0
+    right = end_frame if end_frame is not None else ir.clock.duration_frames
+    clip = slice_choreography_range(ir, left, right)
+    cues = choreography_cues(clip)
+    translations = slice_cues_range(translation_cues or [], left / rate, right / rate)
+    warnings = ['Check source alignment.' if any(c in w for c in '/\\:') else w for w in ir.warnings]
+    with resilient_tempdir(parent, prefix='.handoff-', stale_seconds=0) as tmp:
+        stage = tmp / 'pack'
+        files = []
+
+        def path(name):
+            check()
+            target = stage / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            return target
+
+        def record(name, role):
+            target = path(name)
+            row = dict(path=name, role=role, bytes=target.stat().st_size, sha256=file_hash(target, check=check))
+            files.append(row)
+            return dict(path=name, sha256=row['sha256'])
+
+        def write(name, text, role):
+            path(name).write_text(text, encoding='utf-8', newline='\n')
+            return record(name, role)
+
+        master = 'audio/Master.wav'
+        _audio(mix, path(master), left, right, ir.clock, check)
+        assets = {'mix': record(master, 'master')}
+        if include_stems:
+            if stems is None:
+                from vwa.state.project_state import read_project, resolve_paths
+                stems = resolve_paths(root, read_project(root)).get('preparation', {}).get('stems', {})
+            for role in ('vocals', 'instrumental', 'backing'):
+                source = stems.get(role) or (stems.get('lead') if role == 'vocals' else None)
+                if not source or probe_sample_clock(Path(source)) != (rate, ir.clock.duration_frames):
+                    warnings.append(f'Skipped missing or misaligned {role} stem.')
+                    continue
+                name = f'audio/{role.title()}.wav'
+                _audio(Path(source), path(name), left, right, ir.clock, check)
+                record(name, role)
+        if include_cover and cover_path:
+            _cover(Path(cover_path), path('artwork/Cover.png'))
+            assets['cover'] = record('artwork/Cover.png', 'cover')
+        if cues:
+            width, height = ASPECT_DIMENSIONS[aspect]
+            ass = subs.render_karaoke_ass(cues, width=width, height=height, style_mode=lyric_style,
+                                          translation_cues=translations, sample_rate=rate)
+            write('subtitles/Lyrics.ass', ass, 'lyrics')
+            for suffix, render in [('lrc', subs.render_lrc), ('enhanced.lrc', subs.render_enhanced_lrc),
+                                   ('vtt', subs.render_vtt), ('srt', subs.render_srt)]:
+                assets['lyrics'] = write('subtitles/Lyrics.' + suffix, render(cues), 'lyrics')
+        else:
+            warnings.append('No timed lyrics in this range.')
+        if translations:
+            write('subtitles/Translation.srt', subs.render_srt(translations), 'translation')
+        for name, text in _markers(clip):
+            write(f'markers/{name}.csv', text, 'markers')
+        # Rebase references and exclude unconstrained diagnostic metadata from external projects.
+        clip = replace(clip, assets=assets, warnings=warnings,
+                       lyrics=[replace(line, source=assets['lyrics']['path']) for line in clip.lyrics],
+                       features={k: v for k, v in clip.features.items() if k == 'tempo' and isinstance(v, (int, float))})
+        write('choreography.json', canonical_json(clip.to_dict(), pretty=True), 'choreography')
+        write('README.txt', _GUIDE, 'guide')
+        manifest = dict(schema='vwa.handoff/v1', timebase=dict(sample_rate=rate, domain='mix_pcm'),
+                        range=dict(start_frame=left, end_frame=right), files=files, warnings=warnings)
+        payload = canonical_json(manifest, pretty=True).encode()
+        path('manifest.json').write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        if file_hash(path('manifest.json'), check=check) != digest:
+            raise ValueError('Manifest verification failed')
+        for row in files:
+            if file_hash(path(row['path']), check=check) != row['sha256']:
+                raise ValueError('Handoff verification failed')
+        safe = re.sub(r'[^\w.-]+', '_', mix.stem).strip(' .')[:60] or 'Mix'
+        for number in itertools.count(1):
+            check()
+            target = parent / (f'{safe}-{digest[:10]}' + (f'-{number}' if number > 1 else ''))
+            if target.exists():
+                continue
+            try:
+                stage.rename(target)
+            except FileExistsError:
+                continue
+            return target

@@ -208,6 +208,12 @@ def load(path):
         return timed_csv(text), '保留 CSV 时间戳。'
 
 
+def lrc_stamp(seconds):
+    minutes, centis = divmod(max(0, round(seconds * 100)), 6000)
+    seconds, fraction = divmod(centis, 100)
+    return f'{minutes:02}:{seconds:02}.{fraction:02}'
+
+
 def render(cues, format='srt', offset=0):
     validate(cues)
     if format not in ('srt', 'vtt', 'lrc') or not math.isfinite(offset):
@@ -224,9 +230,7 @@ def render(cues, format='srt', offset=0):
         if end <= start:
             continue
         if format == 'lrc':
-            minutes, centis = divmod(round(start * 100), 6000)
-            seconds, fraction = divmod(centis, 100)
-            blocks.append(f'[{minutes:02}:{seconds:02}.{fraction:02}]{cue.text.strip()}')
+            blocks.append(f'[{lrc_stamp(start)}]{cue.text.strip()}')
         else:
             blocks.append(f'{len(blocks)+1}\n{stamp(start)} --> {stamp(end)}\n{cue.text.strip()}')
     if not blocks:

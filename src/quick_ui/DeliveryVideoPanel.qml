@@ -6,6 +6,7 @@ import VwaTheme
 import "core"
 
 UiCard {
+    id: videoPanel
     required property var page
     required property string referenceText
     theme: page.theme
@@ -14,9 +15,10 @@ UiCard {
         anchors.fill: parent
         anchors.margins: 16
         spacing: 12
-        DeliveryControls.Heading { text: qsTr("视频与 PV 制作") }
+        DeliveryControls.Heading { text: page.handoff ? qsTr("素材与片段") : qsTr("视频与 PV 制作") }
         UiSegmentedControl {
             objectName: "deliveryPvMode"
+            visible: !page.handoff
             theme: page.theme
             Layout.fillWidth: true
             enabled: !page.busy
@@ -34,59 +36,22 @@ UiCard {
             ColumnLayout {
                 width: parent.width
                 spacing: 12
-                DeliveryControls.Heading { text: qsTr("成品混音音频") }
-                UiG2Rect {
+                DeliverySourceStrip { page: videoPanel.page; Layout.fillWidth: true }
+                DeliveryRangeControl {
+                    page: videoPanel.page
                     Layout.fillWidth: true
-                    Layout.preferredHeight: audioSelector.implicitHeight + 18
-                    fillColor: audioDrop.containsDrag ? page.theme.glassSelected
-                        : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
-                    borderWidth: audioDrop.containsDrag ? 1.5 : 1
-                    borderColor: audioDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
-                    radius: page.theme.radiusLg
-                    Rectangle {
-                        visible: page.theme.glassEnabled
-                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                        anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
-                        height: 1; color: page.theme.glassSpecular
-                    }
-                    MediaDrop {
-                        id: audioDrop
-                        objectName: "deliveryAudioDrop"
-                        anchors.fill: parent
-                        purpose: "mix_audio_path"
-                    }
-                    RowLayout {
-                        id: audioSelector
-                        anchors.fill: parent; anchors.margins: 9
-                        UiComboBox {
-                            objectName: "deliveryMixAudio"
-                            theme: page.theme
-                            Layout.fillWidth: true
-                            model: page.audio
-                            currentIndex: page.audio.findIndex(row => row.value === page.draft.mix_audio_path)
-                            displayText: currentIndex < 0 ? qsTr("拖入或选择成品混音") : currentText
-                            ToolTip.visible: (hovered || visualFocus) && !!ToolTip.text
-                            ToolTip.delay: 500
-                            ToolTip.text: page.draft.mix_audio_path || qsTr("可从桌面或产物栏拖入音频。")
-                            enabled: !page.busy && count > 0
-                            onActivated: page.controller.pick("mix_audio_path", page.fileUrl(currentValue))
-                        }
-                        DeliveryControls.Action {
-                            glyph: "folder"
-                            padding: 0
-                            implicitWidth: 34; implicitHeight: 34
-                            text: qsTr("选择本地音频…")
-                            enabled: !page.busy
-                            onClicked: audioFile.open()
-                        }
-                    }
+                    visible: page.handoff || page.pvMode === "still"
                 }
-
+                DeliveryLyricOptions {
+                    page: videoPanel.page
+                    Layout.fillWidth: true
+                    visible: page.handoff || page.pvMode !== "remux"
+                }
                 ColumnLayout {
                     id: remuxSection
                     Layout.fillWidth: true
                     spacing: 12
-                    visible: page.pvMode === "remux"
+                    visible: !page.handoff && page.pvMode === "remux"
                     DeliveryControls.Heading { text: qsTr("原 PV 视频") }
                 UiG2Rect {
                     Layout.fillWidth: true
@@ -102,7 +67,8 @@ UiCard {
                         anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
                         height: 1; color: page.theme.glassSpecular
                     }
-                    MediaDrop {
+                    DeliveryControls.MediaDrop {
+                        page: videoPanel.page
                         id: videoDrop
                         anchors.fill: parent
                         purpose: "video_path"
@@ -285,7 +251,7 @@ UiCard {
                     objectName: "deliveryJizuraSection"
                     Layout.fillWidth: true
                     spacing: 10
-                    visible: page.pvMode === "jizura"
+                    visible: !page.handoff && page.pvMode === "jizura"
                     DeliveryControls.Heading { text: qsTr("动态歌词 PV 工作台") }
                     DeliveryControls.Caption {
                         Layout.fillWidth: true
@@ -306,28 +272,28 @@ UiCard {
                         }
                         Item { Layout.fillWidth: true }
                     }
-                    DeliveryControls.Heading { text: qsTr("歌词时间轴来源") }
-                    RowLayout {
+                    UiCheckBox {
+                        theme: page.theme
+                        enabled: !page.busy
+                        text: qsTr("启用智能导演标记")
+                        checked: !!page.draft.pv_director_enabled
+                        onToggled: page.controller.edit("pv_director_enabled", checked)
+                    }
+                    UiCheckBox {
+                        theme: page.theme
+                        enabled: !page.busy && !!page.draft.pv_director_enabled
+                        text: qsTr("允许强闪光 !")
+                        checked: !!page.draft.pv_flash_enabled
+                        onToggled: page.controller.edit("pv_flash_enabled", checked)
+                    }
+                    UiSegmentedControl {
+                        readonly property var modes: ["auto", "resume", "fresh"]
                         Layout.fillWidth: true
-                        spacing: 6
-                        UiComboBox {
-                            objectName: "deliveryPvLyricsCombo"
-                            theme: page.theme
-                            Layout.fillWidth: true
-                            model: page.lyricOptions
-                            currentIndex: page.lyricOptions.findIndex(row => row.value === page.draft.pv_effective_lyrics)
-                            displayText: currentIndex < 0 ? qsTr("未检测到工程歌词（可手动选择或进工作台粘贴）") : currentText
-                            enabled: !page.busy && count > 0
-                            onActivated: page.controller.pick("pv_lyrics_path", page.fileUrl(currentValue))
-                        }
-                        DeliveryControls.Action {
-                            glyph: "folder"
-                            padding: 0
-                            implicitWidth: 34; implicitHeight: 34
-                            text: qsTr("选择本地歌词或工程…")
-                            enabled: !page.busy
-                            onClicked: pvLyricsFile.open()
-                        }
+                        theme: page.theme
+                        enabled: !page.busy
+                        labels: [qsTr("自动"), qsTr("继续上次工程"), qsTr("用最新歌词新建")]
+                        currentIndex: Math.max(0, modes.indexOf(page.draft.pv_jizura_restore_mode))
+                        onActivated: idx => page.controller.edit("pv_jizura_restore_mode", modes[idx])
                     }
                     UiCheckBox {
                         theme: page.theme
@@ -341,7 +307,7 @@ UiCard {
                         wrapMode: Text.Wrap
                         text: page.draft.jizura_ready
                             ? (page.draft.pv_jizura_has_project
-                                ? qsTr("离线工作台已就绪 · 检测到上次保存的 PV 工程，打开将自动继续编辑。")
+                                ? qsTr("检测到已保存工程。自动模式仅在素材匹配时恢复。")
                                 : qsTr("离线工作台已就绪（JIZURA v%1 · 纯本地离线运行）。").arg(page.draft.jizura_version || "0.14.0"))
                             : qsTr("首次点击将自动从国内魔搭镜像补齐 JIZURA 离线引擎（约 3.2 MB），之后可纯离线秒开。")
                     }
@@ -378,7 +344,7 @@ UiCard {
                     objectName: "deliveryStillSection"
                     Layout.fillWidth: true
                     spacing: 10
-                    visible: page.pvMode === "still"
+                    visible: !page.handoff && page.pvMode === "still"
                     DeliveryControls.Heading { text: qsTr("曲绘图片") }
                     UiG2Rect {
                         Layout.fillWidth: true
@@ -388,7 +354,8 @@ UiCard {
                             : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
                         borderWidth: stillImgDrop.containsDrag ? 1.5 : 1
                         borderColor: stillImgDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
-                        MediaDrop {
+                        DeliveryControls.MediaDrop {
+                        page: videoPanel.page
                             id: stillImgDrop
                             anchors.fill: parent
                             purpose: "pv_still_image"
@@ -420,7 +387,7 @@ UiCard {
                         UiSegmentedControl {
                             objectName: "deliveryStillAspect"
                             theme: page.theme
-                            enabled: !page.busy
+                            enabled: !page.busy && page.draft.pv_template !== "chorus_vertical"
                             labels: [qsTr("16:9 横屏"), qsTr("9:16 竖屏")]
                             currentIndex: Math.max(0, page.pvAspects.indexOf(page.pvAspect))
                             onActivated: idx => page.controller.edit("pv_aspect", page.pvAspects[idx])
@@ -440,45 +407,10 @@ UiCard {
                         }
                         UiCheckBox {
                             theme: page.theme
-                            text: qsTr("底部律动波形")
-                            checked: !!page.draft.pv_still_spectrum
-                            enabled: !page.busy
-                            onToggled: page.controller.edit("pv_still_spectrum", checked)
-                        }
-                        UiCheckBox {
-                            theme: page.theme
                             text: qsTr("缓慢推进运镜")
                             checked: !!page.draft.pv_still_zoom
                             enabled: !page.busy
                             onToggled: page.controller.edit("pv_still_zoom", checked)
-                        }
-                    }
-                    ColumnLayout {
-                        visible: !!page.draft.pv_still_subtitles
-                        Layout.fillWidth: true
-                        spacing: 6
-                        DeliveryControls.Heading { text: qsTr("字幕歌词来源") }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-                            UiComboBox {
-                                objectName: "deliveryStillLyricsCombo"
-                                theme: page.theme
-                                Layout.fillWidth: true
-                                model: page.lyricOptions
-                                currentIndex: page.lyricOptions.findIndex(row => row.value === page.draft.pv_effective_lyrics)
-                                displayText: currentIndex < 0 ? qsTr("未检测到歌词文件（点右侧选择 LRC / SRT 或工程）") : currentText
-                                enabled: !page.busy && count > 0
-                                onActivated: page.controller.pick("pv_lyrics_path", page.fileUrl(currentValue))
-                            }
-                            DeliveryControls.Action {
-                                glyph: "folder"
-                                padding: 0
-                                implicitWidth: 34; implicitHeight: 34
-                                text: qsTr("选择本地歌词或工程…")
-                                enabled: !page.busy
-                                onClicked: pvLyricsFile.open()
-                            }
                         }
                     }
                     Flow {
@@ -526,7 +458,8 @@ UiCard {
                         ToolTip.visible: coverHover.hovered
                         ToolTip.delay: 500
                         ToolTip.text: page.draft.cover_path || qsTr("可从桌面或产物栏拖入封面图片。")
-                        MediaDrop {
+                        DeliveryControls.MediaDrop {
+                        page: videoPanel.page
                             id: coverDrop
                             objectName: "deliveryCoverDrop"
                             anchors.fill: parent
@@ -597,18 +530,6 @@ UiCard {
             }
         }
 
-    }
-    component MediaDrop: DropArea {
-        required property string purpose
-        keys: ["text/uri-list"]
-        enabled: !VwaTheme.hasActiveModal && !page.busy
-        onEntered: drag => drag.accepted = drag.hasUrls && page.controller.canDropMedia(purpose, drag.urls)
-        onDropped: event => {
-            if (event.hasUrls && page.controller.canDropMedia(purpose, event.urls)) {
-                page.controller.pick(purpose, event.urls[0])
-                event.acceptProposedAction()
-            }
-        }
     }
     UiInspectorDrawer {
         id: framePicker
@@ -682,12 +603,6 @@ UiCard {
         onChosen: f => page.controller.pick("video_path", f)
     }
     VwaFileDialog {
-        id: audioFile
-        title: qsTr("选择本地音频")
-        nameFilters: [qsTr("音频文件 (*.wav *.flac *.mp3 *.m4a *.aac *.ogg)")]
-        onChosen: f => page.controller.pick("mix_audio_path", f)
-    }
-    VwaFileDialog {
         id: outputFile
         title: qsTr("封装导出 MP4")
         fileMode: FileDialog.SaveFile
@@ -708,12 +623,6 @@ UiCard {
         title: qsTr("选择曲绘图片")
         nameFilters: [qsTr("图片 (*.png *.jpg *.jpeg *.webp *.bmp)")]
         onChosen: f => page.controller.pick("pv_still_image", f)
-    }
-    VwaFileDialog {
-        id: pvLyricsFile
-        title: qsTr("选择歌词或工程文件")
-        nameFilters: [qsTr("歌词与工程 (*.lrc *.srt *.vtt *.csv *.mid *.midi *.svp *.ustx *.ust *.vpr *.vprx *.vsqx *.acep *.ufdata *.ccs *.svip *.svip3 *.ds *.dspx *.tlpx *.tlp *.musicxml *.xml *.mxl)")]
-        onChosen: f => page.controller.pick("pv_lyrics_path", f)
     }
     VwaFileDialog {
         id: coverFile

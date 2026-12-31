@@ -366,12 +366,28 @@
       "source": "src/quick_ui/DeliveryControls.qml"
     },
     {
+      "file": "src/quick_ui/DeliveryHandoffPanel.qml",
+      "source": "src/quick_ui/DeliveryHandoffPanel.qml"
+    },
+    {
+      "file": "src/quick_ui/DeliveryLyricOptions.qml",
+      "source": "src/quick_ui/DeliveryLyricOptions.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryPage.qml",
       "source": "src/quick_ui/DeliveryPage.qml"
     },
     {
       "file": "src/quick_ui/DeliveryPublicationPanel.qml",
       "source": "src/quick_ui/DeliveryPublicationPanel.qml"
+    },
+    {
+      "file": "src/quick_ui/DeliveryRangeControl.qml",
+      "source": "src/quick_ui/DeliveryRangeControl.qml"
+    },
+    {
+      "file": "src/quick_ui/DeliverySourceStrip.qml",
+      "source": "src/quick_ui/DeliverySourceStrip.qml"
     },
     {
       "file": "src/quick_ui/DeliveryVideoPanel.qml",
@@ -1286,6 +1302,14 @@
       "source": "src/vwa/delivery/cover_art.py"
     },
     {
+      "file": "src/vwa/delivery/handoff.py",
+      "source": "src/vwa/delivery/handoff.py"
+    },
+    {
+      "file": "src/vwa/delivery/handoff_subtitles.py",
+      "source": "src/vwa/delivery/handoff_subtitles.py"
+    },
+    {
       "file": "src/vwa/delivery/jizura_studio.py",
       "source": "src/vwa/delivery/jizura_studio.py"
     },
@@ -1294,12 +1318,24 @@
       "source": "src/vwa/delivery/publication.py"
     },
     {
+      "file": "src/vwa/delivery/pv_director.py",
+      "source": "src/vwa/delivery/pv_director.py"
+    },
+    {
       "file": "src/vwa/delivery/pv_lyrics.py",
       "source": "src/vwa/delivery/pv_lyrics.py"
     },
     {
+      "file": "src/vwa/delivery/pv_sections.py",
+      "source": "src/vwa/delivery/pv_sections.py"
+    },
+    {
       "file": "src/vwa/delivery/pv_still.py",
       "source": "src/vwa/delivery/pv_still.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_templates.py",
+      "source": "src/vwa/delivery/pv_templates.py"
     },
     {
       "file": "src/vwa/delivery/timebase.py",

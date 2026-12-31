@@ -279,6 +279,17 @@ def _build_bridge_script(token: str) -> str:
 </script>"""
 
 
+def jizura_catalog_matches(root=None):
+    catalog = json.loads(((Path(root) if root else ROOT) / 'components/catalog.json').read_bytes())
+    spec = JIZURA_SPEC
+    return (catalog['components'][spec['id']]['mirror_policy'] == 'dual_source_required'
+            and spec['name'] == f"jizura-pv-{spec['version']}.zip"
+            and spec['url'].endswith('/' + spec['name'])
+            and spec['url'] == spec['mirrors'][0]['url']
+            and any(all(row[key] == spec[key] for key in ('bytes', 'sha256', 'mirrors'))
+                    for row in catalog['component_mirrors']))
+
+
 def jizura_component_root(root: Path | str | None = None) -> Path:
     """Return the managed component directory (owning ``current/``, ``downloads/``, ``staging/``)."""
     if root is not None:
@@ -622,7 +633,7 @@ class JizuraBridgeServer:
             data['mix_sha256'] = file_hash(audio) if audio and Path(audio).is_file() else ''
         data['lrc_sha256'] = hashlib.sha256((data.get('lrc_text') or '').encode()).hexdigest()
         data.setdefault('lyrics_sha256', data['lrc_sha256'])
-        if not data.get('restore_mode'):
+        if not data.get('restore_mode') or data['restore_mode'] == 'auto':
             try:
                 receipt = json.loads((out / 'pv.jizura.receipt.json').read_bytes())
                 matches = receipt == dict(_project_inputs(data), project_sha256=file_hash(project))
