@@ -38,7 +38,7 @@ JAPANESE_VSQX_VOICE = {'default_lang_id': 0, 'default_comp_id': 'BCX538C32N67536
 from vwa.formats.export_receipts import (
     PREPARATION_NATIVE_REFERENCE_FORMATS, audio_signature, cached_output, clean_base_request, commit_receipt, project_expression_request, project_signatures, read_receipts, _compact_receipt_value,
 )
-from vwa.preparation.workflow import REFERENCE_FLAGS, expression_options
+from vwa.preparation.workflow import REFERENCE_SELECTIONS, expression_options
 from vwa.state.task_contract import STYLE_PROFILE_FILE, read_style_profile, style_profile_path
 from vwa.formats.project_io import (
     library,
@@ -729,7 +729,7 @@ def _vsqx_pitch_draft(project, generated_tracks):
 
 
 def _base_signatures(job, request):
-    if request.get('export_pitch') or any(request.get(key) for key in REFERENCE_FLAGS):
+    if request.get('export_pitch') or any(request.get(key) for key in REFERENCE_SELECTIONS):
         return project_signatures(job, clean_base_request(request))
     return {}
 

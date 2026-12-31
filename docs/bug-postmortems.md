@@ -55,3 +55,13 @@ Before editing code for any real bug report, answer three questions:
 - **Root Cause**: `operation_diagnostics._recent_failed_job_bundle_entries()` scanned only `root/jobs` and `default_jobs_dir`/`output_directory`, missing redirected `DEFAULT_JOBS_ROOT` (`Documents\VWA Jobs`), `registered_job_roots`/`registered_jobs`, `cache/ui-state.json`, `last_job.txt`, and active failed jobs in memory; `failure_fields()` dropped allowlisted exception classes and `exit_code` from child `raw` text.
 - **Fix & Sweep**: Expanded non-reparse redacted scanning across `failed_job_dir`, `DEFAULT_JOBS_ROOT` (scoped to `root == DATA_ROOT`), registered roots/jobs, `ui-state.json`, and `last_job.txt`; wired `_failed_job_hint()` from `QuickSupport` and `QuickFeedbackBridge`; added allowlisted `_safe_raw_exception()` + exit-code extraction in `failure_fields()`.
 - **Guard**: `tests/test_operation_diagnostics.py`.
+
+### PM-062 — SVP reference breaths vanished during preparation and export (`VWA-20261230-750ABA`)
+- **Root Cause** — A single gap maximum favored consonants and vowel edges. Stereo width and first-note filters discarded usable breaths. Selection and cache checks overlooked requests with all curves disabled.
+- **Fix & Sweep** — Check local peaks against aligned phones, F0, spectrum and phrase level. Suppress quiet backing copies and carry detail-only selections through preparation, export and cache identity.
+- **Guard** — `test_tuning_expression`, `test_vocal_expression`, `test_preparation_presets`, `test_preparation_audition` and `test_project_exports` exercise real detection, SV1/SV2 readback and rebasing.
+
+### PM-063 — Split Layout v2 ui-state read/write root divergence & ShellTopBar pill rebound (`VWA-20261230-EE393B`, `VWA-20261230-9CC9B6`)
+- **Root Cause**: 7 call sites passed bare `ROOT`/`APP_ROOT` to `load_ui_state`/`save_ui_state` while `workspace_state()` read `effective_data_root(ROOT)`, dropping preparation memory under Split Layout v2; `ShellTopBar` `syncPipelinePill()` broke on the first `active || currentStage` node and lagged behind `workPage`.
+- **Fix & Sweep**: Routed all 7 `ui-state` call sites through `effective_data_root(...)`; prioritized `active > pressedStage > activeWorkPage` with layout coordinates and `OutCubic` easing in `ShellTopBar.qml` / `StagePeekPopover.qml`.
+- **Guard**: `test_ui_state_never_uses_bare_app_root` in `test_architecture_guards.py`, Split Layout round-trip in `test_storage_paths_and_recovery.py`, and offscreen pill tracking in `test_ui_experience_regressions.py`.

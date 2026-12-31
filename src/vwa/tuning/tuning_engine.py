@@ -20,7 +20,9 @@ from vwa.tuning.tuning_plan_core import (
     selected_indices,
     settings,
 )
-from vwa.tuning.tuning_expression_helpers import SVP_PHONEME_ATTRIBUTES, control_limits, reference_detail_options
+from vwa.tuning.tuning_expression_helpers import (
+    REFERENCE_DETAIL_FLAGS, SVP_PHONEME_ATTRIBUTES, control_limits, reference_detail_options,
+)
 from vwa.tuning.tuning_sources import NO_CALIBRATION, prepared_reference_source, retained_rows, sources_for, validate_source
 
 
@@ -436,7 +438,9 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
     retained=request.get('retained_expression')
     if profile and not retained:
         raise ValueError(NO_CALIBRATION)
-    prepared_reference = request.get('prepare_only') and request.get('expression_tier') == 'full_reference'
+    detail_selected = any(options[key] for key in REFERENCE_DETAIL_FLAGS)
+    prepared_reference = request.get('prepare_only') and (
+        request.get('expression_tier') == 'full_reference' or ('expression_tier' not in request and detail_selected))
     if retained and not prepared_reference:
         from vwa.tuning.tuning_expression_helpers import retained_signature
         retained_signature(Path(job),request)
@@ -448,7 +452,7 @@ def legacy_export(data,job,request,tracks,*,cancel=lambda:None):
             for voice,row in retained['tracks'].items() if voices[voice] in indices])
         # Some tasks retain only an authored lead, not all generated voices.
         options['track_indices']=[row['track_index'] for row in options['retained_sources']]
-    elif (prepared_reference or not request.get('prepare_only')) and (dynamics or timbre) and strength>0:
+    elif (prepared_reference or not request.get('prepare_only')) and (dynamics or timbre or detail_selected) and strength>0:
         options.update(expression_mode='reference',reference_dynamics=dynamics,dynamics_strength=strength,
                        **{'reference_'+name:name in timbre for name in ('tension','breathiness','voicing')})
     mode=options.get('expression_mode','preserve')

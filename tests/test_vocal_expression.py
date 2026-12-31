@@ -30,6 +30,62 @@ def value_at(report, seconds):
 
 
 class VocalExpressionTests(unittest.TestCase):
+    def test_quiet_backing_copy_does_not_double_a_lead_inhalation(self):
+        from vwa.tuning.vocal_expression import apply_project
+        from scipy.signal import butter, sosfiltfilt
+
+        rate = 24000
+        clock = TempoMap([{'position': 0, 'bpm': 120}])
+        t = np.arange(rate * 4) / rate
+        noise = sosfiltfilt(butter(6, [1200, 4400], fs=rate, btype='bandpass', output='sos'),
+                            np.random.default_rng(11).standard_normal(len(t)))
+        data = {'version': 135, 'time': {'tempo': [{'position': 0, 'bpm': 120}]}, 'tracks': []}
+        sources = []
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+            for voice in ('backing', 'lead'):
+                signal = np.zeros_like(t)
+                notes = []
+                for onset in (1., 3.):
+                    mask = (t >= onset) & (t < onset + .5)
+                    signal[mask] = .2 * np.sin(2 * np.pi * 220 * t[mask])
+                    notes.append(dict(onset=clock.to_position(onset), duration=SV_QUARTER, pitch=64, lyrics='a'))
+                    if onset == 1. or voice == 'backing':
+                        mask = (t >= onset - .45) & (t < onset - .12)
+                        gain = .008 if voice == 'backing' and onset == 1. else .05
+                        signal[mask] = gain * noise[mask] * np.hanning(mask.sum())
+                path = Path(temp) / (voice + '.wav')
+                sf.write(path, signal, rate)
+                sources.append(dict(voice=voice, path=path))
+                data['tracks'].append(dict(name=voice, mainGroup=dict(notes=notes, parameters={})))
+            output, report = apply_project(data, sources, dynamics=False, auto_breath=True)
+            self.assertEqual([len(row['inserted_breath_notes']) for row in report['tracks']], [1, 1])
+            self.assertEqual([n['lyrics'] for n in output['tracks'][0]['mainGroup']['notes']], ['a', 'br', 'a'])
+            self.assertEqual([n['lyrics'] for n in output['tracks'][1]['mainGroup']['notes']], ['br', 'a', 'a'])
+
+    def test_breath_group_offset_and_existing_breath(self):
+        from vwa.tuning.vocal_expression import insert_svp_breath_notes
+        clock = TempoMap([{'position': 0, 'bpm': 120}])
+        notes = [{'onset': SV_QUARTER, 'duration': SV_QUARTER, 'lyrics': 'a', 'pitch': 67}]
+        events = [{'start': .3, 'end': .48}, {'start': .6, 'end': .85}]
+        result = insert_svp_breath_notes(notes, events, clock, offset=SV_QUARTER)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0], {'onset': clock.to_position(.1), 'duration': clock.to_position(.25),
+                                     'lyrics': 'br', 'pitch': 67})
+        self.assertEqual(insert_svp_breath_notes(result, events, clock, offset=SV_QUARTER), result)
+        self.assertEqual(result[1:], notes)
+
+    def test_nus_phrase_gaps_when_fixture_available(self):
+        from vwa.tuning.vocal_expression import detect_breaths
+        folder = APP.parents[1] / 'work/fixtures/harness-e2e/en_lead/fallback_nus48e'
+        path = folder / 'NUS48E_ADIZ_sing_01_63.6s.wav'
+        if not path.is_file():
+            self.skipTest('Optional NUS48E recording unavailable')
+        rows = (folder / 'ADIZ_sing_01.txt').read_text(encoding='utf-8').splitlines()
+        spans = [(float(a), float(b)) for a, b, label in map(str.split, rows) if label != 'sil']
+        events = detect_breaths(path, spans)
+        self.assertTrue(any(33.11 < event['start'] < event['end'] < 33.68 for event in events), events)
+        self.assertFalse(any(a < event['end'] and b > event['start'] for event in events for a, b in spans))
+
     def test_measured_dynamics_timeline_mapping_and_svp_cache(self):
         assert settings({}) == (False, .6)
         for strength in (True, float('nan'), float('inf'), -.1, 1.1, '0.6'):

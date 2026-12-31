@@ -607,6 +607,11 @@ def _dependencies(options,format):
         versions.append(('pitch_layer', TUNING_CACHE_SCHEMA_VERSION))
     if options.get('note_edits'):
         versions.append(('pitch_accuracy', pitch_algorithm_version))
+    if format == 'svp' and options.get('reference_auto_breath'):
+        from vwa.tuning.vocal_expression import breath_pitch_sidecar
+        for row in options['reference_sources']:
+            if sidecar := breath_pitch_sidecar(row['path'], row['voice']):
+                versions.append((f"breath_pitch_{row['track_index']}", sidecar))
     return _execution_dependencies(options, versions)
 
 

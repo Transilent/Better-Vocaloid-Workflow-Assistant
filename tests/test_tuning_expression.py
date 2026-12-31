@@ -192,6 +192,52 @@ from vwa.tuning.vocal_timbre import detect_falsetto
 
 
 class M6BDspRefinementTests(unittest.TestCase):
+    def test_breath_between_tail_and_attack_with_and_without_alignment(self):
+        from vwa.analysis.vocal_analyzer import _wetness
+        rate = 24000
+        t = np.arange(rate * 2) / rate
+        rng = np.random.default_rng(750)
+        noise = rng.standard_normal(len(t))
+
+        def burst(low, high, start, stop):
+            band = butter(6, [low, high], btype='bandpass', fs=rate, output='sos')
+            return sosfiltfilt(band, noise) * np.sin(np.pi * np.clip((t - start) / (stop - start), 0, 1)) ** 2
+
+        tone = np.sin(2 * np.pi * 220 * t)
+        tail = .3 * tone * np.exp(-np.maximum(0, t - .4) * 30)
+        breath = .035 * burst(950, 4300, .58, .87)
+        hiss = .4 * burst(4800, 9800, .90, 1.02)
+        attack = .35 * tone * (t >= .94)
+        notes = [(0., .40), (1., 1.7)]
+        voiced = (np.arange(200) < 48) | (np.arange(200) >= 94)
+        pitch = PitchResult(.01, np.where(voiced, 57., 0.), voiced)
+        with TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            path = Path(tmp) / 'test.wav'
+            for edge in (hiss, attack):
+                dry = tail + breath + edge
+                side = .55 * np.roll(dry, 540)
+                stereo = np.column_stack((dry + side, dry - side))
+                self.assertGreater(_wetness(stereo), -12.)
+                sf.write(path, stereo, rate)
+                for measure in (None, pitch):
+                    events = detect_breaths(path, notes, rmvpe_pitch=measure)
+                    self.assertEqual(len(events), 1, events)
+                    self.assertTrue(.55 < events[0]['start'] < .70, events)
+                    self.assertTrue(.76 < events[0]['end'] < .90, events)
+            for label, signal in {
+                'silence': t * 0, 'decay': tail, 'onset': attack, 'hiss': hiss,
+                'sibilant': burst(4500, 10000, .55, .89),
+                'fricative': burst(2900, 7500, .69, 1.01),
+                'plosive': burst(900, 4500, .62, .67),
+                'voiced': tone * np.sin(np.pi * t) ** 2,
+                'diffuse decay': noise * np.exp(-np.maximum(0, t - .4) * 12) * .10,
+            }.items():
+                sf.write(path, signal, rate)
+                self.assertEqual(detect_breaths(path, notes), [], label)
+            sf.write(path, burst(1200, 4400, .65, .94) * .1, rate)
+            phones = [{'phone': 'f', 'kind': 'unvoiced_consonant', 'start': .64, 'end': 1.}]
+            self.assertEqual(detect_breaths(path, notes, phonemes=phones), [])
+
     def test_breath_tolerates_minor_edge_bleed_but_rejects_voiced_and_constant_noise(self):
         rate = 24000
         t = np.arange(3 * rate) / rate

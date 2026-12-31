@@ -7,7 +7,9 @@ from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.workflow import expression_options
 from vwa.app.common import atomic_json, file_hash
 from vwa.formats.project_io import voices_for
-from vwa.tuning.tuning_expression_helpers import density_settings, reference_detail_options, retained_signature
+from vwa.tuning.tuning_expression_helpers import (
+    REFERENCE_DETAIL_FLAGS, density_settings, reference_detail_options, retained_signature,
+)
 
 from vwa import APP_ROOT as ROOT
 
@@ -86,7 +88,8 @@ def project_signatures(job, request):
         from vwa.formats.vocaloid_english import DICTIONARY_PATH, resolve_dictionary_path
         signatures['vsqx'] = fingerprint([signatures['vsqx'], VOCALOID_ENGLISH_VERSION,
                                           file_hash(resolve_dictionary_path() or (ROOT / DICTIONARY_PATH))])
-    reference_formats = {'svp'} if enabled or timbre else set()
+    detail_selected = any(request[key] for key in REFERENCE_DETAIL_FLAGS)
+    reference_formats = {'svp'} if enabled or timbre or detail_selected else set()
     if request.get('expression_tier') == 'full_reference':
         reference_formats.update(PREPARATION_NATIVE_REFERENCE_FORMATS)
     for fmt in signatures.keys() & reference_formats if strength > 0 else ():
@@ -105,7 +108,7 @@ def project_signatures(job, request):
             expression_algorithm_version,
             analyzer_format_version,
             enabled, timbre, bool(request.get('reference_falsetto', False)),
-            [timbre_algorithm_version, LOADER_VERSION, SPEC['sha256']] if timbre else [],
+            [timbre_algorithm_version, LOADER_VERSION, SPEC['sha256']] if timbre or request['reference_mouth_opening'] else [],
             {voice: file_hash(job / 'audio' / (voice + '.wav')) for voice in voices_for(request)},
             {voice: load_job_phonemes(job, voice) for voice in voices_for(request)},
         ])
@@ -113,6 +116,12 @@ def project_signatures(job, request):
         signatures['svp'] = fingerprint([signatures['svp'], retained_signature(job, request)])
     if 'svp' in signatures:
         from vwa.tuning.tuning_plan_core import VERSION as tuning_plan_version
+        if request['reference_auto_breath'] and strength > 0 and not request.get('export_pitch'):
+            from vwa.tuning.vocal_expression import breath_pitch_sidecar
+            signatures['svp'] = fingerprint([signatures['svp'], {
+                voice: file_hash(sidecar) for voice in voices_for(request)
+                if (sidecar := breath_pitch_sidecar(job / 'audio' / (voice + '.wav'), voice))
+            }])
         svp_version = request.get('svp_version', 'sv1_compat')
         signatures['svp'] = fingerprint([
             signatures['svp'], svp_version, density_mode,

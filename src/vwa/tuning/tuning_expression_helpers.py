@@ -29,6 +29,7 @@ REFERENCE_DETAIL_DEFAULTS = MappingProxyType({
     'reference_mouth_opening': False,
     'reference_auto_breath': False,
 })
+REFERENCE_DETAIL_FLAGS = tuple(key for key in REFERENCE_DETAIL_DEFAULTS if key.startswith('reference_'))
 SVP_PHONEME_ATTRIBUTES = MappingProxyType({'phonemeDuration': 'dur', 'phonemeStrength': 'strength'})
 
 

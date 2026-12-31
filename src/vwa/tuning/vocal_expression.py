@@ -20,7 +20,7 @@ from vwa.analysis.transcription_quality import phoneme_purification, phoneme_spa
 from vwa.tuning.tuning_clock import SV_QUARTER as SV_QUARTER, TempoMap
 from vwa.tuning.tuning_pitch_math import simplify
 
-ALGORITHM_VERSION = 7
+ALGORITHM_VERSION = 8
 CONTROL_NAMES = {**control_labels(), 'mouthOpening': 'mouthOpening'}
 _CONTROL_LIMITS = control_limits((*STYLE_CONTROL_NAMES, 'mouthOpening'))
 SKIP_REASONS = {'no_notes_or_zero_strength': '没有有效音符或强度为零',
@@ -218,23 +218,79 @@ def estimate_phoneme_timing(notes, aligned_phonemes, *, strength=.6):
     return result
 
 
-def detect_breaths(audio_path, intervals, *, rmvpe_pitch=None, side_mid_db=None):
-    """Detect dry, unvoiced breath bursts immediately before isolated notes."""
+def _breath_in_gap(segment, rate, times, start, blocked, window, hop_samples, phrase_db):
+    """Choose one sustained, aperiodic swell bounded by local valleys in a phrase gap."""
+    import numpy as np
+    from scipy.ndimage import gaussian_filter1d, median_filter
+    from scipy.signal import find_peaks
+
+    # Combine power, not waveforms. A wide or phase-inverted stem can still contain a clean breath.
+    width = len(window)
+    frequency = np.fft.rfftfreq(width, 1. / rate)
+    frames = np.lib.stride_tricks.sliding_window_view(segment, width, axis=0)[::hop_samples]
+    power = (abs(np.fft.rfft(frames * window, axis=2)) ** 2).mean(axis=1)
+    audible = power[:, frequency >= 100.]
+    total = np.maximum(audible.sum(axis=1), 1e-20)
+    tonal = audible.max(axis=1) / total
+    ratio = power[:, (frequency >= 1200.) & (frequency <= 7500.)].sum(axis=1) / total
+    # Inhalation spectra retain mid-band resonances. Reject high-only sibilants.
+    mid = power[:, (frequency >= 900.) & (frequency <= 3100.)].sum(axis=1) / total
+    level = 10. * np.log10(np.maximum(np.mean(frames ** 2, axis=(1, 2)), 1e-12))
+    level = gaussian_filter1d(level, .012 * rate / hop_samples, mode='nearest')
+    clean = ~blocked & median_filter((tonal < .30) & (ratio > .35), size=3)
+    # A release as loud as the next phrase is rarely an inhalation. Quiet stems
+    # can use a lower floor, but ignore leakage far below the singer.
+    limits = (max(-62., phrase_db - 38.), phrase_db - 6.) if phrase_db > -55. else (-62., None)
+    peaks, props = find_peaks(level, height=limits, prominence=2.5)
+    candidates = []
+    for peak, lo, hi in zip(peaks, props['left_bases'], props['right_bases']):
+        if not clean[peak]:
+            continue
+        peak_db = float(level[peak])
+        contrast = peak_db - min(level[lo], level[hi])
+        if contrast < 8. or peak_db - np.percentile(level[lo:hi + 1], 10) < 5.:
+            continue
+        # Stop at the nearest valley, voiced frame or spectral transition. A louder
+        # consonant or the previous vowel's release cannot extend the selected span.
+        active = clean & (level >= peak_db - 16.)
+        first = last = peak
+        while first > lo and active[first - 1]:
+            first -= 1
+        while last < hi and active[last + 1]:
+            last += 1
+        if peak - first < 2 or last - peak < 2:
+            continue
+        a = times[first]
+        b = times[last] + width / rate
+        center = times[peak] + width / (2 * rate)
+        if b - a < .15 or start - b > .32 or start - center < .15:
+            continue
+        if b - a > .45:
+            a = max(a, min(center - .22, b - .44))
+            b = a + .44
+        span = slice(first, last + 1)
+        dominant = float(np.median(ratio[span]))
+        if dominant < .50 or np.percentile(tonal[span], 80) > .26 or np.median(mid[span]) < .10:
+            continue
+        confidence = min(1., .55 + .7 * (dominant - .50) + .01 * min(20., contrast - 8.))
+        candidates.append({'start': round(float(a), 6), 'end': round(float(b), 6),
+                           'confidence': round(float(confidence), 3), 'peak_db': round(peak_db, 2)})
+    return max(candidates, key=lambda row: (row['confidence'], row['end'] - row['start']), default=None)
+
+
+def detect_breaths(audio_path, intervals, *, rmvpe_pitch=None, side_mid_db=None, phonemes=None):
+    """Detect unvoiced inhalations before phrases, including a possible first pickup."""
     import numpy as np
     import soundfile as sf
-    from scipy.ndimage import gaussian_filter1d
-    from vwa.analysis.vocal_analyzer import _wetness
     from vwa.app.common import native_path
 
-    if side_mid_db is not None and (not math.isfinite(side_mid_db) or side_mid_db > -12.):
+    if side_mid_db is not None and not math.isfinite(side_mid_db):
         return []
     notes = sorted((a, b) for a, b in intervals if 0 <= a < b < math.inf)
     if not notes:
         return []
     audio, rate = sf.read(native_path(audio_path), dtype='float64', always_2d=True)
     if rate < 12000 or not len(audio) or not np.isfinite(audio).all():
-        return []
-    if side_mid_db is None and _wetness(audio) > -12.:
         return []
     if rmvpe_pitch is not None:
         pitch = np.asarray(rmvpe_pitch.midi_pitch)
@@ -244,72 +300,38 @@ def detect_breaths(audio_path, intervals, *, rmvpe_pitch=None, side_mid_db=None)
         if pitch.ndim != 1 or voiced.shape != pitch.shape or not math.isfinite(step) or step <= 0.:
             return []
         voiced_times = np.flatnonzero(voiced) * step
-    else:
-        voiced_times = np.empty(0)
-        step = .01
     width, hop_samples = round(.025 * rate), round(.01 * rate)
-    hop = hop_samples / rate
-    frequency = np.fft.rfftfreq(width, 1. / rate)
-    band = (frequency >= 1200.) & (frequency <= 7500.)
-    audible = frequency >= 100.
     window = np.hanning(width)
+    phones = sorted((row['start'], row['end']) for row in phoneme_spans(phonemes))
     events = []
     previous_end = 0.
     for start, end in notes:
-        left = math.ceil(max(previous_end, start - .65) * rate)
-        right = min(len(audio), math.floor((start - .02) * rate))
+        left = math.ceil(max(previous_end + .01, start - .80) * rate)
+        right = min(len(audio), math.floor((start - .055) * rate))
         previous_end = max(previous_end, end)
-        if right - left < round(.18 * rate):
+        if right - left < round(.17 * rate) or start > len(audio) / rate:
             continue
-        segment = audio[left:right]
-        # Aggregate spectral and RMS energy in the power domain so wide or anti-phase stereo breaths do not cancel.
-        channel_windows = np.lib.stride_tricks.sliding_window_view(segment, width, axis=0)[::hop_samples]
-        power = (abs(np.fft.rfft(channel_windows * window, axis=2)) ** 2).mean(axis=1)
-        power_sum = np.maximum(power[:, audible].sum(axis=1), 1e-20)
-        ratio = power[:, band].sum(axis=1) / power_sum
-        tonal = power[:, audible].max(axis=1) / power_sum
-        amplitude = 10. * np.log10(np.maximum(np.mean(channel_windows ** 2, axis=(1, 2)), 1e-12))
-        level = gaussian_filter1d(amplitude, .012 / hop, mode='nearest')
-        peak = int(np.argmax(level))
-        peak_db = float(level[peak])
-        left_floor = float(np.min(level[:peak + 1])) if peak > 0 else float(level[0])
-        right_floor = float(np.min(level[peak:])) if peak + 1 < len(level) else float(level[-1])
-        prom_min = min(peak_db - left_floor, peak_db - right_floor)
-        prom_max = max(peak_db - left_floor, peak_db - right_floor)
-        if peak_db < -58. or prom_min < 2.5 or prom_max < 8. or (peak_db - float(np.percentile(level, 10))) < 5.:
+        times = (left + np.arange(0, right - left - width + 1, hop_samples)) / rate
+        blocked = np.zeros(len(times), dtype=bool)
+        if rmvpe_pitch is not None:
+            blocked |= np.searchsorted(voiced_times, times) != np.searchsorted(voiced_times, times + width / rate)
+        for a, b in phones:
+            if a >= start:
+                break
+            if b > times[0]:
+                blocked |= (times < b) & (times + width / rate > a)
+        if blocked.all():
             continue
-        activity = level >= max(-75., peak_db - 19.)
-        inactive = np.flatnonzero(~activity)
-        first = int(max(inactive[inactive < peak], default=-1)) + 1
-        last = int(min(inactive[inactive > peak], default=len(level)))
-        if peak - first < 2 or last - peak < 3:
-            continue
-        a = (left + first * hop_samples) / rate
-        b = (left + (last - 1) * hop_samples + width) / rate
-        # Keep emitted breath spans within br-note limits by centering on the inhalation peak.
-        if b - a > .45:
-            peak_time = (left + peak * hop_samples + width / 2.) / rate
-            a = max(a, min(peak_time - .22, b - .44))
-            b = min(b, a + .44)
-            first = max(0, int(round((a * rate - left) / hop_samples)))
-            last = min(len(level), max(first + 1, int(round((b * rate - left - width) / hop_samples)) + 1))
-        if not .15 <= b - a <= .45:
-            continue
-        if len(voiced_times):
-            # Tolerate minor adjacent-note edge bleed while rejecting genuinely voiced singing.
-            total_frames = max(1, round((b - a) / step))
-            total_voiced = int(np.count_nonzero((voiced_times >= a) & (voiced_times < b)))
-            inner_a, inner_b = a + .025, b - .025
-            inner_frames = max(1, round(max(.02, inner_b - inner_a) / step))
-            inner_voiced = int(np.count_nonzero((voiced_times >= inner_a) & (voiced_times < inner_b)))
-            if total_voiced / total_frames > .20 or inner_voiced / inner_frames > .15:
-                continue
-        dominant = float(np.median(ratio[first:last]))
-        if dominant < .50 or float(np.percentile(tonal[first:last], 80)) > .26:
-            continue
-        confidence = min(1., .55 + .7 * (dominant - .50) + .01 * min(20., prom_max - 8.))
-        events.append({'start': round(a, 6), 'end': round(b, 6),
-                       'confidence': round(confidence, 3), 'peak_db': round(peak_db, 2)})
+        # Median frame power prevents a single plosive from setting the phrase level.
+        phrase = audio[round(start * rate):round((start + .35) * rate)]
+        count = len(phrase) // width
+        phrase_db = -120.
+        if count:
+            blocks = phrase[:count * width].reshape(count, -1)
+            phrase_db = 10. * math.log10(max(1e-12, np.median(np.mean(blocks ** 2, axis=1))))
+        event = _breath_in_gap(audio[left:right], rate, times, start, blocked, window, hop_samples, phrase_db)
+        if event and (not events or event['start'] - events[-1]['end'] >= 1.):
+            events.append(event)
     return events
 
 
@@ -317,19 +339,48 @@ def insert_svp_breath_notes(notes, breaths, clock, *, offset=0):
     """Return SVP notes with opt-in br events in unoccupied group-local time."""
     result = copy.deepcopy(list(notes))
     occupied = sorted((note['onset'], note['onset'] + note['duration'], note['pitch']) for note in result)
+    breath_onsets = {note['onset'] for note in result if note.get('lyrics') == 'br'}
     for event in sorted(breaths, key=lambda row: row['start']):
         start, end = event['start'], event['end']
         if not (0 <= start < end < math.inf and .15 - 1e-6 <= end - start <= .45 + 1e-6):
             continue
         a, b = clock.to_position(start) - offset, clock.to_position(end) - offset
-        if b <= a or any(a < stop and b > begin for begin, stop, _ in occupied):
+        if a < 0 or b <= a or any(a < stop and b > begin for begin, stop, _ in occupied):
             continue
-        following = next((pitch for begin, _, pitch in occupied if begin >= b), None)
-        if following is None:
+        index = bisect.bisect_left(occupied, (b,))
+        if index == len(occupied) or occupied[index][0] in breath_onsets or (
+                index and occupied[index - 1][0] in breath_onsets):
             continue
+        following = occupied[index][2]
         result.append({'onset': a, 'duration': b - a, 'pitch': following, 'lyrics': 'br'})
         bisect.insort(occupied, (a, b, following))
+        breath_onsets.add(a)
     return sorted(result, key=lambda note: note['onset'])
+
+
+def _write_breaths(vocals, proposals, reports, clock):
+    """Avoid doubling a much quieter copy of the same inhale in a separated backing stem."""
+    lead = []
+    rows = zip(vocals, proposals, reports, strict=True)
+    for track, proposal, report in sorted(rows, key=lambda row: row[2]['voice'] != 'lead'):
+        group = track['mainGroup']
+        offset = track.get('mainRef', {}).get('blickOffset', 0)
+        events = proposal.events['auto_breath']
+        if report['voice'] == 'backing':
+            events = [event for event in events if not any(
+                abs(event['start'] - other['start']) < .06 and abs(event['end'] - other['end']) < .06
+                and event['peak_db'] <= other['peak_db'] - 12. for other in lead)]
+            report['breath_diagnostics']['suppressed_lead_copies'] = len(proposal.events['auto_breath']) - len(events)
+            proposal.events['auto_breath'] = events
+        combined = insert_svp_breath_notes(group['notes'], events, clock, offset=offset)
+        original_onsets = {note['onset'] for note in group['notes']}
+        inserted = [note for note in combined if note['onset'] not in original_onsets]
+        if inserted:
+            group['notes'] = combined
+            if report['voice'] == 'lead':
+                onsets = {note['onset'] + offset for note in inserted}
+                lead.extend(event for event in events if clock.to_position(event['start']) in onsets)
+        report['inserted_breath_notes'] = inserted
 
 
 def _compensate_loudness(result, strength):
@@ -484,6 +535,16 @@ def _parameter_statuses(output, reports, requested):
     return reports
 
 
+def breath_pitch_sidecar(path, voice):
+    """Only associate a job's cached F0 with its corresponding stem."""
+    audio = Path(path)
+    if voice not in ('vocals', 'lead', 'backing') or audio.parent.name != 'audio' or audio.stem != voice:
+        return None
+    folder = audio.parent.parent / 'midi' / ('' if voice == 'vocals' else voice)
+    sidecar = folder / (voice + '.pitch.npz')
+    return sidecar if sidecar.is_file() else None
+
+
 def _resolve_breath_pitch(source, binding):
     """Reuse an already-measured RMVPE pitch object for voiced-breath exclusion without re-running inference."""
     if binding is not None:
@@ -497,14 +558,8 @@ def _resolve_breath_pitch(source, binding):
     if isinstance(source, dict) and source.get('pitch_path'):
         candidates.append(Path(source['pitch_path']))
     if isinstance(source, dict) and source.get('path'):
-        audio_path = Path(source['path'])
-        voice = str(source.get('voice') or '')
-        job_root = audio_path.parent.parent if audio_path.parent.name == 'audio' else None
-        if job_root is not None and (job_root / 'midi').is_dir():
-            if voice == 'vocals':
-                candidates.append(job_root / 'midi/vocals.pitch.npz')
-            elif voice in ('lead', 'backing'):
-                candidates.append(job_root / 'midi' / voice / f'{voice}.pitch.npz')
+        if sidecar := breath_pitch_sidecar(source['path'], source.get('voice')):
+            candidates.append(sidecar)
     for sidecar in candidates:
         if sidecar.is_file():
             try:
@@ -549,7 +604,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
         intervals = [(clock.to_seconds(note['onset'] + offset),
                       clock.to_seconds(note['onset'] + note['duration'] + offset)) for note in group['notes']]
         phonemes = None
-        if requested or phoneme_timing:
+        if requested or phoneme_timing or auto_breath:
             phonemes = load_job_phonemes(source['path'], source['voice'], report_path=source.get('phoneme_report'))
         result = (analyze(source['path'], intervals, strength, cancel, preserve_samples=True, phonemes=phonemes) if dynamics else
                   {'status': 'skipped', 'reason': 'disabled', 'points': []})
@@ -633,23 +688,15 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
             result['phoneme_timing_notes'] = changed
         if auto_breath:
             cancel()
-            first_end = min((b for _, b in intervals), default=math.inf)
             breath_pitch, breath_pitch_source = _resolve_breath_pitch(source, binding)
-            breaths = [
-                row for row in detect_breaths(source['path'], intervals, rmvpe_pitch=breath_pitch)
-                if row['start'] >= first_end
-            ]
+            breaths = detect_breaths(source['path'], intervals, rmvpe_pitch=breath_pitch, phonemes=phonemes)
             proposed.events['auto_breath'] = breaths
-            combined = insert_svp_breath_notes(group['notes'], breaths, clock, offset=offset)
-            original_onsets = {note['onset'] for note in group['notes']}
-            inserted = [note for note in combined if note['onset'] not in original_onsets]
-            if inserted:
-                group['notes'] = combined
-            result['inserted_breath_notes'] = inserted
             result['breath_diagnostics'] = {
                 'voiced_exclusion_used': breath_pitch is not None,
                 'pitch_source': breath_pitch_source,
             }
+    if auto_breath:
+        _write_breaths(vocals, expression.tracks, reports, clock)
     if finalize:
         from vwa.tuning.tuning_expression_helpers import finalize_expression
         density = finalize_expression(output, mode=density_mode, cancel=cancel,
@@ -674,7 +721,7 @@ def apply_project(data, sources, strength=.6, cancel=lambda: None, *, dynamics=T
               'expression_proposal': expression.summary(),
               'capability_negotiation': negotiate_expression(expression, capabilities, requested=wanted, written=written),
               'expression_density': density, 'deferred': deferred,
-              'scope': 'svp_expression' if timbre else 'svp_loudness', 'parameters':
+              'scope': 'svp_expression' if timbre or auto_breath or phoneme_timing else 'svp_loudness', 'parameters':
               requested, 'tracks': reports}
     return output, result
 

@@ -321,14 +321,14 @@ class PreparationDraft:
             fields['injection_standard_vpr'] = False
         if name == 'export_pitch':
             fields['expression_tier'] = 'pitch_only' if value else 'notes_only'
-        if name in workflow.REFERENCE_FLAGS:
+        if name in workflow.REFERENCE_SELECTIONS:
             if value:
                 fields['expression_tier'] = 'full_reference'
             elif fields.get('expression_tier') == 'full_reference' and not any(
-                fields.get(key) for key in workflow.REFERENCE_FLAGS
+                fields.get(key) for key in workflow.REFERENCE_SELECTIONS
             ):
                 fields['expression_tier'] = 'pitch_only'
-        if name in ('expression_tier', 'export_pitch', *workflow.REFERENCE_FLAGS):
+        if name in ('expression_tier', 'export_pitch', *workflow.REFERENCE_SELECTIONS):
             fields.update(workflow.expression_options(fields))
         if name == 'backing_lyrics':
             return replace(self, fields=fields, backing_reference=None, revision=self.revision + 1)

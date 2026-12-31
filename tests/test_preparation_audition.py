@@ -461,7 +461,8 @@ def check_breath(folder):
     events = detect_breaths(source, notes)
     assert len(events) == 1 and .70 < events[0]['start'] < .85, events
     assert .15 <= events[0]['end'] - events[0]['start'] <= .45 and events[0]['end'] < 1.14
-    assert detect_breaths(source, notes, side_mid_db=-11.99) == []
+    # Stereo width alone cannot veto an isolated burst. Diffuse noise below still must fail.
+    assert detect_breaths(source, notes, side_mid_db=-11.99) == events
     assert detect_breaths(source, [(0., 1.00), notes[1]]) == []
     pitch = PitchResult(.01, np.full(200, 65.), np.ones(200, bool))
     assert detect_breaths(source, notes, rmvpe_pitch=pitch) == []

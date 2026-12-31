@@ -9,7 +9,7 @@ from vwa.preparation.preparation_languages import (
 from vwa.preparation.separation_artifacts import DEFAULT_PARTITION_POLICY, PARTITION_POLICIES, resolve_suppress_shared_notes
 from vwa.tuning import style_catalog
 from vwa.tuning.harmony_generator import AUTO_HARMONY_MODES
-from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, reference_detail_options
+from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, REFERENCE_DETAIL_FLAGS, reference_detail_options
 from vwa.preparation.workflow_graph import default_graph, validate_graph
 
 EXPRESSION_TIERS = ('notes_only', 'pitch_only', 'full_reference')
@@ -20,6 +20,7 @@ REFERENCE_FLAGS = (
     'reference_dynamics', 'reference_tension', 'reference_breathiness', 'reference_voicing',
     'reference_falsetto',
 )
+REFERENCE_SELECTIONS = (*REFERENCE_FLAGS, *REFERENCE_DETAIL_FLAGS)
 
 
 def expression_options(options):
@@ -27,10 +28,12 @@ def expression_options(options):
     tier = options.get('expression_tier')
     pitch = options.get('export_pitch', True)
     flags = {key: options.get(key, False) for key in REFERENCE_FLAGS}
+    details = reference_detail_options(options)
+    detail_selected = any(details[key] for key in REFERENCE_DETAIL_FLAGS)
     if type(pitch) is not bool or any(type(flag) is not bool for flag in flags.values()):
         raise ValueError('工程导出参数无效。')
     if tier is None:
-        tier = 'full_reference' if any(flags.values()) else 'pitch_only' if pitch else 'notes_only'
+        tier = 'full_reference' if any(flags.values()) or detail_selected else 'pitch_only' if pitch else 'notes_only'
     if tier not in EXPRESSION_TIERS:
         raise ValueError('选项无效。')
     strength = options.get('dynamics_strength', .6)
@@ -39,23 +42,23 @@ def expression_options(options):
         raise ValueError('参考强度必须是 0 到 1 之间的有限数值。')
     if tier != 'full_reference':
         resolved_flags = dict.fromkeys(REFERENCE_FLAGS, False)
-    elif any(flags.values()):
+    elif any(flags.values()) or (detail_selected and (
+            options.get('expression_tier') is None or any(key in options for key in REFERENCE_FLAGS))):
+        # Explicitly unchecked curves stay off. A tier-only request still gets its full defaults.
         resolved_flags = flags
     else:
         resolved_flags = dict.fromkeys(REFERENCE_FLAGS, True)
     return {'expression_tier': tier, 'export_pitch': tier != 'notes_only',
             'dynamics_strength': float(strength),
-            **reference_detail_options(options),
+            **details,
             **resolved_flags}
 
 
 def requires_world(options):
     if options.get('target') == 'separation' or not options.get('project_formats'):
         return False
-    tier = options.get('expression_tier')
-    if tier is None:
-        tier = expression_options(options)['expression_tier']
-    return tier == 'full_reference' or bool(options.get('reference_mouth_opening'))
+    resolved = expression_options(options)
+    return any(resolved[key] for key in REFERENCE_FLAGS) or resolved['reference_mouth_opening']
 
 
 DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi', 'yue_lyric_mode': 'hanzi',

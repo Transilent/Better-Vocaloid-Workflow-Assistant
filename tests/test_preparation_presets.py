@@ -314,6 +314,17 @@ class PreparationPresetTests(unittest.TestCase):
         self.assertEqual(draft.view['expression_tier'], 'pitch_only')
         self.assertTrue(draft.view['export_pitch'])
 
+    def test_breath_alone_keeps_reference_mapping_enabled(self):
+        from vwa.preparation.workflow import requires_world
+        draft = preparation.PreparationDraft().edit('expression_tier', 'pitch_only')
+        draft = draft.edit('reference_auto_breath', True)
+        self.assertEqual(draft.view['expression_tier'], 'full_reference')
+        self.assertFalse(any(draft.view[key] for key in REFERENCE_FLAGS))
+        self.assertFalse(requires_world({**draft.view, 'project_formats': ['svp']}))
+        draft = draft.edit('reference_dynamics', True).edit('reference_dynamics', False)
+        self.assertEqual(draft.view['expression_tier'], 'full_reference')
+        self.assertEqual(draft.edit('reference_auto_breath', False).view['expression_tier'], 'pitch_only')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

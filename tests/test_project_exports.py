@@ -514,12 +514,22 @@ class ProjectExportsTests(unittest.TestCase):
             (job / 'midi').mkdir()
             (job / 'request.json').write_text('{"language":"zh"}', encoding='utf-8')
             time = np.arange(12 * 24000) / 24000
-            sf.write(job / 'audio/vocals.wav', (.14 + .09 * np.sin(2.1 * time)) * np.sin(2 * np.pi * 262 * time), 24000)
+            from scipy.signal import butter, sosfiltfilt
+            signal = (.14 + .09 * np.sin(2.1 * time)) * np.sin(2 * np.pi * 262 * time)
+            signal[(time < .94) | ((time >= 7.) & (time < 8.94))] = 0.
+            noise = sosfiltfilt(butter(6, [1200, 4500], fs=24000, btype='bandpass', output='sos'),
+                                np.random.default_rng(750).standard_normal(len(time)))
+            for onset in (.55, 8.55):
+                mask = (time >= onset) & (time < onset + .30)
+                signal[mask] = .04 * noise[mask] * np.hanning(mask.sum())
+            sf.write(job / 'audio/vocals.wav', signal, 24000)
             notes = [SimpleNamespace(onset=a, offset=b, pitch=60, lyric=lyric)
                      for a, b, lyric in ((1, 4, '你'), (4, 7, '好'), (9, 11, '呀'))]
             grid = np.arange(600) * .02
             pitch = (60.26 + .04 * np.sin(np.arange(1200) * .04)).astype('float32')
-            measure = RmvpeResult(.01, pitch, np.ones(1200, dtype=bool))
+            voiced = np.ones(1200, dtype=bool)
+            voiced[:94] = voiced[700:894] = False
+            measure = RmvpeResult(.01, pitch, voiced)
             save_ustx(notes, job / 'midi/vocals.ustx', tempo=120,
                       rmvpe_result=measure)
             save_pitch(job / 'midi/vocals.pitch.npz', measure)
@@ -600,7 +610,6 @@ class ProjectExportsTests(unittest.TestCase):
 
             opt_in = {**request, 'stabilize_pitch_intonation': False, 'reference_phoneme_timing': True,
                       'reference_mouth_opening': True, 'reference_auto_breath': True}
-            breath = {'start': 8.5, 'end': 8.7, 'confidence': .8}
             from vwa.tuning.vocal_timbre import analyze as measure_timbre
 
             def measure_with_mouth(path, notes, strength, channels, *args, **kwargs):
@@ -610,9 +619,7 @@ class ProjectExportsTests(unittest.TestCase):
                     report['parameters']['mouthOpening'] = {'status': 'applied', 'points': [[1., 0.], [2., .13], [4., 0.]]}
                 return report
 
-            with patch('vwa.tuning.vocal_timbre.analyze', side_effect=measure_with_mouth), patch(
-                'vwa.tuning.vocal_expression.detect_breaths', return_value=[breath, {**breath, 'start': 1.3, 'end': 1.5}]
-            ):
+            with patch('vwa.tuning.vocal_timbre.analyze', side_effect=measure_with_mouth):
                 advanced = export_job(job, opt_in)
             assert advanced['base_outputs'] == result['base_outputs']
             assert {fmt: file_hash(job / name) for fmt, name in advanced['base_outputs'].items()} == base_hashes
@@ -621,11 +628,12 @@ class ProjectExportsTests(unittest.TestCase):
             rendered = advanced_project.data['tracks'][0]['mainGroup']
             assert rendered['parameters']['pitchDelta'] == rebuilt.data['tracks'][0]['mainGroup']['parameters']['pitchDelta']
             assert rendered['parameters']['mouthOpening']['points']
-            assert [n['lyrics'] for n in rendered['notes']] == ['你', '好', 'br', '呀']
-            assert rendered['notes'][0]['attributes']['phonemeDuration'][0] > 1.
-            assert rendered['notes'][0]['attributes']['phonemeStrength'][0] > 1.
-            assert rendered['notes'][0]['attributes']['dur'] == rendered['notes'][0]['attributes']['phonemeDuration']
-            assert rendered['notes'][0]['attributes']['strength'] == rendered['notes'][0]['attributes']['phonemeStrength']
+            assert [n['lyrics'] for n in rendered['notes']] == ['br', '你', '好', 'br', '呀']
+            attributes = rendered['notes'][1]['attributes']
+            assert attributes['phonemeDuration'][0] > 1.
+            assert attributes['phonemeStrength'][0] > 1.
+            assert attributes['dur'] == attributes['phonemeDuration']
+            assert attributes['strength'] == attributes['phonemeStrength']
             advanced_handoff = tuning_workflow.prepared_reference_handoff(job, source, [0])
             rebase = tuning_workflow.reference_snapshot(
                 advanced_project, {**options, 'stabilize_pitch_intonation': False}, advanced_handoff)
@@ -639,6 +647,39 @@ class ProjectExportsTests(unittest.TestCase):
             assert [tuple(note[key] for key in identity) for note in rebased_notes] == [
                 tuple(note[key] for key in identity) for note in clean.data['tracks'][0]['mainGroup']['notes']]
 
+            from vwa.formats.export_receipts import project_signatures
+            from vwa.preparation.workflow import REFERENCE_FLAGS
+            only = {**request, **dict.fromkeys(REFERENCE_FLAGS, False), 'project_formats': ['svp'],
+                    'reference_auto_breath': True}
+            for version in ('sv1_compat', 'sv2_native'):
+                only['svp_version'] = version
+                prepared = export_job(job, only)
+                assert prepared['reference_handoff']['tracks'][0]['applied_controls'] == ['auto_breath']
+                snapshot = read_source(source)
+                group = snapshot.data['tracks'][0]['mainGroup']
+                assert [n['lyrics'] for n in group['notes']] == ['br', '你', '好', 'br', '呀']
+                handoff = tuning_workflow.prepared_reference_handoff(job, source, [0])
+                before = tuning_workflow.reference_snapshot(snapshot, options, handoff)
+                assert before.data['tracks'][0]['mainGroup']['notes'] == [
+                    n for n in group['notes'] if n['lyrics'] != 'br']
+            legacy = {key: value for key, value in only.items() if key not in ('expression_tier', 'prepare_only')}
+            disabled = {**legacy, 'reference_auto_breath': False}
+            for feature in ('reference_auto_breath', 'reference_phoneme_timing', 'reference_mouth_opening'):
+                assert project_signatures(job, disabled) != project_signatures(job, {**disabled, feature: True})
+            from vwa.tuning.tuning_plan_core import settings as tuning_settings
+            tuning = tuning_settings({**options, 'reference_auto_breath': True})
+            dependencies = tuning_workflow._dependencies(tuning, 'svp')
+            signature = project_signatures(job, legacy)
+            sidecar = job / 'midi/vocals.pitch.npz'
+            original_pitch = sidecar.read_bytes()
+            try:
+                save_pitch(sidecar, RmvpeResult(.01, pitch, np.ones_like(voiced)))
+                assert project_signatures(job, legacy) != signature
+                assert tuning_workflow._dependencies(tuning, 'svp') != dependencies
+            finally:
+                sidecar.write_bytes(original_pitch)
+            export_job(job, legacy)
+            assert sum(n['lyrics'] == 'br' for n in read_source(source).data['tracks'][0]['mainGroup']['notes']) == 2
             export_job(job, {**request, 'dynamics_strength': .8})
 
             # Existing written curves remain readable when the immutable baseline is
