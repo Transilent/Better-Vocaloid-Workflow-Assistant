@@ -579,9 +579,15 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
 
     def test_icon_provider_renders_and_caches_icons(self):
         from PySide6.QtCore import QSize
-        from vwa.ui.quick_icon_provider import VwaIconProvider, _render_icon_cached
+        from vwa.ui.quick_icon_provider import VwaIconProvider, _render_icon_cached, load_icon_catalog
 
         _render_icon_cached.cache_clear()
+        load_icon_catalog.cache_clear()
+        viewbox, paths, fills = load_icon_catalog(str(SRC / 'quick_ui/core/IconPaths.js'))
+        self.assertEqual(viewbox, 256)
+        self.assertGreaterEqual(len(paths), 120)
+        self.assertGreaterEqual(len(fills), 120)
+        self.assertNotEqual(paths['palette'], paths['sun'])
         provider = VwaIconProvider(APP)
         out_size = QSize()
         img1 = provider.requestImage('nav_tuning/ff58b4ff', out_size, QSize(36, 36))
@@ -589,11 +595,20 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         self.assertEqual(img1.width(), 36)
         self.assertEqual(img1.height(), 36)
         # Ensure non-transparent pixels were drawn
-        arr = np.frombuffer(img1.constBits(), dtype=np.uint8)
-        self.assertGreater(int(arr.max()), 0)
+        arr1 = np.frombuffer(img1.constBits(), dtype=np.uint8).copy()
+        self.assertGreater(int(arr1.max()), 0)
         img2 = provider.requestImage('nav_tuning/ff58b4ff', out_size, QSize(36, 36))
         self.assertEqual(img2.width(), 36)
         self.assertGreaterEqual(_render_icon_cached.cache_info().hits, 1)
+        # Enriched /active duotone variant increases interior opacity fill cleanly
+        img_active = provider.requestImage('nav_tuning/ff58b4ff/active', out_size, QSize(36, 36))
+        arr_active = np.frombuffer(img_active.constBits(), dtype=np.uint8).copy()
+        self.assertGreater(int(arr_active.sum()), int(arr1.sum()))
+        # Spot-check every registered glyph renders non-empty pixels without SVG errors
+        for glyph_name in paths:
+            rendered = provider.requestImage(f'{glyph_name}/ffffffff', out_size, QSize(24, 24))
+            bits = np.frombuffer(rendered.constBits(), dtype=np.uint8)
+            self.assertGreater(int(bits.max()), 0, f'Glyph {glyph_name!r} rendered blank')
 
     def test_spectrum_log_frequency_db_projection_and_invalid_inputs(self):
         from vwa.ui.quick_audio_graphs import MixdownSpectrumItem

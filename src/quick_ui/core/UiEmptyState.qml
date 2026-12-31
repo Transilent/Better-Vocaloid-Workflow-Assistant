@@ -14,13 +14,16 @@ ColumnLayout {
 
     UiG2Rect {
         Layout.alignment: Qt.AlignHCenter
-        width: 54; height: 54; radius: width / 2
-        fillColor: empty.theme.bgRaised
+        width: 56; height: 56; radius: empty.theme.radiusLg
+        fillColor: empty.theme.surfaceCard
+        borderWidth: 1
+        borderColor: empty.theme.surfaceBorderSubtle
         UiGlyph {
             anchors.centerIn: parent
-            width: 32; height: 32
+            width: 30; height: 30
             glyph: empty.glyph
-            tint: empty.theme.muted
+            tint: empty.theme.accent
+            active: true
         }
     }
     Text {

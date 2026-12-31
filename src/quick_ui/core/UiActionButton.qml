@@ -317,7 +317,11 @@ Button {
                 : Math.round((parent.height - height) / 2)
             width: parent.leadingSize
             height: parent.leadingSize
-            sourceComponent: UiGlyph { glyph: control.leadingGlyph; tint: control.contentItem.leadingInk }
+            sourceComponent: UiGlyph {
+                glyph: control.leadingGlyph
+                tint: control.contentItem.leadingInk
+                active: control.selected || control.primary
+            }
         }
         Text {
             id: label
@@ -375,7 +379,11 @@ Button {
             width: parent.implicitWidth
             height: parent.implicitHeight
             active: control.glyph.length > 0
-            sourceComponent: UiGlyph { glyph: control.glyph; tint: control.contentItem.ink }
+            sourceComponent: UiGlyph {
+                glyph: control.glyph
+                tint: control.contentItem.ink
+                active: control.selected || control.primary
+            }
         }
         Loader {
             objectName: control.disclosure >= 0 ? "disclosureIndicator" : ""

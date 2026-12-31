@@ -4,6 +4,7 @@ Item {
     id: icon
     required property string glyph
     required property color tint
+    property bool active: false
     implicitWidth: 18
     implicitHeight: 18
 
@@ -19,7 +20,9 @@ Item {
         id: img
         anchors.fill: parent
         visible: icon.glyph.length > 0 && status !== Image.Error
-        source: icon.glyph.length > 0 ? ("image://vwa-icon/" + icon.glyph + "/" + icon.hexTint(icon.tint)) : ""
+        source: icon.glyph.length > 0
+            ? ("image://vwa-icon/" + icon.glyph + "/" + icon.hexTint(icon.tint) + (icon.active ? "/active" : ""))
+            : ""
         sourceSize.width: Math.max(24, Math.ceil(Math.max(icon.width, icon.implicitWidth) * 2))
         sourceSize.height: Math.max(24, Math.ceil(Math.max(icon.height, icon.implicitHeight) * 2))
         fillMode: Image.PreserveAspectFit
