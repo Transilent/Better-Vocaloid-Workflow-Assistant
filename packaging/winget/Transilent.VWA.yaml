@@ -3,7 +3,7 @@
 # Synchronized via tools/release_gate.py (--mode sync-version) and tools/release_orchestrator.py (--update-winget).
 
 PackageIdentifier: Transilent.VWA
-PackageVersion: 4.3.0
+PackageVersion: 4.3.1
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.6.0
