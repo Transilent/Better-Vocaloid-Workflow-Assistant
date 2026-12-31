@@ -10,7 +10,6 @@ import "core/liquidGlassSpring.js" as LiquidSpring
 // (zero idle GPU capture, 2-frame cold/font warmup) and dual-entry Song Hub card.
 Rectangle {
     id: sidebar
-    readonly property bool glassHost: true
     objectName: "shellSidebar"
     property QtObject theme: VwaTheme
     required property var shell
@@ -92,7 +91,9 @@ Rectangle {
     property real navPillScaleY: 1.0
     property bool navSyncScheduled: false
     property bool navSyncAnimate: false
-    // Warm the capture only during flight. The rest pill owns no texture.
+    // First-frame / content-change warmup for the Liquid Glass lens. While
+    // this is non-zero the ShaderEffectSource stays live, then it flushes
+    // one final cached snapshot before returning to zero-idle capture.
     property int navGlassWarmupFrames: 0
     readonly property bool navLiquidActive: Boolean(
         theme.backdropBlurEnabled
@@ -193,7 +194,7 @@ Rectangle {
     }
 
     function scheduleNavGlassSnapshot() {
-        if (!sidebar.navLiquidActive || !sidebar.navMotionActive)
+        if (!sidebar.navLiquidActive)
             return
         sidebar.navGlassWarmupFrames = 2
     }
@@ -241,8 +242,8 @@ Rectangle {
                 pressed || Math.abs(sidebar._animNavY - sidebar.navTargetY) > 1,
                 sidebar.navTargetY,
                 false,
-                1.06,
-                1.04
+                1.10,
+                1.06
             )
             sidebar._animNavY = step.x
             sidebar.navPillPress = step.press
@@ -250,7 +251,7 @@ Rectangle {
             sidebar.navPillScaleY = step.scaleX
             if (step.settled) {
                 sidebar.navMotionActive = false
-                sidebar.navGlassWarmupFrames = 0
+                sidebar.scheduleNavGlassSnapshot()
             }
         }
     }
@@ -267,19 +268,6 @@ Rectangle {
             if (sidebar.navGlassWarmupFrames === 0)
                 sidebar.finishNavGlassWarmup()
         }
-    }
-
-    // Keep the rest fill outside the lens capture, behind labels and icons.
-    UiG2Rect {
-        objectName: "sidebarNavRestPill"
-        visible: sidebar.activeNavItem !== null && width > 0 && height > 0
-        x: sidebar.navTargetX
-        y: sidebar.navPillY
-        width: sidebar.navTargetW
-        height: sidebar.navTargetH
-        radius: sidebar.theme.radiusMd
-        fillColor: sidebar.theme.selected
-        opacity: 1 - sidebar.navPillPress
     }
 
     Item {
@@ -455,10 +443,18 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 implicitHeight: sidebar.shell.compact ? 68 : 34
-                radius: sidebar.shell.compact ? sidebar.theme.radiusMd : sidebar.theme.radiusLg
+                radius: sidebar.shell.compact ? sidebar.theme.radiusMd : height / 2
                 fillColor: sidebar.theme.glassPill
                 borderWidth: 1
                 borderColor: sidebar.theme.glassBorderSubtle
+                Rectangle {
+                    visible: sidebar.theme.glassEnabled
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.leftMargin: Math.min(parent.radius, parent.width / 3)
+                    anchors.rightMargin: Math.min(parent.radius, parent.width / 3)
+                    anchors.topMargin: 1
+                    height: 1; color: sidebar.theme.glassSpecular
+                }
                 RowLayout {
                     visible: !sidebar.shell.compact
                     anchors.fill: parent
@@ -556,11 +552,13 @@ Rectangle {
     }
 
     // Real-time Liquid Glass lens overlay for the active navigation item.
+    // Stays mounted with zero idle live capture so rest keeps a crisp translucent
+    // glass capsule (uStaticGlass = 0.42) and press/slide surges instantaneously to full
+    // optical refraction + dispersion without cold FBO mount flicker.
     Loader {
         id: sidebarNavGlassLoader
         objectName: "sidebarNavLiquidGlassLoader"
-        active: sidebar.navLiquidActive && sidebar.navMotionActive
-        opacity: sidebar.navPillPress
+        active: sidebar.navLiquidActive
         anchors.fill: parent
         z: 5
         onLoaded: {
@@ -616,16 +614,18 @@ Rectangle {
                 )
                 readonly property point uPillScale: Qt.point(sidebar.navPillScaleX, sidebar.navPillScaleY)
                 readonly property real uRadius: sidebar.theme.radiusMd
-                readonly property real uStaticGlass: 0.0
+                readonly property real uStaticGlass: 0.55
                 readonly property real uPress: sidebar.navPillPress
-                readonly property real uLensH: sidebar.theme.glassLensHeight * 0.9
-                readonly property real uLensA: sidebar.theme.glassLensAmplitude * 0.85
-                readonly property real uChroma: sidebar.theme.glassChromaStrength * 0.8
-                readonly property real uHighlightAlpha: sidebar.theme.glassRimStrength * (sidebar.theme.dark ? 0.92 : 0.88)
+                readonly property real uLensH: sidebar.theme.glassLensHeight * 1.05
+                readonly property real uLensA: sidebar.theme.glassLensAmplitude * 1.05
+                readonly property real uChroma: sidebar.theme.glassChromaStrength * 1.05
+                readonly property real uHighlightAlpha: sidebar.theme.glassRimStrength * (sidebar.theme.dark ? 0.96 : 0.90)
                 readonly property real uDark: sidebar.theme.dark ? 1.0 : 0.0
                 readonly property point uLight: sidebar.theme.glassLightDir
                 readonly property color uTint: sidebar.theme.dark
-                    ? Qt.rgba(0.46, 0.40, 0.82, sidebar.theme.richGlass ? 0.30 : 0.24)
+                    ? (sidebar.theme.prismFrost
+                        ? Qt.rgba(0.42, 0.54, 0.86, sidebar.theme.richGlass ? 0.28 : 0.22)
+                        : Qt.rgba(0.46, 0.40, 0.82, sidebar.theme.richGlass ? 0.30 : 0.24))
                     : Qt.rgba(1.0, 1.0, 1.0, sidebar.theme.richGlass ? 0.72 : 0.80)
                 readonly property color uAccentTint: Qt.rgba(
                     sidebar.theme.accent.r, sidebar.theme.accent.g, sidebar.theme.accent.b,
@@ -666,8 +666,7 @@ Rectangle {
                 theme: sidebar.theme
                 quiet: true
                 borderlessSelected: true
-                onGlass: true
-                liquidSelected: true
+                liquidSelected: sidebar.navLiquidActive
                 leftAligned: !sidebar.shell.compact
                 navIndicator: true
                 stackedIcon: sidebar.shell.compact

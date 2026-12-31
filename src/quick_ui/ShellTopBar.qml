@@ -102,7 +102,9 @@ Rectangle {
                 width: pipelineCapsule.activePillW
                 height: pipelineCapsule.height - 6
                 radius: height / 2
-                fillColor: topBar.theme.selected
+                fillColor: topBar.theme.glassEnabled ? topBar.theme.glassSelected : topBar.theme.selected
+                borderWidth: topBar.theme.glassEnabled ? 1 : 0
+                borderColor: topBar.theme.dark ? Qt.rgba(1, 1, 1, 0.14) : topBar.theme.selectedLine
                 Behavior on x {
                     enabled: pipelineCapsule.activePillReady && !topBar.theme.reduceMotion
                     NumberAnimation { duration: 165; easing.type: Easing.OutCubic }

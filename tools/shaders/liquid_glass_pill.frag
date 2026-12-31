@@ -220,7 +220,7 @@ void main() {
             glassBody = clamp(glassBody + vec3(0.18, 0.20, 0.28) * outerEdge * 0.44, 0.0, 1.0);
         }
 
-        vec4 pillPremul = mix(uTint, vec4(glassBody, 1.0), optics) * coverage;
+        vec4 pillPremul = vec4(glassBody * coverage, coverage);
         outColor = pillPremul + outColor * (1.0 - coverage);
     }
 

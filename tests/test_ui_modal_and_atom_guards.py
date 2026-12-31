@@ -90,15 +90,20 @@ class ModalGuards(unittest.TestCase):
         for path in QML.rglob('*.qml'):
             source = path.read_text(encoding='utf-8')
             if 'liquid_glass_pill.frag.qsb' in source:
-                mode = '1.0' if path.name == 'UiSegmentedControl.qml' else '0.0'
+                if path.name == 'UiSegmentedControl.qml':
+                    mode = '1.0'
+                elif path.name == 'ShellSidebar.qml':
+                    mode = '0.55'
+                else:
+                    mode = '0.0'
                 self.assertIn(f'property real uStaticGlass: {mode}', source, path)
         for name in ('UiComboBox', 'UiMenu', 'core/TextEditContextMenu'):
             source = (QML / f'{name}.qml').read_text(encoding='utf-8')
             self.assertIn('VwaTheme.matteMenu(', source)
             self.assertIn('? "elevated" : "glass"', source)
         sidebar = (QML / 'ShellSidebar.qml').read_text(encoding='utf-8')
-        self.assertIn('active: sidebar.navLiquidActive && sidebar.navMotionActive', sidebar)
-        self.assertIn('objectName: "sidebarNavRestPill"', sidebar)
+        self.assertIn('active: sidebar.navLiquidActive', sidebar)
+        self.assertIn('property real uStaticGlass: 0.55', sidebar)
 
     def test_modal_ownership(self):
         for path in QML.rglob('*.qml'):
