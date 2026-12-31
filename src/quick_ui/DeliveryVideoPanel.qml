@@ -413,6 +413,11 @@ UiCard {
                             onToggled: page.controller.edit("pv_still_zoom", checked)
                         }
                     }
+                    Loader {
+                        Layout.fillWidth: true
+                        active: stillSection.visible
+                        sourceComponent: DeliveryPreviewCard { page: videoPanel.page }
+                    }
                     Flow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: implicitHeight

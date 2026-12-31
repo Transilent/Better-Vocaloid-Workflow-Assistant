@@ -1,0 +1,59 @@
+"""Portable OTIO JSON with optional native validation and FCP 7 conversion."""
+from pathlib import Path
+
+from vwa.app.vwa_io import canonical_json
+
+
+def build_otio_timeline(stage_dir, clip, *, fps, alpha=None):
+    stage = Path(stage_dir)
+    folder = stage / 'timeline'
+    folder.mkdir()
+    rate = clip.clock.sample_rate
+
+    def time(frame):
+        return dict(OTIO_SCHEMA='RationalTime.1', rate=fps, value=frame * fps / rate)
+
+    def span(start, end):
+        return dict(OTIO_SCHEMA='TimeRange.1', start_time=time(start), duration=time(end - start))
+
+    def marker(name, color, start, end):
+        return dict(OTIO_SCHEMA='Marker.2', name=name, color=color, comment='', metadata={},
+                    marked_range=span(start, end))
+
+    markers = [marker(s.label, 'GREEN', s.start, s.end) for s in clip.sections]
+    markers.extend(marker(l.text, 'BLUE', l.start, l.end) for l in clip.lyrics)
+    markers.extend(marker('Beat', 'RED', b.frame, b.frame) for b in clip.beats)
+    tracks = []
+    duration = span(0, clip.clock.duration_frames)
+    for name, path in [('V1', 'artwork/Cover.png'), ('V2', alpha and alpha['path']),
+                       ('A1', 'audio/Master.wav'), ('A2', 'audio/Vocals.wav'),
+                       ('A3', 'audio/Instrumental.wav'), ('A4', 'audio/Backing.wav')]:
+        if not path or not (stage / path).is_file():
+            continue
+        muted = name in ('A2', 'A3', 'A4')
+        metadata = dict(muted=muted)
+        if name == 'V2' and alpha['preset'] == 'png_sequence':
+            metadata.update(sequence='Lyrics_%06d.png', frame_count=alpha['frame_count'])
+        ref = dict(OTIO_SCHEMA='ExternalReference.1', target_url='../' + path, available_range=duration,
+                   name=Path(path).name, metadata=metadata)
+        item = dict(OTIO_SCHEMA='Clip.2', name=Path(path).stem, source_range=duration, metadata=metadata,
+                    effects=[], markers=[], enabled=True, active_media_reference_key='DEFAULT_MEDIA',
+                    media_references={'DEFAULT_MEDIA': ref})
+        tracks.append(dict(OTIO_SCHEMA='Track.1', kind='Video' if name.startswith('V') else 'Audio',
+                           name=name, children=[item], effects=[], markers=[], metadata=metadata, enabled=not muted))
+    stack = dict(OTIO_SCHEMA='Stack.1', name='tracks', children=tracks, markers=markers, effects=[], metadata={})
+    payload = canonical_json(dict(OTIO_SCHEMA='Timeline.1', name='Song', metadata={}, global_start_time=time(0),
+                                  tracks=stack), pretty=True)
+    (folder / 'Song.otio').write_text(payload, encoding='utf-8')
+    try:
+        import opentimelineio as otio
+    except (ImportError, OSError):
+        return
+    timeline = otio.adapters.read_from_string(payload, adapter_name='otio_json')
+    if 'fcp_xml' in otio.adapters.available_adapter_names():
+        try:
+            xml = otio.adapters.write_to_string(timeline, adapter_name='fcp_xml')
+        except Exception:
+            clip.warnings.append('Optional FCP 7 XML conversion failed.')
+        else:
+            (folder / 'Song-fcp7.xml').write_text(xml, encoding='utf-8')

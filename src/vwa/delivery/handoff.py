@@ -2,6 +2,7 @@
 from dataclasses import replace
 import hashlib
 import itertools
+import json
 from pathlib import Path
 import re
 import shutil
@@ -10,6 +11,10 @@ import wave
 
 from vwa.app.vwa_io import canonical_json, file_hash, resilient_tempdir
 from vwa.delivery import handoff_subtitles as subs
+from vwa.delivery.handoff_ae import build_ae_composition
+from vwa.delivery.handoff_alpha import render_alpha_overlay
+from vwa.delivery.handoff_jianying import build_jianying_draft
+from vwa.delivery.handoff_otio import build_otio_timeline
 from vwa.delivery.choreography_sources import build_song_choreography
 from vwa.delivery.pv_sections import choreography_cues, slice_choreography_range, slice_cues_range
 from vwa.delivery.pv_still import ASPECT_DIMENSIONS, probe_sample_clock
@@ -20,6 +25,11 @@ Premiere / DaVinci Resolve / 剪映：导入 Lyrics.srt，与主音频起点对�
 After Effects (AE) / AviUtl2 / YMM4：导入音频和插画，按编辑器支持的脚本或插件读取字幕。
 ASS 保留排版，增强 LRC 保留逐字时间。CSV 供核对或脚本读取，帧号指音频采样帧。
 Keep the folders together. Place all tracks at the same origin. Check the project timecode before importing SRT.
+Run after-effects/BuildComposition.jsx from After Effects. The script embeds Composition.json data.
+Stems are muted. Enable the straight-alpha overlay only after hiding the editable text.
+Open timeline/Song.otio in a compatible editor. Check stem mutes before playback.
+Import PNGs as a sequence from frame 000000 using the manifest frame rate.
+Jianying drafts are experimental. Keep the original pack and relink media if needed.
 See manifest.json for the original sample range, hashes, and warnings.
 """
 
@@ -53,14 +63,14 @@ def _audio(source, target, left, right, clock, check):
         raise ValueError('Incorrect output frame count')
 
 
-def _cover(source, target):
+def _cover(source, target, ffmpeg_path):
     if source.suffix.lower() == '.png':
         shutil.copyfile(source, target)
         if file_hash(source) != file_hash(target):
             raise ValueError('Artwork copy failed')
     else:
         from vwa.app.common import load_config
-        subprocess.run([str(load_config()['ffmpeg']), '-nostdin', '-loglevel', 'error', '-i', str(source),
+        subprocess.run([str(ffmpeg_path or load_config()['ffmpeg']), '-nostdin', '-loglevel', 'error', '-i', str(source),
                         '-frames:v', '1', str(target)], check=True, timeout=60,
                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
@@ -80,13 +90,18 @@ def _markers(ir):
 def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, translation_cues=None,
                        start_frame=None, end_frame=None, cover_path=None, include_cover=True,
                        include_stems=False, stems=None, output_dir=None, cancel=None,
-                       aspect='16:9', lyric_style='karaoke'):
+                       aspect='16:9', lyric_style='karaoke', include_ae=True, include_otio=True,
+                       alpha_preset='none', alpha_fps=30, include_jianying_draft=False,
+                       jizura_ae_path=None, ffmpeg_path=None, progress=None):
     """Return the final directory after validating all staged payloads."""
     def check():
         if cancel and cancel():
             raise InterruptedError('Handoff cancelled')
 
     check()
+    if alpha_preset not in ('none', 'prores_4444', 'png_sequence') or alpha_fps not in (30, 60):
+        raise ValueError('Invalid handoff settings')
+    width, height = ASPECT_DIMENSIONS[aspect]
     mix = Path(mix_audio_path).resolve()
     root = Path(job_dir).resolve() if job_dir else mix.parent
     parent = Path(output_dir) if output_dir else root / 'delivery/handoff'
@@ -136,10 +151,9 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                 _audio(Path(source), path(name), left, right, ir.clock, check)
                 record(name, role)
         if include_cover and cover_path:
-            _cover(Path(cover_path), path('artwork/Cover.png'))
+            _cover(Path(cover_path), path('artwork/Cover.png'), ffmpeg_path)
             assets['cover'] = record('artwork/Cover.png', 'cover')
         if cues:
-            width, height = ASPECT_DIMENSIONS[aspect]
             ass = subs.render_karaoke_ass(cues, width=width, height=height, style_mode=lyric_style,
                                           translation_cues=translations, sample_rate=rate)
             write('subtitles/Lyrics.ass', ass, 'lyrics')
@@ -156,10 +170,53 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         clip = replace(clip, assets=assets, warnings=warnings,
                        lyrics=[replace(line, source=assets['lyrics']['path']) for line in clip.lyrics],
                        features={k: v for k, v in clip.features.items() if k == 'tempo' and isinstance(v, (int, float))})
+        duration = (right - left) / rate
+        alpha = draft = None
+        if alpha_preset != 'none':
+            if cues:
+                alpha = render_alpha_overlay(stage, ass, duration_seconds=duration, preset=alpha_preset,
+                                             fps=alpha_fps, width=width, height=height, ffmpeg_path=ffmpeg_path,
+                                             progress=progress, cancel=cancel)
+            else:
+                warnings.append('Skipped overlay without timed lyrics.')
+        check()
+        if include_otio:
+            build_otio_timeline(stage, clip, fps=alpha_fps, alpha=alpha)
+        if include_jianying_draft:
+            draft = build_jianying_draft(stage, master_audio=stage / master, duration_seconds=duration,
+                                         srt_path=stage / 'subtitles/Lyrics.srt' if cues else None,
+                                         cover_path=stage / 'artwork/Cover.png' if 'cover' in assets else None,
+                                         title=mix.stem, warnings=warnings)
+        if include_ae:
+            build_ae_composition(stage, clip, width=width, height=height, fps=alpha_fps,
+                                 translations=translations, alpha=alpha)
+            animation = Path(jizura_ae_path) if jizura_ae_path else root / 'delivery/jizura-ae.json'
+            if animation.is_file():
+                from vwa.delivery.jizura_studio import jizura_install_dir
+                try:
+                    data = json.loads(animation.read_bytes())
+                    if re.search(r'(?i)(?:[a-z]:[\\/]|file:|"(?:/|\\\\))', canonical_json(data)):
+                        raise ValueError('Private path')
+                except (ValueError, OSError):
+                    warnings.append('Skipped invalid or non-portable JIZURA animation.')
+                else:
+                    shutil.copyfile(animation, path('after-effects/JizuraAnimation.json'))
+                    script = next(jizura_install_dir().rglob('JIZURA_AE.jsx'), None)
+                    if script:
+                        shutil.copyfile(script, path('after-effects/JIZURA_AE.jsx'))
+        for folder in ('after-effects', 'timeline', 'overlays', 'jianying'):
+            for item in sorted((stage / folder).rglob('*')):
+                if item.is_file():
+                    record(item.relative_to(stage).as_posix(), folder)
         write('choreography.json', canonical_json(clip.to_dict(), pretty=True), 'choreography')
         write('README.txt', _GUIDE, 'guide')
-        manifest = dict(schema='vwa.handoff/v1', timebase=dict(sample_rate=rate, domain='mix_pcm'),
+        manifest = dict(schema='vwa.handoff/v1', timebase=dict(sample_rate=rate, domain='mix_pcm',
+                                                                  fps_num=alpha_fps, fps_den=1),
+                        editors=dict(ae=include_ae, otio=include_otio, jianying=draft or
+                                     dict(experimental=True, requested=include_jianying_draft, generated=False)),
                         range=dict(start_frame=left, end_frame=right), files=files, warnings=warnings)
+        if alpha:
+            manifest['alpha'] = alpha
         payload = canonical_json(manifest, pretty=True).encode()
         path('manifest.json').write_bytes(payload)
         digest = hashlib.sha256(payload).hexdigest()

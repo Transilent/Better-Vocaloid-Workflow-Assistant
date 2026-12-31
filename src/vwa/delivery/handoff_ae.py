@@ -1,0 +1,127 @@
+"""Generate a self-contained ES3 script alongside its readable composition data."""
+import json
+from pathlib import Path
+
+from vwa.app.vwa_io import canonical_json
+
+
+def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=(), alpha=None):
+    stage = Path(stage_dir)
+    folder = stage / 'after-effects'
+    folder.mkdir()
+    rate = clip.clock.sample_rate
+
+    def timed(item):
+        return dict(start=item.start / rate, end=item.end / rate, text=item.text)
+
+    lyrics = []
+    for line in clip.lyrics:
+        row = timed(line)
+        matches = [cue for cue in translations if cue.start < row['end'] and cue.end > row['start']]
+        match = max(matches, key=lambda cue: min(cue.end, row['end']) - max(cue.start, row['start']), default=None)
+        lyrics.append(dict(row, translation=match.text if match else line.translation or '',
+                           tokens=[timed(token) for token in line.tokens]))
+    data = dict(schema='vwa.ae_composition/v1', width=width, height=height, fps_num=fps, fps_den=1,
+                duration_seconds=clip.clock.duration_frames / rate, sample_rate=rate,
+                master='../audio/Master.wav',
+                stems=[dict(path='../' + item.relative_to(stage).as_posix(), muted=True)
+                       for item in sorted((stage / 'audio').glob('*.wav')) if item.name != 'Master.wav'],
+                cover='../artwork/Cover.png' if 'cover' in clip.assets else None,
+                overlay='../' + alpha['path'] if alpha else None, lyrics=lyrics,
+                sections=[dict(start=s.start / rate, end=s.end / rate, label=s.label) for s in clip.sections],
+                beats=[dict(time=b.frame / rate, strength=b.strength) for b in clip.beats],
+                font_name='MicrosoftYaHei', warnings=clip.warnings)
+    (folder / 'Composition.json').write_text(canonical_json(data, pretty=True), encoding='utf-8')
+    literal = json.dumps(data, ensure_ascii=True, allow_nan=False, indent=2)
+    (folder / 'BuildComposition.jsx').write_text(_SCRIPT.replace('__DATA__', literal), encoding='utf-8-sig')
+
+
+_SCRIPT = r"""(function () {
+    var VWA_COMPOSITION = __DATA__;
+    var d = VWA_COMPOSITION, base = File($.fileName).parent;
+    var fps = d.fps_num / d.fps_den, issues = d.warnings.slice(0);
+    var comp, audio, artwork, lyrics, i, j, line, layer, fontOK = true;
+
+    function asset(path, folder, muted, overlay) {
+        if (!path) return;
+        try {
+            var file = File(base.fsName + "/" + path);
+            if (!file.exists) { issues.push("Missing: " + path); return; }
+            var options = new ImportOptions(file);
+            if (overlay && /\.png$/i.test(path)) options.sequence = true;
+            var item = app.project.importFile(options);
+            item.parentFolder = folder;
+            if (overlay) {
+                item.mainSource.alphaMode = AlphaMode.STRAIGHT;
+                if (options.sequence) item.mainSource.conformFrameRate = fps;
+            }
+            var l = comp.layers.add(item);
+            l.startTime = 0;
+            if (muted) l.audioEnabled = false;
+            if (overlay) l.enabled = false;
+            if (folder === artwork) {
+                var scale = 100 * Math.min(d.width / item.width, d.height / item.height);
+                l.property("ADBE Transform Group").property("ADBE Scale").setValue([scale, scale]);
+                l.outPoint = d.duration_seconds;
+            }
+        } catch (e) { issues.push("Import failed: " + path + " " + e.toString()); }
+    }
+
+    function mark(prop, time, text) {
+        var k = prop.numKeys ? prop.nearestKeyIndex(time) : 0;
+        if (k && Math.abs(prop.keyTime(k) - time) < 0.000001)
+            text = prop.keyValue(k).comment + " / " + text;
+        prop.setValueAtTime(time, new MarkerValue(text));
+    }
+
+    function addText(row, translated) {
+        var l = comp.layers.addText(translated ? row.translation : row.text);
+        l.name = (translated ? "Translation " : "Lyric ") + (i + 1);
+        l.inPoint = row.start;
+        l.outPoint = row.end;
+        var prop = l.property("ADBE Text Properties").property("ADBE Text Document");
+        var doc = prop.value;
+        doc.justification = ParagraphJustification.CENTER_JUSTIFY;
+        doc.fontSize = translated ? 38 : 58;
+        doc.applyFill = true;
+        doc.fillColor = [1, 1, 1];
+        if (fontOK) {
+            try { doc.font = d.font_name; } catch (e) { fontOK = false; }
+        }
+        prop.setValue(doc);
+        l.property("ADBE Transform Group").property("ADBE Position").setValue(
+            [d.width / 2, d.height * (translated ? 0.92 : 0.84)]);
+        return l;
+    }
+
+    app.beginUndoGroup("VWA 导入合成");
+    try {
+        if (!app.project) app.newProject();
+        audio = app.project.items.addFolder("Audio");
+        artwork = app.project.items.addFolder("Artwork");
+        lyrics = app.project.items.addFolder("Lyrics");
+        comp = app.project.items.addComp("Song", d.width, d.height, 1, d.duration_seconds, fps);
+        asset(d.master, audio, false, false);
+        for (i = 0; i < d.stems.length; i++) asset(d.stems[i].path, audio, true, false);
+        asset(d.cover, artwork, false, false);
+        asset(d.overlay, lyrics, false, true);
+        if (app.fonts && app.fonts.getFontsByPostScriptName) {
+            var fonts = app.fonts.getFontsByPostScriptName(d.font_name);
+            fontOK = fonts.length > 0 && !fonts[0].isSubstitute;
+        }
+        for (i = 0; i < d.sections.length; i++)
+            mark(comp.markerProperty, d.sections[i].start, d.sections[i].label);
+        for (i = 0; i < d.lyrics.length; i++) {
+            line = d.lyrics[i];
+            layer = addText(line, false);
+            mark(comp.markerProperty, line.start, line.text);
+            for (j = 0; j < line.tokens.length; j++)
+                mark(layer.property("ADBE Marker"), line.tokens[j].start, line.tokens[j].text);
+            if (line.translation) addText(line, true);
+        }
+        if (!fontOK && d.lyrics.length) issues.push("Missing font: " + d.font_name);
+        comp.openInViewer();
+    } finally { app.endUndoGroup(); }
+    if (issues.length) alert(issues.join("\n"));
+}());
+"""

@@ -378,6 +378,10 @@
       "source": "src/quick_ui/DeliveryPage.qml"
     },
     {
+      "file": "src/quick_ui/DeliveryPreviewCard.qml",
+      "source": "src/quick_ui/DeliveryPreviewCard.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryPublicationPanel.qml",
       "source": "src/quick_ui/DeliveryPublicationPanel.qml"
     },
@@ -1304,6 +1308,22 @@
     {
       "file": "src/vwa/delivery/handoff.py",
       "source": "src/vwa/delivery/handoff.py"
+    },
+    {
+      "file": "src/vwa/delivery/handoff_ae.py",
+      "source": "src/vwa/delivery/handoff_ae.py"
+    },
+    {
+      "file": "src/vwa/delivery/handoff_alpha.py",
+      "source": "src/vwa/delivery/handoff_alpha.py"
+    },
+    {
+      "file": "src/vwa/delivery/handoff_jianying.py",
+      "source": "src/vwa/delivery/handoff_jianying.py"
+    },
+    {
+      "file": "src/vwa/delivery/handoff_otio.py",
+      "source": "src/vwa/delivery/handoff_otio.py"
     },
     {
       "file": "src/vwa/delivery/handoff_subtitles.py",

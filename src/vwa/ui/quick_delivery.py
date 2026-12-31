@@ -184,6 +184,10 @@ class QuickDelivery(QObject):
     def __init__(self, bridge, worker):
         super().__init__(bridge)
         self.bridge, self.worker = bridge, worker
+        self._handoff_worker = WorkerLane(self, 'vwa-delivery-handoff')
+        self._adapter = {}
+        self._mix_clock = ('', None)
+        self._pv_frame = self._pv_clip = ''
         self._probe_worker = WorkerLane(self, 'vwa-delivery-probe')
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
@@ -206,14 +210,42 @@ class QuickDelivery(QObject):
         self._probe_worker.changed.connect(self.changed)
         self._reload()
 
+    def _probe_handoff(self):
+        from vwa.delivery.handoff_jianying import jianying_adapter_status
+        audio = self.draft.get('mix_audio_path') or self.default_mix
+        if self.draft.get('delivery_task') != 'handoff' or self._handoff_worker.kind:
+            return
+
+        def work(stop, send):
+            return jianying_adapter_status(), probe_sample_clock(Path(audio)) if audio else None
+
+        def finish(result, error):
+            if not error:
+                self._adapter, clock = result
+                self._mix_clock = audio, clock
+                self.changed.emit()
+            if audio != (self.draft.get('mix_audio_path') or self.default_mix):
+                QTimer.singleShot(0, self._probe_handoff)
+
+        self._handoff_worker.start('handoff-probe', work, finish)
+
     @Property('QVariantMap', notify=changed)
     def view(self):
+        from vwa.delivery.handoff_alpha import estimate_alpha_overlay_bytes
         from vwa.state.project_state import STAGES
         from vwa.delivery import jizura_studio
         draft = {**STAGES['delivery'], **self.draft}
         if self.job:
             draft['choreography_path'] = str(Path(self.job) / 'delivery' / 'choreography.json')
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
+        estimate = 0
+        audio, clock = self._mix_clock
+        if clock and audio == draft['mix_audio_path']:
+            start, end = _range(draft)
+            duration = ((end or clock[1]) - (start or 0)) / clock[0]
+            if duration > 0:
+                estimate = estimate_alpha_overlay_bytes(duration, draft['handoff_alpha_preset'],
+                                                        draft['handoff_alpha_fps'])
         media = (draft['video_path'], draft['mix_audio_path'], draft['offset_ms'])
         suggestion = self._suggested_offset
         draft['jizura_version'] = (self._jizura_ready_cache or jizura_studio.jizura_status()).get('version')
@@ -245,6 +277,10 @@ class QuickDelivery(QObject):
                 'jizura_version': str(j_stat.get('version') or j_stat.get('expected_version') or ''),
                 'pv_recommended_clips': self._clips, 'pv_timing_level': self._timing,
                 'pv_lyric_options': self.lyric_sources,
+                'pv_preview_image': self._pv_frame, 'pv_preview_clip': self._pv_clip,
+                'handoff_jianying_available': bool(self._adapter.get('available')),
+                'handoff_jianying_reason': '' if self._adapter.get('available') else tr('可选组件 pv_jianying 不可用。'),
+                'handoff_alpha_estimate_mb': max(1, round(estimate / 1e6)) if estimate else 0,
                 'pv_effective_lyrics': effective_lyrics,
                 'pv_effective_still_image': effective_still_img,
                 'pv_jizura_has_project': bool(pv_proj and pv_proj.is_file()),
@@ -256,6 +292,7 @@ class QuickDelivery(QObject):
         if job != self.job:
             self.flush()
             self.job = job
+            self._pv_frame = self._pv_clip = ''
             self._clips = []
             self._timing = ""
             self.draft, self.info = {}, {}
@@ -286,6 +323,7 @@ class QuickDelivery(QObject):
                 self.draft['video_path'] = self.prepared_video
         except (OSError, ValueError):
             self.message = tr('无法读取这首歌的交付资料，请检查工程目录。')
+        self._probe_handoff()
         self.changed.emit()
         if self.bridge.route in ('video_mixdown', 'publishing'):
             QTimer.singleShot(0, self.inspect)
@@ -296,6 +334,7 @@ class QuickDelivery(QObject):
         if self.worker.kind:
             return
         self._save.stop()
+        self._pv_frame = self._pv_clip = ''
         self._probe_worker.cancel()
         if self._jizura_server is not None:
             self._jizura_server.close()
@@ -412,7 +451,11 @@ class QuickDelivery(QObject):
         if 'mix_audio_path' in values or 'pv_lyrics_path' in values:
             self._clips = []
             self._timing = ''
+        if any(key.startswith('pv_') or key in ('mix_audio_path', 'cover_path') for key in values):
+            self._pv_frame = self._pv_clip = ''
         self.draft.update(values)
+        if 'delivery_task' in values or 'mix_audio_path' in values:
+            self._probe_handoff()
         self.pending.update(values)
         if self.job:
             self._save.start()
@@ -448,7 +491,12 @@ class QuickDelivery(QObject):
             self._change(pv_translation_path='')
         elif key == 'pv_jizura_restore_mode' and value in ('auto', 'resume', 'fresh'):
             self._change(pv_jizura_restore_mode=value)
-        elif key in ('pv_director_enabled', 'pv_flash_enabled', 'handoff_include_cover', 'handoff_include_stems'):
+        elif key == 'handoff_alpha_preset' and value in ('none', 'prores_4444', 'png_sequence'):
+            self._change(handoff_alpha_preset=value)
+        elif key == 'handoff_alpha_fps' and value in (30, 60):
+            self._change(handoff_alpha_fps=int(value))
+        elif key in ('pv_director_enabled', 'pv_flash_enabled', 'handoff_include_cover', 'handoff_include_stems',
+                     'handoff_include_ae', 'handoff_include_otio', 'handoff_include_jianying'):
             self._change(**{key: bool(value)})
         elif key == 'pv_mode' and value in ('remux', 'jizura', 'still'):
             self._change(pv_mode=value)
@@ -558,6 +606,7 @@ class QuickDelivery(QObject):
             self._jizura_server.close()
             self._jizura_server = None
         self.flush()
+        self._handoff_worker.close(timeout=max(0.0, deadline - monotonic()))
         self._probe_worker.close(timeout=max(0.0, deadline - monotonic()))
 
     def _set_info(self, path, info):
@@ -805,6 +854,11 @@ class QuickDelivery(QObject):
                 start_frame=start, end_frame=end, cover_path=view['cover_path'] or view['pv_still_image'],
                 include_cover=view['handoff_include_cover'], include_stems=view['handoff_include_stems'],
                 translation_cues=_translations(view, job), aspect=view['pv_aspect'],
+                include_ae=view['handoff_include_ae'], include_otio=view['handoff_include_otio'],
+                alpha_preset=view['handoff_alpha_preset'], alpha_fps=view['handoff_alpha_fps'],
+                include_jianying_draft=view['handoff_include_jianying'],
+                jizura_ae_path=Path(job) / 'delivery/jizura-ae.json' if job else None,
+                progress=lambda row: send(dict(row, done=row['media_seconds'], total=row['duration'])),
                 lyric_style=view['pv_lyric_style'], cancel=stop.is_set)
 
         def finish(path):
@@ -824,8 +878,16 @@ class QuickDelivery(QObject):
         if path and Path(path).is_dir():
             self._open(path)
 
+    @Slot()
+    def previewStillFrame(self):
+        self.exportStillPv(None, preview='frame')
+
+    @Slot()
+    def previewStillClip(self):
+        self.exportStillPv(None, preview='clip')
+
     @Slot(QUrl)
-    def exportStillPv(self, url):
+    def exportStillPv(self, url, *, preview=None):
         from vwa.delivery import pv_lyrics, pv_still
         view = self.view
         image = view.get('pv_effective_still_image', '')
@@ -836,7 +898,10 @@ class QuickDelivery(QObject):
         if not audio or not Path(audio).is_file():
             self.bridge.pushToast('请先选择成品混音音频。', 'warning')
             return
-        if isinstance(url, QUrl) and url.isLocalFile():
+        if preview:
+            folder = Path(self.job) / 'delivery/previews' if self.job else DATA_ROOT / 'cache/delivery-preview'
+            output = folder / (uuid4().hex + ('.png' if preview == 'frame' else '.mp4'))
+        elif isinstance(url, QUrl) and url.isLocalFile():
             output = Path(url.toLocalFile())
         elif self.job:
             output = Path(self.job) / 'delivery' / '曲绘PV.mp4'
@@ -876,6 +941,13 @@ class QuickDelivery(QObject):
                         raise ValueError('No ASS events')
                 except Exception as exc:
                     raise _SubtitleError(tr('无法生成歌词字幕，请检查歌词文件和时间轴。')) from exc
+            options = dict(aspect=aspect, ass_text=ass_text, subtle_zoom=use_zoom, template=template,
+                           audio_visual=view.get('pv_audio_visual'), start_frame=start, end_frame=end,
+                           sample_rate=rate if start is not None else None, cancel=stop.is_set)
+            if preview:
+                render = pv_still.render_still_preview_frame if preview == 'frame' else pv_still.render_still_preview_clip
+                timestamp = min(cues[0].start + .35, (cues[0].start + cues[0].end) / 2) if use_subs else 0.
+                return render(image, audio, output, timestamp_seconds=timestamp, **options)
             inputs = _pv_inputs('still', dict(view, pv_auto_lyrics_path=source))
 
             def progress(row):
@@ -889,18 +961,19 @@ class QuickDelivery(QObject):
                       'done': frac, 'total': 1 if dur > 0 else 0, 'unit': 'fraction'})
 
             with song_writes.writing(output):
-                receipt = pv_still.render_still_pv(
-                    image, audio, output,
-                    aspect=aspect, ass_text=ass_text,
-                    subtle_zoom=use_zoom, template=template, audio_visual=view.get('pv_audio_visual'),
-                    start_frame=start, end_frame=end, sample_rate=rate if start is not None else None,
-                    progress=progress, cancel=stop.is_set,
-                )
+                receipt = pv_still.render_still_pv(image, audio, output, progress=progress, **options)
 
             receipt['provenance'] = _pv_provenance(receipt['output'], 'still', inputs=inputs)
             return receipt
 
         def finish(receipt):
+            if preview == 'frame':
+                self._pv_frame = str(receipt)
+                return
+            if preview == 'clip':
+                self._pv_clip = str(receipt)
+                self._open(self._pv_clip)
+                return
             provenance = receipt['provenance']
             if use_subs and not lyrics_src:
                 self._change(pv_auto_lyrics_path=provenance['lyrics_path'])

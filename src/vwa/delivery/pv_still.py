@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import math
 from pathlib import Path
 import re
 import shutil
@@ -167,7 +168,8 @@ def _run_ffmpeg_progress(
 
 
 def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, audio_visual='none',
-                             start_frame=None, end_frame=None, subtle_zoom=False, ass_file=None):
+                             start_frame=None, end_frame=None, subtle_zoom=False, ass_file=None,
+                             offset_frames=0, frame_count=None):
     target_fps = int(fps)
     if target_fps <= 0:
         raise ValueError('Invalid frame rate')
@@ -183,11 +185,14 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
         f'[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg]',
         '[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[base]',
     ]
-    cur = '[base]'
+    # Composite the static artwork once, then repeat it before any animated filters.
+    count = frame_count or max(1, math.ceil(duration * target_fps))
+    filters.append(f'[base]loop=loop={count - 1}:size=1:start=0,setpts=N/({target_fps}*TB)[still]')
+    cur = '[still]'
     if subtle_zoom:
         total_frames = max(2, int(round(duration * target_fps)))
         filters.append(
-            f"{cur}zoompan=z='1+0.05*(on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"{cur}zoompan=z='1+0.05*((on+{offset_frames})/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
             f"d=1:s={width}x{height}:fps={target_fps}[zoomed]"
         )
         cur = '[zoomed]'
@@ -199,13 +204,16 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
         w, h = int(width * .72), int(height * .055)
         y = int(height * (.81 if height > width else .93))
         filters.append(f'[a_vis]{visual}=s={w}x{h}:mode={mode}:colors=0xFFFFFF@0.68:rate={target_fps},'
-                       f'format=rgba,fps={target_fps}[wave]')
+                       f'format=rgba,fps={target_fps},trim=start_frame={offset_frames},setpts=PTS-STARTPTS[wave]')
         filters.append(f'{cur}[wave]overlay=(W-w)/2:{y}:eof_action=pass[waved]')
         cur = '[waved]'
     if ass_file is not None:
         escaped = _escape_ffmpeg_filter_path(Path(ass_file))
-        filters.append(f"{cur}ass='{escaped}'[subbed]")
+        filters.append(f"{cur}setpts=PTS+{offset_frames},ass='{escaped}',setpts=PTS-STARTPTS[subbed]")
         cur = '[subbed]'
+    if offset_frames:
+        filters[0] = audio.replace('[a_out]', '[full_audio]')
+        filters.append(f'[full_audio]atrim=start={offset_frames / target_fps},asetpts=PTS-STARTPTS[a_out]')
     filters.append(f'{cur}null[v_out]')
     return ';'.join(filters)
 
@@ -225,6 +233,8 @@ def render_still_pv(
     end_frame: int | None = None,
     sample_rate: int | None = None,
     fps: int = 30,
+    preview_kind: str | None = None,
+    timestamp_seconds: float = 0.0,
     ffmpeg_path: str | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
     cancel: Callable[[], bool] | None = None,
@@ -262,12 +272,22 @@ def render_still_pv(
     out.parent.mkdir(parents=True, exist_ok=True)
     require_free_space(out.parent, max(256 * 1024**2, aud.stat().st_size * 2 + 128 * 1024**2), '生成一图流 PV')
 
-    encoder_name, encoder_flags = detect_h264_encoder(ffmpeg)
+    frame = preview_kind == 'frame'
+    encoder_name, encoder_flags = ('png', ['-c:v', 'png']) if frame else detect_h264_encoder(ffmpeg)
     # Use static low input fps when no zoom/spectrum/subtitles; full fps when animated/subtitled
     animated = bool(subtle_zoom or audio_visual != 'none' or ass_text)
     target_fps = int(fps) if animated else 24
 
-    pending = out.with_name(out.stem + '.pending.mp4')
+    full_duration = duration
+    offset = 0
+    if preview_kind:
+        start = max(0., timestamp_seconds)
+        if not frame:
+            start = min(max(0., start - 1.), max(0., duration - 5.))
+        offset = min(int(start * target_fps), math.ceil(duration * target_fps) - 1)
+        duration = min(duration - offset / target_fps, 1 / target_fps if frame else 5.)
+
+    pending = out.with_name(out.stem + ('.pending.png' if frame else '.pending.mp4'))
     if pending.exists():
         pending.unlink(missing_ok=True)
 
@@ -281,20 +301,20 @@ def render_still_pv(
             ass_file.write_text(ass_text, encoding='utf-8')
 
         filter_graph = build_still_filter_graph(
-            width=width, height=height, duration=duration, fps=target_fps, audio_visual=audio_visual,
+            width=width, height=height, duration=full_duration, fps=target_fps, audio_visual=audio_visual,
+            offset_frames=offset, frame_count=1 if frame else math.ceil(duration * target_fps),
             start_frame=start_frame, end_frame=end_frame, subtle_zoom=subtle_zoom, ass_file=ass_file)
-        input_fps = str(target_fps if animated else 2)
+        if frame:
+            filter_graph += ';[a_out]anullsink'
+        output_flags = ['-frames:v', '1', '-an', '-update', '1'] if frame else [
+            '-map', '[a_out]', '-r', str(target_fps), '-c:a', 'aac', '-b:a', '320k',
+            '-ar', str(sample_rate or 44100), '-t', f'{duration:.6f}', '-shortest', '-movflags', '+faststart']
         cmd = [
             ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-            '-loop', '1', '-framerate', input_fps, '-i', str(tmp_img),
+            '-filter_complex_threads', '4', '-framerate', str(target_fps), '-i', str(tmp_img),
             '-i', str(aud),
             '-filter_complex', filter_graph,
-            '-map', '[v_out]', '-map', '[a_out]',
-            '-r', str(target_fps),
-            *encoder_flags,
-            '-c:a', 'aac', '-b:a', '320k', '-ar', str(sample_rate or 44100),
-            '-t', f'{duration:.6f}',
-            '-shortest', '-movflags', '+faststart',
+            '-map', '[v_out]', *encoder_flags, *output_flags,
             '-progress', 'pipe:1',
             str(pending),
         ]
@@ -309,11 +329,11 @@ def render_still_pv(
             creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
             check = subprocess.run(
                 [ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-i', str(pending),
-                 '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'],
+                 '-map', '0:v:0', *([] if frame else ['-map', '0:a:0']), '-f', 'null', '-'],
                 capture_output=True, text=True, encoding='utf-8', errors='replace',
                 timeout=max(60, int(duration * 2)), creationflags=creationflags,
             )
-            if check.returncode != 0 or not pending.is_file() or pending.stat().st_size < 1024:
+            if check.returncode != 0 or not pending.is_file() or pending.stat().st_size < (1 if frame else 1024):
                 raise RuntimeError(f'成品视频校验失败：{(check.stderr or "").strip()[:400]}')
             if cancel and cancel():
                 raise InterruptedError('已取消 PV 导出。')
@@ -337,5 +357,25 @@ def render_still_pv(
         'template': template, 'audio_visual': audio_visual,
         'start_frame': start_frame, 'end_frame': end_frame, 'sample_rate': sample_rate,
     }
-    atomic_json(out.with_suffix('.mixdown.json'), receipt)
+    if not preview_kind:
+        atomic_json(out.with_suffix('.mixdown.json'), receipt)
     return receipt
+
+
+def render_still_preview_frame(image_path, audio_path, output_png, *, timestamp_seconds=0.0, aspect='16:9',
+                               ass_text=None, template='classic', audio_visual='none', subtle_zoom=False,
+                               start_frame=None, end_frame=None, sample_rate=None, ffmpeg_path=None, cancel=None) -> Path:
+    """Render a single frame at a range-relative timestamp."""
+    receipt = render_still_pv(image_path, audio_path, output_png, preview_kind='frame',
+                              timestamp_seconds=timestamp_seconds, aspect=aspect, ass_text=ass_text,
+                              template=template, audio_visual=audio_visual, subtle_zoom=subtle_zoom,
+                              start_frame=start_frame, end_frame=end_frame, sample_rate=sample_rate,
+                              ffmpeg_path=ffmpeg_path, cancel=cancel)
+    return Path(receipt['output'])
+
+
+def render_still_preview_clip(image_path, audio_path, output_mp4, *, timestamp_seconds=0.0, **options) -> Path:
+    """Include up to one second of lead-in without running past the selected range."""
+    receipt = render_still_pv(image_path, audio_path, output_mp4, preview_kind='clip',
+                              timestamp_seconds=timestamp_seconds, **options)
+    return Path(receipt['output'])
