@@ -1,6 +1,5 @@
 import QtQuick
 import VwaTheme
-import QtQuick.Shapes
 
 UiSurface {
     id: zone
@@ -24,26 +23,17 @@ UiSurface {
         ColorAnimation { duration: 120 }
     }
 
-    Shape {
+    UiG2Rect {
+        radius: zone.radius
+        borderColor: zone.theme.accent
+        borderWidth: 2
+        dashed: true
         anchors.fill: parent
         opacity: zone.dragActive ? 1.0 : 0.0
         visible: opacity > 0.01
         Behavior on opacity {
             enabled: !zone.theme.reduceMotion
             NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
-        }
-        ShapePath {
-            strokeColor: zone.theme.accent
-            strokeWidth: 2
-            strokeStyle: ShapePath.DashLine
-            dashPattern: [4, 3]
-            fillColor: "transparent"
-            PathRectangle {
-                x: 1; y: 1
-                width: Math.max(0, zone.width - 2)
-                height: Math.max(0, zone.height - 2)
-                radius: zone.radius
-            }
         }
     }
     UiText {

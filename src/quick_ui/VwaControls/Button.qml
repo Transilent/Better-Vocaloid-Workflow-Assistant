@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import VwaTheme
 
@@ -22,14 +23,14 @@ T.Button {
         elide: Text.ElideRight
         textFormat: Text.PlainText
     }
-    background: Rectangle {
+    background: UiG2Rect {
         implicitWidth: Math.round(64 * VwaTheme.scale)
         implicitHeight: Math.round(32 * VwaTheme.scale)
         radius: VwaTheme.radiusMd
-        color: !control.enabled ? VwaTheme.disabledBg : control.down ? VwaTheme.pressed
+        fillColor: !control.enabled ? VwaTheme.disabledBg : control.down ? VwaTheme.pressed
             : control.checked ? VwaTheme.selected : control.hovered ? VwaTheme.hover
             : control.flat ? "transparent" : VwaTheme.bgRaised
-        border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus ? VwaTheme.accent : VwaTheme.line
+        borderWidth: control.visualFocus ? 2 : 1
+        borderColor: control.visualFocus ? VwaTheme.accent : VwaTheme.line
     }
 }

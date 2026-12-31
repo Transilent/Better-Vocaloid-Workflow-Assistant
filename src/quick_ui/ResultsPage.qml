@@ -389,15 +389,15 @@ Item {
                         wrapMode: Text.WrapAnywhere
                     }
                 }
-                Rectangle {
+                UiG2Rect {
                     objectName: "resultsCleanupInlineError"
                     Layout.fillWidth: true
                     visible: !!cleanup.preflightError
                     implicitHeight: cleanupErrLabel.implicitHeight + 14
                     radius: page.theme.radiusMd
-                    color: Qt.alpha(page.theme.warning, 0.14)
-                    border.width: 1
-                    border.color: Qt.alpha(page.theme.warning, 0.45)
+                    fillColor: Qt.alpha(page.theme.warning, 0.14)
+                    borderWidth: 1
+                    borderColor: Qt.alpha(page.theme.warning, 0.45)
                     Label {
                         id: cleanupErrLabel
                         anchors.fill: parent

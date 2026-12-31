@@ -786,7 +786,8 @@ class GpuGeometryAndQtQuickTests(unittest.TestCase):
         self.assertIn('function tx(t) { return lane.timeToPlotX(t) }', pitch)
 
     def test_qml_gpu_and_idle_preloader_contracts(self):
-        ui_icon = (SRC / 'quick_ui/UiIcon.qml').read_text(encoding='utf-8')
+        self.assertIn('UiGlyph', (SRC / 'quick_ui/UiIcon.qml').read_text(encoding='utf-8'))
+        ui_icon = (SRC / 'quick_ui/core/UiGlyph.qml').read_text(encoding='utf-8')
         self.assertIn('image://vwa-icon/', ui_icon)
         self.assertNotIn('Shape.CurveRenderer', ui_icon)
 

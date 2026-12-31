@@ -674,14 +674,6 @@
       "source": "src/quick_ui/UiMenu.qml"
     },
     {
-      "file": "src/quick_ui/UiMenuItem.qml",
-      "source": "src/quick_ui/UiMenuItem.qml"
-    },
-    {
-      "file": "src/quick_ui/UiMenuSeparator.qml",
-      "source": "src/quick_ui/UiMenuSeparator.qml"
-    },
-    {
       "file": "src/quick_ui/UiNumberField.qml",
       "source": "src/quick_ui/UiNumberField.qml"
     },
@@ -786,6 +778,10 @@
       "source": "src/quick_ui/core/TimelineViewportStrip.qml"
     },
     {
+      "file": "src/quick_ui/core/UiActionButton.qml",
+      "source": "src/quick_ui/core/UiActionButton.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiBadge.qml",
       "source": "src/quick_ui/core/UiBadge.qml"
     },
@@ -814,8 +810,16 @@
       "source": "src/quick_ui/core/UiFloatingDock.qml"
     },
     {
+      "file": "src/quick_ui/core/UiG2Rect.qml",
+      "source": "src/quick_ui/core/UiG2Rect.qml"
+    },
+    {
       "file": "src/quick_ui/core/UiGlassSurface.qml",
       "source": "src/quick_ui/core/UiGlassSurface.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiGlyph.qml",
+      "source": "src/quick_ui/core/UiGlyph.qml"
     },
     {
       "file": "src/quick_ui/core/UiGroupedSection.qml",
@@ -828,6 +832,14 @@
     {
       "file": "src/quick_ui/core/UiInspectorSection.qml",
       "source": "src/quick_ui/core/UiInspectorSection.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiMenuItem.qml",
+      "source": "src/quick_ui/core/UiMenuItem.qml"
+    },
+    {
+      "file": "src/quick_ui/core/UiMenuSeparator.qml",
+      "source": "src/quick_ui/core/UiMenuSeparator.qml"
     },
     {
       "file": "src/quick_ui/core/UiPageHeader.qml",
@@ -888,6 +900,10 @@
     {
       "file": "src/quick_ui/core/WorkflowFormScaffold.qml",
       "source": "src/quick_ui/core/WorkflowFormScaffold.qml"
+    },
+    {
+      "file": "src/quick_ui/core/g2Corner.js",
+      "source": "src/quick_ui/core/g2Corner.js"
     },
     {
       "file": "src/quick_ui/core/liquidGlassSpring.js",

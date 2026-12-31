@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -70,11 +71,12 @@ UiDialog {
             Layout.fillHeight: true
             spacing: Math.round(12 * dialog.theme.scale)
 
-            Rectangle {
+            UiG2Rect {
                 Layout.fillWidth: true
-                radius: Math.round(10 * dialog.theme.scale)
-                color: dialog.theme.raised
-                border.color: dialog.theme.success
+                radius: VwaTheme.radiusMd
+                fillColor: dialog.theme.raised
+                borderWidth: 1
+                borderColor: dialog.theme.success
                 implicitHeight: successCol.implicitHeight + Math.round(24 * dialog.theme.scale)
                 ColumnLayout {
                     id: successCol
@@ -162,11 +164,12 @@ UiDialog {
                 spacing: Math.round(10 * dialog.theme.scale)
 
                 // Environment summary bar
-                Rectangle {
+                UiG2Rect {
                     Layout.fillWidth: true
-                    radius: Math.round(8 * dialog.theme.scale)
-                    color: dialog.theme.raised
-                    border.color: dialog.theme.line
+                    radius: VwaTheme.radiusMd
+                    fillColor: dialog.theme.raised
+                    borderWidth: 1
+                    borderColor: dialog.theme.line
                     implicitHeight: envText.implicitHeight + Math.round(14 * dialog.theme.scale)
                     Text {
                         id: envText
@@ -237,12 +240,13 @@ UiDialog {
                         font.pixelSize: Math.round(12 * dialog.theme.scale)
                         font.weight: Font.DemiBold
                     }
-                    Rectangle {
+                    UiG2Rect {
                         Layout.fillWidth: true
                         implicitHeight: Math.round(112 * dialog.theme.scale)
-                        radius: Math.round(8 * dialog.theme.scale)
-                        color: dialog.theme.base
-                        border.color: descInput.activeFocus ? dialog.theme.accent : dialog.theme.line
+                        radius: VwaTheme.radiusMd
+                        fillColor: dialog.theme.base
+                        borderWidth: 1
+                        borderColor: descInput.activeFocus ? dialog.theme.accent : dialog.theme.line
                         ScrollView {
                             anchors.fill: parent
                             anchors.margins: 2
@@ -287,11 +291,12 @@ UiDialog {
                 }
 
                 // Diagnostic bundle + transparent preview + optional screenshot
-                Rectangle {
+                UiG2Rect {
                     Layout.fillWidth: true
-                    radius: Math.round(8 * dialog.theme.scale)
-                    color: dialog.theme.raised
-                    border.color: dialog.theme.line
+                    radius: VwaTheme.radiusMd
+                    fillColor: dialog.theme.raised
+                    borderWidth: 1
+                    borderColor: dialog.theme.line
                     implicitHeight: attachCol.implicitHeight + Math.round(16 * dialog.theme.scale)
                     ColumnLayout {
                         id: attachCol
@@ -325,13 +330,14 @@ UiDialog {
                         }
 
                         // Expandable transparent preview of what will be uploaded
-                        Rectangle {
+                        UiG2Rect {
                             objectName: "feedbackBundlePreviewBox"
                             visible: dialog.showPreview && !!dialog.state.bundleReady
                             Layout.fillWidth: true
-                            radius: Math.round(6 * dialog.theme.scale)
-                            color: dialog.theme.base
-                            border.color: dialog.theme.line
+                            radius: VwaTheme.radiusSm
+                            fillColor: dialog.theme.base
+                            borderWidth: 1
+                            borderColor: dialog.theme.line
                             implicitHeight: Math.min(Math.round(150 * dialog.theme.scale), previewCol.implicitHeight + Math.round(14 * dialog.theme.scale))
                             ScrollView {
                                 anchors.fill: parent
@@ -404,13 +410,14 @@ UiDialog {
                 }
 
                 // Error & graceful Turnstile fallback banner
-                Rectangle {
+                UiG2Rect {
                     objectName: "feedbackErrorBanner"
                     visible: (dialog.state.error || "").length > 0
                     Layout.fillWidth: true
-                    radius: Math.round(8 * dialog.theme.scale)
-                    color: dialog.theme.raised
-                    border.color: dialog.theme.error
+                    radius: VwaTheme.radiusMd
+                    fillColor: dialog.theme.raised
+                    borderWidth: 1
+                    borderColor: dialog.theme.error
                     implicitHeight: errRow.implicitHeight + Math.round(16 * dialog.theme.scale)
                     RowLayout {
                         id: errRow

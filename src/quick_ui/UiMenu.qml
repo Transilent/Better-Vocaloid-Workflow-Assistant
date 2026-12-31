@@ -25,13 +25,15 @@ Menu {
     palette.highlightedText: theme ? theme.menuHighlightText : VwaTheme.menuHighlightText
     palette.mid: theme ? theme.menuSeparator : VwaTheme.menuSeparator
 
-    background: UiGlassSurface {
+    background: UiSurface {
+        tier: VwaTheme.matteMenu(menu.parent) ? "elevated" : "glass"
         readonly property QtObject t: menu.theme || VwaTheme
         theme: t
         elevated: true
         implicitWidth: Math.round(212 * menu.s)
-        radius: t.radiusLg !== undefined ? t.radiusLg : Math.round(14 * menu.s)
-        tintColor: t.menuSurface !== undefined ? t.menuSurface : VwaTheme.menuSurface
+        radius: t.radiusLg
+        readonly property color menuFill: t.menuSurface !== undefined ? t.menuSurface : VwaTheme.menuSurface
+        tintColor: isGlassTier ? menuFill : Qt.rgba(menuFill.r, menuFill.g, menuFill.b, 1)
     }
 
     delegate: UiMenuItem {

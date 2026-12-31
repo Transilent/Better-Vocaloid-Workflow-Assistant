@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -265,10 +266,11 @@ Pane {
             contentWidth: availableWidth
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            background: Rectangle {
-                color: panel.theme.surface
-                border.color: words.activeFocus ? panel.theme.accent : panel.theme.line
-                radius: Math.round(6 * panel.uiScale)
+            background: UiG2Rect {
+                fillColor: panel.theme.surface
+                borderWidth: 1
+                borderColor: words.activeFocus ? panel.theme.accent : panel.theme.line
+                radius: VwaTheme.radiusSm
             }
             UiTextArea {
                 id: words

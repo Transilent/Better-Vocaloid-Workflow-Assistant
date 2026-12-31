@@ -1,7 +1,6 @@
 import QtQuick
 import VwaTheme
 import QtQuick.Layouts
-import ".."
 
 ColumnLayout {
     id: section
@@ -11,7 +10,7 @@ ColumnLayout {
     default property alias body: controls.data
     spacing: 0
 
-    UiButton {
+    UiActionButton {
         Layout.fillWidth: true
         theme: section.theme
         quiet: true

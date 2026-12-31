@@ -11,7 +11,7 @@ from tests.qt_harness import QmlHarness, capture_fatal_qml_warnings, has_qt6, pu
 
 ROOT = Path(__file__).resolve().parents[1]
 QML = ROOT / 'src/quick_ui'
-ATOMS = ('UiText', 'UiPageHeader', 'UiBanner', 'UiDropZone', 'UiPopover',
+ATOMS = ('UiG2Rect', 'UiText', 'UiPageHeader', 'UiBanner', 'UiDropZone', 'UiPopover',
          'UiFloatingDock', 'UiInspectorDrawer', 'WorkflowFormScaffold',
          'DawWorkspaceScaffold', 'MasterDetailScaffold')
 
@@ -56,6 +56,49 @@ class ModalGuards(unittest.TestCase):
             self.assertIn(path.relative_to(ROOT).as_posix(), sources)
         for path in [*QML.glob('core/*.qml'), QML / 'UiToastStack.qml']:
             self.assertNotIn('required property QtObject theme', path.read_text(encoding='utf-8'), path)
+
+    def test_continuous_corner_contract(self):
+        entries = json.loads((ROOT / 'packaging/portable-files.json').read_text(encoding='utf-8'))['entries']
+        sources = {row['source'] for row in entries}
+        for name in ('g2Corner.js', 'UiG2Rect.qml', 'UiActionButton.qml', 'UiGlyph.qml'):
+            path = QML / 'core' / name
+            self.assertTrue(path.is_file(), name)
+            self.assertIn(path.relative_to(ROOT).as_posix(), sources)
+        atom = (QML / 'core/UiG2Rect.qml').read_text(encoding='utf-8')
+        for token in ('Shape.CurveRenderer', 'PathSvg', 'g2Corner.js'):
+            self.assertIn(token, atom)
+        self.assertIn('UiActionButton', (QML / 'UiButton.qml').read_text(encoding='utf-8'))
+        for name in ('core/UiSurface', 'core/UiActionButton', 'core/UiTextField', 'core/UiTextArea', 'UiComboBox'):
+            self.assertIn('UiG2Rect', (QML / f'{name}.qml').read_text(encoding='utf-8'), name)
+        for path in (QML / 'core').iterdir():
+            if path.suffix in ('.qml', '.js'):
+                self.assertNotRegex(path.read_text(encoding='utf-8'), r"""import\s+["']\.\.(?:/|["'])""", path)
+        theme = (QML / 'VwaTheme/VwaTheme.qml').read_text(encoding='utf-8')
+        for tier, size in [('Sm', 6), ('Md', 10), ('Lg', 14), ('Xl', 18)]:
+            self.assertIn(f'radius{tier}: Math.round({size} * scale)', theme)
+        for path in QML.rglob('*.qml'):
+            source = re.sub(r'//.*', '', path.read_text(encoding='utf-8'))
+            for expr in re.findall(r'\bradius\s*:\s*([^;\n}]+)', source):
+                # Exempt micro details and dimensions in conditions such as height <= 58.
+                self.assertNotRegex(expr, r'(?:^|[?:,]\s*)(?:Math\.(?:round|min|max)\(\s*)?(?:[5-9]|\d{2,})\b',
+                                    f'{path.name} uses a raw radius: {expr}')
+
+    def test_pill_and_popup_layers(self):
+        shader = (ROOT / 'tools/shaders/liquid_glass_pill.frag').read_text(encoding='utf-8')
+        self.assertIn('float uStaticGlass;', shader)
+        self.assertIn('sampleDispersed7(baseUv, dispUv)', shader)
+        for path in QML.rglob('*.qml'):
+            source = path.read_text(encoding='utf-8')
+            if 'liquid_glass_pill.frag.qsb' in source:
+                mode = '1.0' if path.name == 'UiSegmentedControl.qml' else '0.0'
+                self.assertIn(f'property real uStaticGlass: {mode}', source, path)
+        for name in ('UiComboBox', 'UiMenu', 'core/TextEditContextMenu'):
+            source = (QML / f'{name}.qml').read_text(encoding='utf-8')
+            self.assertIn('VwaTheme.matteMenu(', source)
+            self.assertIn('? "elevated" : "glass"', source)
+        sidebar = (QML / 'ShellSidebar.qml').read_text(encoding='utf-8')
+        self.assertIn('active: sidebar.navLiquidActive && sidebar.navMotionActive', sidebar)
+        self.assertIn('objectName: "sidebarNavRestPill"', sidebar)
 
     def test_modal_ownership(self):
         for path in QML.rglob('*.qml'):
@@ -287,6 +330,28 @@ class ModalGuards(unittest.TestCase):
                 atom_warnings.extend(error.toString() for error in errors)
 
             engine.warnings.connect(record_warnings)
+            # Reference points from CNDY1390 geometry.ts for even and compressed corners.
+            geometry = QQmlComponent(engine)
+            geometry.setData(b'''import QtQuick
+import "core/g2Corner.js" as G2
+QtObject {
+    function outline(w, h, r) { return G2.getSvgPath(w, h, r) }
+}
+''', QUrl.fromLocalFile(str(QML / 'GeometrySmoke.qml')))
+            self.assertFalse(geometry.isError(), geometry.errorString())
+            probe = geometry.create()
+            self.assertEqual(probe.outline(0, 20, 4), '')
+            self.assertEqual(probe.outline(40, 40, 80), 'M 20 0 A 20 20 0 1 1 20 40 A 20 20 0 1 1 20 0 Z')
+            for size, prefix in (
+                ((38, 38, 6), 'M 28 0 C 31.42221 0 33.080311 0 34.480668 0.580047'),
+                ((21, 28, 9), 'M 11 0 C 12.134757 0 13.750166 0 15.509464 0.728725'),
+                ((240, 26, 13), 'M 218.333333 0 C 225.748121 0 229.340674 0 232.37478 1.256768'),
+            ):
+                outline = probe.outline(*size)
+                self.assertTrue(outline.startswith(prefix), outline)
+                self.assertEqual(outline.count(' C '), 12)
+                self.assertTrue(outline.endswith(' Z'))
+            probe.deleteLater()
             component = QQmlComponent(engine)
             component.setData(b'import QtQuick\nimport "core"\nItem {\n' +
                               b''.join(f'    {name} {{}}\n'.encode() for name in ATOMS) +
@@ -313,23 +378,65 @@ class ModalGuards(unittest.TestCase):
             check_count(0)
             theme.activeModalCountChanged.connect(lambda: counts.append(theme.property('activeModalCount')))
 
+            menu_comp = QQmlComponent(engine)
+            menu_comp.setData(b'''
+import QtQuick
+import "."
+import "core"
+Item {
+    property bool glassHost: false
+    readonly property bool menuGlass: menu.background.isGlassTier
+    readonly property bool comboGlass: combo.popup.background.isGlassTier
+    readonly property real menuAlpha: menu.background.resolvedFillColor.a
+    readonly property bool flatButton: button.flatFinish
+    UiMenu { id: menu }
+    UiComboBox { id: combo }
+    UiButton { id: button }
+}
+''', QUrl.fromLocalFile(str(QML / 'MenuLayerSmoke.qml')))
+            self.assertFalse(menu_comp.isError(), menu_comp.errorString())
+            host = menu_comp.create()
+            self.assertIsNotNone(host)
+            host.setParent(window)
+            host.setParentItem(window.contentItem())
+            self.assertTrue(host.property('menuGlass'))
+            self.assertTrue(host.property('comboGlass'))
+            host.setProperty('glassHost', True)
+            self.assertTrue(host.property('flatButton'))
+            self.assertFalse(host.property('menuGlass'))
+            self.assertFalse(host.property('comboGlass'))
+            self.assertEqual(host.property('menuAlpha'), 1)
+            host.setProperty('glassHost', False)
+            host.setVisible(False)
+
             # 1. Non-blocking UiInspectorDrawer (ShortcutSheetDialog) stays off the modal lock,
             #    registers on hasActiveOverlay, and closes cleanly via real Escape key (PM-053).
             window.showShortcutSheet(False)
             sheet = opened('shortcutSheetDialog')
             check_count(0)
             self.assertTrue(theme.property('hasActiveOverlay'))
+            self.assertFalse(host.property('menuGlass'))
+            self.assertFalse(host.property('comboGlass'))
+            toast = find('uiToastStack')
+            for preferred in (480, 520):
+                sheet.setProperty('preferredWidth', preferred)
+                pump(app, 50)
+                self.assertEqual(theme.property('activeDrawerWidth'), sheet.property('width'))
+                self.assertLess(toast.x() + toast.width(), sheet.property('x'))
             drawer_rejects = []
             sheet.rejected.connect(lambda: drawer_rejects.append(True))
             QTest.keyClick(window, Qt.Key_Escape)
             wait(lambda: not sheet.property('visible'), 'shortcut drawer closed by Escape')
             self.assertEqual(drawer_rejects, [True])
+            self.assertEqual(theme.property('activeDrawerWidth'), 0)
             self.assertFalse(theme.property('hasActiveOverlay'))
 
             # 1a. SongHubPopover registers on hasActiveOverlay and does not type into hidden search on Files tab (PM-053).
             find('shellSongButton').clicked.emit()
             hub = opened('shellSongPopover')
             self.assertTrue(theme.property('hasActiveOverlay'))
+            self.assertGreater(hub.property('x'), find('shellSidebar').width())
+            self.assertGreater(hub.property('y'), find('shellTopBar').height())
             find('songHubModeSwitch').activated.emit(1)
             pump(app, 120)
             QTest.keyClick(window, Qt.Key_X)
@@ -388,6 +495,9 @@ UiDialog {
             modal.setProperty('parent', window.contentItem())
             modal.open()
             opened('testModalDialog')
+            self.assertFalse(host.property('menuGlass'))
+            self.assertFalse(host.property('comboGlass'))
+            host.deleteLater()
             theme.registerModal(modal)
             check_count(1)
             modal.setProperty('primaryText', 'Apply')
@@ -549,6 +659,12 @@ UiDialog {
             self.assertTrue(bool(divider.property('visible')))
             self.assertGreater(float(island.height()), solo_h + 20.0)
             self.assertGreater(float(theme.property('shellDockOccupiedHeight')), solo_h + 20.0)
+            window.openUserManual()
+            drawer = opened('quickUserManualDialog')
+            self.assertLess(island.x() + island.width(), drawer.property('x'))
+            self.assertLess(toast.x() + toast.width(), drawer.property('x'))
+            drawer.close()
+            wait(lambda: not theme.property('activeDrawerWidth'), 'drawer released dock space')
             controller.navigate('updates', skip_song_apply=True)
             wait(lambda: not bool(island.property('hasPageDock')), 'settings activity only')
             self.assertTrue(bool(island.property('visible')))

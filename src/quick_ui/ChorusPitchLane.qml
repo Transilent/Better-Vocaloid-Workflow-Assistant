@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
@@ -128,7 +129,7 @@ CoreTimelineCanvas {
         }
         return true
     }
-    Rectangle {
+    UiG2Rect {
         id: chorusPitchZoomBar
         visible: lane.externalSnap >= 0 && lane.timeInset >= 36 && lane.timeRulerHeight >= 18
         x: 1
@@ -136,9 +137,10 @@ CoreTimelineCanvas {
         width: Math.max(0, lane.timeInset - 2)
         height: Math.max(0, lane.timeRulerHeight - 2)
         z: 6
-        radius: 5
-        color: lane.theme.bgRaised
-        border { color: lane.theme.lineSubtle; width: 1 }
+        radius: VwaTheme.radiusSm
+        fillColor: lane.theme.bgRaised
+        borderColor: lane.theme.lineSubtle
+        borderWidth: 1
         Row {
             anchors.fill: parent
             anchors.margins: 1
@@ -857,7 +859,7 @@ CoreTimelineCanvas {
     }
 
     // Track-level wrong-key / transposition advisory banner right inside the piano roll
-    Rectangle {
+    UiG2Rect {
         id: trackReviewBanner
         objectName: "chorusTrackReviewBanner"
         readonly property var rev: lane.curve.trackReview || ({})
@@ -866,10 +868,10 @@ CoreTimelineCanvas {
         y: 6
         width: Math.min(Math.max(180, lane.width - lane.headerWidth - 16), Math.round(520 * lane.theme.scale))
         implicitHeight: trackReviewCol.implicitHeight + 12
-        radius: Math.round(6 * lane.theme.scale)
-        color: lane.theme.surface
-        border.color: lane.theme.error
-        border.width: 1.5
+        radius: VwaTheme.radiusSm
+        fillColor: lane.theme.surface
+        borderColor: lane.theme.error
+        borderWidth: 1.5
         z: 6
         Column {
             id: trackReviewCol
@@ -914,7 +916,7 @@ CoreTimelineCanvas {
     }
 
     // Enriched status pill for hovered vocal note (with review reason & action hint)
-    Rectangle {
+    UiG2Rect {
         id: hoverPill
         readonly property var n: lane.hoveredNote
         readonly property var observations: n && lane.view.selected
@@ -926,10 +928,10 @@ CoreTimelineCanvas {
         anchors.top: parent.top
         anchors.margins: 6
         z: 5
-        radius: Math.round(6 * lane.theme.scale)
-        color: lane.theme.surface
-        border.color: isHigh ? lane.theme.error : isMed ? lane.theme.attention : lane.theme.line
-        border.width: (isHigh || isMed) ? 1.5 : 1
+        radius: VwaTheme.radiusSm
+        fillColor: lane.theme.surface
+        borderColor: isHigh ? lane.theme.error : isMed ? lane.theme.attention : lane.theme.line
+        borderWidth: (isHigh || isMed) ? 1.5 : 1
         implicitWidth: Math.min(Math.max(140, lane.width - lane.headerWidth - 20), infoCol.implicitWidth + 16)
         implicitHeight: infoCol.implicitHeight + 10
         Column {
@@ -1005,13 +1007,14 @@ CoreTimelineCanvas {
     }
 
     // Live vertical-drag pitch HUD badge
-    Rectangle {
+    UiG2Rect {
         visible: lane.draggingNote
         x: Math.max(lane.headerWidth + 8, Math.min(lane.width - width - 8, lane.headerWidth + lane.dragMouseX + 12))
         y: Math.max(6, Math.min(lane.height - height - 6, lane.dragMouseY - height - 8))
-        radius: Math.round(5 * lane.theme.scale)
-        color: lane.theme.surface
-        border.color: lane.theme.accent
+        radius: VwaTheme.radiusSm
+        fillColor: lane.theme.surface
+        borderWidth: 1
+        borderColor: lane.theme.accent
         implicitWidth: dragLabel.implicitWidth + 16
         implicitHeight: dragLabel.implicitHeight + 8
         Text {

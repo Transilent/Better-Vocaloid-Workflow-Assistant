@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -138,13 +139,14 @@ ScrollView {
                 }
 
                 // 状态提示条
-                Rectangle {
+                UiG2Rect {
                     visible: !!card.board.notice || !!card.board.busy
                     Layout.fillWidth: true
                     implicitHeight: noticeRow.implicitHeight + 10
-                    radius: 6
-                    color: card.board.busy ? Qt.alpha(card.theme.accent, 0.14) : card.theme.bgRaised
-                    border.color: card.board.busy ? card.theme.accent : card.theme.line
+                    radius: VwaTheme.radiusSm
+                    fillColor: card.board.busy ? Qt.alpha(card.theme.accent, 0.14) : card.theme.bgRaised
+                    borderWidth: 1
+                    borderColor: card.board.busy ? card.theme.accent : card.theme.line
                     RowLayout {
                         id: noticeRow
                         anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -348,15 +350,16 @@ ScrollView {
                     spacing: 6
                     model: card.filteredLibrary()
                     ScrollBar.vertical: UiScrollBar { theme: card.theme }
-                    delegate: Rectangle {
+                    delegate: UiG2Rect {
                         id: libRow
                         required property var modelData
                         width: Math.max(0, ListView.view.width - 6)
                         implicitHeight: libCol.implicitHeight + 12
                         height: implicitHeight
-                        radius: 6
-                        color: card.theme.bgRaised
-                        border.color: card.theme.line
+                        radius: VwaTheme.radiusSm
+                        fillColor: card.theme.bgRaised
+                        borderWidth: 1
+                        borderColor: card.theme.line
                         RowLayout {
                             id: libCol
                             anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter

@@ -765,9 +765,9 @@ ApplicationWindow {
                             x: Math.round(26 * theme.scale); y: Math.round(24 * theme.scale)
                             width: Math.max(0, parent.width - Math.round(52 * theme.scale))
                             spacing: Math.round(12 * theme.scale)
-                            Rectangle { width: Math.min(Math.round(240 * theme.scale), Math.max(80, parent.width * 0.32)); height: Math.round(22 * theme.scale); radius: Math.round(7 * theme.scale); color: theme.dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0.08, 0.1, 0.16, 0.055) }
-                            Rectangle { width: Math.min(Math.round(420 * theme.scale), Math.max(120, parent.width * 0.52)); height: Math.round(12 * theme.scale); radius: Math.round(6 * theme.scale); color: theme.dark ? Qt.rgba(1, 1, 1, 0.045) : Qt.rgba(0.08, 0.1, 0.16, 0.038) }
-                            Rectangle { width: parent.width; height: Math.max(120, parent.height * 0.38); radius: Math.round(14 * theme.scale); color: theme.dark ? Qt.rgba(1, 1, 1, 0.032) : Qt.rgba(0.08, 0.1, 0.16, 0.025); border.width: 1; border.color: theme.lineSubtle }
+                            UiG2Rect { width: Math.min(Math.round(240 * theme.scale), Math.max(80, parent.width * 0.32)); height: Math.round(22 * theme.scale); radius: VwaTheme.radiusSm; fillColor: theme.dark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0.08, 0.1, 0.16, 0.055) }
+                            UiG2Rect { width: Math.min(Math.round(420 * theme.scale), Math.max(120, parent.width * 0.52)); height: Math.round(12 * theme.scale); radius: VwaTheme.radiusSm; fillColor: theme.dark ? Qt.rgba(1, 1, 1, 0.045) : Qt.rgba(0.08, 0.1, 0.16, 0.038) }
+                            UiG2Rect { width: parent.width; height: Math.max(120, parent.height * 0.38); radius: VwaTheme.radiusLg; fillColor: theme.dark ? Qt.rgba(1, 1, 1, 0.032) : Qt.rgba(0.08, 0.1, 0.16, 0.025); borderWidth: 1; borderColor: theme.lineSubtle }
                         }
                     }
 
@@ -905,6 +905,8 @@ ApplicationWindow {
         function openFor(step, anchor) { active = true; item.openFor(step, anchor) }
         function close() { if (item) item.close() }
         sourceComponent: StagePeekPopover {
+            stageLeft: sidebar.width
+            stageTop: topBar.height
             theme: window.tokens
             shell: window
             controller: window.controller
@@ -929,6 +931,8 @@ ApplicationWindow {
         onLoaded: item.openTab(_pendingTab, _pendingStage)
         function close() { if (item) item.close() }
         sourceComponent: SongHubPopover {
+            stageLeft: sidebar.width
+            stageTop: topBar.height
             theme: window.tokens
             shell: window
             controller: window.controller
@@ -972,11 +976,11 @@ ApplicationWindow {
         id: island
         z: 40
         anchors.bottom: shellBackdropProxy.bottom
-        x: sidebar.width + Math.round((stage.width - width) / 2)
+        x: sidebar.width + Math.round((stageWidth - width) / 2)
         theme: window.tokens
         shell: window
         controller: window.controller
-        stageWidth: stage.width
+        stageWidth: Math.max(0, stage.width - VwaTheme.activeDrawerWidth)
         backdropSource: shellBackdropProxy
     }
 

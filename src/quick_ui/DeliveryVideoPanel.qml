@@ -35,13 +35,13 @@ UiCard {
                 width: parent.width
                 spacing: 12
                 DeliveryControls.Heading { text: qsTr("成品混音音频") }
-                Rectangle {
+                UiG2Rect {
                     Layout.fillWidth: true
                     Layout.preferredHeight: audioSelector.implicitHeight + 18
-                    color: audioDrop.containsDrag ? page.theme.glassSelected
+                    fillColor: audioDrop.containsDrag ? page.theme.glassSelected
                         : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
-                    border.width: audioDrop.containsDrag ? 1.5 : 1
-                    border.color: audioDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                    borderWidth: audioDrop.containsDrag ? 1.5 : 1
+                    borderColor: audioDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
                     radius: page.theme.radiusLg
                     Rectangle {
                         visible: page.theme.glassEnabled
@@ -88,14 +88,14 @@ UiCard {
                     spacing: 12
                     visible: page.pvMode === "remux"
                     DeliveryControls.Heading { text: qsTr("原 PV 视频") }
-                Rectangle {
+                UiG2Rect {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 108
                     radius: page.theme.radiusLg
-                    color: videoDrop.containsDrag ? page.theme.glassSelected
+                    fillColor: videoDrop.containsDrag ? page.theme.glassSelected
                         : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
-                    border.width: videoDrop.containsDrag ? 1.5 : 1
-                    border.color: videoDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                    borderWidth: videoDrop.containsDrag ? 1.5 : 1
+                    borderColor: videoDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
                     Rectangle {
                         visible: page.theme.glassEnabled
                         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -380,14 +380,14 @@ UiCard {
                     spacing: 10
                     visible: page.pvMode === "still"
                     DeliveryControls.Heading { text: qsTr("曲绘图片") }
-                    Rectangle {
+                    UiG2Rect {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 82
                         radius: page.theme.radiusLg
-                        color: stillImgDrop.containsDrag ? page.theme.glassSelected
+                        fillColor: stillImgDrop.containsDrag ? page.theme.glassSelected
                             : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
-                        border.width: stillImgDrop.containsDrag ? 1.5 : 1
-                        border.color: stillImgDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                        borderWidth: stillImgDrop.containsDrag ? 1.5 : 1
+                        borderColor: stillImgDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
                         MediaDrop {
                             id: stillImgDrop
                             anchors.fill: parent
@@ -514,13 +514,13 @@ UiCard {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    Rectangle {
+                    UiG2Rect {
                         Layout.preferredWidth: 146; Layout.preferredHeight: 82
                         radius: page.theme.radiusLg
-                        color: coverDrop.containsDrag ? page.theme.glassSelected
+                        fillColor: coverDrop.containsDrag ? page.theme.glassSelected
                             : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
-                        border.width: coverDrop.containsDrag ? 1.5 : 1
-                        border.color: coverDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                        borderWidth: coverDrop.containsDrag ? 1.5 : 1
+                        borderColor: coverDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
                         clip: true
                         HoverHandler { id: coverHover }
                         ToolTip.visible: coverHover.hovered

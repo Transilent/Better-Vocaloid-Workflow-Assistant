@@ -6,7 +6,7 @@ import Vwa.AudioGraphs 1.0
 import "core"
 import "ChorusWaveform.js" as Wave
 
-Rectangle {
+UiG2Rect {
     id: editor
     objectName: "chorusTimeline"
     required property QtObject theme
@@ -30,9 +30,10 @@ Rectangle {
     signal phraseSelected()
     signal trackSettingsRequested(string id, Item target)
 
-    color: theme.surface
-    border.color: theme.line
-    radius: Math.round(8 * theme.scale)
+    fillColor: theme.surface
+    borderWidth: 1
+    borderColor: theme.line
+    radius: VwaTheme.radiusMd
     clip: true
 
     function t(text) { return quickTranslation.text(text) }

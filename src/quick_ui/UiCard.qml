@@ -10,7 +10,7 @@ Item {
     property string tier: elevated ? "elevated" : "card"
     property bool elevated: false
     property bool highlighted: false
-    property real radius: theme.radiusLg !== undefined ? theme.radiusLg : Math.round(14 * theme.scale)
+    property real radius: theme.radiusLg
     property color color: "transparent"
     property color borderColor: "transparent"
     readonly property bool isGlass: theme.glassEnabled !== undefined ? theme.glassEnabled : false

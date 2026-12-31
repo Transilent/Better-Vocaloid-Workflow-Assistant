@@ -4,6 +4,7 @@ import QtQuick.Controls
 
 Control {
     id: dock
+    readonly property bool glassHost: true
     property QtObject theme: VwaTheme
     property Item blurSource: null
     property real blurOffsetX: x
@@ -84,7 +85,7 @@ Control {
         theme: dock.theme
         tier: "glass"
         elevated: true
-        radius: Math.min(height / 2, Math.round(24 * dock.theme.scale))
+        radius: height / 2
         blurSource: visible ? dock.blurSource : null
         blurOffsetX: dock.blurOffsetX
         blurOffsetY: dock.blurOffsetY

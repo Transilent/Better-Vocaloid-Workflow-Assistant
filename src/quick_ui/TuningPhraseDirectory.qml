@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
@@ -115,7 +116,7 @@ Rectangle {
             Keys.onUpPressed: event => step(-1, event)
             Keys.onDownPressed: event => step(1, event)
             ScrollBar.vertical: UiScrollBar { theme: directory.theme }
-            delegate: Rectangle {
+            delegate: UiG2Rect {
                 id: row
                 required property int index
                 readonly property var modelData: (index >= 0 && index < directory.visibleRows.length)
@@ -124,12 +125,12 @@ Rectangle {
                 width: Math.max(0, list.width - 8)
                 implicitHeight: modelData ? (rowCol.implicitHeight + 14) : 0
                 height: implicitHeight
-                radius: 8
-                color: !modelData ? "transparent"
+                radius: VwaTheme.radiusMd
+                fillColor: !modelData ? "transparent"
                        : modelData.selected ? Qt.alpha(directory.theme.accent, 0.14)
                        : hover.containsMouse ? directory.theme.bgRaised : Qt.alpha(directory.theme.bgRaised, 0.35)
-                border.width: modelData && modelData.number === directory.phrases.activeIndex ? 1.5 : 1
-                border.color: !modelData ? "transparent"
+                borderWidth: modelData && modelData.number === directory.phrases.activeIndex ? 1.5 : 1
+                borderColor: !modelData ? "transparent"
                     : modelData.number === directory.phrases.activeIndex
                         ? directory.theme.accent
                         : (modelData.selected ? Qt.alpha(directory.theme.accent, 0.45) : Qt.alpha(directory.theme.line, 0.6))
@@ -216,15 +217,15 @@ Rectangle {
                         visible: !!row.modelData && (directory.workspaceTab === 1 || row.modelData.isCustomStyle)
                         Layout.fillWidth: true
                         spacing: 6
-                        Rectangle {
+                        UiG2Rect {
                             width: Math.min(row.width - 20, styleLabel.implicitWidth + 14)
                             height: 20
-                            radius: 10
-                            color: row.modelData && row.modelData.isCustomStyle
+                            radius: height / 2
+                            fillColor: row.modelData && row.modelData.isCustomStyle
                                 ? Qt.alpha(row.modelData.styleColor || directory.theme.accent, 0.22)
                                 : Qt.alpha(directory.theme.bgSurface, 0.85)
-                            border.width: 1
-                            border.color: row.modelData && row.modelData.isCustomStyle
+                            borderWidth: 1
+                            borderColor: row.modelData && row.modelData.isCustomStyle
                                 ? Qt.alpha(row.modelData.styleColor || directory.theme.accent, 0.65)
                                 : directory.theme.line
                             Label {

@@ -23,6 +23,7 @@ layout(std140, binding = 0) uniform buf {
     vec2 uPillHalf;
     vec2 uPillScale;
     vec2 uLight;
+    float uStaticGlass; // std140 padding before uTint; segmented control only.
     vec4 uTint;
     vec4 uAccentTint;
     vec4 uBackdrop;
@@ -129,15 +130,21 @@ void main() {
     vec2 grad;
     float sd = sdG2Box(local, halfSize, radius, grad);
 
+    float optics = mix(clamp(uPress, 0.0, 1.0), 1.0, uStaticGlass);
+    float coverage = 1.0 - smoothstep(-0.65, 0.65, sd);
+    if (optics <= 0.0) {
+        fragColor = uTint * coverage * qt_Opacity;
+        return;
+    }
+
     // Soft contact drop shadow outside the pill, deepening when pressed/lifted.
     vec2 shadowOffset = vec2(0.0, mix(1.2, 2.8, uPress));
     float shadowSpread = mix(3.2, 6.2, uPress);
     vec2 shadowGrad;
     float shadowSd = sdG2Box(local - shadowOffset, halfSize - vec2(0.5), max(1.0, radius - 0.5), shadowGrad);
     float shadowMask = (1.0 - smoothstep(-0.5, shadowSpread, shadowSd)) * smoothstep(-0.6, 0.6, sd);
-    float shadowAlpha = shadowMask * mix(uDark > 0.5 ? 0.34 : 0.13, uDark > 0.5 ? 0.52 : 0.22, uPress);
+    float shadowAlpha = optics * shadowMask * mix(uDark > 0.5 ? 0.34 : 0.13, uDark > 0.5 ? 0.52 : 0.22, uPress);
 
-    float coverage = 1.0 - smoothstep(-0.65, 0.65, sd);
     if (coverage <= 0.001 && shadowAlpha <= 0.001) {
         fragColor = vec4(0.0);
         return;
@@ -149,8 +156,8 @@ void main() {
         float depth = max(0.0, -sd);
 
         // Convex edge refraction intensifies smoothly on press/drag.
-        float H = uLensH * mix(1.0, 1.35, uPress);
-        float A = uLensA * mix(1.0, 1.58, uPress);
+        float H = optics * uLensH * mix(1.0, 1.35, uPress);
+        float A = optics * uLensA * mix(1.0, 1.58, uPress);
         vec2 offPx = lensOffset(depth, grad, H, A);
 
         // Interactive content magnification while pressed (0% at rest so glyphs stay razor-sharp).
@@ -161,7 +168,7 @@ void main() {
         float dispMag = length(offPx);
         if (dispMag > 0.08 && uChroma > 0.005) {
             float cornerFactor = clamp((local.x * local.y) / max(halfSize.x * halfSize.y, 1.0), -1.0, 1.0);
-            float chromaStrength = uChroma * mix(0.85, 1.75, uPress);
+            float chromaStrength = optics * uChroma * mix(0.85, 1.75, uPress);
             vec2 dispUv = (offPx / safeSize) * (chromaStrength * (0.38 + 0.62 * abs(cornerFactor)));
             refracted = sampleDispersed7(baseUv, dispUv);
         } else {
@@ -202,18 +209,18 @@ void main() {
         }
 
         // Sharp-core + halo directional Fresnel rim highlight.
-        float rim = rimLight(local, halfSize, grad, depth);
+        float rim = optics * rimLight(local, halfSize, grad, depth);
         vec3 rimColor = uDark > 0.5 ? vec3(0.95, 0.97, 1.0) : vec3(1.0, 1.0, 1.0);
         glassBody = clamp(glassBody + rimColor * rim, 0.0, 1.0);
 
-        float outerEdge = (1.0 - smoothstep(0.08, 1.3, depth)) * smoothstep(-0.35, 0.25, depth);
+        float outerEdge = optics * (1.0 - smoothstep(0.08, 1.3, depth)) * smoothstep(-0.35, 0.25, depth);
         if (uDark < 0.5) {
             glassBody = mix(glassBody, vec3(0.70, 0.74, 0.84), outerEdge * 0.24);
         } else {
             glassBody = clamp(glassBody + vec3(0.18, 0.20, 0.28) * outerEdge * 0.44, 0.0, 1.0);
         }
 
-        vec4 pillPremul = vec4(glassBody * coverage, coverage);
+        vec4 pillPremul = mix(uTint, vec4(glassBody, 1.0), optics) * coverage;
         outColor = pillPremul + outColor * (1.0 - coverage);
     }
 

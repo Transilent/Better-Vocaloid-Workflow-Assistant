@@ -18,11 +18,19 @@ Drawer {
     signal accepted()
     signal rejected()
 
-    onVisibleChanged: {
-        if (visible) VwaTheme.registerOverlay(sheet)
-        else VwaTheme.unregisterOverlay(sheet)
+    function releaseDrawer() {
+        VwaTheme.unregisterDrawer(sheet)
+        VwaTheme.unregisterOverlay(sheet)
     }
-    Component.onDestruction: VwaTheme.unregisterOverlay(sheet)
+    onVisibleChanged: {
+        if (visible) {
+            VwaTheme.registerOverlay(sheet)
+            VwaTheme.registerDrawer(sheet)
+        } else {
+            releaseDrawer()
+        }
+    }
+    Component.onDestruction: releaseDrawer()
 
     onAboutToShow: _settled = false
 
@@ -122,9 +130,9 @@ Drawer {
                 implicitWidth: Math.round(28 * sheet.theme.scale)
                 implicitHeight: Math.round(28 * sheet.theme.scale)
                 hoverEnabled: true
-                background: Rectangle {
+                background: UiG2Rect {
                     radius: sheet.theme.radiusSm
-                    color: closeBtn.down ? sheet.theme.pressed
+                    fillColor: closeBtn.down ? sheet.theme.pressed
                         : closeBtn.hovered ? sheet.theme.hover : "transparent"
                 }
                 contentItem: UiText {
@@ -178,7 +186,7 @@ Drawer {
             theme: sheet.theme
             tier: "glass"
             elevated: true
-            radius: sheet.theme.radiusXl !== undefined ? sheet.theme.radiusXl : Math.round(18 * sheet.theme.scale)
+            radius: sheet.theme.radiusXl
             blurSource: sheet.visible ? sheet.blurSource : null
             blurOffsetX: sheet.x
             blurOffsetY: sheet.y + sheet.floatInset

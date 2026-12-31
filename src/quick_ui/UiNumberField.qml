@@ -81,11 +81,11 @@ UiTextField {
     ToolTip.visible: hovered || (activeFocus && dirty && !acceptableInput && !inputMethodComposing)
     ToolTip.delay: dirty && !acceptableInput ? 0 : 650
     ToolTip.text: Accessible.description
-    background: Rectangle {
+    background: UiG2Rect {
         radius: field.theme.radiusMd
-        color: field.theme.numericFill
-        border.width: field.activeFocus ? 2 : 1
-        border.color: field.activeFocus && field.dirty && !field.acceptableInput && !field.inputMethodComposing
+        fillColor: field.theme.numericFill
+        borderWidth: field.activeFocus ? 2 : 1
+        borderColor: field.activeFocus && field.dirty && !field.acceptableInput && !field.inputMethodComposing
             ? field.theme.error : field.activeFocus ? field.theme.accent : field.theme.glassBorder
     }
     Text {

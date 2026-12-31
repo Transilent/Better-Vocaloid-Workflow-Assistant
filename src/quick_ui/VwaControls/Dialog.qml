@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Templates as T
 import VwaTheme
@@ -19,10 +20,11 @@ T.Dialog {
     palette.text: VwaTheme.text
     palette.highlight: VwaTheme.selected
     palette.highlightedText: VwaTheme.text
-    background: Rectangle {
+    background: UiG2Rect {
         radius: VwaTheme.radiusXl
-        color: VwaTheme.bgSurface
-        border.color: VwaTheme.line
+        fillColor: VwaTheme.bgSurface
+        borderWidth: 1
+        borderColor: VwaTheme.line
     }
     header: Text {
         visible: !!control.title

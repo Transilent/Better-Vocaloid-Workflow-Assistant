@@ -883,7 +883,7 @@ CoreTimelineCanvas {
         })
     }
 
-    Rectangle {
+    UiG2Rect {
         id: tuningPitchZoomBar
         visible: timeline.hasSource && timeline.plotLeft >= 36 && timeline.rulerHeight >= 18
         x: 1
@@ -891,9 +891,10 @@ CoreTimelineCanvas {
         width: Math.max(0, timeline.plotLeft - 2)
         height: Math.max(0, timeline.rulerHeight - 2)
         z: 6
-        radius: 5
-        color: timeline.theme.bgRaised
-        border { color: timeline.theme.lineSubtle; width: 1 }
+        radius: VwaTheme.radiusSm
+        fillColor: timeline.theme.bgRaised
+        borderColor: timeline.theme.lineSubtle
+        borderWidth: 1
         Row {
             anchors.fill: parent
             anchors.margins: 1
@@ -1667,7 +1668,7 @@ CoreTimelineCanvas {
         }
     }
 
-    Rectangle {
+    UiG2Rect {
         id: tuningDragHud
         objectName: "tuningDragHud"
         visible: !!timeline.noteGesture && !!timeline.ghostRequest && !(timeline.noteGhost && timeline.noteGhost.reason)
@@ -1676,9 +1677,10 @@ CoreTimelineCanvas {
         x: timeline.clamp(timeline.plotLeft + timeline.dragMouseX + 12, timeline.plotLeft + 6, timeline.plotRight - width - 6)
         y: timeline.clamp(timeline.plotTop + timeline.dragMouseY - height - 10, timeline.plotTop + 4, timeline.plotBottom - height - 4)
         z: 4
-        radius: Math.round(5 * timeline.scale)
-        color: timeline.theme.surface
-        border.color: timeline.theme.accent
+        radius: VwaTheme.radiusSm
+        fillColor: timeline.theme.surface
+        borderWidth: 1
+        borderColor: timeline.theme.accent
         implicitWidth: dragHudText.implicitWidth + Math.round(14 * timeline.scale)
         implicitHeight: dragHudText.implicitHeight + Math.round(6 * timeline.scale)
         Text {
@@ -1765,11 +1767,11 @@ CoreTimelineCanvas {
         placeholderText: timeline.vwaTr("音符歌词")
         Accessible.name: placeholderText
         Accessible.description: timeline.vwaTr("回车保存，Tab 下一字，Shift+Tab 上一字，Esc 取消。")
-        background: Rectangle {
-            radius: 5
-            color: timeline.theme.surface
-            border.color: timeline.theme.accent
-            border.width: 1
+        background: UiG2Rect {
+            radius: VwaTheme.radiusSm
+            fillColor: timeline.theme.surface
+            borderColor: timeline.theme.accent
+            borderWidth: 1
         }
         onAccepted: timeline.finishLyric(1)
         onActiveFocusChanged: {

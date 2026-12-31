@@ -49,34 +49,23 @@ ComboBox {
             NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
         }
     }
-    background: Rectangle {
-        radius: combo.theme.radiusMd !== undefined ? combo.theme.radiusMd : Math.round(9 * combo.theme.scale)
-        color: !combo.enabled ? combo.theme.base
+    background: UiG2Rect {
+        radius: combo.theme.radiusMd
+        fillColor: !combo.enabled ? combo.theme.base
             : combo.hovered || combo.popup.visible ? (combo.theme.glassControlHover !== undefined ? combo.theme.glassControlHover : combo.theme.hover)
             : (combo.theme.glassControl !== undefined ? combo.theme.glassControl : combo.theme.raised)
-        border.width: combo.visualFocus || combo.popup.visible ? 2 : 1
-        border.color: combo.activeFocus || combo.popup.visible ? combo.theme.accent
+        borderWidth: combo.visualFocus || combo.popup.visible ? 2 : 1
+        borderColor: combo.activeFocus || combo.popup.visible ? combo.theme.accent
             : (combo.theme.dark && combo.theme.glassEnabled
                 ? Qt.rgba(1, 1, 1, combo.hovered ? 0.18 : 0.11)
                 : (combo.theme.glassBorder !== undefined ? combo.theme.glassBorder : combo.theme.line))
-        Behavior on color {
+        Behavior on fillColor {
             enabled: !combo.theme.reduceMotion
             ColorAnimation { duration: 90 }
         }
-        Behavior on border.color {
+        Behavior on borderColor {
             enabled: !combo.theme.reduceMotion
             ColorAnimation { duration: 110 }
-        }
-        Rectangle {
-            visible: combo.enabled
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: parent.radius
-            anchors.rightMargin: parent.radius
-            anchors.topMargin: 1
-            height: 1
-            color: combo.theme.glassSpecular !== undefined ? combo.theme.glassSpecular : (combo.theme.highlightTop || "transparent")
         }
     }
     popup: Popup {
@@ -103,11 +92,13 @@ ComboBox {
             currentIndex: combo.highlightedIndex
             ScrollIndicator.vertical: ScrollIndicator {}
         }
-        background: UiGlassSurface {
+        background: UiSurface {
+            tier: VwaTheme.matteMenu(combo) ? "elevated" : "glass"
             theme: combo.theme
             elevated: true
-            radius: combo.theme.radiusLg !== undefined ? combo.theme.radiusLg : Math.round(14 * combo.theme.scale)
-            tintColor: combo.theme.menuSurface !== undefined ? combo.theme.menuSurface : VwaTheme.menuSurface
+            radius: combo.theme.radiusLg
+            readonly property color menuFill: combo.theme.menuSurface !== undefined ? combo.theme.menuSurface : VwaTheme.menuSurface
+            tintColor: isGlassTier ? menuFill : Qt.rgba(menuFill.r, menuFill.g, menuFill.b, 1)
         }
     }
     delegate: ItemDelegate {
@@ -129,9 +120,9 @@ ComboBox {
             elide: Text.ElideRight
             textFormat: Text.PlainText
         }
-        background: Rectangle {
-            radius: combo.theme.radiusSm !== undefined ? combo.theme.radiusSm : Math.round(6 * combo.theme.scale)
-            color: option.highlighted ? combo.theme.selected : option.hovered ? combo.theme.hover : "transparent"
+        background: UiG2Rect {
+            radius: combo.theme.radiusMd
+            fillColor: option.highlighted ? combo.theme.selected : option.hovered ? combo.theme.hover : "transparent"
         }
     }
 }

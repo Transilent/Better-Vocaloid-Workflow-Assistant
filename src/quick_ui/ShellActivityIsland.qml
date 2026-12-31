@@ -10,6 +10,7 @@ import "core"
 // Never renders an empty ghost pill when neither activities nor a page dock are active.
 Item {
     id: island
+    readonly property bool glassHost: true
     objectName: "shellActivityIsland"
     property QtObject theme: VwaTheme
     required property var shell
@@ -54,7 +55,8 @@ Item {
     visible: (hasActivities || hasPageDock) && targetWidth > 0 && targetHeight > 0
     anchors.bottomMargin: hasPageDock && activeDock
         ? activeDock.preferredBottomMargin : Math.round(14 * theme.scale)
-    width: targetWidth
+    property real animatedWidth: targetWidth
+    width: Math.max(0, Math.min(animatedWidth, stageWidth - 24))
     height: targetHeight
     transformOrigin: Item.Bottom
     property real _enterShift: 0
@@ -72,7 +74,7 @@ Item {
         value: island.visible ? (Math.max(island.height, island.targetHeight) + island.anchors.bottomMargin) : 0
     }
 
-    Behavior on width {
+    Behavior on animatedWidth {
         enabled: island.visible && !island.theme.reduceMotion && island.width > 0 && island.targetWidth > 0
         NumberAnimation { duration: 170; easing.type: Easing.OutCubic }
     }
@@ -111,8 +113,8 @@ Item {
         elevated: true
         highlighted: island.hasActivities
         radius: (!island.merged && island.targetHeight <= Math.round(58 * island.theme.scale))
-            ? Math.min(height / 2, Math.round(24 * island.theme.scale))
-            : Math.round(18 * island.theme.scale)
+            ? height / 2
+            : island.theme.radiusXl
         Behavior on radius {
             enabled: island.visible && !island.theme.reduceMotion
             NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
@@ -392,6 +394,7 @@ Item {
             }
         }
         UiButton {
+            onGlass: true
             objectName: islandRow.isPrimaryRow ? "islandExpandToggle" : ""
             visible: islandRow.isPrimaryRow && island.shownRows.length > 1
             theme: island.theme
@@ -405,12 +408,14 @@ Item {
             onClicked: island.activitiesExpanded = !island.activitiesExpanded
         }
         UiButton {
+            onGlass: true
             objectName: islandRow.controlPrefix + "Diagnostics"
             visible: !!text
             theme: island.theme; quiet: true; leadingGlyph: "activity"; text: islandRow.diagnosticLabel
             onClicked: island.controller.support.showDiagnostics()
         }
         UiButton {
+            onGlass: true
             objectName: islandRow.controlPrefix + "Feedback"
             visible: !!text
             theme: island.theme; primary: islandRow.tone === "error"; quiet: islandRow.tone !== "error"
@@ -418,18 +423,21 @@ Item {
             onClicked: island.controller.support.openFailureFeedbackDialog("app_error_bar")
         }
         UiButton {
+            onGlass: true
             objectName: islandRow.controlPrefix + "Pause"
             visible: !!text; enabled: islandRow.pauseEnabled
             theme: island.theme; quiet: true; text: islandRow.pauseLabel
             onClicked: islandRow.pause()
         }
         UiButton {
+            onGlass: true
             objectName: islandRow.controlPrefix + "Secondary"
             visible: !!text; enabled: islandRow.secondaryEnabled
             theme: island.theme; quiet: true; text: islandRow.secondaryLabel
             onClicked: islandRow.secondary()
         }
         UiButton {
+            onGlass: true
             objectName: islandRow.controlPrefix + "Primary"
             visible: !!text; theme: island.theme; text: islandRow.primaryLabel
             onClicked: islandRow.primary()

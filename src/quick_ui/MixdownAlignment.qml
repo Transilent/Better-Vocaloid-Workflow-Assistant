@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import VwaControls as Styled
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -148,14 +149,15 @@ ColumnLayout {
         font.pixelSize: Math.round(11 * root.theme.scale)
     }
 
-    Rectangle {
+    UiG2Rect {
         id: timeline
         objectName: "mixdownAlignmentTimeline"
         Layout.fillWidth: true
         Layout.fillHeight: true
-        color: root.theme.base
-        radius: Math.round(7 * root.theme.scale)
-        border.color: root.theme.line
+        fillColor: root.theme.base
+        radius: VwaTheme.radiusSm
+        borderWidth: 1
+        borderColor: root.theme.line
         clip: true
 
         ColumnLayout {

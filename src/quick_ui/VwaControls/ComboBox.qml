@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import VwaTheme
 
@@ -43,14 +44,14 @@ T.ComboBox {
         highlighted: control.highlightedIndex === index
         font: control.font
     }
-    background: Rectangle {
+    background: UiG2Rect {
         implicitWidth: Math.round(140 * VwaTheme.scale)
         implicitHeight: Math.round(34 * VwaTheme.scale)
         radius: VwaTheme.radiusMd
-        color: !control.enabled ? VwaTheme.disabledBg
+        fillColor: !control.enabled ? VwaTheme.disabledBg
             : control.down ? VwaTheme.pressed : control.hovered ? VwaTheme.hover : VwaTheme.bgRaised
-        border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus ? VwaTheme.accent : VwaTheme.line
+        borderWidth: control.visualFocus ? 2 : 1
+        borderColor: control.visualFocus ? VwaTheme.accent : VwaTheme.line
     }
     popup: T.Popup {
         y: control.height + 4
@@ -66,10 +67,11 @@ T.ComboBox {
             boundsBehavior: Flickable.StopAtBounds
             T.ScrollBar.vertical: ScrollBar {}
         }
-        background: Rectangle {
+        background: UiG2Rect {
             radius: VwaTheme.radiusMd
-            color: VwaTheme.bgRaised
-            border.color: VwaTheme.line
+            fillColor: VwaTheme.bgRaised
+            borderWidth: 1
+            borderColor: VwaTheme.line
         }
     }
 }

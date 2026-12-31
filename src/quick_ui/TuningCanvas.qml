@@ -114,13 +114,14 @@ ColumnLayout {
                 }
             }
         }
-        Rectangle {
+        UiG2Rect {
             visible: page.searchOpen
             anchors.right: parent.right; anchors.top: parent.top
             anchors.margins: 12
             width: 272; height: 42; radius: page.theme.radiusLg; z: 10
-            color: page.theme.glassEnabled ? page.theme.glassElevated : page.theme.bgSurface
-            border.color: page.theme.glassBorder
+            fillColor: page.theme.glassEnabled ? page.theme.glassElevated : page.theme.bgSurface
+            borderWidth: 1
+            borderColor: page.theme.glassBorder
             Rectangle {
                 visible: page.theme.glassEnabled
                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top

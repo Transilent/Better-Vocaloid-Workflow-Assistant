@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -27,11 +28,12 @@ UiInspectorDrawer {
 
     contentItem: ColumnLayout {
         spacing: Math.round(8 * theme.scale)
-        Rectangle {
+        UiG2Rect {
             Layout.fillWidth: true
-            radius: Math.round(8 * theme.scale)
-            color: dialog.theme.raised
-            border.color: (dialog.diagnostic.bundlePath || "").length > 0 ? dialog.theme.accent : dialog.theme.line
+            radius: VwaTheme.radiusMd
+            fillColor: dialog.theme.raised
+            borderWidth: 1
+            borderColor: (dialog.diagnostic.bundlePath || "").length > 0 ? dialog.theme.accent : dialog.theme.line
             implicitHeight: guideCol.implicitHeight + Math.round(18 * theme.scale)
             ColumnLayout {
                 id: guideCol
@@ -106,10 +108,11 @@ UiInspectorDrawer {
             contentWidth: availableWidth
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            background: Rectangle {
-                color: dialog.theme.base
-                radius: Math.round(7 * theme.scale)
-                border.color: dialog.theme.line
+            background: UiG2Rect {
+                fillColor: dialog.theme.base
+                radius: VwaTheme.radiusSm
+                borderWidth: 1
+                borderColor: dialog.theme.line
             }
             UiTextArea {
                 theme: dialog.theme

@@ -159,15 +159,15 @@ PreparationControls.Group {
                 onActivated: index => page.set("expression_tier", page.expressionTiers[index])
             }
         }
-        Rectangle {
+        UiG2Rect {
             visible: page.hasPitchFormat && (page.injecting || page.fullReference)
             Layout.fillWidth: true
             Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 10
             implicitHeight: paramCardCol.implicitHeight + 20
             radius: page.theme.radiusMd
-            color: page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised
-            border.width: 1
-            border.color: page.theme.glassBorderSubtle !== undefined ? page.theme.glassBorderSubtle : page.theme.line
+            fillColor: page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised
+            borderWidth: 1
+            borderColor: page.theme.glassBorderSubtle !== undefined ? page.theme.glassBorderSubtle : page.theme.line
             ColumnLayout {
                 id: paramCardCol
                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top

@@ -217,16 +217,16 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: 12
             spacing: 9
-            Rectangle {
+            UiG2Rect {
                 id: mediaDropWell
                 Layout.fillWidth: true
                 Layout.preferredHeight: 74
                 radius: page.theme.radiusLg
-                color: mediaDrop.containsDrag ? page.theme.glassSelected
+                fillColor: mediaDrop.containsDrag ? page.theme.glassSelected
                     : mediaDropHover.hovered && page.theme.glassEnabled ? page.theme.glassControlHover
                     : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
-                border.width: mediaDrop.containsDrag ? 1.5 : 1
-                border.color: mediaDrop.containsDrag ? page.theme.accent
+                borderWidth: mediaDrop.containsDrag ? 1.5 : 1
+                borderColor: mediaDrop.containsDrag ? page.theme.accent
                     : (mediaDropHover.hovered && page.theme.dark && page.theme.glassEnabled
                         ? Qt.rgba(1, 1, 1, 0.17) : page.theme.glassBorder)
                 scale: mediaDrop.containsDrag && !page.theme.reduceMotion ? 1.012 : 1.0
@@ -238,11 +238,11 @@ ColumnLayout {
                         easing.overshoot: 1.12
                     }
                 }
-                Behavior on color {
+                Behavior on fillColor {
                     enabled: !page.theme.reduceMotion
                     ColorAnimation { duration: 120 }
                 }
-                Behavior on border.color {
+                Behavior on borderColor {
                     enabled: !page.theme.reduceMotion
                     ColorAnimation { duration: 120 }
                 }
@@ -257,12 +257,12 @@ ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 12
                     spacing: 12
-                    Rectangle {
+                    UiG2Rect {
                         Layout.preferredWidth: 42; Layout.preferredHeight: 42
-                        radius: 11
-                        color: page.theme.glassSelected
-                        border.width: 1
-                        border.color: page.theme.dark ? Qt.rgba(0.68, 0.56, 1.0, 0.25) : Qt.rgba(0.39, 0.27, 0.83, 0.18)
+                        radius: VwaTheme.radiusMd
+                        fillColor: page.theme.glassSelected
+                        borderWidth: 1
+                        borderColor: page.theme.dark ? Qt.rgba(0.68, 0.56, 1.0, 0.25) : Qt.rgba(0.39, 0.27, 0.83, 0.18)
                         UiIcon {
                             anchors.centerIn: parent
                             anchors.verticalCenterOffset: (mediaDrop.containsDrag || mediaDropHover.hovered) && !page.theme.reduceMotion ? -1.5 : 0

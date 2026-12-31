@@ -1,4 +1,5 @@
 import QtQuick
+import "core"
 import QtQuick.Controls
 import VwaControls as Styled
 import VwaTheme
@@ -285,7 +286,7 @@ Control {
         color: control.theme.text
         MouseArea { anchors.fill: parent; onDoubleClicked: control.reset() }
     }
-    Rectangle {
+    UiG2Rect {
         id: readoutBox
         objectName: "uiSliderReadout"
         visible: !!control.valueText && !control.editingValue
@@ -293,12 +294,12 @@ Control {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.max(control.readoutMinWidth, readout.implicitWidth + 10)
         height: Math.round((control.compact ? 20 : 22) * control.theme.scale)
-        radius: 4
-        color: readoutHover.hovered && control.enabled && control.editableReadout
+        radius: control.theme.radiusSm
+        fillColor: readoutHover.hovered && control.enabled && control.editableReadout
             ? (control.theme.readoutHoverBg !== undefined ? control.theme.readoutHoverBg : VwaTheme.readoutHoverBg)
             : "transparent"
-        border.width: readoutHover.hovered && control.enabled && control.editableReadout ? 1 : 0
-        border.color: control.theme.line
+        borderWidth: readoutHover.hovered && control.enabled && control.editableReadout ? 1 : 0
+        borderColor: control.theme.line
         HoverHandler {
             id: readoutHover
             enabled: control.enabled && control.editableReadout
@@ -326,7 +327,7 @@ Control {
                 ? control.theme.text : control.theme.muted
         }
     }
-    Rectangle {
+    UiG2Rect {
         id: inlineEditor
         objectName: "uiSliderInlineEditor"
         visible: control.editingValue
@@ -335,10 +336,10 @@ Control {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.max(readoutBox.width, Math.round(56 * control.theme.scale))
         height: Math.round((control.compact ? 22 : 24) * control.theme.scale)
-        radius: 4
-        color: control.theme.base
-        border.width: 1.5
-        border.color: control.theme.accent
+        radius: control.theme.radiusSm
+        fillColor: control.theme.base
+        borderWidth: 1.5
+        borderColor: control.theme.accent
         TextInput {
             id: inlineInput
             objectName: "uiSliderInlineInput"

@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -112,12 +113,13 @@ ScrollView {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
-                    Rectangle {
+                    UiG2Rect {
                         Layout.fillWidth: true
                         implicitHeight: 34
-                        radius: 6
-                        color: card.theme.bgRaised
-                        border.color: card.theme.line
+                        radius: VwaTheme.radiusSm
+                        fillColor: card.theme.bgRaised
+                        borderWidth: 1
+                        borderColor: card.theme.line
                         RowLayout {
                             anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 6; spacing: 6
                             Label {
@@ -137,12 +139,13 @@ ScrollView {
                             }
                         }
                     }
-                    Rectangle {
+                    UiG2Rect {
                         Layout.fillWidth: true
                         implicitHeight: 34
-                        radius: 6
-                        color: card.theme.bgRaised
-                        border.color: card.theme.line
+                        radius: VwaTheme.radiusSm
+                        fillColor: card.theme.bgRaised
+                        borderWidth: 1
+                        borderColor: card.theme.line
                         RowLayout {
                             anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 6; spacing: 6
                             Label {
@@ -246,17 +249,17 @@ ScrollView {
                         spacing: 6
                         model: card.ranked
                         ScrollBar.vertical: UiScrollBar { theme: card.theme }
-                        delegate: Rectangle {
+                        delegate: UiG2Rect {
                             id: pRow
                             required property var modelData
                             readonly property bool picked: card.activePhrase && card.activePhrase.number === modelData.number
                             width: Math.max(0, ListView.view.width - 6)
                             implicitHeight: pCol.implicitHeight + 14
                             height: implicitHeight
-                            radius: 8
-                            color: picked ? Qt.alpha(card.theme.accent, 0.14) : card.theme.bgRaised
-                            border.width: picked ? 1.5 : 1
-                            border.color: picked ? card.theme.accent : card.theme.line
+                            radius: VwaTheme.radiusMd
+                            fillColor: picked ? Qt.alpha(card.theme.accent, 0.14) : card.theme.bgRaised
+                            borderWidth: picked ? 1.5 : 1
+                            borderColor: picked ? card.theme.accent : card.theme.line
                             MouseArea {
                                 anchors.fill: parent
                                 onClicked: {
@@ -363,14 +366,15 @@ ScrollView {
                     }
                     Repeater {
                         model: card.activePhrase ? (card.activePhrase.suggestions || []) : []
-                        delegate: Rectangle {
+                        delegate: UiG2Rect {
                             id: sugRow
                             required property var modelData
                             Layout.fillWidth: true
                             implicitHeight: sugCol.implicitHeight + 12
-                            radius: 6
-                            color: card.theme.bgRaised
-                            border.color: card.theme.line
+                            radius: VwaTheme.radiusSm
+                            fillColor: card.theme.bgRaised
+                            borderWidth: 1
+                            borderColor: card.theme.line
                             RowLayout {
                                 id: sugCol
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -402,14 +406,15 @@ ScrollView {
                         spacing: 6
                         Repeater {
                             model: card.activePhrase ? (card.activePhrase.note_diffs || []) : []
-                            delegate: Rectangle {
+                            delegate: UiG2Rect {
                                 id: nChip
                                 required property var modelData
                                 height: 26
                                 width: nRow.implicitWidth + 12
-                                radius: 6
-                                color: nChip.modelData.flag ? Qt.alpha(card.theme.warning, 0.16) : card.theme.bgRaised
-                                border.color: nChip.modelData.flag ? card.theme.warning : card.theme.line
+                                radius: VwaTheme.radiusSm
+                                fillColor: nChip.modelData.flag ? Qt.alpha(card.theme.warning, 0.16) : card.theme.bgRaised
+                                borderWidth: 1
+                                borderColor: nChip.modelData.flag ? card.theme.warning : card.theme.line
                                 RowLayout {
                                     id: nRow
                                     anchors.centerIn: parent

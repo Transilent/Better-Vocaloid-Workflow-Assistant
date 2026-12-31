@@ -1,7 +1,6 @@
 import QtQuick
-import ".."
 
-UiButton {
+UiActionButton {
     id: atom
     property string status: "idle"
     property bool showStatus: true

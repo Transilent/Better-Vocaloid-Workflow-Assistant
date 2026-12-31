@@ -1005,10 +1005,10 @@ Window {
                 offenders.append(str(qml.relative_to(SRC / 'quick_ui')))
         self.assertEqual(offenders, [], f'Unthemed MenuItem/MenuSeparator found in: {offenders}')
 
-        menu_item = (SRC / 'quick_ui/UiMenuItem.qml').read_text(encoding='utf-8')
+        menu_item = (SRC / 'quick_ui/core/UiMenuItem.qml').read_text(encoding='utf-8')
         self.assertIn('height: visible ? implicitHeight : 0', menu_item)
         self.assertIn('item.t.text', menu_item)
-        menu_sep = (SRC / 'quick_ui/UiMenuSeparator.qml').read_text(encoding='utf-8')
+        menu_sep = (SRC / 'quick_ui/core/UiMenuSeparator.qml').read_text(encoding='utf-8')
         self.assertIn('height: visible ? implicitHeight : 0', menu_sep)
         ui_menu = (SRC / 'quick_ui/UiMenu.qml').read_text(encoding='utf-8')
         self.assertIn('palette.windowText', ui_menu)

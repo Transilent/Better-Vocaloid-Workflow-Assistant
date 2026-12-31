@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -34,9 +35,9 @@ Flickable {
                     spacing: 10
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        Rectangle {
-                            radius: 5
-                            color: bundleCard.bundle.group === "language"
+                        UiG2Rect {
+                            radius: VwaTheme.radiusSm
+                            fillColor: bundleCard.bundle.group === "language"
                                 ? Qt.alpha(page.theme.accent, 0.14) : Qt.alpha(page.theme.success, 0.14)
                             implicitWidth: groupTag.implicitWidth + 12
                             implicitHeight: groupTag.implicitHeight + 6
@@ -54,9 +55,9 @@ Flickable {
                             color: page.theme.text; font.pixelSize: page.theme.fontTitle; font.bold: true
                             elide: Text.ElideRight
                         }
-                        Rectangle {
-                            radius: 999
-                            color: Qt.alpha(page.bundleStateColor(bundleCard.bundle), 0.14)
+                        UiG2Rect {
+                            radius: height / 2
+                            fillColor: Qt.alpha(page.bundleStateColor(bundleCard.bundle), 0.14)
                             implicitWidth: bundleStatusLbl.implicitWidth + 14
                             implicitHeight: bundleStatusLbl.implicitHeight + 6
                             Label {

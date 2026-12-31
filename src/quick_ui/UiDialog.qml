@@ -80,12 +80,14 @@ Dialog {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             UiButton {
+                onGlass: true
                 theme: dialog.theme
                 visible: !!text
                 text: dialog.secondaryText
                 onClicked: dialog.secondaryTriggered()
             }
             UiButton {
+                onGlass: true
                 theme: dialog.theme
                 objectName: "dialogPrimaryAction"
                 primary: true
@@ -119,7 +121,7 @@ Dialog {
     background: UiGlassSurface {
         theme: dialog.theme
         elevated: true
-        radius: dialog.theme.radiusXl !== undefined ? dialog.theme.radiusXl : Math.round(18 * dialog.theme.scale)
+        radius: dialog.theme.radiusXl
     }
 
     header: Item {

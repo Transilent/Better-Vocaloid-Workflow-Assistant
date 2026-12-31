@@ -1,7 +1,6 @@
 import QtQuick
 import VwaTheme
 import QtQuick.Layouts
-import ".."
 
 ColumnLayout {
     id: empty
@@ -13,11 +12,11 @@ ColumnLayout {
     signal triggered()
     spacing: 9
 
-    Rectangle {
+    UiG2Rect {
         Layout.alignment: Qt.AlignHCenter
-        width: 54; height: 54; radius: 27
-        color: empty.theme.bgRaised
-        UiIcon {
+        width: 54; height: 54; radius: width / 2
+        fillColor: empty.theme.bgRaised
+        UiGlyph {
             anchors.centerIn: parent
             width: 32; height: 32
             glyph: empty.glyph
@@ -46,7 +45,7 @@ ColumnLayout {
         font.family: empty.theme.uiFont
         font.pixelSize: 13
     }
-    UiButton {
+    UiActionButton {
         Layout.alignment: Qt.AlignHCenter
         visible: !!text
         theme: empty.theme

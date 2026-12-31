@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import QtQuick.Window
 import VwaTheme
@@ -11,10 +12,15 @@ T.Slider {
     readonly property real displayVisualPosition: horizontal
         ? (mirrored ? 1 - displayPosition : displayPosition) : 1 - displayPosition
 
+    property real lensPress: pressed && enabled && VwaTheme.backdropBlurEnabled ? 1 : 0
+    Behavior on lensPress {
+        enabled: VwaTheme.backdropBlurEnabled
+        NumberAnimation { duration: 105; easing.type: Easing.OutCubic }
+    }
     readonly property bool liquidHandleActive: Boolean(
         VwaTheme.backdropBlurEnabled
         && control.enabled
-        && control.pressed
+        && control.lensPress > 0
         && control.width > 12
         && control.height > 12
     )
@@ -64,16 +70,16 @@ T.Slider {
         implicitWidth: Math.round((control.horizontal ? 22 : 14) * VwaTheme.scale)
         implicitHeight: Math.round((control.horizontal ? 14 : 22) * VwaTheme.scale)
 
-        // Resting crisp crystal capsule thumb (zero GPU shader cost when idle)
-        Rectangle {
+        // Flat rest thumb (zero GPU shader cost when idle)
+        UiG2Rect {
             id: restThumb
             anchors.fill: parent
             radius: Math.min(width, height) / 2
-            visible: !control.liquidHandleActive
-            color: !control.enabled ? VwaTheme.muted
+            opacity: control.liquidHandleActive ? 1 - control.lensPress : 1
+            fillColor: !control.enabled ? VwaTheme.muted
                 : (VwaTheme.dark ? "#e8eaf5" : "#ffffff")
-            border.width: control.visualFocus ? 2 : 1
-            border.color: control.visualFocus ? VwaTheme.accent
+            borderWidth: control.visualFocus ? 2 : 1
+            borderColor: control.visualFocus ? VwaTheme.accent
                 : (VwaTheme.dark ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(0.12, 0.15, 0.28, 0.16))
             scale: !control.enabled || VwaTheme.reduceMotion ? 1.0
                 : control.pressed ? 1.14 : control.hovered ? 1.07 : 1.0
@@ -85,48 +91,15 @@ T.Slider {
                     easing.overshoot: 1.12
                 }
             }
-            Rectangle {
-                z: -1
-                anchors.fill: parent
-                anchors.margins: -3
-                radius: parent.radius + 3
-                color: Qt.rgba(VwaTheme.accent.r, VwaTheme.accent.g, VwaTheme.accent.b, 0.24)
-                opacity: (control.pressed || control.hovered) && control.enabled ? (control.pressed ? 1.0 : 0.55) : 0.0
-                visible: opacity > 0.01
-                Behavior on opacity {
-                    enabled: !VwaTheme.reduceMotion
-                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
-                }
-            }
-            Rectangle {
-                z: -1
-                anchors.fill: parent
-                anchors.leftMargin: -1
-                anchors.rightMargin: -1
-                anchors.topMargin: 1
-                anchors.bottomMargin: -2
-                radius: parent.radius + 1
-                color: VwaTheme.glassShadow
-            }
-            Rectangle {
-                visible: VwaTheme.glassEnabled
-                anchors.fill: parent
-                anchors.margins: 1
-                radius: Math.max(0, parent.radius - 1)
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, VwaTheme.dark ? 0.35 : 0.90) }
-                    GradientStop { position: 0.55; color: "transparent" }
-                    GradientStop { position: 1.0; color: Qt.rgba(0.32, 0.36, 0.54, VwaTheme.dark ? 0.18 : 0.08) }
-                }
-            }
         }
     }
 
-    // On-demand Liquid Glass magnifying lens overlay: instantiated ONLY while dragging!
+    // On-demand Liquid Glass magnifying lens overlay: mounted through the release fade.
     Loader {
         id: sliderGlassLoader
         objectName: "sliderLiquidGlassLoader"
         active: control.liquidHandleActive
+        opacity: control.lensPress
         z: 10
         readonly property real pad: 10
         x: -pad
@@ -177,11 +150,12 @@ T.Slider {
                     Math.max(5.0, handleHost.height * 0.5)
                 )
                 readonly property point uPillScale: Qt.point(
-                    control.horizontal ? 1.24 : 1.28,
-                    control.horizontal ? 1.30 : 1.22
+                    1 + control.lensPress * (control.horizontal ? 0.24 : 0.28),
+                    1 + control.lensPress * (control.horizontal ? 0.30 : 0.22)
                 )
                 readonly property real uRadius: Math.min(handleHost.width, handleHost.height) * 0.5
-                readonly property real uPress: 1.0
+                readonly property real uStaticGlass: 0.0
+                readonly property real uPress: control.lensPress
                 readonly property real uLensH: VwaTheme.glassLensHeight * 0.85
                 readonly property real uLensA: VwaTheme.glassLensAmplitude * 1.15
                 readonly property real uChroma: VwaTheme.glassChromaStrength * 1.1

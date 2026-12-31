@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import VwaTheme
 
+// Shared by application and text editor menus.
 MenuSeparator {
     id: sep
     property QtObject theme: VwaTheme

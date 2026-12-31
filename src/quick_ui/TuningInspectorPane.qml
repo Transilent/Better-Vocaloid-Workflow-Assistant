@@ -849,12 +849,12 @@ Item {
                     onClicked: page.controller.cleanAllHighConfidenceGhosts()
                 }
             }
-            Rectangle {
+            UiG2Rect {
                 visible: !!page.controller.reviewNotice
                 Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
                 Layout.preferredHeight: reviewNoticeCaption.implicitHeight + 10
-                radius: 6
-                color: page.theme.bgRaised
+                radius: VwaTheme.radiusSm
+                fillColor: page.theme.bgRaised
                 DawControls.Small {
                     id: reviewNoticeCaption
                     anchors.fill: parent; anchors.margins: 5

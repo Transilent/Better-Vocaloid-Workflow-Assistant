@@ -1,7 +1,7 @@
 import QtQuick
 import VwaTheme
 
-Rectangle {
+UiG2Rect {
     id: badge
     property QtObject theme: VwaTheme
     property string text: ""
@@ -9,10 +9,10 @@ Rectangle {
     property color fill: theme.glassEnabled ? theme.glassPill : theme.bgRaised
     implicitHeight: 20
     implicitWidth: Math.max(20, label.implicitWidth + 14)
-    radius: Math.round(implicitHeight / 2)
-    color: fill
-    border.width: theme.glassEnabled ? 1 : 0
-    border.color: theme.glassBorderSubtle
+    radius: height / 2
+    fillColor: fill
+    borderWidth: theme.glassEnabled ? 1 : 0
+    borderColor: theme.glassBorderSubtle
 
     Text {
         id: label

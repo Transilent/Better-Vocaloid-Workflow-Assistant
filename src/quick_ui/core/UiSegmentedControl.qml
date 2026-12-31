@@ -3,7 +3,6 @@ import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
-import ".."
 import "liquidGlassSpring.js" as LiquidSpring
 
 Item {
@@ -327,7 +326,7 @@ Item {
             spacing: 0
             Repeater {
                 model: segments.labels
-                delegate: UiButton {
+                delegate: UiActionButton {
                     required property string modelData
                     required property int index
                     Layout.fillWidth: true
@@ -428,6 +427,7 @@ Item {
                 )
                 readonly property point uPillScale: Qt.point(segments.pillScaleX, segments.pillScaleY)
                 readonly property real uRadius: segments.pillRadius
+                readonly property real uStaticGlass: 1.0
                 readonly property real uPress: segments.pillPress
                 readonly property real uLensH: segments.theme.glassLensHeight !== undefined
                     ? segments.theme.glassLensHeight : (segments.theme.richGlass ? 8.2 : 6.6)

@@ -237,15 +237,15 @@ Rectangle {
         }
         emptyOverlayVisible: !page.ready
         emptyOverlayContent: Item {
-            Rectangle {
+            UiG2Rect {
                 anchors.centerIn: parent
                 width: Math.min(480, parent.width - 32)
                 height: chorusEmptyState.implicitHeight + 36
                 radius: page.theme.radiusLg
-                color: emptyDrop.containsDrag ? page.theme.glassSelected
+                fillColor: emptyDrop.containsDrag ? page.theme.glassSelected
                     : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgSurface)
-                border.width: emptyDrop.containsDrag ? 1.5 : 1
-                border.color: emptyDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
+                borderWidth: emptyDrop.containsDrag ? 1.5 : 1
+                borderColor: emptyDrop.containsDrag ? page.theme.accent : page.theme.glassBorder
                 Rectangle {
                     visible: page.theme.glassEnabled
                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top

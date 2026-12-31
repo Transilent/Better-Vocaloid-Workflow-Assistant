@@ -21,16 +21,16 @@ ColumnLayout {
         Layout.fillWidth: true
         theme: page.theme
         title: page.t(page.view.hasSource ? "源工程体检" : "源工程文件")
-        Rectangle {
+        UiG2Rect {
             visible: !page.view.hasSource
             Layout.fillWidth: true
             Layout.margins: 10
             Layout.preferredHeight: 74
             radius: page.theme.radiusLg
-            color: dragging ? page.theme.glassSelected
+            fillColor: dragging ? page.theme.glassSelected
                 : (page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised)
-            border.width: dragging ? 1.5 : 1
-            border.color: dragging ? page.theme.accent : page.theme.glassBorder
+            borderWidth: dragging ? 1.5 : 1
+            borderColor: dragging ? page.theme.accent : page.theme.glassBorder
             Rectangle {
                 visible: page.theme.glassEnabled
                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -41,12 +41,12 @@ ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 14
                 spacing: 12
-                Rectangle {
+                UiG2Rect {
                     Layout.preferredWidth: 40; Layout.preferredHeight: 40
                     radius: page.theme.radiusMd
-                    color: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, page.theme.dark ? 0.16 : 0.12)
-                    border.width: 1
-                    border.color: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, 0.28)
+                    fillColor: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, page.theme.dark ? 0.16 : 0.12)
+                    borderWidth: 1
+                    borderColor: Qt.rgba(page.theme.accent.r, page.theme.accent.g, page.theme.accent.b, 0.28)
                     UiIcon {
                         anchors.centerIn: parent; width: 20; height: 20
                         glyph: "nav_convert"; tint: page.theme.accent

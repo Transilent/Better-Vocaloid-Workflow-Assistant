@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import VwaTheme
 
@@ -20,10 +21,11 @@ T.Menu {
         interactive: contentHeight > height
         boundsBehavior: Flickable.StopAtBounds
     }
-    background: Rectangle {
+    background: UiG2Rect {
         implicitWidth: Math.round(200 * VwaTheme.scale)
         radius: VwaTheme.radiusLg
-        color: VwaTheme.bgRaised
-        border.color: VwaTheme.line
+        fillColor: VwaTheme.bgRaised
+        borderWidth: 1
+        borderColor: VwaTheme.line
     }
 }

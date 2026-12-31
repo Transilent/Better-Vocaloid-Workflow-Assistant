@@ -1,7 +1,8 @@
 import QtQuick
+import "core"
 import QtQuick.Layouts
 
-Rectangle {
+UiG2Rect {
     id: card
     objectName: "convertReceiptCard"
     required property QtObject theme
@@ -27,9 +28,9 @@ Rectangle {
 
     implicitHeight: receiptCol.implicitHeight + Math.round(22 * card.s)
     radius: card.theme.radiusLg
-    color: card.theme.raised
-    border.width: 1
-    border.color: card.allVerified ? card.theme.selectedLine : card.theme.attention
+    fillColor: card.theme.raised
+    borderWidth: 1
+    borderColor: card.allVerified ? card.theme.selectedLine : card.theme.attention
 
     ColumnLayout {
         id: receiptCol
@@ -70,15 +71,15 @@ Rectangle {
         }
 
         // Receipt warnings (verification diffs, DS fallback, optional dict notices)
-        Rectangle {
+        UiG2Rect {
             objectName: "convertReceiptWarnings"
             visible: card.warnings.length > 0
             Layout.fillWidth: true
             implicitHeight: receiptWarnCol.implicitHeight + Math.round(14 * card.s)
             radius: card.theme.radiusMd
-            color: card.theme.surface
-            border.width: 1
-            border.color: card.theme.attention
+            fillColor: card.theme.surface
+            borderWidth: 1
+            borderColor: card.theme.attention
 
             ColumnLayout {
                 id: receiptWarnCol
@@ -104,15 +105,15 @@ Rectangle {
         // Output file rows with one-click handoff
         Repeater {
             model: card.outputs
-            delegate: Rectangle {
+            delegate: UiG2Rect {
                 required property var modelData
                 required property int index
                 Layout.fillWidth: true
                 implicitHeight: outRow.implicitHeight + Math.round(12 * card.s)
                 radius: card.theme.radiusMd
-                color: card.theme.surface
-                border.width: 1
-                border.color: card.theme.lineSubtle
+                fillColor: card.theme.surface
+                borderWidth: 1
+                borderColor: card.theme.lineSubtle
 
                 RowLayout {
                     id: outRow

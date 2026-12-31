@@ -15,6 +15,8 @@ Popup {
     property QtObject theme: VwaTheme
     required property var shell
     required property QtObject controller
+    property real stageLeft: 0
+    property real stageTop: 44
     property Item anchorItem: null
     property Item backdropSource: VwaTheme.backdropSource
 
@@ -72,6 +74,8 @@ Popup {
         }
     }
 
+    onStageLeftChanged: if (visible) Qt.callLater(reposition)
+    onStageTopChanged: if (visible) Qt.callLater(reposition)
     function reposition() {
         const host = Overlay.overlay || shell.contentItem
         if (!host) return
@@ -80,8 +84,8 @@ Popup {
         const maxX = Math.max(8, host.width - width - 8)
         const estH = Math.max(implicitHeight, 240)
         const maxY = Math.max(8, host.height - Math.min(estH, host.height - 16) - 8)
-        x = Math.max(8, Math.min(Math.round(pt.x), maxX))
-        y = Math.max(8, Math.min(Math.round(pt.y), maxY))
+        x = Math.max(stageLeft + 8, Math.min(Math.round(pt.x), maxX))
+        y = Math.max(stageTop + 8, Math.min(Math.round(pt.y), maxY))
     }
 
     enter: Transition {
@@ -94,7 +98,7 @@ Popup {
         theme: popup.theme
         elevated: true
         highlighted: true
-        radius: 16
+        radius: VwaTheme.radiusLg
         blurSource: popup.visible ? popup.backdropSource : null
         blurOffsetX: popup.x
         blurOffsetY: popup.y
@@ -217,6 +221,7 @@ Popup {
                             implicitHeight: 36
                             HoverHandler { id: songRowHover }
                             UiButton {
+                                onGlass: true
                                 anchors.fill: parent
                                 theme: popup.theme
                                 leftAligned: true
@@ -250,6 +255,7 @@ Popup {
                                 }
                             }
                             UiButton {
+                                onGlass: true
                                 id: songFolderBtn
                                 visible: songRowHover.hovered
                                 anchors.right: parent.right
@@ -279,6 +285,7 @@ Popup {
 
             UiDivider { theme: popup.theme; Layout.fillWidth: true }
             UiButton {
+                onGlass: true
                 theme: popup.theme
                 leftAligned: true
                 quiet: true
@@ -288,6 +295,7 @@ Popup {
                 onClicked: if (popup.song.newSong()) popup.shell.go("processing")
             }
             UiButton {
+                onGlass: true
                 theme: popup.theme
                 leftAligned: true
                 quiet: true
@@ -379,6 +387,7 @@ Popup {
                                         text: String(group.files.length)
                                     }
                                     UiButton {
+                                        onGlass: true
                                         theme: popup.theme
                                         quiet: true
                                         visible: !!group.step.route
@@ -465,6 +474,7 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 6
                 UiButton {
+                    onGlass: true
                     objectName: "songHubLinkFilesButton"
                     Layout.fillWidth: true
                     theme: popup.theme
@@ -475,6 +485,7 @@ Popup {
                     onClicked: attachDialog.open()
                 }
                 UiButton {
+                    onGlass: true
                     objectName: "songHubOpenFolderButton"
                     theme: popup.theme
                     quiet: true

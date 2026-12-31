@@ -1,9 +1,11 @@
 import QtQuick
+import "core"
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import Vwa.Tuning 1.0
 
-Rectangle {
+UiG2Rect {
     id: lane
     objectName: "tuningParameterLane"
     required property QtObject theme
@@ -47,10 +49,10 @@ Rectangle {
     property var hoverNode: null
     property var menuNode: null
 
-    color: theme.base
-    radius: Math.round(6 * uiScale)
-    border.color: theme.line
-    border.width: 1
+    fillColor: theme.base
+    radius: VwaTheme.radiusSm
+    borderColor: theme.line
+    borderWidth: 1
     implicitHeight: Math.round(150 * uiScale)
     clip: true
 
@@ -642,7 +644,7 @@ Rectangle {
                     model: lane.knots
                     delegate: Rectangle {
                         required property var modelData
-                        width: 9; height: 9; radius: 5
+                        width: 9; height: 9; radius: width / 2
                         color: lane.manualColor
                         x: lane.xForTime(modelData.seconds) - 4
                         y: lane.yForValue(modelData.value) - 4

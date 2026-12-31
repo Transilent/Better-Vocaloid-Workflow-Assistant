@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import Vwa.Tuning 1.0
@@ -213,15 +214,16 @@ Item {
                         studioMode: true
                         manualDrawEnabled: panel.manualDraw
                     }
-                    Rectangle {
+                    UiG2Rect {
                         id: previewExprLane
                         objectName: "tuningExpressionLane"
                         visible: panel.laneChannel !== 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        radius: 6
-                        color: panel.theme.base
-                        border.color: panel.theme.line
+                        radius: VwaTheme.radiusSm
+                        fillColor: panel.theme.base
+                        borderWidth: 1
+                        borderColor: panel.theme.line
                         clip: true
                         readonly property string channel: ["", "loudness", "tension", "breathiness"][panel.laneChannel]
                         readonly property bool hasChannelCurve: panel.laneChannel === 1 ? !!panel.curveStatus.hasLoudness
@@ -344,13 +346,14 @@ Item {
                             }
 
                             // 参考原唱绑定条（紧贴原唱 / 原唱+染色时显示）
-                            Rectangle {
+                            UiG2Rect {
                                 visible: panel.mode !== 1
                                 Layout.fillWidth: true
                                 implicitHeight: refRow.implicitHeight + 12
-                                radius: 6
-                                color: panel.theme.bgRaised
-                                border.color: panel.theme.line
+                                radius: VwaTheme.radiusSm
+                                fillColor: panel.theme.bgRaised
+                                borderWidth: 1
+                                borderColor: panel.theme.line
                                 RowLayout {
                                     id: refRow
                                     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -408,16 +411,16 @@ Item {
                                         spacing: 8
                                         Repeater {
                                             model: panel.styleCards
-                                            delegate: Rectangle {
+                                            delegate: UiG2Rect {
                                                 id: cardTile
                                                 required property var modelData
                                                 readonly property bool picked: panel.selectedCard === modelData.id
                                                 width: Math.max(136, Math.min(196, (cardFlow.width - 16) / 2))
                                                 implicitHeight: tileCol.implicitHeight + 14
-                                                radius: 8
-                                                color: picked ? Qt.alpha(modelData.color || panel.theme.accent, 0.18) : panel.theme.bgRaised
-                                                border.width: picked ? 1.5 : 1
-                                                border.color: picked ? (modelData.color || panel.theme.accent) : panel.theme.line
+                                                radius: VwaTheme.radiusMd
+                                                fillColor: picked ? Qt.alpha(modelData.color || panel.theme.accent, 0.18) : panel.theme.bgRaised
+                                                borderWidth: picked ? 1.5 : 1
+                                                borderColor: picked ? (modelData.color || panel.theme.accent) : panel.theme.line
                                                 ColumnLayout {
                                                     id: tileCol
                                                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -456,13 +459,13 @@ Item {
                                                 }
                                             }
                                         }
-                                        Rectangle {
+                                        UiG2Rect {
                                             width: Math.max(136, Math.min(196, (cardFlow.width - 16) / 2))
                                             implicitHeight: 58
-                                            radius: 8
-                                            color: "transparent"
-                                            border.width: 1
-                                            border.color: panel.theme.accent
+                                            radius: VwaTheme.radiusMd
+                                            fillColor: "transparent"
+                                            borderWidth: 1
+                                            borderColor: panel.theme.accent
                                             ColumnLayout {
                                                 anchors.centerIn: parent
                                                 spacing: 2

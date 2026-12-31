@@ -1,4 +1,5 @@
 import QtQuick
+import "core"
 import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -55,14 +56,14 @@ Item {
             visible: globalDrop.containsDrag
             color: overlay.theme.dropScrim !== undefined ? overlay.theme.dropScrim : overlay.theme.glassShadow
             z: 88
-            Rectangle {
+            UiG2Rect {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Math.round(48 * overlay.theme.scale), Math.round(420 * overlay.theme.scale))
                 height: hintCol.implicitHeight + Math.round(36 * overlay.theme.scale)
                 radius: overlay.theme.radiusXl
-                color: overlay.theme.surface
-                border.width: 2
-                border.color: overlay.theme.accent
+                fillColor: overlay.theme.surface
+                borderWidth: 2
+                borderColor: overlay.theme.accent
                 ColumnLayout {
                     id: hintCol
                     anchors.centerIn: parent
@@ -122,14 +123,14 @@ Item {
 
                 Repeater {
                     model: overlay.pendingDrop.targets || []
-                    delegate: Rectangle {
+                    delegate: UiG2Rect {
                         required property var modelData
                         Layout.fillWidth: true
                         implicitHeight: optCol.implicitHeight + Math.round(16 * overlay.theme.scale)
                         radius: overlay.theme.radiusMd
-                        color: optMouse.containsMouse ? overlay.theme.hover : overlay.theme.raised
-                        border.width: 1
-                        border.color: optMouse.containsMouse ? overlay.theme.accent : overlay.theme.line
+                        fillColor: optMouse.containsMouse ? overlay.theme.hover : overlay.theme.raised
+                        borderWidth: 1
+                        borderColor: optMouse.containsMouse ? overlay.theme.accent : overlay.theme.line
 
                         ColumnLayout {
                             id: optCol

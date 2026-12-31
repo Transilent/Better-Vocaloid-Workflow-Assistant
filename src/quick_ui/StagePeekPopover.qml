@@ -19,6 +19,8 @@ Popup {
     property string stageKey: ""
     property string stageRoute: ""
     property string stageTitle: ""
+    property real stageLeft: 0
+    property real stageTop: 44
     property Item anchorItem: null
     property var fileMenuRow: ({})
     property double _closedAtMs: 0
@@ -56,6 +58,8 @@ Popup {
         open()
     }
 
+    onStageLeftChanged: if (visible) Qt.callLater(reposition)
+    onStageTopChanged: if (visible) Qt.callLater(reposition)
     function reposition() {
         const host = Overlay.overlay || shell.contentItem
         if (!host || !anchorItem) return
@@ -63,8 +67,8 @@ Popup {
         const maxX = Math.max(8, host.width - width - 8)
         const estH = Math.max(implicitHeight, 140)
         const maxY = Math.max(48, host.height - Math.min(estH, host.height - 56) - 8)
-        x = Math.max(8, Math.min(Math.round(pt.x), maxX))
-        y = Math.max(48, Math.min(Math.round(pt.y), maxY))
+        x = Math.max(stageLeft + 8, Math.min(Math.round(pt.x), maxX))
+        y = Math.max(stageTop + 8, Math.min(Math.round(pt.y), maxY))
     }
 
     onVisibleChanged: {
@@ -95,7 +99,7 @@ Popup {
         theme: popup.theme
         elevated: true
         highlighted: true
-        radius: 15
+        radius: VwaTheme.radiusLg
         blurSource: popup.visible ? popup.backdropSource : null
         blurOffsetX: popup.x
         blurOffsetY: popup.y
@@ -120,6 +124,7 @@ Popup {
             }
             Item { Layout.fillWidth: true }
             UiButton {
+                onGlass: true
                 objectName: "stagePeekGoWorkspace"
                 theme: popup.theme
                 primary: true
@@ -204,6 +209,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 6
             UiButton {
+                onGlass: true
                 objectName: "stagePeekLinkFiles"
                 theme: popup.theme
                 leftAligned: true
@@ -216,6 +222,7 @@ Popup {
                 onClicked: peekAttachDialog.open()
             }
             UiButton {
+                onGlass: true
                 objectName: "stagePeekAllFiles"
                 theme: popup.theme
                 quiet: true

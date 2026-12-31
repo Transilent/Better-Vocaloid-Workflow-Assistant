@@ -43,48 +43,18 @@ Item {
         palette.highlightedText: context.theme ? context.theme.menuHighlightText : VwaTheme.menuHighlightText
         palette.mid: context.theme ? context.theme.menuSeparator : VwaTheme.menuSeparator
 
-        background: UiGlassSurface {
+        background: UiSurface {
+            tier: VwaTheme.matteMenu(context.editor) ? "elevated" : "glass"
             readonly property QtObject t: context.theme || VwaTheme
             theme: t
             elevated: true
             implicitWidth: Math.round(196 * context.s)
-            radius: t.radiusLg !== undefined ? t.radiusLg : Math.round(14 * context.s)
-            tintColor: t.menuSurface !== undefined ? t.menuSurface : VwaTheme.menuSurface
+            radius: t.radiusLg
+            readonly property color menuFill: t.menuSurface !== undefined ? t.menuSurface : VwaTheme.menuSurface
+            tintColor: isGlassTier ? menuFill : Qt.rgba(menuFill.r, menuFill.g, menuFill.b, 1)
         }
 
-        delegate: MenuItem {
-            id: menuItem
-            implicitWidth: Math.round(184 * context.s)
-            implicitHeight: visible ? Math.round(32 * context.s) : 0
-            height: visible ? implicitHeight : 0
-            leftPadding: Math.round(12 * context.s)
-            rightPadding: Math.round(12 * context.s)
-            topPadding: 0
-            bottomPadding: 0
-            hoverEnabled: true
-            contentItem: Text {
-                text: menuItem.text
-                font.family: context.theme ? context.theme.uiFont : ""
-                font.pixelSize: Math.round(13 * context.s)
-                font.weight: menuItem.highlighted && menuItem.enabled ? Font.Medium : Font.Normal
-                color: !menuItem.enabled ? (context.theme ? context.theme.muted : VwaTheme.muted)
-                    : menuItem.highlighted ? (context.theme ? context.theme.menuHighlightText : VwaTheme.menuHighlightText)
-                    : (context.theme ? context.theme.text : VwaTheme.text)
-                opacity: menuItem.enabled ? 1.0 : 0.45
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-            }
-            background: Rectangle {
-                visible: menuItem.visible
-                radius: context.theme ? context.theme.radiusSm : Math.round(6 * context.s)
-                color: (menuItem.enabled && menuItem.highlighted)
-                    ? (context.theme ? context.theme.menuHighlight : VwaTheme.menuHighlight)
-                    : "transparent"
-                border.width: menuItem.enabled && menuItem.highlighted ? 1 : 0
-                border.color: context.theme ? context.theme.menuHighlightBorder : VwaTheme.menuHighlightBorder
-            }
-        }
+        delegate: UiMenuItem { theme: context.theme }
 
         Action {
             objectName: "textEditCut"
@@ -116,21 +86,7 @@ Item {
             enabled: !context.editor.readOnly && context.editor.length > 0
             onTriggered: context.editor.remove(0, context.editor.length)
         }
-        MenuSeparator {
-            implicitWidth: Math.round(180 * context.s)
-            implicitHeight: Math.round(9 * context.s)
-            topPadding: Math.round(4 * context.s)
-            bottomPadding: Math.round(4 * context.s)
-            leftPadding: Math.round(8 * context.s)
-            rightPadding: Math.round(8 * context.s)
-            contentItem: Rectangle {
-                implicitWidth: Math.round(164 * context.s)
-                implicitHeight: 1
-                color: context.theme ? context.theme.line : VwaTheme.menuSeparator
-                opacity: 0.85
-            }
-            background: Item {}
-        }
+        UiMenuSeparator { theme: context.theme }
         Action {
             objectName: "textEditUndo"
             text: qsTr("撤销")

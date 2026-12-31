@@ -11,6 +11,37 @@ QtObject {
     property int activeOverlayCount: 0
     readonly property bool hasActiveOverlay: activeOverlayCount > 0
     property var _activeOverlays: []
+    property var _drawers: []
+    // Reserve the widest sheet through its exit animation. Width bindings
+    // follow window and scale changes without accumulating pixel deltas.
+    readonly property real activeDrawerWidth: _drawers.reduce(
+        (width, sheet) => sheet ? Math.max(width, sheet.width) : width, 0)
+
+    function registerDrawer(sheet) {
+        if (sheet && !_drawers.includes(sheet))
+            _drawers = _drawers.concat([sheet])
+    }
+
+    function unregisterDrawer(sheet) {
+        _drawers = _drawers.filter(item => item && item !== sheet)
+    }
+
+    // Follow visual parents so reparented docks inherit the island's finish.
+    function insideGlass(item) {
+        const owners = activeModalCount || activeOverlayCount
+            ? _activeModals.concat(_activeOverlays) : []
+        for (let node = item; node; node = node.parent) {
+            if (node.glassHost === true || node.isGlassTier === true
+                    || owners.some(owner => owner && owner.contentItem === node))
+                return true
+        }
+        return false
+    }
+
+    function matteMenu(host) {
+        return hasActiveModal || hasActiveOverlay || insideGlass(host)
+    }
+
     property Item shellDockSlot: null
     property Item activeBottomDock: null
     property var _bottomDocks: []
@@ -326,9 +357,10 @@ QtObject {
 
     // Typography & Concentric Radii
     readonly property string uiFont: "Microsoft YaHei UI"
-    readonly property int radiusSm: Math.round(7 * scale)
+    // A four-pixel inset steps down exactly one tier at the design scale.
+    readonly property int radiusSm: Math.round(6 * scale)
     readonly property int radiusMd: Math.round(10 * scale)
-    readonly property int radiusLg: Math.max(13, Math.round(14 * scale))
+    readonly property int radiusLg: Math.round(14 * scale)
     readonly property int radiusXl: Math.round(18 * scale)
     readonly property int fontXs: Math.max(11, Math.round(11 * scale))
     readonly property int fontSm: Math.max(12, Math.round(12 * scale))

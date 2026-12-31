@@ -141,7 +141,7 @@ class UiExperienceRegressionTests(unittest.TestCase):
         self.assertIn('glassSource.scheduleUpdate()', seg)
         self.assertIn('onTextChanged:', seg)
 
-        menu_item = (SRC / 'quick_ui/UiMenuItem.qml').read_text(encoding='utf-8')
+        menu_item = (SRC / 'quick_ui/core/UiMenuItem.qml').read_text(encoding='utf-8')
         self.assertNotIn('implicitWidth: visible ?', menu_item)
 
         main = (SRC / 'quick_ui/Main.qml').read_text(encoding='utf-8')

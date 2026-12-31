@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import VwaTheme
 
@@ -26,9 +27,10 @@ T.ToolTip {
         color: VwaTheme.text
         wrapMode: Text.WrapAnywhere
     }
-    background: Rectangle {
-        radius: 6
-        color: VwaTheme.bgRaised
-        border.color: VwaTheme.line
+    background: UiG2Rect {
+        radius: VwaTheme.radiusSm
+        fillColor: VwaTheme.bgRaised
+        borderWidth: 1
+        borderColor: VwaTheme.line
     }
 }

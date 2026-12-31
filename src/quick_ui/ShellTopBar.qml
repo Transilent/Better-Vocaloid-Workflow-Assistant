@@ -4,11 +4,12 @@ import QtQuick.Layouts
 import VwaTheme
 import "core"
 
-// Unified frameless shell top bar: Liquid Glass pipeline capsule, Spotlight trigger,
+// Unified frameless shell top bar: flat pipeline capsule, Spotlight trigger,
 // 4 semantic status/action buttons (Diagnostics, Components, Safe Exit, Focus Mode),
 // and integrated frameless window controls.
 Rectangle {
     id: topBar
+    readonly property bool glassHost: true
     objectName: "shellTopBar"
     property QtObject theme: VwaTheme
     required property var shell
@@ -21,16 +22,7 @@ Rectangle {
     signal safeExitRequested()
 
     height: 44
-    color: theme.glassChrome
-
-    Rectangle {
-        visible: topBar.theme.glassEnabled
-        anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: topBar.theme.glassSheenTop }
-            GradientStop { position: 1.0; color: "transparent" }
-        }
-    }
+    color: theme.surfaceRecessed
 
     // Native Windows frameless drag, Aero Snap & double-click maximize/restore
     Item {
@@ -51,70 +43,16 @@ Rectangle {
         anchors.rightMargin: 8
         spacing: 6
 
-        Rectangle {
+        UiG2Rect {
             id: pipelineCapsule
             objectName: "shellPipelineCapsule"
             Layout.alignment: Qt.AlignVCenter
             implicitWidth: pipelineRow.implicitWidth + 14
             implicitHeight: 32
-            radius: Math.round(implicitHeight / 2)
-            color: topBar.theme.glassPill
-            border.width: 1
-            border.color: topBar.theme.glassBorder
-            Rectangle {
-                visible: topBar.theme.glassEnabled
-                z: -1
-                anchors.fill: parent
-                anchors.topMargin: 1
-                anchors.bottomMargin: -2
-                radius: parent.radius + 1
-                color: topBar.theme.glassShadowSoft
-            }
-            Rectangle {
-                visible: topBar.theme.glassEnabled
-                anchors.fill: parent
-                anchors.margins: 1
-                radius: Math.max(0, parent.radius - 1)
-                gradient: Gradient {
-                    GradientStop {
-                        position: 0.0
-                        color: topBar.theme.dark ? Qt.rgba(0.90, 0.94, 1.0, 0.065) : topBar.theme.glassSheenTop
-                    }
-                    GradientStop { position: 0.55; color: "transparent" }
-                    GradientStop { position: 1.0; color: topBar.theme.glassSheenBottom }
-                }
-            }
-            Rectangle {
-                visible: topBar.theme.glassEnabled
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                anchors.topMargin: 1
-                height: 1
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.00; color: "transparent" }
-                    GradientStop {
-                        position: 0.24
-                        color: topBar.theme.dark
-                            ? Qt.rgba(topBar.theme.rimPrismStart.r, topBar.theme.rimPrismStart.g, topBar.theme.rimPrismStart.b, 0.42)
-                            : topBar.theme.glassSpecular
-                    }
-                    GradientStop {
-                        position: 0.52
-                        color: topBar.theme.dark ? Qt.rgba(1, 1, 1, 0.44) : topBar.theme.glassSpecular
-                    }
-                    GradientStop {
-                        position: 0.78
-                        color: topBar.theme.dark
-                            ? Qt.rgba(topBar.theme.rimPrismMid.r, topBar.theme.rimPrismMid.g, topBar.theme.rimPrismMid.b, 0.40)
-                            : topBar.theme.glassSpecular
-                    }
-                    GradientStop { position: 1.00; color: "transparent" }
-                }
-            }
+            radius: height / 2
+            fillColor: topBar.theme.surfaceCard
+            borderWidth: 1
+            borderColor: topBar.theme.surfaceBorderSubtle
             property real activePillX: 0
             property real activePillW: 0
             property bool activePillReady: false
@@ -153,8 +91,8 @@ Rectangle {
             onWidthChanged: Qt.callLater(syncPipelinePill)
             onPressedStageChanged: Qt.callLater(syncPipelinePill)
 
-            // Horizontal sliding Liquid Glass indicator pill behind active pipeline stage
-            Rectangle {
+            // Flat sliding indicator pill behind active pipeline stage
+            UiG2Rect {
                 id: pipelineActivePill
                 objectName: "shellPipelineActivePill"
                 z: 0
@@ -164,11 +102,7 @@ Rectangle {
                 width: pipelineCapsule.activePillW
                 height: pipelineCapsule.height - 6
                 radius: height / 2
-                color: topBar.theme.glassSelected
-                border.width: 1
-                border.color: topBar.theme.dark && topBar.theme.prismFrost
-                    ? Qt.rgba(1, 1, 1, 0.22)
-                    : Qt.rgba(topBar.theme.accent.r, topBar.theme.accent.g, topBar.theme.accent.b, 0.36)
+                fillColor: topBar.theme.selected
                 Behavior on x {
                     enabled: pipelineCapsule.activePillReady && !topBar.theme.reduceMotion
                     NumberAnimation { duration: 165; easing.type: Easing.OutCubic }
@@ -176,34 +110,6 @@ Rectangle {
                 Behavior on width {
                     enabled: pipelineCapsule.activePillReady && !topBar.theme.reduceMotion
                     NumberAnimation { duration: 155; easing.type: Easing.OutCubic }
-                }
-                Rectangle {
-                    visible: topBar.theme.dark && topBar.theme.glassEnabled && topBar.theme.prismFrost
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    radius: Math.max(0, parent.radius - 1)
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: Qt.rgba(0.74, 0.66, 1.0, 0.12) }
-                        GradientStop { position: 0.55; color: Qt.rgba(1.0, 1.0, 1.0, 0.07) }
-                        GradientStop { position: 1.0; color: Qt.rgba(0.42, 0.85, 1.0, 0.11) }
-                    }
-                }
-                Rectangle {
-                    visible: topBar.theme.glassEnabled
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    anchors.topMargin: 1
-                    height: 1
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 0.5; color: topBar.theme.dark ? Qt.rgba(1, 1, 1, 0.42) : topBar.theme.glassSpecular }
-                        GradientStop { position: 1.0; color: "transparent" }
-                    }
                 }
             }
             RowLayout {
@@ -280,8 +186,9 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
-        // Quick Spotlight search glass pill
+        // Quick Spotlight search
         UiButton {
+            onGlass: true
             objectName: "shellSearchButton"
             theme: topBar.theme
             quiet: false
@@ -327,6 +234,7 @@ Rectangle {
         }
 
         UiButton {
+            onGlass: true
             objectName: "shellSafeExitButton"
             theme: topBar.theme
             quiet: true
@@ -340,6 +248,7 @@ Rectangle {
         }
 
         UiButton {
+            onGlass: true
             objectName: "shellFocusModeButton"
             theme: topBar.theme
             quiet: true
@@ -367,6 +276,7 @@ Rectangle {
             objectName: "shellWindowControls"
             spacing: 3
             UiButton {
+                onGlass: true
                 objectName: "windowMinimizeButton"
                 theme: topBar.theme
                 quiet: true
@@ -378,6 +288,7 @@ Rectangle {
                 onClicked: topBar.shell.showMinimized()
             }
             UiButton {
+                onGlass: true
                 objectName: "windowMaximizeButton"
                 theme: topBar.theme
                 quiet: true
@@ -389,6 +300,7 @@ Rectangle {
                 onClicked: topBar.shell.toggleMaximized()
             }
             UiButton {
+                onGlass: true
                 id: windowCloseBtn
                 objectName: "windowCloseButton"
                 theme: topBar.theme

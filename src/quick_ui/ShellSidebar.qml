@@ -10,6 +10,7 @@ import "core/liquidGlassSpring.js" as LiquidSpring
 // (zero idle GPU capture, 2-frame cold/font warmup) and dual-entry Song Hub card.
 Rectangle {
     id: sidebar
+    readonly property bool glassHost: true
     objectName: "shellSidebar"
     property QtObject theme: VwaTheme
     required property var shell
@@ -91,9 +92,7 @@ Rectangle {
     property real navPillScaleY: 1.0
     property bool navSyncScheduled: false
     property bool navSyncAnimate: false
-    // First-frame / content-change warmup for the Liquid Glass lens. While
-    // this is non-zero the ShaderEffectSource stays live, then it flushes
-    // one final cached snapshot before returning to zero-idle capture.
+    // Warm the capture only during flight. The rest pill owns no texture.
     property int navGlassWarmupFrames: 0
     readonly property bool navLiquidActive: Boolean(
         theme.backdropBlurEnabled
@@ -194,7 +193,7 @@ Rectangle {
     }
 
     function scheduleNavGlassSnapshot() {
-        if (!sidebar.navLiquidActive)
+        if (!sidebar.navLiquidActive || !sidebar.navMotionActive)
             return
         sidebar.navGlassWarmupFrames = 2
     }
@@ -239,7 +238,7 @@ Rectangle {
                 sidebar._navMotion,
                 frameTime,
                 sidebar.navTargetY,
-                pressed,
+                pressed || Math.abs(sidebar._animNavY - sidebar.navTargetY) > 1,
                 sidebar.navTargetY,
                 false,
                 1.06,
@@ -251,7 +250,7 @@ Rectangle {
             sidebar.navPillScaleY = step.scaleX
             if (step.settled) {
                 sidebar.navMotionActive = false
-                sidebar.scheduleNavGlassSnapshot()
+                sidebar.navGlassWarmupFrames = 0
             }
         }
     }
@@ -268,6 +267,19 @@ Rectangle {
             if (sidebar.navGlassWarmupFrames === 0)
                 sidebar.finishNavGlassWarmup()
         }
+    }
+
+    // Keep the rest fill outside the lens capture, behind labels and icons.
+    UiG2Rect {
+        objectName: "sidebarNavRestPill"
+        visible: sidebar.activeNavItem !== null && width > 0 && height > 0
+        x: sidebar.navTargetX
+        y: sidebar.navPillY
+        width: sidebar.navTargetW
+        height: sidebar.navTargetH
+        radius: sidebar.theme.radiusMd
+        fillColor: sidebar.theme.selected
+        opacity: 1 - sidebar.navPillPress
     }
 
     Item {
@@ -352,11 +364,11 @@ Rectangle {
                     ToolTip.text: sidebar.shell.withKey(sidebar.shell.t("打开本曲文件"), "artifacts")
                     onClicked: sidebar.songHubRequested(1)
 
-                    Rectangle {
+                    UiG2Rect {
                         anchors.fill: parent
-                        radius: 6
+                        radius: VwaTheme.radiusSm
                         visible: songFilesHitArea.containsMouse || songFilesHitArea.pressed
-                        color: songFilesHitArea.pressed
+                        fillColor: songFilesHitArea.pressed
                             ? Qt.rgba(sidebar.theme.accent.r, sidebar.theme.accent.g, sidebar.theme.accent.b, 0.22)
                             : Qt.rgba(sidebar.theme.accent.r, sidebar.theme.accent.g, sidebar.theme.accent.b, 0.12)
                     }
@@ -389,16 +401,16 @@ Rectangle {
                 text: sidebar.shell.t("2026 创作小记")
                 helpText: sidebar.shell.t("回顾 2026 年在 VWA 的本机创作足迹（仅本机统计，不上传数据）")
                 onClicked: sidebar.controller.openYearRecap()
-                Rectangle {
+                UiG2Rect {
                     visible: sidebar.theme.glassEnabled
                     z: -1
                     anchors.fill: parent
-                    radius: sidebar.theme.radiusMd !== undefined ? sidebar.theme.radiusMd : 9
-                    color: sidebar.theme.dark
+                    radius: sidebar.theme.radiusMd
+                    fillColor: sidebar.theme.dark
                         ? Qt.rgba(0.96, 0.78, 0.48, 0.085)
                         : Qt.rgba(0.86, 0.58, 0.18, 0.075)
-                    border.width: 1
-                    border.color: sidebar.theme.dark
+                    borderWidth: 1
+                    borderColor: sidebar.theme.dark
                         ? Qt.rgba(0.98, 0.84, 0.58, 0.24)
                         : Qt.rgba(0.82, 0.54, 0.14, 0.22)
                 }
@@ -437,22 +449,16 @@ Rectangle {
             }
 
             // Compact frosted sidebar footer: accelerator pill + theme toggle + sidebar collapse
-            Rectangle {
+            UiG2Rect {
                 id: sidebarFooter
                 objectName: "shellSidebarFooter"
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 implicitHeight: sidebar.shell.compact ? 68 : 34
-                radius: sidebar.shell.compact ? 12 : 17
-                color: sidebar.theme.glassPill
-                border.width: 1
-                border.color: sidebar.theme.glassBorderSubtle
-                Rectangle {
-                    visible: sidebar.theme.glassEnabled
-                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                    anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
-                    height: 1; color: sidebar.theme.glassSpecular
-                }
+                radius: sidebar.shell.compact ? sidebar.theme.radiusMd : sidebar.theme.radiusLg
+                fillColor: sidebar.theme.glassPill
+                borderWidth: 1
+                borderColor: sidebar.theme.glassBorderSubtle
                 RowLayout {
                     visible: !sidebar.shell.compact
                     anchors.fill: parent
@@ -553,7 +559,8 @@ Rectangle {
     Loader {
         id: sidebarNavGlassLoader
         objectName: "sidebarNavLiquidGlassLoader"
-        active: sidebar.navLiquidActive
+        active: sidebar.navLiquidActive && sidebar.navMotionActive
+        opacity: sidebar.navPillPress
         anchors.fill: parent
         z: 5
         onLoaded: {
@@ -608,8 +615,9 @@ Rectangle {
                     Math.max(8.0, sidebar.navTargetH * 0.5)
                 )
                 readonly property point uPillScale: Qt.point(sidebar.navPillScaleX, sidebar.navPillScaleY)
-                readonly property real uRadius: sidebar.shell.compact ? 11.0 : 12.0
-                readonly property real uPress: Math.max(sidebar.navPillPress, sidebar.navMotionActive ? 0.35 : 0.0)
+                readonly property real uRadius: sidebar.theme.radiusMd
+                readonly property real uStaticGlass: 0.0
+                readonly property real uPress: sidebar.navPillPress
                 readonly property real uLensH: sidebar.theme.glassLensHeight * 0.9
                 readonly property real uLensA: sidebar.theme.glassLensAmplitude * 0.85
                 readonly property real uChroma: sidebar.theme.glassChromaStrength * 0.8
@@ -658,7 +666,8 @@ Rectangle {
                 theme: sidebar.theme
                 quiet: true
                 borderlessSelected: true
-                liquidSelected: sidebar.theme.backdropBlurEnabled
+                onGlass: true
+                liquidSelected: true
                 leftAligned: !sidebar.shell.compact
                 navIndicator: true
                 stackedIcon: sidebar.shell.compact

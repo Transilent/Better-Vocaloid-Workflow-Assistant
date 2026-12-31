@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
@@ -46,14 +47,15 @@ ColumnLayout {
 
     Repeater {
         model: panel.rows
-        delegate: Rectangle {
+        delegate: UiG2Rect {
             id: card
             required property var modelData
             property bool expanded: false
             Layout.fillWidth: true
-            radius: Math.round(8 * panel.theme.scale)
-            color: panel.theme.raised
-            border.color: modelData.has_unread ? panel.theme.accent : panel.theme.line
+            radius: VwaTheme.radiusMd
+            fillColor: panel.theme.raised
+            borderWidth: 1
+            borderColor: modelData.has_unread ? panel.theme.accent : panel.theme.line
             implicitHeight: cardCol.implicitHeight + Math.round(20 * panel.theme.scale)
 
             ColumnLayout {
@@ -106,12 +108,13 @@ ColumnLayout {
                 }
 
                 // Developer public reply
-                Rectangle {
+                UiG2Rect {
                     visible: (card.modelData.public_reply || "").length > 0
                     Layout.fillWidth: true
-                    radius: Math.round(6 * panel.theme.scale)
-                    color: panel.theme.base
-                    border.color: panel.theme.line
+                    radius: VwaTheme.radiusSm
+                    fillColor: panel.theme.base
+                    borderWidth: 1
+                    borderColor: panel.theme.line
                     implicitHeight: replyText.implicitHeight + Math.round(12 * panel.theme.scale)
                     Text {
                         id: replyText

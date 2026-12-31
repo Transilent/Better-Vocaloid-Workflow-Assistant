@@ -61,15 +61,15 @@ MenuItem {
         }
     }
 
-    background: Rectangle {
+    background: UiG2Rect {
         visible: item.visible
-        radius: item.t && item.t.radiusSm !== undefined ? item.t.radiusSm : Math.round(6 * item.s)
-        color: {
+        radius: item.t ? item.t.radiusMd : VwaTheme.radiusMd
+        fillColor: {
             if (!item.enabled || !item.highlighted)
                 return "transparent"
             return item.t && item.t.menuHighlight !== undefined ? item.t.menuHighlight : VwaTheme.menuHighlight
         }
-        border.width: item.enabled && item.highlighted ? 1 : 0
-        border.color: item.t && item.t.menuHighlightBorder !== undefined ? item.t.menuHighlightBorder : VwaTheme.menuHighlightBorder
+        borderWidth: item.enabled && item.highlighted ? 1 : 0
+        borderColor: item.t && item.t.menuHighlightBorder !== undefined ? item.t.menuHighlightBorder : VwaTheme.menuHighlightBorder
     }
 }

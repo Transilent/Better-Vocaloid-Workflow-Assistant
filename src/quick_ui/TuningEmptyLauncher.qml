@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
@@ -156,11 +157,11 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 14
-                            Rectangle {
-                                width: 44; height: 44; radius: 12
-                                color: Qt.alpha(launcher.theme.accent, 0.16)
-                                border.width: 1
-                                border.color: Qt.alpha(launcher.theme.accent, 0.45)
+                            UiG2Rect {
+                                width: 44; height: 44; radius: VwaTheme.radiusLg
+                                fillColor: Qt.alpha(launcher.theme.accent, 0.16)
+                                borderWidth: 1
+                                borderColor: Qt.alpha(launcher.theme.accent, 0.45)
                                 UiIcon {
                                     anchors.centerIn: parent
                                     glyph: "nav_tuning"
@@ -190,15 +191,15 @@ Item {
                                 }
                             }
                         }
-                        Rectangle {
+                        UiG2Rect {
                             Layout.fillWidth: true
                             implicitHeight: dropRow.implicitHeight + 24
-                            radius: 10
-                            color: launcher.dragging
+                            radius: VwaTheme.radiusMd
+                            fillColor: launcher.dragging
                                 ? Qt.alpha(launcher.theme.accent, 0.12)
                                 : Qt.alpha(launcher.theme.bgRaised, 0.65)
-                            border.width: launcher.dragging ? 1.5 : 1
-                            border.color: launcher.dragging ? launcher.theme.accent : launcher.theme.line
+                            borderWidth: launcher.dragging ? 1.5 : 1
+                            borderColor: launcher.dragging ? launcher.theme.accent : launcher.theme.line
                             scale: launcher.dragging && !launcher.theme.reduceMotion ? 1.01 : 1.0
                             Behavior on scale {
                                 enabled: !launcher.theme.reduceMotion
@@ -208,11 +209,11 @@ Item {
                                     easing.overshoot: 1.12
                                 }
                             }
-                            Behavior on color {
+                            Behavior on fillColor {
                                 enabled: !launcher.theme.reduceMotion
                                 ColorAnimation { duration: 120 }
                             }
-                            Behavior on border.color {
+                            Behavior on borderColor {
                                 enabled: !launcher.theme.reduceMotion
                                 ColorAnimation { duration: 120 }
                             }

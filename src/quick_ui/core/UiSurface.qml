@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import QtQuick.Effects
 import VwaTheme
 
@@ -13,7 +14,7 @@ Item {
     id: surface
     property QtObject theme: VwaTheme
     property string tier: "card"
-    property real radius: theme.radiusLg !== undefined ? theme.radiusLg : Math.round(14 * theme.scale)
+    property real radius: theme.radiusLg
     property bool elevated: tier === "elevated"
     property bool highlighted: false
     property bool showShadow: tier === "glass" || tier === "elevated" || elevated
@@ -74,10 +75,6 @@ Item {
             return theme.selectedLine
         if (isGlassTier)
             return isElevatedTone ? theme.glassBorder : theme.glassBorderSubtle
-        if (isRecessedTier)
-            return theme.surfaceBorderSubtle !== undefined ? theme.surfaceBorderSubtle : theme.lineSubtle
-        if (isElevatedTone)
-            return theme.surfaceBorder !== undefined ? theme.surfaceBorder : theme.line
         return theme.surfaceBorderSubtle !== undefined ? theme.surfaceBorderSubtle : theme.lineSubtle
     }
 
@@ -99,15 +96,15 @@ Item {
     }
 
     // Soft outer contact shadow (zero GPU shader overhead)
-    Rectangle {
-        visible: (surface.showShadow || (surface.theme.dark && surface.theme.glassEnabled)) && !surface.isRecessedTier
+    UiG2Rect {
+        visible: surface.showShadow && !surface.isRecessedTier
         anchors.fill: parent
         anchors.leftMargin: surface.isElevatedTone ? 0 : 2
         anchors.rightMargin: surface.isElevatedTone ? 0 : 2
         anchors.topMargin: surface.isElevatedTone ? 4 : 3
         anchors.bottomMargin: surface.isElevatedTone ? -5 : -3
         radius: surface.radius + (surface.isElevatedTone ? 1 : 0)
-        color: surface.isElevatedTone ? surface.theme.glassShadow : surface.theme.glassShadowSoft
+        fillColor: surface.isGlassTier && surface.isElevatedTone ? surface.theme.glassShadow : surface.theme.glassShadowSoft
     }
 
     // Path A: True L2 Liquid Glass panel with blurred backdrop refraction, vibrancy lift,
@@ -174,38 +171,38 @@ Item {
     }
 
     // Path B: Calm L1 matte surface (recessed/card/elevated) OR L2 glass fallback when no blurSource
-    Rectangle {
+    UiG2Rect {
         id: surfaceBody
         anchors.fill: parent
         anchors.margins: surface.useFresnelBevel ? 0.5 : 0
         visible: !surface.useBackdropGlass
         radius: surface.radius
-        color: surface.resolvedFillColor
-        border.width: (surface.useFresnelBevel && surface.borderColor.a === 0) ? 0 : 1
-        border.color: surface.resolvedBorderColor
-        Behavior on border.color {
+        fillColor: surface.resolvedFillColor
+        borderWidth: (surface.useFresnelBevel && surface.borderColor.a === 0) ? 0 : 1
+        borderColor: surface.resolvedBorderColor
+        Behavior on borderColor {
             enabled: !surface.theme.reduceMotion
             ColorAnimation { duration: 120 }
         }
 
-        // Luminous frosted glass sheen: dark-mode clear frosted gradient (zero muddy black bottom)
-        Rectangle {
-            visible: !surface.isRecessedTier && surface.theme.glassEnabled
-                && (surface.isGlassTier || surface.theme.dark)
+        // Only the L2 fallback gets a sheen.
+        UiG2Rect {
+            visible: surface.isGlassTier && surface.theme.glassEnabled
             anchors.fill: parent
             anchors.margins: 1
             radius: Math.max(0, parent.radius - 1)
-            gradient: Gradient {
+            fillGradient: LinearGradient {
+                y2: surfaceBody.height
                 GradientStop {
                     position: 0.0
                     color: surface.theme.dark
-                        ? Qt.rgba(0.88, 0.93, 1.0, surface.isGlassTier ? 0.095 : 0.068)
+                        ? Qt.rgba(0.88, 0.93, 1.0, 0.095)
                         : surface.theme.glassSheenTop
                 }
                 GradientStop {
                     position: 0.42
                     color: surface.theme.dark
-                        ? Qt.rgba(0.86, 0.92, 1.0, surface.isGlassTier ? 0.030 : 0.022)
+                        ? Qt.rgba(0.86, 0.92, 1.0, 0.030)
                         : "transparent"
                 }
                 GradientStop {
@@ -215,51 +212,6 @@ Item {
                         : surface.theme.glassSheenBottom
                 }
             }
-        }
-
-        // Tapered specular/prism top catch-light in dark glass mode
-        Rectangle {
-            visible: !surface.useFresnelBevel && !surface.isRecessedTier
-                && surface.theme.dark && surface.theme.glassEnabled
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: Math.max(12, parent.radius)
-            anchors.rightMargin: Math.max(12, parent.radius)
-            anchors.topMargin: 1
-            height: surface.isGlassTier ? 1.5 : 1
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop {
-                    position: 0.22
-                    color: Qt.rgba(surface.theme.rimPrismStart.r, surface.theme.rimPrismStart.g,
-                        surface.theme.rimPrismStart.b, surface.isGlassTier ? 0.50 : 0.28)
-                }
-                GradientStop { position: 0.52; color: Qt.rgba(1, 1, 1, surface.isGlassTier ? 0.46 : 0.30) }
-                GradientStop {
-                    position: 0.80
-                    color: Qt.rgba(surface.theme.rimPrismMid.r, surface.theme.rimPrismMid.g,
-                        surface.theme.rimPrismMid.b, surface.isGlassTier ? 0.46 : 0.26)
-                }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-        }
-
-        // Light-mode / solid-mode restrained 1px top catch-light
-        Rectangle {
-            visible: !surface.useFresnelBevel && !surface.isRecessedTier
-                && !(surface.theme.dark && surface.theme.glassEnabled)
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.leftMargin: Math.min(parent.radius, parent.width / 3)
-            anchors.rightMargin: Math.min(parent.radius, parent.width / 3)
-            anchors.topMargin: 1
-            height: 1
-            opacity: surface.isGlassTier ? 1.0 : (surface.isElevatedTone ? 0.55 : 0.34)
-            color: surface.theme.glassSpecular !== undefined ? surface.theme.glassSpecular
-                : (surface.theme.highlightTop !== undefined ? surface.theme.highlightTop : surface.theme.lineSubtle)
         }
     }
 

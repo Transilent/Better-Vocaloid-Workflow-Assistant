@@ -12,11 +12,11 @@ SpinBox {
     palette.text: theme.text
     palette.highlight: theme.accent
     palette.highlightedText: theme.accentInk
-    background: Rectangle {
+    background: UiG2Rect {
         radius: spin.theme.radiusMd
-        color: spin.theme.numericFill
-        border.width: spin.activeFocus ? 2 : 1
-        border.color: spin.activeFocus ? spin.theme.accent : spin.theme.glassBorder
+        fillColor: spin.theme.numericFill
+        borderWidth: spin.activeFocus ? 2 : 1
+        borderColor: spin.activeFocus ? spin.theme.accent : spin.theme.glassBorder
     }
 
     HoverHandler {

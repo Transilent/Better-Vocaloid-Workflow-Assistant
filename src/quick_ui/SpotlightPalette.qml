@@ -30,7 +30,7 @@ UiDialog {
         theme: spotlightPopup.theme
         elevated: true
         highlighted: true
-        radius: 16
+        radius: VwaTheme.radiusXl
         blurSource: spotlightPopup.visible ? spotlightPopup.backdropSource : null
         blurOffsetX: spotlightPopup.x
         blurOffsetY: spotlightPopup.y

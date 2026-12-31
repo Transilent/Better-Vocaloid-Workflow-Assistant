@@ -1,9 +1,8 @@
 import QtQuick
 import QtQuick.Shapes
 import QtQuick.Controls
-import ".."
 
-UiButton {
+UiActionButton {
     id: node
     property string status: "idle"
     property int count: 0

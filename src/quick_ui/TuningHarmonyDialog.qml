@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import "core"
@@ -131,7 +132,7 @@ UiInspectorDrawer {
             Layout.fillWidth: true
             padding: 10
             color: dialog.stats.note_count ? dialog.theme.text : dialog.theme.error
-            background: Rectangle { color: dialog.theme.bgRaised; radius: 6 }
+            background: UiG2Rect { fillColor: dialog.theme.bgRaised; radius: VwaTheme.radiusSm }
             text: dialog.stats.note_count
                 ? dialog.stats.estimated_key + "    ·    " + dialog.stats.note_count + " " + dialog.t("音符")
                   + "    ·    " + dialog.stats.lowest_pitch + " – " + dialog.stats.highest_pitch

@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -43,7 +44,7 @@ ColumnLayout {
         selectByMouse: true
         wrapMode: TextEdit.WrapAnywhere
         color: page.theme.text
-        background: Rectangle { color: page.theme.base; radius: 8 }
+        background: UiG2Rect { fillColor: page.theme.base; radius: VwaTheme.radiusMd }
         text: agent.info.exchangeDir
               ? page.controller.mcpConfigSnippet(client.currentText) : ""
     }

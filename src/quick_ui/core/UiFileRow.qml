@@ -1,8 +1,7 @@
 import QtQuick
 import QtQuick.Controls
-import ".."
 
-UiButton {
+UiActionButton {
     id: row
     property string fileIcon: "file"
     property string sizeText: ""
@@ -57,7 +56,7 @@ UiButton {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
         visible: row.showActions
-        UiButton {
+        UiActionButton {
             id: reveal
             theme: row.theme
             quiet: true
@@ -66,7 +65,7 @@ UiButton {
             text: qsTr("在资源管理器定位")
             onClicked: row.revealRequested()
         }
-        UiButton {
+        UiActionButton {
             id: openFile
             theme: row.theme
             quiet: true

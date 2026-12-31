@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import VwaTheme
 
@@ -35,26 +36,26 @@ T.TextField {
         elide: Text.ElideRight
         textFormat: Text.PlainText
     }
-    background: Rectangle {
+    background: UiG2Rect {
         implicitWidth: Math.round(140 * VwaTheme.scale)
         implicitHeight: Math.round(34 * VwaTheme.scale)
         radius: VwaTheme.radiusMd
-        color: !control.enabled ? VwaTheme.disabledBg
+        fillColor: !control.enabled ? VwaTheme.disabledBg
             : (VwaTheme.dark && VwaTheme.glassEnabled ? Qt.rgba(0.095, 0.114, 0.162, 0.62) : VwaTheme.bgBase)
-        border.width: control.activeFocus ? 2 : 1
-        border.color: control.activeFocus ? VwaTheme.accent
+        borderWidth: control.activeFocus ? 2 : 1
+        borderColor: control.activeFocus ? VwaTheme.accent
             : (VwaTheme.dark && VwaTheme.glassEnabled
                 ? Qt.rgba(1, 1, 1, control.hovered ? 0.16 : 0.10) : VwaTheme.line)
-        Behavior on border.color {
+        Behavior on borderColor {
             enabled: !VwaTheme.reduceMotion
             ColorAnimation { duration: 120 }
         }
-        Rectangle {
+        UiG2Rect {
             z: -1
             anchors.fill: parent
             anchors.margins: -2
             radius: parent.radius + 2
-            color: Qt.rgba(VwaTheme.accent.r, VwaTheme.accent.g, VwaTheme.accent.b, 0.16)
+            fillColor: Qt.rgba(VwaTheme.accent.r, VwaTheme.accent.g, VwaTheme.accent.b, 0.16)
             opacity: control.activeFocus && control.enabled ? 1.0 : 0.0
             visible: opacity > 0.01
             Behavior on opacity {

@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import VwaTheme
 
@@ -14,16 +15,16 @@ T.CheckBox {
     hoverEnabled: true
     font.family: VwaTheme.uiFont
     font.pixelSize: VwaTheme.fontBody
-    indicator: Rectangle {
+    indicator: UiG2Rect {
         implicitWidth: 18 * VwaTheme.scale
         implicitHeight: implicitWidth
         x: control.mirrored ? control.width - width - control.rightPadding : control.leftPadding
         y: (control.height - height) / 2
-        radius: 4 * VwaTheme.scale
-        color: control.checkState !== Qt.Unchecked ? VwaTheme.accent
+        radius: VwaTheme.radiusSm
+        fillColor: control.checkState !== Qt.Unchecked ? VwaTheme.accent
             : control.hovered ? VwaTheme.hover : VwaTheme.bgRaised
-        border.width: control.visualFocus ? 2 : 1
-        border.color: control.enabled ? VwaTheme.accent : VwaTheme.muted
+        borderWidth: control.visualFocus ? 2 : 1
+        borderColor: control.enabled ? VwaTheme.accent : VwaTheme.muted
         Text {
             anchors.centerIn: parent
             text: control.checkState === Qt.PartiallyChecked ? "\u2212" : control.checked ? "\u2713" : ""

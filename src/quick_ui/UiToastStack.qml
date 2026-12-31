@@ -18,8 +18,9 @@ Item {
     anchors.top: parent ? parent.top : undefined
     anchors.right: parent ? parent.right : undefined
     anchors.topMargin: Math.round(52 * theme.scale)
-    anchors.rightMargin: Math.round(16 * theme.scale)
-    width: Math.min(parent ? parent.width - Math.round(32 * theme.scale) : 340, Math.round(340 * theme.scale))
+    anchors.rightMargin: VwaTheme.activeDrawerWidth + Math.round(16 * theme.scale)
+    width: Math.min(Math.round(340 * theme.scale),
+                    parent ? Math.max(0, parent.width - VwaTheme.activeDrawerWidth - Math.round(32 * theme.scale)) : 340)
     height: column.implicitHeight
     z: 10000
 
@@ -211,6 +212,7 @@ Item {
                         textFormat: Text.PlainText
                     }
                     UiButton {
+                        onGlass: true
                         theme: stack.theme
                         visible: !!toastItem.actionId
                         text: toastItem.actionLabel
@@ -221,6 +223,7 @@ Item {
                         }
                     }
                     UiButton {
+                        onGlass: true
                         theme: stack.theme
                         quiet: true
                         text: qsTr("关闭提示")

@@ -1,4 +1,5 @@
 import QtQuick
+import "../core"
 import QtQuick.Templates as T
 import VwaTheme
 
@@ -40,11 +41,11 @@ T.MenuItem {
         color: control.enabled ? VwaTheme.text : VwaTheme.muted
         visible: !!control.subMenu
     }
-    background: Rectangle {
+    background: UiG2Rect {
         implicitWidth: Math.round(180 * VwaTheme.scale)
         implicitHeight: Math.round(32 * VwaTheme.scale)
         radius: VwaTheme.radiusSm
-        color: !control.enabled ? "transparent" : control.highlighted || control.down
+        fillColor: !control.enabled ? "transparent" : control.highlighted || control.down
             ? VwaTheme.glassSelected : control.hovered ? VwaTheme.hover : "transparent"
     }
 }

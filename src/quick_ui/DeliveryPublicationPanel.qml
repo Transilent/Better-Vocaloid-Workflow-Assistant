@@ -121,11 +121,11 @@ UiCard {
                         padding: 10
                         onTextChanged: if (activeFocus && text !== page.draft.description)
                             page.controller.edit("description", text)
-                        background: Rectangle {
+                        background: UiG2Rect {
                             radius: page.theme.radiusMd
-                            color: page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised
-                            border.width: staff.activeFocus ? 2 : 1
-                            border.color: staff.activeFocus ? page.theme.accent : page.theme.glassBorder
+                            fillColor: page.theme.glassEnabled ? page.theme.glassControl : page.theme.bgRaised
+                            borderWidth: staff.activeFocus ? 2 : 1
+                            borderColor: staff.activeFocus ? page.theme.accent : page.theme.glassBorder
                         }
                     }
                 }

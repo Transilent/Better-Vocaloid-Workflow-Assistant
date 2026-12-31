@@ -42,14 +42,14 @@ UiPopover {
         theme: dialog.theme
         elevated: true
         highlighted: true
-        radius: 18
+        radius: VwaTheme.radiusXl
         blurSource: dialog.visible ? dialog.backdropSource : null
         blurOffsetX: dialog.x
         blurOffsetY: dialog.y
         blurLive: dialog.opened
     }
 
-    component MetricTile: Rectangle {
+    component MetricTile: UiG2Rect {
         property string eyebrow: ""
         property string valueText: ""
         property string unitText: ""
@@ -59,15 +59,15 @@ UiPopover {
 
         Layout.fillWidth: true
         implicitHeight: tileCol.implicitHeight + 24
-        radius: 12
-        color: warmAccent
+        radius: VwaTheme.radiusLg
+        fillColor: warmAccent
             ? (dialog.theme.dark ? Qt.rgba(0.96, 0.78, 0.50, 0.075) : Qt.rgba(0.88, 0.62, 0.22, 0.065))
             : primaryAccent
                 ? (dialog.theme.dark ? Qt.rgba(dialog.theme.accent.r, dialog.theme.accent.g, dialog.theme.accent.b, 0.11)
                                      : Qt.rgba(dialog.theme.accent.r, dialog.theme.accent.g, dialog.theme.accent.b, 0.075))
                 : dialog.cardSurface
-        border.width: 1
-        border.color: warmAccent
+        borderWidth: 1
+        borderColor: warmAccent
             ? dialog.warmGoldBorder
             : primaryAccent
                 ? Qt.rgba(dialog.theme.accent.r, dialog.theme.accent.g, dialog.theme.accent.b, dialog.theme.dark ? 0.30 : 0.22)
@@ -153,17 +153,17 @@ UiPopover {
             implicitHeight: heroContent.implicitHeight + 36
             clip: true
 
-            Rectangle {
+            UiG2Rect {
                 anchors.fill: parent
                 anchors.margins: 1
-                radius: 17
-                color: dialog.theme.dark
+                radius: dialog.theme.radiusXl - 1
+                fillColor: dialog.theme.dark
                     ? Qt.rgba(0.11, 0.13, 0.21, 0.48)
                     : Qt.rgba(0.95, 0.96, 1.0, 0.62)
                 Rectangle {
                     anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                     height: 18
-                    color: parent.color
+                    color: parent.fillColor
                 }
             }
 
@@ -266,13 +266,13 @@ UiPopover {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
-                    Rectangle {
+                    UiG2Rect {
                         implicitHeight: 22
                         implicitWidth: badgeRow.implicitWidth + 16
-                        radius: 11
-                        color: dialog.warmGoldSoft
-                        border.width: 1
-                        border.color: dialog.warmGoldBorder
+                        radius: height / 2
+                        fillColor: dialog.warmGoldSoft
+                        borderWidth: 1
+                        borderColor: dialog.warmGoldBorder
                         RowLayout {
                             id: badgeRow
                             anchors.centerIn: parent
@@ -405,14 +405,14 @@ UiPopover {
             }
 
             // Footprint strip (Latest song + Peak month)
-            Rectangle {
+            UiG2Rect {
                 visible: !dialog.loading && dialog.hasData
                 Layout.fillWidth: true
                 implicitHeight: footprintRow.implicitHeight + 22
-                radius: 12
-                color: dialog.cardSurface
-                border.width: 1
-                border.color: dialog.cardBorder
+                radius: VwaTheme.radiusLg
+                fillColor: dialog.cardSurface
+                borderWidth: 1
+                borderColor: dialog.cardBorder
 
                 RowLayout {
                     id: footprintRow
@@ -477,15 +477,15 @@ UiPopover {
             }
 
             // Gentle empty state for new users starting fresh in 2027
-            Rectangle {
+            UiG2Rect {
                 objectName: "yearRecapEmptyCard"
                 visible: !dialog.loading && !dialog.hasData
                 Layout.fillWidth: true
                 implicitHeight: emptyCol.implicitHeight + 28
-                radius: 14
-                color: dialog.cardSurface
-                border.width: 1
-                border.color: dialog.cardBorder
+                radius: VwaTheme.radiusLg
+                fillColor: dialog.cardSurface
+                borderWidth: 1
+                borderColor: dialog.cardBorder
 
                 ColumnLayout {
                     id: emptyCol
@@ -518,14 +518,14 @@ UiPopover {
                                 dialog.shell.t("校对与快速调教"),
                                 dialog.shell.t("混音与导出")
                             ]
-                            delegate: Rectangle {
+                            delegate: UiG2Rect {
                                 required property string modelData
                                 implicitHeight: 24
                                 implicitWidth: chipLabel.implicitWidth + 18
-                                radius: 12
-                                color: dialog.warmGoldSoft
-                                border.width: 1
-                                border.color: dialog.warmGoldBorder
+                                radius: height / 2
+                                fillColor: dialog.warmGoldSoft
+                                borderWidth: 1
+                                borderColor: dialog.warmGoldBorder
                                 Label {
                                     id: chipLabel
                                     anchors.centerIn: parent
@@ -541,14 +541,14 @@ UiPopover {
             }
 
             // Warm 2027 New Year Blessing Box
-            Rectangle {
+            UiG2Rect {
                 Layout.fillWidth: true
                 Layout.topMargin: 2
                 implicitHeight: blessingRow.implicitHeight + 20
-                radius: 12
-                color: dialog.warmGoldSoft
-                border.width: 1
-                border.color: dialog.warmGoldBorder
+                radius: VwaTheme.radiusLg
+                fillColor: dialog.warmGoldSoft
+                borderWidth: 1
+                borderColor: dialog.warmGoldBorder
 
                 RowLayout {
                     id: blessingRow

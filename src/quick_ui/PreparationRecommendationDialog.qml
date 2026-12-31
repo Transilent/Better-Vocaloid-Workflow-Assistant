@@ -1,4 +1,5 @@
 import QtQuick
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -22,13 +23,13 @@ UiInspectorDrawer {
     onClosed: page.sources.clearRecommendation()
     contentItem: ColumnLayout {
         spacing: 10
-        Rectangle {
+        UiG2Rect {
             Layout.fillWidth: true
             implicitHeight: contextRow.implicitHeight + 14
             radius: dialogTheme.radiusMd
-            color: dialogTheme.glassPill
-            border.width: 1
-            border.color: dialogTheme.glassBorderSubtle
+            fillColor: dialogTheme.glassPill
+            borderWidth: 1
+            borderColor: dialogTheme.glassBorderSubtle
             RowLayout {
                 id: contextRow
                 anchors.fill: parent
@@ -130,12 +131,12 @@ UiInspectorDrawer {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                Rectangle {
+                                UiG2Rect {
                                     width: 26; height: 26
-                                    radius: 7
-                                    color: recCard.modelData.recommended ? dialogTheme.glassSelected : dialogTheme.glassPill
-                                    border.width: 1
-                                    border.color: recCard.modelData.recommended ? dialogTheme.selectedLine : dialogTheme.glassBorderSubtle
+                                    radius: VwaTheme.radiusSm
+                                    fillColor: recCard.modelData.recommended ? dialogTheme.glassSelected : dialogTheme.glassPill
+                                    borderWidth: 1
+                                    borderColor: recCard.modelData.recommended ? dialogTheme.selectedLine : dialogTheme.glassBorderSubtle
                                     UiIcon {
                                         anchors.centerIn: parent
                                         width: 14; height: 14
@@ -170,16 +171,16 @@ UiInspectorDrawer {
                                     ink: recCard.modelData.bsInstalled ? dialogTheme.accent : dialogTheme.muted
                                     fill: recCard.modelData.bsInstalled ? dialogTheme.glassSelected : dialogTheme.glassPill
                                 }
-                                Rectangle {
+                                UiG2Rect {
                                     id: bsInstallBanner
                                     objectName: "recommendInstallBs_" + recCard.modelData.key
                                     visible: !recCard.modelData.bsInstalled && !!recCard.modelData.bsInstallId
                                     implicitHeight: 22
                                     implicitWidth: bsBannerRow.implicitWidth + 14
-                                    radius: 6
-                                    color: bsBannerHover.hovered ? dialogTheme.accent : dialogTheme.glassSelected
-                                    border.width: 1
-                                    border.color: dialogTheme.selectedLine
+                                    radius: VwaTheme.radiusSm
+                                    fillColor: bsBannerHover.hovered ? dialogTheme.accent : dialogTheme.glassSelected
+                                    borderWidth: 1
+                                    borderColor: dialogTheme.selectedLine
                                     HoverHandler {
                                         id: bsBannerHover
                                         enabled: !page.locked && !recommendationDialog.plan.busy

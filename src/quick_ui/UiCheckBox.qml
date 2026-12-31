@@ -1,4 +1,5 @@
 import QtQuick
+import "core"
 import QtQuick.Controls
 import QtQuick.Window
 import VwaTheme
@@ -114,7 +115,7 @@ CheckBox {
                         switchTrackHost._motion,
                         frameTime,
                         switchTrackHost.targetThumbX,
-                        control.down,
+                        control.down || Math.abs(switchTrackHost._animX - switchTrackHost.targetThumbX) > 0.5,
                         switchTrackHost.targetThumbX,
                         false,
                         1.18,
@@ -130,67 +131,37 @@ CheckBox {
                 }
             }
 
-            Rectangle {
+            UiG2Rect {
                 id: switchTrack
                 anchors.fill: parent
                 radius: height / 2
-                color: control.checked
+                fillColor: control.checked
                     ? (control.down ? control.theme.accentPressed : control.theme.accent)
                     : (control.theme.glassEnabled ? control.theme.segmentTrack
                        : (control.hovered ? control.theme.hover : control.theme.raised))
-                border.width: control.visualFocus ? 2 : 1
-                border.color: control.visualFocus
+                borderWidth: control.visualFocus ? 2 : 1
+                borderColor: control.visualFocus
                     ? control.theme.accent
                     : (control.checked ? Qt.rgba(1, 1, 1, control.theme.dark ? 0.22 : 0.28)
                        : (control.theme.glassEnabled ? control.theme.glassBorder : control.theme.line))
-                Behavior on color {
+                Behavior on fillColor {
                     enabled: !control.theme.reduceMotion
                     ColorAnimation { duration: 140 }
                 }
-                Rectangle {
-                    visible: control.theme.glassEnabled
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    radius: Math.max(0, parent.radius - 1)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, control.checked ? 0.08 : 0.14) }
-                        GradientStop { position: 0.55; color: "transparent" }
-                        GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, control.theme.dark ? 0.06 : 0.24) }
-                    }
-                }
             }
 
-            // Resting crisp crystal thumb (zero GPU shader cost when idle)
-            Rectangle {
+            // Flat rest thumb (zero GPU shader cost when idle)
+            UiG2Rect {
                 id: switchRestThumb
-                visible: !switchTrackHost.liquidLensActive
+                opacity: switchTrackHost.liquidLensActive ? 1 - switchTrackHost.thumbPress : 1
                 x: switchTrackHost.thumbX
                 y: switchTrackHost.pad
                 width: switchTrackHost.thumbW
                 height: switchTrackHost.thumbH
                 radius: height / 2
-                color: control.theme.dark ? "#f1f3fa" : "#ffffff"
-                border.width: 1
-                border.color: control.theme.dark ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(0.12, 0.15, 0.28, 0.12)
-                Rectangle {
-                    z: -1
-                    anchors.fill: parent
-                    anchors.topMargin: 1
-                    anchors.bottomMargin: -2
-                    radius: parent.radius + 1
-                    color: control.theme.glassShadow
-                }
-                Rectangle {
-                    visible: control.theme.glassEnabled
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    radius: Math.max(0, parent.radius - 1)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.90) }
-                        GradientStop { position: 0.55; color: "transparent" }
-                        GradientStop { position: 1.0; color: Qt.rgba(0.32, 0.36, 0.54, 0.12) }
-                    }
-                }
+                fillColor: control.theme.dark ? "#f1f3fa" : "#ffffff"
+                borderWidth: 1
+                borderColor: control.theme.dark ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(0.12, 0.15, 0.28, 0.12)
             }
 
             // Active Liquid Glass refracting lens while toggling / pressing (auto-unloads when settled)
@@ -198,6 +169,7 @@ CheckBox {
                 id: switchGlassLoader
                 objectName: "switchLiquidGlassLoader"
                 active: switchTrackHost.liquidLensActive
+                opacity: switchTrackHost.thumbPress
                 readonly property real pad: 6
                 x: -pad
                 y: -pad
@@ -246,7 +218,8 @@ CheckBox {
                         )
                         readonly property point uPillScale: Qt.point(switchTrackHost.thumbScaleX, switchTrackHost.thumbScaleY)
                         readonly property real uRadius: switchTrackHost.thumbH * 0.5
-                        readonly property real uPress: Math.max(switchTrackHost.thumbPress, 0.55)
+                        readonly property real uStaticGlass: 0.0
+                        readonly property real uPress: switchTrackHost.thumbPress
                         readonly property real uLensH: (control.theme.glassLensHeight !== undefined ? control.theme.glassLensHeight : 6.6) * 0.85
                         readonly property real uLensA: (control.theme.glassLensAmplitude !== undefined ? control.theme.glassLensAmplitude : 3.8) * 1.15
                         readonly property real uChroma: (control.theme.glassChromaStrength !== undefined ? control.theme.glassChromaStrength : 0.40) * 1.0
@@ -266,24 +239,20 @@ CheckBox {
         }
 
         // --- Mode 2: Compact Rounded Checkbox (labeled multi-select items) ---
-        Rectangle {
+        UiG2Rect {
             visible: !control.switchStyle
             anchors.fill: parent
-            radius: Math.min(5, Math.round(height * 0.30))
-            color: control.checked
+            radius: control.theme.radiusSm
+            fillColor: control.checked
                 ? (control.down ? control.theme.accentPressed : control.theme.accent)
                 : (control.hovered ? control.theme.hover : control.theme.raised)
-            border.width: control.visualFocus ? 2 : 1
-            border.color: control.visualFocus
+            borderWidth: control.visualFocus ? 2 : 1
+            borderColor: control.visualFocus
                 ? control.theme.accent
                 : (control.checked ? control.theme.accent : control.theme.line)
-            Behavior on color {
+            Behavior on fillColor {
                 enabled: !control.theme.reduceMotion
                 ColorAnimation { duration: 100 }
-            }
-            Rectangle {
-                x: 4; y: 1; width: parent.width - 8; height: 1
-                color: control.theme.highlightTop || "transparent"
             }
             UiIcon {
                 anchors.centerIn: parent

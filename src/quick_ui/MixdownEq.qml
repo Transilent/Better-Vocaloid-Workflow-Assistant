@@ -1,4 +1,7 @@
 import QtQuick
+import QtQuick.Shapes
+import "core"
+import VwaTheme
 import QtQuick.Controls
 import QtQuick.Layouts
 import Vwa.AudioGraphs 1.0
@@ -361,20 +364,21 @@ Item {
             }
         }
 
-        Rectangle {
+        UiG2Rect {
             id: chartFrame
             readonly property var plotBounds: root.plotGeometry(width, height)
             objectName: "mixdownEqPlot"
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: root.minimumPlotHeight
-            radius: Math.round(9 * root.theme.scale)
-            gradient: Gradient {
+            radius: VwaTheme.radiusMd
+            fillGradient: LinearGradient {
+                y2: chartFrame.height
                 GradientStop { position: 0; color: root.theme.eqCanvasBg }
                 GradientStop { position: 1; color: root.theme.base }
             }
-            border.width: 1
-            border.color: activeFocus ? root.theme.accent : root.theme.line
+            borderWidth: 1
+            borderColor: activeFocus ? root.theme.accent : root.theme.line
             clip: true
             activeFocusOnTab: true
             Accessible.role: Accessible.Pane
@@ -617,14 +621,15 @@ Item {
                 }
             }
 
-            Rectangle {
+            UiG2Rect {
                 visible: root.activeBand >= 0 && root.availableBands > 0
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.margins: Math.round(8 * root.theme.scale)
-                radius: Math.round(6 * root.theme.scale)
-                color: root.theme.surface
-                border.color: root.theme.line
+                radius: VwaTheme.radiusSm
+                fillColor: root.theme.surface
+                borderWidth: 1
+                borderColor: root.theme.line
                 width: activeBandLabel.implicitWidth + Math.round(14 * root.theme.scale)
                 height: activeBandLabel.implicitHeight + Math.round(8 * root.theme.scale)
                 Text {
@@ -669,14 +674,14 @@ Item {
                     Accessible.checked: selected
                     onClicked: root.controller.selectEqBand(index)
 
-                    background: Rectangle {
-                        radius: Math.round(7 * root.theme.scale)
-                        color: bandCard.selected ? root.theme.selected : bandCard.down ? root.theme.pressed
+                    background: UiG2Rect {
+                        radius: VwaTheme.radiusSm
+                        fillColor: bandCard.selected ? root.theme.selected : bandCard.down ? root.theme.pressed
                             : bandCard.hovered ? root.theme.hover : root.theme.surface
-                        border.width: bandCard.visualFocus ? 2 : 1
-                        border.color: bandCard.visualFocus ? root.theme.accent
+                        borderWidth: bandCard.visualFocus ? 2 : 1
+                        borderColor: bandCard.visualFocus ? root.theme.accent
                             : bandCard.selected ? root.theme.selectedLine : root.theme.line
-                        Behavior on color {
+                        Behavior on fillColor {
                             enabled: !root.theme.reduceMotion && !bandCard.down
                             ColorAnimation { duration: 90 }
                         }
@@ -711,12 +716,13 @@ Item {
             }
         }
 
-        Rectangle {
+        UiG2Rect {
             Layout.fillWidth: true
             implicitHeight: detailGrid.implicitHeight + Math.round(18 * root.theme.scale)
-            radius: Math.round(8 * root.theme.scale)
-            color: root.theme.surface
-            border.color: root.theme.line
+            radius: VwaTheme.radiusMd
+            fillColor: root.theme.surface
+            borderWidth: 1
+            borderColor: root.theme.line
             visible: root.showBandDetails && root.availableBands > 0
 
             GridLayout {
