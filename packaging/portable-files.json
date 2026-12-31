@@ -50,6 +50,14 @@
       "source": "assets/app.png"
     },
     {
+      "file": "assets/backdrop-caustics-dark.svg",
+      "source": "assets/backdrop-caustics-dark.svg"
+    },
+    {
+      "file": "assets/backdrop-caustics-light.svg",
+      "source": "assets/backdrop-caustics-light.svg"
+    },
+    {
       "file": "assets/i18n/dynamic-allowlist.json",
       "source": "assets/i18n/dynamic-allowlist.json"
     },

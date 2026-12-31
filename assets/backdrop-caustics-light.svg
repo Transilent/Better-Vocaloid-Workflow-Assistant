@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="lCausticA" cx="24%" cy="24%" r="48%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#818cf8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#f5f6fa" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lCausticB" cx="78%" cy="72%" r="52%">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#f5f6fa" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lRingA" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#6366f1" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="lRingB" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7c3aed" stop-opacity="0.12"/>
+      <stop offset="55%" stop-color="#0ea5e9" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#lCausticA)"/>
+  <rect width="1600" height="900" fill="url(#lCausticB)"/>
+  <ellipse cx="520" cy="390" rx="430" ry="188" transform="rotate(-14 520 390)" fill="none" stroke="url(#lRingA)" stroke-width="1.3"/>
+  <ellipse cx="1095" cy="525" rx="470" ry="178" transform="rotate(11 1095 525)" fill="none" stroke="url(#lRingB)" stroke-width="1.3"/>
+  <ellipse cx="820" cy="455" rx="610" ry="238" transform="rotate(-4 820 455)" fill="none" stroke="#6366f1" stroke-opacity="0.08" stroke-width="1.0"/>
+</svg>

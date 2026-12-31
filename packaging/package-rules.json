@@ -53,6 +53,8 @@
     "VWA.exe",
     "assets/app.ico",
     "assets/app.png",
+    "assets/backdrop-caustics-dark.svg",
+    "assets/backdrop-caustics-light.svg",
     "assets/i18n/dynamic-allowlist.json",
     "assets/i18n/en/chorus.json",
     "assets/i18n/en/common.json",

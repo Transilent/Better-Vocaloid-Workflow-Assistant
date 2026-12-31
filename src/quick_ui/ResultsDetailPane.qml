@@ -289,7 +289,7 @@ Item {
                         Layout.topMargin: 24
                         visible: !page.detailGroups.length
                         theme: page.theme
-                        glyph: "folder"
+                        glyph: "folder_open"
                         title: qsTr("这首歌还没有文件")
                         detail: qsTr("处理后的文件会自动出现在这里，也可关联本机已有文件。")
                     }

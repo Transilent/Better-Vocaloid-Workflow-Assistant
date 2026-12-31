@@ -121,6 +121,7 @@ ColumnLayout {
             visible: !entries.count && !library.view.busy
             width: Math.min(320, parent.width)
             theme: library.theme
+            glyph: "palette"
             title: library.t("这里还没有预设")
             detail: library.t("可以切换分类，或从本机导入文件。")
         }

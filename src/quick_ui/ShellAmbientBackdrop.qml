@@ -122,9 +122,16 @@ Item {
     Image {
         objectName: "shellArtwork"
         anchors.fill: parent
-        source: root.theme.richGlass ? String(root.assets) + "moonlight-background.png" : ""
+        visible: root.theme.glassEnabled
+        source: root.theme.glassEnabled
+            ? (String(root.assets) + (root.theme.dark ? "backdrop-caustics-dark.svg" : "backdrop-caustics-light.svg"))
+            : ""
+        sourceSize.width: Math.max(800, Math.round(width))
+        sourceSize.height: Math.max(450, Math.round(height))
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
-        opacity: root.theme.dark ? 0.10 : 0.055
+        opacity: root.theme.richGlass
+            ? (root.theme.dark ? 0.68 : 0.56)
+            : (root.theme.dark ? 0.42 : 0.34)
     }
 }

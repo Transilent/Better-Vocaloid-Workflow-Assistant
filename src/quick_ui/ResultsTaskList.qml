@@ -153,7 +153,7 @@ ColumnLayout {
             anchors.centerIn: parent
             width: Math.max(140, parent.width - 34)
             visible: library.count === 0 && !page.controller.taskLoading
-            glyph: "nav_results"
+            glyph: page.filtered ? "search" : "history"
             title: page.filtered ? qsTr("没有找到歌曲") : qsTr("暂无历史工程")
             detail: page.filtered ? qsTr("可更换关键词或调整筛选条件。")
                 : qsTr("登记已有的歌曲工程目录，即可在这里查看产物。")

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="causticA" cx="26%" cy="28%" r="48%">
+      <stop offset="0%" stop-color="#6e8eff" stop-opacity="0.30"/>
+      <stop offset="52%" stop-color="#4fd2ff" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0e1015" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="causticB" cx="76%" cy="70%" r="52%">
+      <stop offset="0%" stop-color="#9e7bff" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#6974f0" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0e1015" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="causticC" cx="56%" cy="16%" r="38%">
+      <stop offset="0%" stop-color="#74d8ff" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#0e1015" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ringA" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="50%" stop-color="#74d8ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#c89eff" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="ringB" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#c89eff" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#74d8ff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#causticA)"/>
+  <rect width="1600" height="900" fill="url(#causticB)"/>
+  <rect width="1600" height="900" fill="url(#causticC)"/>
+  <ellipse cx="520" cy="390" rx="430" ry="188" transform="rotate(-14 520 390)" fill="none" stroke="url(#ringA)" stroke-width="1.4"/>
+  <ellipse cx="1095" cy="525" rx="470" ry="178" transform="rotate(11 1095 525)" fill="none" stroke="url(#ringB)" stroke-width="1.4"/>
+  <ellipse cx="820" cy="455" rx="610" ry="238" transform="rotate(-4 820 455)" fill="none" stroke="#c89eff" stroke-opacity="0.11" stroke-width="1.1"/>
+  <ellipse cx="790" cy="465" rx="340" ry="126" transform="rotate(6 790 465)" fill="none" stroke="#74d8ff" stroke-opacity="0.12" stroke-width="1.0"/>
+</svg>
