@@ -129,8 +129,8 @@ Popup {
                 text: popup.shell.t("进入工作区")
                 onClicked: {
                     const r = popup.stageRoute
-                    popup.close()
                     if (r) popup.shell.go(r)
+                    else popup.close()
                 }
             }
         }

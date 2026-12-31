@@ -118,27 +118,40 @@ Rectangle {
             property real activePillX: 0
             property real activePillW: 0
             property bool activePillReady: false
+            property string pressedStage: ""
             function syncPipelinePill() {
-                let target = null
+                let activeRow = null
+                let pressedRow = null
+                let currentRow = null
                 for (let i = 0; i < pipelineRepeater.count; ++i) {
                     const rowItem = pipelineRepeater.itemAt(i)
                     if (!rowItem || !rowItem.nodeItem) continue
-                    if (rowItem.nodeItem.selected) {
-                        target = rowItem.nodeItem
+                    const node = rowItem.nodeItem
+                    if (node.active) {
+                        activeRow = rowItem
                         break
                     }
+                    if (!pressedRow && pressedStage !== "" && node.step && node.step.stage === pressedStage)
+                        pressedRow = rowItem
+                    if (!currentRow && node.currentStage)
+                        currentRow = rowItem
                 }
+                const targetRow = activeRow || pressedRow || currentRow
+                const target = targetRow ? targetRow.nodeItem : null
                 if (!target || target.width <= 0) {
                     activePillReady = false
                     return
                 }
-                const pt = target.mapToItem(pipelineCapsule, 0, 0)
-                if (!isFinite(pt.x)) return
-                activePillX = pt.x
+                // Use layout coordinates relative to pipelineCapsule so UiButton press scale
+                // animation (0.975 -> 1.0) never shifts or jitters the indicator pill.
+                const nextX = pipelineRow.x + targetRow.x + target.x
+                if (!isFinite(nextX)) return
+                activePillX = nextX
                 activePillW = target.width
                 activePillReady = true
             }
             onWidthChanged: Qt.callLater(syncPipelinePill)
+            onPressedStageChanged: Qt.callLater(syncPipelinePill)
 
             // Horizontal sliding Liquid Glass indicator pill behind active pipeline stage
             Rectangle {
@@ -158,7 +171,7 @@ Rectangle {
                     : Qt.rgba(topBar.theme.accent.r, topBar.theme.accent.g, topBar.theme.accent.b, 0.36)
                 Behavior on x {
                     enabled: pipelineCapsule.activePillReady && !topBar.theme.reduceMotion
-                    NumberAnimation { duration: 175; easing.type: Easing.OutBack; easing.overshoot: 1.06 }
+                    NumberAnimation { duration: 165; easing.type: Easing.OutCubic }
                 }
                 Behavior on width {
                     enabled: pipelineCapsule.activePillReady && !topBar.theme.reduceMotion
@@ -199,6 +212,7 @@ Rectangle {
                 z: 1
                 anchors.centerIn: parent
                 spacing: 0
+                onXChanged: Qt.callLater(pipelineCapsule.syncPipelinePill)
                 Repeater {
                     id: pipelineRepeater
                     model: topBar.shell.pipeline
@@ -212,6 +226,7 @@ Rectangle {
                         readonly property var prevRow: prevStep ? (topBar.controller.songs.pipeline[prevStep.stage] || ({})) : ({})
                         readonly property bool prevReady: prevRow.state === "ready" || (prevRow.count || 0) > 0
                         spacing: 0
+                        onXChanged: if (pipeNode.active || pipeNode.currentStage) Qt.callLater(pipelineCapsule.syncPipelinePill)
                         Rectangle {
                             visible: pipeItem.index > 0
                             Layout.preferredWidth: topBar.shell.compact ? 8 : 16
@@ -234,16 +249,28 @@ Rectangle {
                             theme: topBar.theme
                             managedPill: true
                             active: topBar.peekOpen && topBar.activePeekStage === step.stage
-                            currentStage: topBar.shell.sameSection(topBar.shell.workPage, step.route)
+                            currentStage: topBar.shell.sameSection(topBar.shell.activeWorkPage, step.route)
                             text: step.label
                             status: task.id ? "running" : failure ? "error" : dataRow.state || "idle"
                             count: dataRow.count || 0
                             fraction: task.total ? task.fraction : -1
                             summary: task.id ? [task.label, task.remaining || task.timing].filter(Boolean).join(" · ")
                                 : failure || topBar.shell.pipelineFiles(step.stage) || topBar.shell.t("查看这一阶段的文件")
-                            onSelectedChanged: Qt.callLater(pipelineCapsule.syncPipelinePill)
-                            onWidthChanged: if (selected) Qt.callLater(pipelineCapsule.syncPipelinePill)
-                            onXChanged: if (selected) Qt.callLater(pipelineCapsule.syncPipelinePill)
+                            onActiveChanged: Qt.callLater(pipelineCapsule.syncPipelinePill)
+                            onCurrentStageChanged: Qt.callLater(pipelineCapsule.syncPipelinePill)
+                            onDownChanged: {
+                                if (down) {
+                                    pipelineCapsule.pressedStage = step.stage
+                                } else {
+                                    const released = step.stage
+                                    Qt.callLater(function() {
+                                        if (pipelineCapsule.pressedStage === released)
+                                            pipelineCapsule.pressedStage = ""
+                                    })
+                                }
+                            }
+                            onWidthChanged: if (active || currentStage) Qt.callLater(pipelineCapsule.syncPipelinePill)
+                            onXChanged: if (active || currentStage) Qt.callLater(pipelineCapsule.syncPipelinePill)
                             onClicked: topBar.stagePeekRequested(step, pipeNode)
                         }
                     }

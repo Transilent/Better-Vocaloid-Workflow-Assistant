@@ -753,6 +753,42 @@ class UiExperienceRegressionTests(unittest.TestCase):
         QTest.qWait(40)
         self.assertEqual(str(summary.property('text')), '未选择工程格式')
 
+    def test_shell_topbar_pipeline_pill_tracks_active_peek_without_rebound(self):
+        window, bridge = self.open_workspace(viewport=(1360, 860))
+        self.page_ready(window, 'processing')
+
+        capsule = self.wait_until(lambda: find_item(window, 'shellPipelineCapsule'))
+        pill = self.wait_until(lambda: find_item(window, 'shellPipelineActivePill'))
+        row = self.wait_until(lambda: find_item(window, 'shellPipeline'))
+        prep_node = self.wait_until(lambda: find_item(capsule, 'pipeline_preparation'))
+        tuning_node = self.wait_until(lambda: find_item(capsule, 'pipeline_tuning'))
+        mix_node = self.wait_until(lambda: find_item(capsule, 'pipeline_mixdown'))
+
+        def expected_x(node):
+            return float(row.property('x')) + float(node.parentItem().property('x')) + float(node.property('x'))
+
+        self.wait_until(lambda: bool(capsule.property('activePillReady'))
+                        and abs(float(capsule.property('activePillX')) - expected_x(prep_node)) < 1.5)
+
+        # Clicking a stage to the right of currentStage must move activePillX there instead of staying stuck on prep_node.
+        mix_node.clicked.emit()
+        self.wait_until(lambda: abs(float(capsule.property('activePillX')) - expected_x(mix_node)) < 1.5,
+                        message='activePillX stayed stuck on currentStage when peeking a right-hand stage')
+        self.assertTrue(bool(pill.property('visible')))
+
+        # Switching peek to another stage must track the newly active stage directly.
+        tuning_node.clicked.emit()
+        self.wait_until(lambda: abs(float(capsule.property('activePillX')) - expected_x(tuning_node)) < 1.5,
+                        message='activePillX did not track tuning peek')
+
+        # Entering that workspace from StagePeekPopover must keep activePillX on tuning without rebounding to preparation.
+        go_btn = self.wait_until(lambda: find_item(window, 'stagePeekGoWorkspace'))
+        go_btn.clicked.emit()
+        QTest.qWait(30)
+        self.assertAlmostEqual(float(capsule.property('activePillX')), expected_x(tuning_node), delta=1.5)
+        self.page_ready(window, 'tuning', timeout=10.0)
+        self.wait_until(lambda: abs(float(capsule.property('activePillX')) - expected_x(tuning_node)) < 1.5)
+
 
 def history_module_sizes():
     from vwa.ui import quick_history
