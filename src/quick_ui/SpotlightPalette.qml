@@ -86,6 +86,8 @@ UiDialog {
                 run: () => shell.openSafeExit()},
             {group: shell.t("快捷命令"), label: shell.t("查看诊断信息"), icon: "activity",
                 run: () => controller.support.showDiagnostics()},
+            {group: shell.t("快捷命令"), label: shell.t("查看 2026 年度创作小记"), hint: "2026 2027 新年 recap", icon: "sparkles",
+                run: () => controller.openYearRecap()},
             {group: shell.t("快捷命令"), label: shell.t("在线反馈问题"), icon: "feedback",
                 run: () => controller.support.openFeedbackDialog("bug", "", "app_command")}
         ].filter(cmd => shell.showChorus || cmd.icon !== "nav_chorus")

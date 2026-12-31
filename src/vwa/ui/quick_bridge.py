@@ -165,6 +165,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     tuningTabChanged = Signal()
     quickGuideRequested = Signal()
     updateReminderRequested = Signal()
+    yearRecapRequested = Signal()
+    yearRecapChanged = Signal()
 
     def __init__(self, appearance=None):
         super().__init__()
@@ -215,6 +217,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self._dml_adapters_requested = False
         self._job_roots_work = WorkerLane(self, 'vwa-task-roots', journal=self.journal)
         self._startup_cleanup = WorkerLane(self, 'vwa-startup-cleanup')
+        self._year_recap_lane = WorkerLane(self, 'vwa-year-recap')
+        self._year_recap = {'loading': False, 'loaded': False}
         self._work.changed.connect(self.preparationWorkChanged)
         self._component_work.changed.connect(self.componentWorkChanged)
         self._handoff_work.changed.connect(self.handoffWorkChanged)
@@ -485,6 +489,13 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             self.quickGuideRequested.emit()
         if load_config(False).get('check_for_updates', True) or any(load_update_recovery(data_root).values()):
             self.support.begin_startup()
+        if os.environ.get('VWA_TESTING') != '1':
+            self._maybe_emit_new_year_greeting(data_root)
+
+    def _maybe_emit_new_year_greeting(self, data_root=None):
+        from vwa.state.year_recap import NEW_YEAR_GREETING_ACTION, consume_new_year_greeting
+        if text := consume_new_year_greeting(effective_data_root(ROOT) if data_root is None else Path(data_root)):
+            self.toastActionRequested.emit(tr(text), 'info', tr('查看 2026 小记'), NEW_YEAR_GREETING_ACTION)
 
     def _offer_update_reminder(self):
         support = self.loaded_panel('support')
@@ -993,9 +1004,47 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     @Slot(str)
     def triggerToastAction(self, action_id):
+        from vwa.state.year_recap import NEW_YEAR_GREETING_ACTION
+        if action_id == NEW_YEAR_GREETING_ACTION:
+            self.openYearRecap()
+            return
         tuning = self.loaded_panel('tuning')
         if tuning and action_id and action_id == getattr(tuning, '_undo_action', None):
             tuning.undo()
+
+    @Property(bool, constant=True)
+    def yearRecapBannerVisible(self):
+        from vwa.state.year_recap import is_recap_banner_window
+        return is_recap_banner_window()
+
+    @Property('QVariantMap', notify=yearRecapChanged)
+    def yearRecap(self): return dict(self._year_recap)
+
+    @Slot()
+    def openYearRecap(self):
+        self.yearRecapRequested.emit()
+        if self._closed or self._year_recap_lane.kind:
+            return
+        self._year_recap = {**self._year_recap, 'loading': True}
+        self.yearRecapChanged.emit()
+        from vwa.state.year_recap import build_year_recap
+        def finish(result, error):
+            if not self._closed:
+                self._year_recap = ({**result, 'loading': False, 'loaded': True}
+                                    if error is None and isinstance(result, dict)
+                                    else {**self._year_recap, 'loading': False})
+                self.yearRecapChanged.emit()
+        self._year_recap_lane.start('year-recap', lambda stop, _send: build_year_recap(check=stop.is_set), finish)
+
+    @Slot(result=bool)
+    def copyYearRecapShare(self):
+        text = str(self._year_recap.get('share_text') or '').strip()
+        from PySide6.QtGui import QGuiApplication
+        if text and (clipboard := QGuiApplication.clipboard()) is not None:
+            clipboard.setText(text)
+            self.pushToast('已复制 2026 创作小记，快去分享吧～', 'success')
+            return True
+        return False
 
     @Slot(str)
     @Slot(str, str)

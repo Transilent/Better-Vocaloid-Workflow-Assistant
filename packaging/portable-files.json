@@ -758,6 +758,10 @@
       "source": "src/quick_ui/VwaTheme/qmldir"
     },
     {
+      "file": "src/quick_ui/YearRecapDialog.qml",
+      "source": "src/quick_ui/YearRecapDialog.qml"
+    },
+    {
       "file": "src/quick_ui/core/CoreTimelineCanvas.qml",
       "source": "src/quick_ui/core/CoreTimelineCanvas.qml"
     },
@@ -1760,6 +1764,10 @@
     {
       "file": "src/vwa/state/workspace_settings.py",
       "source": "src/vwa/state/workspace_settings.py"
+    },
+    {
+      "file": "src/vwa/state/year_recap.py",
+      "source": "src/vwa/state/year_recap.py"
     },
     {
       "file": "src/vwa/tuning/__init__.py",

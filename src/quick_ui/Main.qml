@@ -1001,6 +1001,18 @@ ApplicationWindow {
             if (showingUpdate) item.openUpdate()
         }
     }
+    Loader {
+        id: yearRecapLoader
+        objectName: "shellYearRecapLoader"
+        active: false
+        sourceComponent: YearRecapDialog {
+            theme: window.tokens
+            shell: window
+            controller: window.controller
+            backdropSource: shellBackdropProxy
+        }
+        onLoaded: item.open()
+    }
     Connections {
         target: window.controller
         function onQuickGuideRequested() {
@@ -1011,6 +1023,10 @@ ApplicationWindow {
         function onUpdateReminderRequested() {
             if (startupCards.item) startupCards.item.openUpdate()
             else startupCards.showingUpdate = true
+        }
+        function onYearRecapRequested() {
+            if (yearRecapLoader.item) yearRecapLoader.item.open()
+            else yearRecapLoader.active = true
         }
     }
 

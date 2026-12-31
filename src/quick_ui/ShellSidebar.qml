@@ -370,6 +370,40 @@ Rectangle {
             UiDivider { theme: sidebar.theme; Layout.fillWidth: true }
             NavGroup { group: sidebar.shell.navGroups[2] }
 
+            // Seasonal 2026 Creative Recap keepsake entry (visible only 2026-12-31 .. 2027-01-10)
+            UiButton {
+                id: sidebarYearRecapButton
+                objectName: "shellYearRecapButton"
+                visible: !!sidebar.controller.yearRecapBannerVisible
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                implicitHeight: sidebar.shell.compact ? 32 : 34
+                theme: sidebar.theme
+                quiet: true
+                leftAligned: !sidebar.shell.compact
+                glyph: sidebar.shell.compact ? "sparkles" : ""
+                leadingGlyph: sidebar.shell.compact ? "" : "sparkles"
+                leftPadding: sidebar.shell.compact ? 0 : 10
+                rightPadding: sidebar.shell.compact ? 0 : 10
+                font.pixelSize: 12
+                text: sidebar.shell.t("2026 创作小记")
+                helpText: sidebar.shell.t("回顾 2026 年在 VWA 的本机创作足迹（仅本机统计，不上传数据）")
+                onClicked: sidebar.controller.openYearRecap()
+                Rectangle {
+                    visible: sidebar.theme.glassEnabled
+                    z: -1
+                    anchors.fill: parent
+                    radius: sidebar.theme.radiusMd !== undefined ? sidebar.theme.radiusMd : 9
+                    color: sidebar.theme.dark
+                        ? Qt.rgba(0.96, 0.78, 0.48, 0.085)
+                        : Qt.rgba(0.86, 0.58, 0.18, 0.075)
+                    border.width: 1
+                    border.color: sidebar.theme.dark
+                        ? Qt.rgba(0.98, 0.84, 0.58, 0.24)
+                        : Qt.rgba(0.82, 0.54, 0.14, 0.22)
+                }
+            }
+
             // Permanent one-click online feedback entry (highlights on active error)
             UiButton {
                 id: sidebarFeedbackButton
