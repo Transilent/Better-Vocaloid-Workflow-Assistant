@@ -5,7 +5,7 @@ from vwa.app.vwa_io import canonical_json
 from vwa.delivery.choreography import note_onsets
 
 
-def build_otio_timeline(stage_dir, clip, *, fps, alpha=None):
+def build_otio_timeline(stage_dir, clip, *, fps, alpha=None, overlays=None):
     stage = Path(stage_dir)
     folder = stage / 'timeline'
     folder.mkdir()
@@ -32,15 +32,21 @@ def build_otio_timeline(stage_dir, clip, *, fps, alpha=None):
         markers.append(item)
     tracks = []
     duration = span(0, clip.clock.duration_frames)
-    for name, path in [('V1', 'artwork/Cover.png'), ('V2', alpha and alpha['path']),
+    layers = {f'V{i}': item for i, item in enumerate(
+        overlays if overlays is not None else ([alpha] if alpha else []), 2)}
+    for name, path in [('V1', 'artwork/Cover.png'), *((key, item['path']) for key, item in layers.items()),
                        ('A1', 'audio/Master.wav'), ('A2', 'audio/Vocals.wav'),
                        ('A3', 'audio/Instrumental.wav'), ('A4', 'audio/Backing.wav')]:
         if not path or not (stage / path).is_file():
             continue
         muted = name in ('A2', 'A3', 'A4')
         metadata = dict(muted=muted)
-        if name == 'V2' and alpha['preset'] == 'png_sequence':
-            metadata.update(sequence='Lyrics_%06d.png', frame_count=alpha['frame_count'])
+        if name in layers:
+            layer = layers[name]
+            metadata.update(role=layer.get('role', 'lyrics_overlay'), alpha_mode=layer.get('alpha_mode', 'straight'))
+            if layer.get('preset') == 'png_sequence':
+                metadata.update(sequence=Path(path).name.replace('000000.png', '%06d.png'),
+                                frame_count=layer['frame_count'])
         ref = dict(OTIO_SCHEMA='ExternalReference.1', target_url='../' + path, available_range=duration,
                    name=Path(path).name, metadata=metadata)
         item = dict(OTIO_SCHEMA='Clip.2', name=Path(path).stem, source_range=duration, metadata=metadata,

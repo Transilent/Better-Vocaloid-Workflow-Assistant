@@ -45,6 +45,11 @@ STAGES = {
                  'handoff_alpha_preset': 'none', 'handoff_alpha_fps': 30, 'handoff_include_jianying': False,
                  'handoff_include_stems': False, 'handoff_include_cover': True, 'last_handoff_path': '',
                  'pv_mode': 'remux', 'pv_aspect': '16:9', 'pv_lyrics_path': '', 'pv_auto_lyrics_path': '',
+                 'pv_sprite_enabled': False, 'pv_sprite_preset': 'hajimi_bounce',
+                 'pv_sprite_closed_path': '', 'pv_sprite_open_path': '',
+                 'pv_sprite_high_path': '', 'pv_sprite_blink_path': '',
+                 'pv_sprite_flip_on_note': True, 'pv_sprite_bounce_enabled': True,
+                 'handoff_include_sprite_overlay': False,
                  'pv_still_image': '', 'pv_still_subtitles': True, 'pv_still_zoom': False,
                  'pv_still_spectrum': True, 'pv_jizura_use_cover': False,
                  'platform': 'bilibili', 'title': '', 'description': '', 'tags': [],
@@ -53,6 +58,7 @@ STAGES = {
 }
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
+                'pv_sprite_closed_path', 'pv_sprite_open_path', 'pv_sprite_high_path', 'pv_sprite_blink_path',
                 'pv_still_image', 'last_export_paths', 'projects', 'stems', 'imported_stems'}
 from vwa.formats.conversion_registry import PROJECT_PRIMARY_SUFFIXES as PREPARATION_SCORE_SUFFIXES
 

@@ -33,6 +33,11 @@ UiCard {
                 spacing: 6
                 UiBadge { text: page.pvAspect }
                 UiBadge {
+                    objectName: "deliverySpriteBadge"
+                    visible: !!stage.draft.pv_sprite_enabled && !!stage.draft.sprite_ready
+                    text: qsTr("动态立绘")
+                }
+                UiBadge {
                     text: ({classic: qsTr("经典"), karaoke: qsTr("卡拉 OK"), vertical_jp: qsTr("日式竖排"),
                         chorus_vertical: qsTr("竖屏副歌"), kichiku_bold: qsTr("鬼畜大字报")})[stage.draft.pv_template] || ""
                 }

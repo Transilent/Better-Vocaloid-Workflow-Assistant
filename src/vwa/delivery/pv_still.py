@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any, Callable
 
 from vwa.app.common import atomic_json, file_hash, load_config
@@ -167,9 +168,52 @@ def _run_ffmpeg_progress(
         raise RuntimeError(f'FFmpeg PV 渲染失败：{detail[-600:] if detail else proc.returncode}')
 
 
+def rgba_input(width, height, fps):
+    return ['-thread_queue_size', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba',
+            '-s', f'{width}x{height}', '-r', str(fps), '-i', 'pipe:0']
+
+
+def run_rgba_stream(cmd, frames, *, width, height, fps, count, progress, cancel, phase):
+    """A blocking pipe bounds the producer. Keep FFmpeg diagnostics off the pipe."""
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as proc:
+        try:
+            iterator = iter(frames)
+            for i in range(count):
+                if cancel and cancel():
+                    raise InterruptedError('Sprite render cancelled')
+                frame = next(iterator, None)
+                if frame is None:
+                    raise ValueError('Incomplete sprite stream')
+                data = memoryview(frame)
+                if (data.nbytes != width * height * 4 or data.format != 'B'
+                        or data.shape not in ((height, width, 4), (data.nbytes,))):
+                    raise ValueError('Invalid RGBA frame')
+                proc.stdin.write(data if data.c_contiguous else data.tobytes())
+                if progress and (i % max(1, fps // 5) == 0 or i + 1 == count):
+                    progress(dict(phase=phase, message='Sprite', media_seconds=(i + 1) / fps,
+                                  duration=count / fps))
+            proc.stdin.close()
+            proc.wait(timeout=90)
+        except BrokenPipeError:
+            proc.kill()
+            proc.wait()
+            if not proc.returncode:
+                raise RuntimeError('FFmpeg closed the sprite input early')
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        if proc.returncode:
+            errors.seek(max(0, errors.tell() - 1000))
+            detail = errors.read().decode('utf8', 'replace').strip()
+            raise RuntimeError(f'FFmpeg sprite render failed: {detail or proc.returncode}')
+
+
 def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, audio_visual='none',
                              start_frame=None, end_frame=None, subtle_zoom=False, ass_file=None,
-                             offset_frames=0, frame_count=None):
+                             offset_frames=0, frame_count=None, sprite=False):
     target_fps = int(fps)
     if target_fps <= 0:
         raise ValueError('Invalid frame rate')
@@ -197,6 +241,9 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
         )
         cur = '[zoomed]'
 
+    if sprite:
+        filters.append(f'{cur}[2:v]overlay=alpha=straight:shortest=1[character]')
+        cur = '[character]'
     filters.insert(0, audio)
     if audio_visual != 'none':
         visual = {'waveform': 'showwaves', 'spectrum': 'showfreqs'}[audio_visual]
@@ -204,7 +251,9 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
         w, h = int(width * .72), int(height * .055)
         y = int(height * (.81 if height > width else .93))
         filters.append(f'[a_vis]{visual}=s={w}x{h}:mode={mode}:colors=0xFFFFFF@0.68:rate={target_fps},'
-                       f'format=rgba,fps={target_fps},trim=start_frame={offset_frames},setpts=PTS-STARTPTS[wave]')
+                       # Bound the visual branch too. Otherwise FFmpeg can keep buffering at EOF.
+                       f'format=rgba,fps={target_fps},trim=start_frame={offset_frames}:end_frame={offset_frames + count},'
+                       'setpts=PTS-STARTPTS[wave]')
         filters.append(f'{cur}[wave]overlay=(W-w)/2:{y}:eof_action=pass[waved]')
         cur = '[waved]'
     if ass_file is not None:
@@ -233,6 +282,7 @@ def render_still_pv(
     end_frame: int | None = None,
     sample_rate: int | None = None,
     fps: int = 30,
+    sprite_frames=None,
     preview_kind: str | None = None,
     timestamp_seconds: float = 0.0,
     ffmpeg_path: str | None = None,
@@ -240,10 +290,11 @@ def render_still_pv(
     cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Render a polished 1080p still-image PV MP4 with blurred backdrop, optional ASS lyrics & waveform."""
-    img = Path(image_path).expanduser().resolve()
+    img = Path(image_path).expanduser().resolve() if image_path else None
     aud = Path(audio_path).expanduser().resolve()
     out = Path(output_path).expanduser().resolve()
-    if not img.is_file() or img.suffix.lower() not in IMAGE_EXTENSIONS:
+    if ((img is None and sprite_frames is None) or
+            (img and (not img.is_file() or img.suffix.lower() not in IMAGE_EXTENSIONS))):
         raise ValueError('请选择有效的 PNG / JPG / WebP 曲绘图片。')
     if not aud.is_file():
         raise ValueError('请选择有效的成品混音音频文件。')
@@ -275,7 +326,7 @@ def render_still_pv(
     frame = preview_kind == 'frame'
     encoder_name, encoder_flags = ('png', ['-c:v', 'png']) if frame else detect_h264_encoder(ffmpeg)
     # Use static low input fps when no zoom/spectrum/subtitles; full fps when animated/subtitled
-    animated = bool(subtle_zoom or audio_visual != 'none' or ass_text)
+    animated = bool(sprite_frames or subtle_zoom or audio_visual != 'none' or ass_text)
     target_fps = int(fps) if animated else 24
 
     full_duration = duration
@@ -293,16 +344,21 @@ def render_still_pv(
 
     with resilient_tempdir(prefix='vwa-still-pv-') as tmp:
         # Copy image & optional ASS into ASCII temp dir so FFmpeg libass never hits CJK/quote path bugs
-        tmp_img = tmp / f'cover{img.suffix.lower()}'
-        shutil.copyfile(img, tmp_img)
+        if img:
+            tmp_img = tmp / f'cover{img.suffix.lower()}'
+            shutil.copyfile(img, tmp_img)
+            background = ['-framerate', str(target_fps), '-i', str(tmp_img)]
+        else:
+            background = ['-f', 'lavfi', '-i', f'color=c=0x181820:s={width}x{height}:r={target_fps}:d=0.01']
         ass_file: Path | None = None
         if ass_text and ass_text.strip():
             ass_file = tmp / 'lyrics.ass'
             ass_file.write_text(ass_text, encoding='utf-8')
 
+        count = 1 if frame else math.ceil(round(duration * target_fps, 9))
         filter_graph = build_still_filter_graph(
             width=width, height=height, duration=full_duration, fps=target_fps, audio_visual=audio_visual,
-            offset_frames=offset, frame_count=1 if frame else math.ceil(duration * target_fps),
+            offset_frames=offset, frame_count=count, sprite=sprite_frames is not None,
             start_frame=start_frame, end_frame=end_frame, subtle_zoom=subtle_zoom, ass_file=ass_file)
         if frame:
             filter_graph += ';[a_out]anullsink'
@@ -311,18 +367,23 @@ def render_still_pv(
             '-ar', str(sample_rate or 44100), '-t', f'{duration:.6f}', '-shortest', '-movflags', '+faststart']
         cmd = [
             ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-            '-filter_complex_threads', '4', '-framerate', str(target_fps), '-i', str(tmp_img),
-            '-i', str(aud),
+            '-filter_complex_threads', '4', *background, '-i', str(aud),
+            *(rgba_input(width, height, target_fps) if sprite_frames else []),
             '-filter_complex', filter_graph,
             '-map', '[v_out]', *encoder_flags, *output_flags,
             '-progress', 'pipe:1',
             str(pending),
         ]
         try:
-            _run_ffmpeg_progress(
-                cmd, duration=duration, progress=progress, cancel=cancel,
-                phase='muxing', label=f'正在渲染一图流 PV（{encoder_name}）…',
-            )
+            if sprite_frames:
+                frames = sprite_frames(width, height, target_fps, offset, count, ffmpeg)
+                run_rgba_stream(cmd, frames, width=width, height=height, fps=target_fps, count=count,
+                                progress=progress, cancel=cancel, phase='muxing')
+            else:
+                _run_ffmpeg_progress(
+                    cmd, duration=duration, progress=progress, cancel=cancel,
+                    phase='muxing', label=f'正在渲染一图流 PV（{encoder_name}）…',
+                )
             # Full-stream decode verification before exposing output
             if progress:
                 progress({'phase': 'validation', 'message': '正在校验成品 MP4 视频与音轨…', 'media_seconds': duration, 'duration': duration})
@@ -343,7 +404,7 @@ def render_still_pv(
 
     receipt = {
         'version': 1,
-        'video_policy': 'still_image_pv',
+        'video_policy': 'sprite_pv' if sprite_frames else 'still_image_pv',
         'output': str(out),
         'sha256': file_hash(out),
         'encoder': encoder_name,

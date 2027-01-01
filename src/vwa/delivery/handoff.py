@@ -16,6 +16,8 @@ from vwa.delivery.handoff_alpha import render_alpha_overlay
 from vwa.delivery.handoff_jianying import build_jianying_draft
 from vwa.delivery.handoff_otio import build_otio_timeline
 from vwa.delivery.choreography_sources import build_song_choreography
+from vwa.delivery.pv_sprite import SpriteConfig
+from vwa.delivery.pv_sprite_render import aligned_vocal, render_sprite_overlay
 from vwa.delivery.pv_sections import choreography_cues, slice_choreography_range, slice_cues_range
 from vwa.delivery.timebase import output_frame
 from vwa.delivery.pv_still import ASPECT_DIMENSIONS, probe_sample_clock
@@ -31,7 +33,7 @@ Notes.csv lists PCM and video frames. Track indices are zero-based, filenames an
 VWA Notes guide nulls hold Pitch, Velocity (-1 if unknown), Flip and Duration (seconds) at each onset.
 Purple OTIO markers show note onsets. Chords share one trigger. Sustains from before the cut stay in CSV.
 AviUtl2 + AutoZWJ users can import Lyrics.lrc onto a styled template object.
-Stems are muted. Enable the straight-alpha overlay only after hiding the editable text.
+Stems are muted. Enable the lyric overlay only after hiding the editable text. Keep lyrics above the sprite.
 Open timeline/Song.otio in a compatible editor. Check stem mutes before playback.
 Import PNGs as a sequence from frame 000000 using the manifest frame rate.
 Jianying drafts are experimental. Keep the original pack and relink media if needed.
@@ -113,7 +115,8 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                        include_stems=False, stems=None, output_dir=None, cancel=None,
                        aspect='16:9', lyric_style='karaoke', include_ae=True, include_otio=True,
                        alpha_preset='none', alpha_fps=30, include_jianying_draft=False,
-                       jizura_ae_path=None, ffmpeg_path=None, progress=None):
+                       jizura_ae_path=None, ffmpeg_path=None, progress=None,
+                       sprite_config: SpriteConfig | None = None, include_sprite_overlay: bool = False):
     """Return the final directory after validating all staged payloads."""
     def check():
         if cancel and cancel():
@@ -159,10 +162,10 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         master = 'audio/Master.wav'
         _audio(mix, path(master), left, right, ir.clock, check)
         assets = {'mix': record(master, 'master')}
+        if stems is None and (include_stems or (include_sprite_overlay and sprite_config)):
+            from vwa.state.project_state import read_project, resolve_paths
+            stems = resolve_paths(root, read_project(root)).get('preparation', {}).get('stems', {})
         if include_stems:
-            if stems is None:
-                from vwa.state.project_state import read_project, resolve_paths
-                stems = resolve_paths(root, read_project(root)).get('preparation', {}).get('stems', {})
             for role in ('vocals', 'instrumental', 'backing'):
                 source = stems.get(role) or (stems.get('lead') if role == 'vocals' else None)
                 if not source or probe_sample_clock(Path(source)) != (rate, ir.clock.duration_frames):
@@ -174,6 +177,13 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         if include_cover and cover_path:
             _cover(Path(cover_path), path('artwork/Cover.png'), ffmpeg_path)
             assets['cover'] = record('artwork/Cover.png', 'cover')
+        sprites = {}
+        if sprite_config and sprite_config.closed_path:
+            for state, source in sprite_config.images().items():
+                name = f'artwork/sprites/{state}.png'
+                _cover(source, path(name), ffmpeg_path)
+                record(name, 'sprite_source')
+                sprites[state + '_path'] = str(stage / name)
         if cues:
             ass = subs.render_karaoke_ass(cues, width=width, height=height, style_mode=lyric_style,
                                           translation_cues=translations, sample_rate=rate)
@@ -194,17 +204,23 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                        lyrics=[replace(line, source=assets['lyrics']['path']) for line in clip.lyrics],
                        features={k: v for k, v in clip.features.items() if k == 'tempo' and isinstance(v, (int, float))})
         duration = (right - left) / rate
-        alpha = draft = None
+        overlays = []
+        draft = None
         if alpha_preset != 'none':
+            options = dict(preset=alpha_preset, fps=alpha_fps, width=width, height=height,
+                           ffmpeg_path=ffmpeg_path, progress=progress, cancel=cancel)
+            if include_sprite_overlay and sprites:
+                overlays.append(render_sprite_overlay(stage, clip, replace(sprite_config, **sprites),
+                                                       vocal_audio_path=aligned_vocal(stems, ir.clock),
+                                                       mix_audio_path=mix, audio_offset_samples=left, **options))
             if cues:
-                alpha = render_alpha_overlay(stage, ass, duration_seconds=duration, preset=alpha_preset,
-                                             fps=alpha_fps, width=width, height=height, ffmpeg_path=ffmpeg_path,
-                                             progress=progress, cancel=cancel)
+                alpha = render_alpha_overlay(stage, ass, duration_seconds=duration, **options)
+                overlays.append(dict(alpha, role='lyrics_overlay'))
             else:
                 warnings.append('Skipped overlay without timed lyrics.')
         check()
         if include_otio:
-            build_otio_timeline(stage, clip, fps=alpha_fps, alpha=alpha)
+            build_otio_timeline(stage, clip, fps=alpha_fps, overlays=overlays)
         if include_jianying_draft:
             draft = build_jianying_draft(stage, master_audio=stage / master, duration_seconds=duration,
                                          srt_path=stage / 'subtitles/Lyrics.srt' if cues else None,
@@ -212,7 +228,7 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                                          title=mix.stem, warnings=warnings)
         if include_ae:
             build_ae_composition(stage, clip, width=width, height=height, fps=alpha_fps,
-                                 translations=translations, alpha=alpha)
+                                 translations=translations, overlays=overlays)
             animation = Path(jizura_ae_path) if jizura_ae_path else root / 'delivery/jizura-ae.json'
             if animation.is_file():
                 from vwa.delivery.jizura_studio import jizura_install_dir
@@ -238,8 +254,9 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                         editors=dict(ae=include_ae, otio=include_otio, jianying=draft or
                                      dict(experimental=True, requested=include_jianying_draft, generated=False)),
                         range=dict(start_frame=left, end_frame=right), files=files, warnings=warnings)
-        if alpha:
-            manifest['alpha'] = alpha
+        if overlays:
+            manifest['alpha'] = overlays[0]
+            manifest['overlays'] = overlays
         payload = canonical_json(manifest, pretty=True).encode()
         path('manifest.json').write_bytes(payload)
         digest = hashlib.sha256(payload).hexdigest()

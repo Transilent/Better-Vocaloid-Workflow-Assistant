@@ -13,6 +13,7 @@ from vwa.app.common import DATA_ROOT, extract_bv
 from vwa.app.i18n import tr
 from vwa.delivery import publication, pv_sections, pv_templates
 from vwa.delivery.pv_still import probe_sample_clock
+from vwa.delivery.pv_sprite import SPRITE_PRESETS, SPRITE_STATES, SpriteConfig
 from vwa.delivery.choreography_sources import build_song_choreography, score_candidates
 from vwa.delivery.choreography_sources import cues_for_rendered_mix
 from vwa.app.vwa_io import cached_file_hash, json_digest, resilient_tempdir
@@ -27,6 +28,16 @@ VIDEO_EXTENSIONS = VIDEO_EXTS
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg'}
 IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp'}
 LYRIC_SOURCE_EXTENSIONS = _pv_lyrics.ALL_LYRIC_SOURCE_EXTENSIONS
+
+_SPRITE_PATHS = tuple(f'pv_sprite_{state}_path' for state in SPRITE_STATES[:4])
+
+
+def _sprite_config(view):
+    return SpriteConfig(preset=view['pv_sprite_preset'], flip_on_note=view['pv_sprite_flip_on_note'],
+                        bounce_enabled=view['pv_sprite_bounce_enabled'],
+                        **{key.removeprefix('pv_sprite_'): view[key] for key in _SPRITE_PATHS})
+
+
 def _files(project, groups):
     mix = project.get('mixdown', {}).get('last_export_path', '')
     source = project.get('source', {}).get('media_path', '')
@@ -79,6 +90,10 @@ def _pv_inputs(mode, draft):
     else:
         options = ['offset_ms']
     preset = {key: values[key] for key in options}
+    if mode == 'still' and values['pv_sprite_enabled']:
+        preset.update(sprite_preset=values['pv_sprite_preset'], flip_on_note=values['pv_sprite_flip_on_note'],
+                      bounce_enabled=values['pv_sprite_bounce_enabled'],
+                      sprite_images={key: _digest(values[key]) for key in _SPRITE_PATHS})
     if mode != 'remux':
         preset['translation_sha256'] = _digest(values['pv_translation_path'])
     lyrics = values['pv_lyrics_path'] or values['pv_auto_lyrics_path']
@@ -246,6 +261,7 @@ class QuickDelivery(QObject):
         if self.job:
             draft['choreography_path'] = str(Path(self.job) / 'delivery' / 'choreography.json')
         draft['mix_audio_path'] = draft['mix_audio_path'] or self.default_mix
+        draft['sprite_ready'] = bool(draft['pv_sprite_closed_path'] and Path(draft['pv_sprite_closed_path']).is_file())
         estimate = 0
         audio, clock = self._mix_clock
         if clock and audio == draft['mix_audio_path']:
@@ -254,6 +270,8 @@ class QuickDelivery(QObject):
             if duration > 0:
                 estimate = estimate_alpha_overlay_bytes(duration, draft['handoff_alpha_preset'],
                                                         draft['handoff_alpha_fps'])
+                if draft['sprite_ready'] and draft['handoff_include_sprite_overlay']:
+                    estimate *= 2
         media = (draft['video_path'], draft['mix_audio_path'], draft['offset_ms'])
         suggestion = self._suggested_offset
         draft['jizura_version'] = (self._jizura_ready_cache or jizura_studio.jizura_status()).get('version')
@@ -507,6 +525,13 @@ class QuickDelivery(QObject):
             self._change(pv_lyric_style=value)
         elif key == 'pv_audio_visual' and value in pv_templates.AUDIO_VISUAL_MODES:
             self._change(pv_audio_visual=value, pv_still_spectrum=value != 'none')
+        elif key == 'pv_sprite_preset' and value in SPRITE_PRESETS:
+            self._change(pv_sprite_preset=value)
+        elif key in _SPRITE_PATHS and not value:
+            self._change(**{key: ''})
+        elif key in ('pv_sprite_enabled', 'pv_sprite_flip_on_note', 'pv_sprite_bounce_enabled',
+                     'handoff_include_sprite_overlay'):
+            self._change(**{key: bool(value)})
         elif key == 'pv_translation_path' and not value:
             self._change(pv_translation_path='')
         elif key == 'pv_jizura_restore_mode' and value in ('auto', 'resume', 'fresh'):
@@ -533,6 +558,7 @@ class QuickDelivery(QObject):
             'mix_audio_path': AUDIO_EXTENSIONS,
             'cover_path': {'.png', '.jpg', '.jpeg', '.webp'},
             'pv_still_image': IMAGE_EXTENSIONS,
+            **dict.fromkeys(_SPRITE_PATHS, {'.png', '.jpg', '.jpeg', '.webp'}),
             'pv_lyrics_path': LYRIC_SOURCE_EXTENSIONS,
             'pv_translation_path': {'.lrc', '.srt', '.vtt', '.csv', '.yrc'},
         }
@@ -891,6 +917,9 @@ class QuickDelivery(QObject):
                 translation_cues=_translations(view, job), aspect=view['pv_aspect'],
                 include_ae=view['handoff_include_ae'], include_otio=view['handoff_include_otio'],
                 alpha_preset=view['handoff_alpha_preset'], alpha_fps=view['handoff_alpha_fps'],
+                sprite_config=_sprite_config(view) if view.get('sprite_ready') and (
+                    view['pv_sprite_enabled'] or view['handoff_include_sprite_overlay']) else None,
+                include_sprite_overlay=view.get('handoff_include_sprite_overlay', False),
                 include_jianying_draft=view['handoff_include_jianying'],
                 jizura_ae_path=Path(job) / 'delivery/jizura-ae.json' if job else None,
                 progress=lambda row: send(dict(row, done=row['media_seconds'], total=row['duration'])),
@@ -927,7 +956,11 @@ class QuickDelivery(QObject):
         view = self.view
         image = view.get('pv_effective_still_image', '')
         audio = view.get('mix_audio_path', '')
-        if not image or not Path(image).is_file():
+        sprite = view.get('pv_sprite_enabled', False)
+        if sprite and not view.get('sprite_ready'):
+            self.bridge.pushToast(tr('请先选择闭嘴 / 常态图。'), 'warning')
+            return
+        if not sprite and (not image or not Path(image).is_file()):
             self.bridge.pushToast('请先选择曲绘图片或封面。', 'warning')
             return
         if not audio or not Path(audio).is_file():
@@ -979,8 +1012,15 @@ class QuickDelivery(QObject):
             options = dict(aspect=aspect, ass_text=ass_text, subtle_zoom=use_zoom, template=template,
                            audio_visual=view.get('pv_audio_visual'), start_frame=start, end_frame=end,
                            sample_rate=rate if start is not None else None, cancel=stop.is_set)
+            if sprite:
+                from vwa.delivery import pv_sprite_render
+                options.update(sprite_config=_sprite_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None)
+                render = {'frame': pv_sprite_render.render_sprite_preview_frame,
+                          'clip': pv_sprite_render.render_sprite_preview_clip}.get(preview, pv_sprite_render.render_sprite_pv)
+            else:
+                render = {'frame': pv_still.render_still_preview_frame,
+                          'clip': pv_still.render_still_preview_clip}.get(preview, pv_still.render_still_pv)
             if preview:
-                render = pv_still.render_still_preview_frame if preview == 'frame' else pv_still.render_still_preview_clip
                 timestamp = min(cues[0].start + .35, (cues[0].start + cues[0].end) / 2) if use_subs else 0.
                 return render(image, audio, output, timestamp_seconds=timestamp, **options)
             inputs = _pv_inputs('still', dict(view, pv_auto_lyrics_path=source))
@@ -996,7 +1036,7 @@ class QuickDelivery(QObject):
                       'done': frac, 'total': 1 if dur > 0 else 0, 'unit': 'fraction'})
 
             with song_writes.writing(output):
-                receipt = pv_still.render_still_pv(image, audio, output, progress=progress, **options)
+                receipt = render(image, audio, output, progress=progress, **options)
 
             receipt['provenance'] = _pv_provenance(receipt['output'], 'still', inputs=inputs)
             return receipt

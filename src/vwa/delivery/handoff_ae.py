@@ -6,7 +6,7 @@ from vwa.app.vwa_io import canonical_json
 from vwa.delivery.choreography import note_onsets
 
 
-def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=(), alpha=None):
+def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=(), alpha=None, overlays=None):
     stage = Path(stage_dir)
     folder = stage / 'after-effects'
     folder.mkdir()
@@ -29,6 +29,9 @@ def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=()
                            velocity=note.velocity if note.velocity is not None else -1,
                            duration=(note.end - note.start) / rate, flip=len(events) % 2 == 0,
                            label=label, chord_size=size))
+    layers = [dict(path='../' + item['path'], role=item.get('role', 'lyrics_overlay'),
+                   alpha_mode=item.get('alpha_mode', 'straight'), sequence=item.get('preset') == 'png_sequence')
+              for item in (overlays if overlays is not None else ([alpha] if alpha else []))]
     data = dict(schema='vwa.ae_composition/v1', width=width, height=height, fps_num=fps, fps_den=1,
                 duration_seconds=clip.clock.duration_frames / rate, sample_rate=rate,
                 note_tracks=[dict(track_index=i, events=events) for i, events in note_tracks.items()],
@@ -36,7 +39,7 @@ def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=()
                 stems=[dict(path='../' + item.relative_to(stage).as_posix(), muted=True)
                        for item in sorted((stage / 'audio').glob('*.wav')) if item.name != 'Master.wav'],
                 cover='../artwork/Cover.png' if 'cover' in clip.assets else None,
-                overlay='../' + alpha['path'] if alpha else None, lyrics=lyrics,
+                overlay=layers[0]['path'] if layers else None, overlays=layers, lyrics=lyrics,
                 sections=[dict(start=s.start / rate, end=s.end / rate, label=s.label) for s in clip.sections],
                 beats=[dict(time=b.frame / rate, strength=b.strength) for b in clip.beats],
                 font_name='MicrosoftYaHei', warnings=clip.warnings)
@@ -67,7 +70,7 @@ _SCRIPT = r"""(function () {
             var l = comp.layers.add(item);
             l.startTime = 0;
             if (muted) l.audioEnabled = false;
-            if (overlay) l.enabled = false;
+            if (overlay && folder === lyrics) l.enabled = false;
             if (folder === artwork) {
                 var scale = 100 * Math.min(d.width / item.width, d.height / item.height);
                 l.property("ADBE Transform Group").property("ADBE Scale").setValue([scale, scale]);
@@ -142,7 +145,12 @@ _SCRIPT = r"""(function () {
         asset(d.master, audio, false, false);
         for (i = 0; i < d.stems.length; i++) asset(d.stems[i].path, audio, true, false);
         asset(d.cover, artwork, false, false);
-        asset(d.overlay, lyrics, false, true);
+        if (d.overlays) {
+            for (i = 0; i < d.overlays.length; i++) {
+                var overlay = d.overlays[i];
+                asset(overlay.path, overlay.role === "sprite_overlay" ? artwork : lyrics, false, true);
+            }
+        } else asset(d.overlay, lyrics, false, true);
         for (i = 0; i < d.note_tracks.length; i++) addNoteController(d.note_tracks[i]);
         if (app.fonts && app.fonts.getFontsByPostScriptName) {
             var fonts = app.fonts.getFontsByPostScriptName(d.font_name);

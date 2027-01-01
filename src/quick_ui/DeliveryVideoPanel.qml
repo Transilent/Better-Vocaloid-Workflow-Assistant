@@ -315,6 +315,7 @@ UiCard {
                     Layout.fillWidth: true
                     spacing: 10
                     visible: !page.handoff && page.pvMode === "still"
+                    DeliverySpriteOptions { page: videoPanel.page; Layout.fillWidth: true }
                     DeliveryControls.Heading { text: qsTr("曲绘图片") }
                     UiG2Rect {
                         Layout.fillWidth: true

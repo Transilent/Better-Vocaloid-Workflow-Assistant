@@ -9,6 +9,7 @@ UiCard {
     required property var page
     readonly property var presets: ["none", "prores_4444", "png_sequence"]
     readonly property bool overlay: presets.indexOf(page.draft.handoff_alpha_preset) > 0
+    readonly property bool sprite: overlay && !!page.draft.sprite_ready && !!page.draft.handoff_include_sprite_overlay
     objectName: "deliveryHandoffPanel"
     theme: page.theme
     Loader {
@@ -77,7 +78,15 @@ UiCard {
                         visible: !page.draft.handoff_jianying_available
                         text: page.draft.handoff_jianying_reason || ""
                     }
-                    DeliveryControls.Heading { text: qsTr("透明歌词叠加层") }
+                    DeliveryControls.Heading { text: qsTr("透明叠加层") }
+                    UiCheckBox {
+                        objectName: "deliveryHandoffSprite"
+                        theme: page.theme
+                        enabled: !page.busy && panel.overlay && !!page.draft.sprite_ready
+                        checked: panel.sprite
+                        text: qsTr("包含透明角色 / 表情包叠层")
+                        onToggled: page.controller.edit("handoff_include_sprite_overlay", checked)
+                    }
                     UiSegmentedControl {
                         theme: page.theme
                         enabled: !page.busy
@@ -98,14 +107,15 @@ UiCard {
                         wrapMode: Text.Wrap
                         visible: panel.overlay
                         text: page.draft.handoff_alpha_estimate_mb
-                            ? qsTr("预计体积约 %1 MB，实际大小取决于歌词内容。").arg(page.draft.handoff_alpha_estimate_mb)
-                            : qsTr("叠加层需要定时歌词，长曲可能占用大量磁盘空间。")
+                            ? qsTr("预计体积约 %1 MB，实际大小取决于画面内容。").arg(page.draft.handoff_alpha_estimate_mb)
+                            : qsTr("歌词层需要定时歌词。长曲可能占用大量磁盘空间。")
                     }
                     UiDivider { theme: page.theme; Layout.fillWidth: true }
                     DeliveryControls.Heading { text: qsTr("文件预览") }
                     DeliveryControls.Caption {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
+                        objectName: "deliveryHandoffFiles"
                         text: "audio/Master.wav\n"
                             + (page.draft.handoff_include_stems ? "audio/Vocals.wav · Instrumental.wav · Backing.wav\n" : "")
                             + (page.draft.handoff_include_cover && page.draft.pv_effective_still_image ? "artwork/Cover.png\n" : "")
@@ -114,8 +124,12 @@ UiCard {
                             + (page.draft.handoff_include_ae ? "after-effects/BuildComposition.jsx · Composition.json\n" : "")
                             + (page.draft.handoff_has_score ? "markers/Notes.csv\n" : "")
                             + (page.draft.handoff_include_otio ? "timeline/Song.otio\n" : "")
-                            + (page.draft.handoff_alpha_preset === "prores_4444" ? "overlays/Lyrics-4444.mov\n" : "")
-                            + (page.draft.handoff_alpha_preset === "png_sequence" ? "overlays/png/Lyrics_000000.png …\n" : "")
+                            + (page.draft.sprite_ready && (page.draft.pv_sprite_enabled || page.draft.handoff_include_sprite_overlay)
+                                ? "artwork/sprites/\n" : "")
+                            + (panel.sprite ? (page.draft.handoff_alpha_preset === "prores_4444"
+                                ? "overlays/Sprite-4444.mov\n" : "overlays/png/Sprite_000000.png …\n") : "")
+                            + (page.draft.pv_effective_lyrics && page.draft.handoff_alpha_preset === "prores_4444" ? "overlays/Lyrics-4444.mov\n" : "")
+                            + (page.draft.pv_effective_lyrics && page.draft.handoff_alpha_preset === "png_sequence" ? "overlays/png/Lyrics_000000.png …\n" : "")
                             + (page.draft.handoff_include_jianying && page.draft.handoff_jianying_available ? "jianying/\n" : "")
                             + "markers/Sections.csv · Beats.csv · Lyrics.csv\nREADME.txt · manifest.json · choreography.json"
                     }

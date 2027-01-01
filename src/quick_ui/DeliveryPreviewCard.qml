@@ -19,7 +19,8 @@ ColumnLayout {
             id: frame
             anchors.fill: parent
             anchors.margins: 6
-            source: page.fileUrl(page.draft.pv_preview_image || page.draft.pv_effective_still_image)
+            source: page.fileUrl(page.draft.pv_preview_image || (page.draft.pv_sprite_enabled
+                                  ? page.draft.pv_sprite_closed_path : page.draft.pv_effective_still_image))
             fillMode: Image.PreserveAspectFit
             cache: false
             asynchronous: true

@@ -402,6 +402,10 @@
       "source": "src/quick_ui/DeliverySourceStrip.qml"
     },
     {
+      "file": "src/quick_ui/DeliverySpriteOptions.qml",
+      "source": "src/quick_ui/DeliverySpriteOptions.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryStagePanel.qml",
       "source": "src/quick_ui/DeliveryStagePanel.qml"
     },
@@ -1368,6 +1372,14 @@
     {
       "file": "src/vwa/delivery/pv_sections.py",
       "source": "src/vwa/delivery/pv_sections.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_sprite.py",
+      "source": "src/vwa/delivery/pv_sprite.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_sprite_render.py",
+      "source": "src/vwa/delivery/pv_sprite_render.py"
     },
     {
       "file": "src/vwa/delivery/pv_still.py",

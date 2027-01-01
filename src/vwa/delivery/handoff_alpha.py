@@ -1,11 +1,12 @@
-"""Silent straight-alpha lyric overlays using bundled FFmpeg and libass."""
+"""Silent straight-alpha lyric and sprite overlays using bundled FFmpeg and libass."""
 import math
+import re
 from pathlib import Path
 import subprocess
 
 from vwa.app.common import load_config
 from vwa.app.vwa_io import resilient_tempdir
-from vwa.delivery.pv_still import _escape_ffmpeg_filter_path, _run_ffmpeg_progress
+from vwa.delivery.pv_still import _escape_ffmpeg_filter_path, _run_ffmpeg_progress, rgba_input, run_rgba_stream
 
 _OUTPUTS = {'prores_4444': 'overlays/Lyrics-4444.mov', 'png_sequence': 'overlays/png/Lyrics_%06d.png'}
 
@@ -13,7 +14,7 @@ _OUTPUTS = {'prores_4444': 'overlays/Lyrics-4444.mov', 'png_sequence': 'overlays
 def _frames(duration_seconds, preset, fps):
     if preset not in _OUTPUTS or fps not in (30, 60) or duration_seconds <= 0:
         raise ValueError('Invalid alpha overlay settings')
-    return math.ceil(duration_seconds * fps)
+    return math.ceil(round(duration_seconds * fps, 9))
 
 
 def estimate_alpha_overlay_bytes(duration_seconds, preset, fps=30):
@@ -29,14 +30,18 @@ def build_alpha_overlay_command(ffmpeg_path, ass_path, output_path, *, duration_
     source = f'color=c=black@0.0:s={width}x{height}:r={fps}:d={duration_seconds},format=rgba'
     # On transparent black libass writes coverage-weighted RGB. Convert once in planar RGB.
     filters = f"ass='{_escape_ffmpeg_filter_path(Path(ass_path))}':alpha=1,format=gbrap,unpremultiply=inplace=1"
+    return _encode_command(ffmpeg_path, ['-f', 'lavfi', '-i', source], filters, output_path, preset, count)
+
+
+def _encode_command(ffmpeg_path, inputs, filters, output_path, preset, count):
     if preset == 'prores_4444':
         filters += ',scale=out_color_matrix=bt709,format=yuva444p10le'
         codec = ['-c:v', 'prores_ks', '-profile:v', '4', '-vendor', 'apl0', '-alpha_bits', '16',
                  '-pix_fmt', 'yuva444p10le', '-color_primaries', 'bt709', '-color_trc', 'bt709',
-                 '-colorspace', 'bt709']
+                 '-colorspace', 'bt709', '-thread_type', 'slice', '-threads', '8']
     else:
-        codec = ['-c:v', 'png', '-pix_fmt', 'rgba', '-start_number', '0']
-    return [str(ffmpeg_path), '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', source, '-vf', filters,
+        codec = ['-c:v', 'png', '-threads', '4', '-pix_fmt', 'rgba', '-start_number', '0']
+    return [str(ffmpeg_path), '-nostdin', '-v', 'error', *inputs, '-vf', filters,
             '-frames:v', str(count), '-an', *codec, '-progress', 'pipe:1', str(output_path)]
 
 
@@ -54,6 +59,25 @@ def render_alpha_overlay(stage_dir, ass_text, *, duration_seconds, preset, fps=3
                                           preset=preset, fps=fps, width=width, height=height)
         _run_ffmpeg_progress(cmd, duration=duration_seconds, progress=progress, cancel=cancel,
                              phase='overlay', label='Alpha overlay')
+    return _verify(ffmpeg, output, name, preset, fps, duration_seconds, count, cancel)
+
+
+def render_rgba_stream_overlay(stage_dir, frame_iter, *, name_stem='Sprite', duration_seconds, preset,
+                               fps=30, width=1920, height=1080, ffmpeg_path=None, progress=None, cancel=None):
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', name_stem):
+        raise ValueError('Invalid overlay name')
+    count = _frames(duration_seconds, preset, fps)
+    ffmpeg = str(ffmpeg_path or load_config()['ffmpeg'])
+    name = _OUTPUTS[preset].replace('Lyrics', name_stem)
+    output = Path(stage_dir) / name
+    output.parent.mkdir(parents=True, exist_ok=True)
+    cmd = _encode_command(ffmpeg, rgba_input(width, height, fps), 'format=rgba', output, preset, count)
+    run_rgba_stream(cmd, frame_iter, width=width, height=height, fps=fps, count=count,
+                    progress=progress, cancel=cancel, phase='overlay')
+    return dict(_verify(ffmpeg, output, name, preset, fps, duration_seconds, count, cancel), role='sprite_overlay')
+
+
+def _verify(ffmpeg, output, name, preset, fps, duration_seconds, count, cancel):
     sequence = preset == 'png_sequence'
     if cancel and cancel():
         raise InterruptedError('Overlay cancelled')
