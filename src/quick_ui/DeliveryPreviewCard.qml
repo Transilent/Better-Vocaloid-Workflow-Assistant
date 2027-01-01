@@ -19,7 +19,7 @@ ColumnLayout {
             id: frame
             anchors.fill: parent
             anchors.margins: 6
-            source: page.fileUrl(page.draft.pv_preview_image || (page.draft.pv_sprite_enabled
+            source: page.fileUrl(page.draft.pv_preview_image || (page.draft.pv_clip_enabled ? "" : page.draft.pv_sprite_enabled
                                   ? page.draft.pv_sprite_closed_path : page.draft.pv_effective_still_image))
             fillMode: Image.PreserveAspectFit
             cache: false
@@ -31,7 +31,7 @@ ColumnLayout {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             visible: frame.status !== Image.Ready
-            text: qsTr("选择曲绘和混音后，可按成片设置预览。")
+            text: page.draft.pv_clip_enabled ? qsTr("选择视频片段和混音后刷新预览。") : qsTr("选择曲绘和混音后，可按成片设置预览。")
         }
     }
     Flow {

@@ -45,6 +45,9 @@ STAGES = {
                  'handoff_alpha_preset': 'none', 'handoff_alpha_fps': 30, 'handoff_include_jianying': False,
                  'handoff_include_stems': False, 'handoff_include_cover': True, 'last_handoff_path': '',
                  'pv_mode': 'remux', 'pv_aspect': '16:9', 'pv_lyrics_path': '', 'pv_auto_lyrics_path': '',
+                 'pv_clip_enabled': False, 'pv_clip_mode': 'alternate', 'pv_clip_sustain': 'exact',
+                 'pv_clip_flip_on_note': True, 'handoff_include_clip_timeline': False,
+                 'pv_clip_source_1': '', 'pv_clip_source_2': '', 'pv_clip_source_3': '', 'pv_clip_source_4': '',
                  'pv_sprite_enabled': False, 'pv_sprite_preset': 'hajimi_bounce',
                  'pv_sprite_closed_path': '', 'pv_sprite_open_path': '',
                  'pv_sprite_high_path': '', 'pv_sprite_blink_path': '',
@@ -58,6 +61,7 @@ STAGES = {
 }
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
+                'pv_clip_source_1', 'pv_clip_source_2', 'pv_clip_source_3', 'pv_clip_source_4',
                 'pv_sprite_closed_path', 'pv_sprite_open_path', 'pv_sprite_high_path', 'pv_sprite_blink_path',
                 'pv_still_image', 'last_export_paths', 'projects', 'stems', 'imported_stems'}
 from vwa.formats.conversion_registry import PROJECT_PRIMARY_SUFFIXES as PREPARATION_SCORE_SUFFIXES

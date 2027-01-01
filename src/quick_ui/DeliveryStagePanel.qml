@@ -33,6 +33,11 @@ UiCard {
                 spacing: 6
                 UiBadge { text: page.pvAspect }
                 UiBadge {
+                    objectName: "deliveryClipBadge"
+                    visible: !!stage.draft.pv_clip_enabled && !!stage.draft.clip_ready
+                    text: qsTr("音符切片")
+                }
+                UiBadge {
                     objectName: "deliverySpriteBadge"
                     visible: !!stage.draft.pv_sprite_enabled && !!stage.draft.sprite_ready
                     text: qsTr("动态立绘")

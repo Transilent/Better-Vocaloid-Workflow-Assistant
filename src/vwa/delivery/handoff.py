@@ -1,5 +1,6 @@
 """Stage a portable, self-verifying editor handoff independently of publication."""
-from dataclasses import replace
+from collections.abc import Sequence
+from dataclasses import asdict, replace
 import hashlib
 import itertools
 import json
@@ -16,6 +17,8 @@ from vwa.delivery.handoff_alpha import render_alpha_overlay
 from vwa.delivery.handoff_jianying import build_jianying_draft
 from vwa.delivery.handoff_otio import build_otio_timeline
 from vwa.delivery.choreography_sources import build_song_choreography
+from vwa.delivery.pv_clip_render import probed_sources
+from vwa.delivery.pv_clip_slicer import ClipSliceConfig, ClipSource, build_clip_plan, clip_events_summary
 from vwa.delivery.pv_sprite import SpriteConfig
 from vwa.delivery.pv_sprite_render import aligned_vocal, render_sprite_overlay
 from vwa.delivery.pv_sections import choreography_cues, slice_choreography_range, slice_cues_range
@@ -116,7 +119,9 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                        aspect='16:9', lyric_style='karaoke', include_ae=True, include_otio=True,
                        alpha_preset='none', alpha_fps=30, include_jianying_draft=False,
                        jizura_ae_path=None, ffmpeg_path=None, progress=None,
-                       sprite_config: SpriteConfig | None = None, include_sprite_overlay: bool = False):
+                       sprite_config: SpriteConfig | None = None, include_sprite_overlay: bool = False,
+                       clip_sources: Sequence[ClipSource] | None = None, clip_config: ClipSliceConfig | None = None,
+                       include_clip_timeline: bool = False):
     """Return the final directory after validating all staged payloads."""
     def check():
         if cancel and cancel():
@@ -162,9 +167,32 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         master = 'audio/Master.wav'
         _audio(mix, path(master), left, right, ir.clock, check)
         assets = {'mix': record(master, 'master')}
-        if stems is None and (include_stems or (include_sprite_overlay and sprite_config)):
+        slice_clips = include_clip_timeline and bool(clip_sources)
+        if stems is None and (slice_clips or include_stems or (include_sprite_overlay and sprite_config)):
             from vwa.state.project_state import read_project, resolve_paths
             stems = resolve_paths(root, read_project(root)).get('preparation', {}).get('stems', {})
+        cuts = {}
+        guide = _GUIDE
+        if slice_clips:
+            config = clip_config or ClipSliceConfig()
+            staged = []
+            for i, source in enumerate(probed_sources(clip_sources, ffmpeg_path), 1):
+                original = Path(source.path)
+                name = f'clips/Clip-{i:02d}{original.suffix.lower()}'
+                shutil.copyfile(original, path(name))
+                if record(name, 'clip_source')['sha256'] != file_hash(original, check=check):
+                    raise ValueError('Clip copy failed')
+                label = source.label if not any(c in source.label for c in '/\\:') else ''
+                staged.append(replace(source, path=name, label=label))
+            events = build_clip_plan(clip, staged, config, fps=alpha_fps, audio_offset_samples=left,
+                                     vocal_audio_path=aligned_vocal(stems, ir.clock), mix_audio_path=mix)
+            cuts = dict(clip_sources=staged, clip_events=events)
+            rows = (dict(asdict(e), path=staged[e.source_index].path) for e in events)
+            write('markers/Clips.csv', subs.render_markers_csv(rows, columns=[
+                'track_index', 'start_frame', 'end_frame', 'source_index', 'source_start_seconds',
+                'flip_x', 'hold_tail', 'pitch', 'label', 'path']), 'markers')
+            guide += ('Clips.csv uses zero-based video frames with exclusive ends at the manifest frame rate.\n'
+                      'Relink muted footage from clips/. Check flip_x and hold_tail metadata in your editor.\n')
         if include_stems:
             for role in ('vocals', 'instrumental', 'backing'):
                 source = stems.get(role) or (stems.get('lead') if role == 'vocals' else None)
@@ -220,15 +248,16 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                 warnings.append('Skipped overlay without timed lyrics.')
         check()
         if include_otio:
-            build_otio_timeline(stage, clip, fps=alpha_fps, overlays=overlays)
+            build_otio_timeline(stage, clip, fps=alpha_fps, overlays=overlays, **cuts)
         if include_jianying_draft:
             draft = build_jianying_draft(stage, master_audio=stage / master, duration_seconds=duration,
                                          srt_path=stage / 'subtitles/Lyrics.srt' if cues else None,
                                          cover_path=stage / 'artwork/Cover.png' if 'cover' in assets else None,
-                                         title=mix.stem, warnings=warnings)
+                                         title=mix.stem, warnings=warnings, width=width, height=height,
+                                         fps=alpha_fps, **cuts)
         if include_ae:
             build_ae_composition(stage, clip, width=width, height=height, fps=alpha_fps,
-                                 translations=translations, overlays=overlays)
+                                 translations=translations, overlays=overlays, **cuts)
             animation = Path(jizura_ae_path) if jizura_ae_path else root / 'delivery/jizura-ae.json'
             if animation.is_file():
                 from vwa.delivery.jizura_studio import jizura_install_dir
@@ -248,12 +277,15 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                 if item.is_file():
                     record(item.relative_to(stage).as_posix(), folder)
         write('choreography.json', canonical_json(clip.to_dict(), pretty=True), 'choreography')
-        write('README.txt', _GUIDE, 'guide')
+        write('README.txt', guide, 'guide')
         manifest = dict(schema='vwa.handoff/v1', timebase=dict(sample_rate=rate, domain='mix_pcm',
                                                                   fps_num=alpha_fps, fps_den=1),
                         editors=dict(ae=include_ae, otio=include_otio, jianying=draft or
                                      dict(experimental=True, requested=include_jianying_draft, generated=False)),
                         range=dict(start_frame=left, end_frame=right), files=files, warnings=warnings)
+        if cuts:
+            manifest['clip_timeline'] = dict(config=asdict(config), sources=[asdict(s) for s in staged],
+                                             **clip_events_summary(events))
         if overlays:
             manifest['alpha'] = overlays[0]
             manifest['overlays'] = overlays

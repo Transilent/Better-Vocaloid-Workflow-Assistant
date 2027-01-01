@@ -362,6 +362,10 @@
       "source": "src/quick_ui/DawControls.qml"
     },
     {
+      "file": "src/quick_ui/DeliveryClipOptions.qml",
+      "source": "src/quick_ui/DeliveryClipOptions.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryControls.qml",
       "source": "src/quick_ui/DeliveryControls.qml"
     },
@@ -1360,6 +1364,14 @@
     {
       "file": "src/vwa/delivery/publication.py",
       "source": "src/vwa/delivery/publication.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_clip_render.py",
+      "source": "src/vwa/delivery/pv_clip_render.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_clip_slicer.py",
+      "source": "src/vwa/delivery/pv_clip_slicer.py"
     },
     {
       "file": "src/vwa/delivery/pv_director.py",

@@ -41,6 +41,11 @@ UiCard {
                     Layout.fillWidth: true
                     visible: page.handoff || page.pvMode === "still"
                 }
+                DeliveryClipOptions {
+                    page: videoPanel.page
+                    Layout.fillWidth: true
+                    visible: page.handoff || page.pvMode === "still"
+                }
                 DeliveryLyricOptions {
                     page: videoPanel.page
                     Layout.fillWidth: true
@@ -316,9 +321,10 @@ UiCard {
                     spacing: 10
                     visible: !page.handoff && page.pvMode === "still"
                     DeliverySpriteOptions { page: videoPanel.page; Layout.fillWidth: true }
-                    DeliveryControls.Heading { text: qsTr("曲绘图片") }
+                    DeliveryControls.Heading { visible: !page.draft.pv_clip_enabled; text: qsTr("曲绘图片") }
                     UiG2Rect {
                         Layout.fillWidth: true
+                        visible: !page.draft.pv_clip_enabled
                         Layout.preferredHeight: 82
                         radius: page.theme.radiusLg
                         fillColor: stillImgDrop.containsDrag ? page.theme.glassSelected
@@ -392,7 +398,7 @@ UiCard {
                             objectName: "deliveryExportStillPv"
                             leadingGlyph: "nav_video"
                             primary: true
-                            text: qsTr("一键生成一图流 PV")
+                            text: page.draft.pv_clip_enabled ? qsTr("生成切片 PV") : qsTr("一键生成一图流 PV")
                             enabled: page.canStillPv
                             onClicked: page.draft.job ? page.controller.exportStillPv("") : stillOutputFile.open()
                         }

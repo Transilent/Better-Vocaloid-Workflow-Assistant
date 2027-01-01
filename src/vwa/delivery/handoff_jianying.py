@@ -6,6 +6,7 @@ import re
 import sys
 
 from vwa.app.common import COMPONENTS_ROOT
+from vwa.delivery.pv_clip_slicer import clip_tracks
 from vwa.app.vwa_io import canonical_json, resilient_tempdir
 
 
@@ -45,7 +46,8 @@ def _portable(value, paths):
 
 
 def build_jianying_draft(stage_dir, *, master_audio, srt_path, cover_path, duration_seconds,
-                         title, warnings) -> dict | None:
+                         title, warnings, width=1920, height=1080, fps=30,
+                         clip_events=None, clip_sources=None) -> dict | None:
     status = jianying_adapter_status()
     if not status['available']:
         warnings.append(status['reason'])
@@ -56,7 +58,8 @@ def build_jianying_draft(stage_dir, *, master_audio, srt_path, cover_path, durat
         if target.exists():
             raise FileExistsError
         paths = {}
-        for source in (master_audio, cover_path, srt_path):
+        media = [stage / s.path for s in clip_sources or ()]
+        for source in (master_audio, cover_path, srt_path, *media):
             if source:
                 actual = Path(source).resolve(strict=True)
                 paths[actual] = '../../' + actual.relative_to(stage).as_posix()
@@ -65,7 +68,7 @@ def build_jianying_draft(stage_dir, *, master_audio, srt_path, cover_path, durat
         with resilient_tempdir(stage.parent, prefix='.draft-', stale_seconds=0) as tmp:
             fresh = tmp / 'drafts'
             fresh.mkdir()
-            script = jy.DraftFolder(str(fresh)).create_draft(name, 1920, 1080, allow_replace=False)
+            script = jy.DraftFolder(str(fresh)).create_draft(name, width, height, allow_replace=False)
             span = jy.Timerange(0, round(duration_seconds * 1_000_000))
 
             def add(kind, segment):
@@ -78,6 +81,25 @@ def build_jianying_draft(stage_dir, *, master_audio, srt_path, cover_path, durat
             add(jy.TrackType.audio, jy.AudioSegment(str(master_audio), span))
             if cover_path:
                 add(jy.TrackType.video, jy.VideoSegment(str(cover_path), span))
+            for index, rows in clip_tracks(clip_events):
+                track = f'Clips {index + 1}'
+                if hasattr(script, 'append_track'):
+                    script.append_track(jy.TrackSpec(jy.TrackType.video, track))
+                else:
+                    script.add_track(jy.TrackType.video, track)
+                for event in rows:
+                    start = round(event.start_frame * 1_000_000 / fps)
+                    length = round(event.end_frame * 1_000_000 / fps) - start
+                    trim = round(event.source_start_seconds * 1_000_000)
+                    duration = clip_sources[event.source_index].duration_seconds
+                    if duration is not None:
+                        length = min(length, round(duration * 1_000_000) - trim)
+                    settings = {}
+                    if hasattr(jy, 'ClipSettings'):
+                        settings['clip_settings'] = jy.ClipSettings(flip_horizontal=event.flip_x)
+                    segment = jy.VideoSegment(str(media[event.source_index]), jy.Timerange(start, length),
+                                              source_timerange=jy.Timerange(trim, length), volume=0, **settings)
+                    script.add_segment(segment, track)
             if srt_path:
                 script.import_srt(str(srt_path), track_name='Lyrics')
             script.save()
@@ -86,7 +108,7 @@ def build_jianying_draft(stage_dir, *, master_audio, srt_path, cover_path, durat
                 path.write_text(canonical_json(data, pretty=True), encoding='utf-8')
             content = json.loads((fresh / name / 'draft_content.json').read_bytes())
             kinds = {track['type'] for track in content['tracks'] if track.get('segments')}
-            if 'audio' not in kinds or (srt_path and 'text' not in kinds) or (cover_path and 'video' not in kinds):
+            if 'audio' not in kinds or (srt_path and 'text' not in kinds) or ((cover_path or clip_events) and 'video' not in kinds):
                 raise ValueError('Incomplete draft')
             fresh.rename(target)
     except Exception:

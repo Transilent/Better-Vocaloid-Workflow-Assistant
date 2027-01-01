@@ -1,11 +1,12 @@
 """Portable OTIO JSON with optional native validation and FCP 7 conversion."""
 from pathlib import Path
 
+from vwa.delivery.pv_clip_slicer import clip_tracks
 from vwa.app.vwa_io import canonical_json
 from vwa.delivery.choreography import note_onsets
 
 
-def build_otio_timeline(stage_dir, clip, *, fps, alpha=None, overlays=None):
+def build_otio_timeline(stage_dir, clip, *, fps, alpha=None, overlays=None, clip_events=None, clip_sources=None):
     stage = Path(stage_dir)
     folder = stage / 'timeline'
     folder.mkdir()
@@ -54,6 +55,34 @@ def build_otio_timeline(stage_dir, clip, *, fps, alpha=None, overlays=None):
                     media_references={'DEFAULT_MEDIA': ref})
         tracks.append(dict(OTIO_SCHEMA='Track.1', kind='Video' if name.startswith('V') else 'Audio',
                            name=name, children=[item], effects=[], markers=[], metadata=metadata, enabled=not muted))
+    def frames(first, length):
+        return dict(OTIO_SCHEMA='TimeRange.1',
+                    start_time=dict(OTIO_SCHEMA='RationalTime.1', rate=fps, value=first),
+                    duration=dict(OTIO_SCHEMA='RationalTime.1', rate=fps, value=length))
+
+    total = (clip.clock.duration_frames * fps + rate - 1) // rate
+    for track, rows in clip_tracks(clip_events):
+        children = []
+        cursor = 0
+        for event in rows:
+            if event.start_frame > cursor:
+                children.append(dict(OTIO_SCHEMA='Gap.1', source_range=frames(0, event.start_frame - cursor)))
+            source = clip_sources[event.source_index]
+            meta = dict(role='clip_slice', flip_x=event.flip_x, hold_tail=event.hold_tail,
+                        pitch=event.pitch, label=event.label)
+            ref = dict(OTIO_SCHEMA='ExternalReference.1', target_url='../' + source.path,
+                       name=Path(source.path).name, metadata={})
+            if source.duration_seconds is not None:
+                ref['available_range'] = frames(0, source.duration_seconds * fps)
+            trim = frames(event.source_start_seconds * fps, event.end_frame - event.start_frame)
+            children.append(dict(OTIO_SCHEMA='Clip.2', name=event.label or ref['name'], metadata=meta,
+                                 source_range=trim, effects=[], markers=[], enabled=True,
+                                 active_media_reference_key='DEFAULT_MEDIA', media_references={'DEFAULT_MEDIA': ref}))
+            cursor = event.end_frame
+        if cursor < total:
+            children.append(dict(OTIO_SCHEMA='Gap.1', source_range=frames(0, total - cursor)))
+        tracks.append(dict(OTIO_SCHEMA='Track.1', kind='Video', name=f'Clips {track + 1}', children=children,
+                           metadata=dict(role='clip_slice', track_index=track), effects=[], markers=[], enabled=True))
     stack = dict(OTIO_SCHEMA='Stack.1', name='tracks', children=tracks, markers=markers, effects=[], metadata={})
     payload = canonical_json(dict(OTIO_SCHEMA='Timeline.1', name='Song', metadata={}, global_start_time=time(0),
                                   tracks=stack), pretty=True)

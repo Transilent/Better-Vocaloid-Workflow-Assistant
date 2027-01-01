@@ -9,6 +9,7 @@ UiCard {
     required property var page
     readonly property var presets: ["none", "prores_4444", "png_sequence"]
     readonly property bool overlay: presets.indexOf(page.draft.handoff_alpha_preset) > 0
+    readonly property bool cuts: !!page.draft.clip_ready && !!page.draft.handoff_include_clip_timeline
     readonly property bool sprite: overlay && !!page.draft.sprite_ready && !!page.draft.handoff_include_sprite_overlay
     objectName: "deliveryHandoffPanel"
     theme: page.theme
@@ -78,6 +79,14 @@ UiCard {
                         visible: !page.draft.handoff_jianying_available
                         text: page.draft.handoff_jianying_reason || ""
                     }
+                    UiCheckBox {
+                        objectName: "deliveryHandoffClips"
+                        theme: page.theme
+                        enabled: !page.busy && !!page.draft.clip_ready
+                        checked: panel.cuts
+                        text: qsTr("包含 MIDI 音符视频切片轨道")
+                        onToggled: page.controller.edit("handoff_include_clip_timeline", checked)
+                    }
                     DeliveryControls.Heading { text: qsTr("透明叠加层") }
                     UiCheckBox {
                         objectName: "deliveryHandoffSprite"
@@ -122,6 +131,7 @@ UiCard {
                             + (page.draft.pv_effective_lyrics ? "subtitles/Lyrics.ass · .srt · .lrc · .enhanced.lrc · .vtt\n" : "")
                             + (page.draft.pv_translation_path ? "subtitles/Translation.srt\n" : "")
                             + (page.draft.handoff_include_ae ? "after-effects/BuildComposition.jsx · Composition.json\n" : "")
+                            + (panel.cuts ? "clips/ · markers/Clips.csv\n" : "")
                             + (page.draft.handoff_has_score ? "markers/Notes.csv\n" : "")
                             + (page.draft.handoff_include_otio ? "timeline/Song.otio\n" : "")
                             + (page.draft.sprite_ready && (page.draft.pv_sprite_enabled || page.draft.handoff_include_sprite_overlay)

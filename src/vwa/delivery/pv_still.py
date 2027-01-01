@@ -213,7 +213,7 @@ def run_rgba_stream(cmd, frames, *, width, height, fps, count, progress, cancel,
 
 def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, audio_visual='none',
                              start_frame=None, end_frame=None, subtle_zoom=False, ass_file=None,
-                             offset_frames=0, frame_count=None, sprite=False):
+                             offset_frames=0, frame_count=None, sprite=False, clips=False):
     target_fps = int(fps)
     if target_fps <= 0:
         raise ValueError('Invalid frame rate')
@@ -223,15 +223,19 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
             raise ValueError('Invalid frame range')
         audio += f'atrim=start_sample={start_frame}:end_sample={end_frame},asetpts=PTS-STARTPTS,'
     audio += 'anull[a_out]' if audio_visual == 'none' else 'asplit=2[a_out][a_vis]'
-    filters: list[str] = [
-        f'[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},'
-        f'boxblur=24:4,eq=brightness=-0.12:saturation=0.85[bg]',
-        f'[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg]',
-        '[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[base]',
-    ]
-    # Composite the static artwork once, then repeat it before any animated filters.
     count = frame_count or max(1, math.ceil(duration * target_fps))
-    filters.append(f'[base]loop=loop={count - 1}:size=1:start=0,setpts=N/({target_fps}*TB)[still]')
+    if clips:
+        # MP4 time bases differ from the video frame clock used by the ASS offset below.
+        filters = [f'[0:v]settb=1/{target_fps},setpts=N[still]']
+    else:
+        filters: list[str] = [
+            f'[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},'
+            f'boxblur=24:4,eq=brightness=-0.12:saturation=0.85[bg]',
+            f'[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg]',
+            '[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[base]',
+        ]
+        # Composite the static artwork once, then repeat it before any animated filters.
+        filters.append(f'[base]loop=loop={count - 1}:size=1:start=0,setpts=N/({target_fps}*TB)[still]')
     cur = '[still]'
     if subtle_zoom:
         total_frames = max(2, int(round(duration * target_fps)))
@@ -283,6 +287,7 @@ def render_still_pv(
     sample_rate: int | None = None,
     fps: int = 30,
     sprite_frames=None,
+    clip_input=None,
     preview_kind: str | None = None,
     timestamp_seconds: float = 0.0,
     ffmpeg_path: str | None = None,
@@ -293,7 +298,7 @@ def render_still_pv(
     img = Path(image_path).expanduser().resolve() if image_path else None
     aud = Path(audio_path).expanduser().resolve()
     out = Path(output_path).expanduser().resolve()
-    if ((img is None and sprite_frames is None) or
+    if ((img is None and sprite_frames is None and clip_input is None) or
             (img and (not img.is_file() or img.suffix.lower() not in IMAGE_EXTENSIONS))):
         raise ValueError('请选择有效的 PNG / JPG / WebP 曲绘图片。')
     if not aud.is_file():
@@ -326,7 +331,7 @@ def render_still_pv(
     frame = preview_kind == 'frame'
     encoder_name, encoder_flags = ('png', ['-c:v', 'png']) if frame else detect_h264_encoder(ffmpeg)
     # Use static low input fps when no zoom/spectrum/subtitles; full fps when animated/subtitled
-    animated = bool(sprite_frames or subtle_zoom or audio_visual != 'none' or ass_text)
+    animated = bool(clip_input or sprite_frames or subtle_zoom or audio_visual != 'none' or ass_text)
     target_fps = int(fps) if animated else 24
 
     full_duration = duration
@@ -356,9 +361,11 @@ def render_still_pv(
             ass_file.write_text(ass_text, encoding='utf-8')
 
         count = 1 if frame else math.ceil(round(duration * target_fps, 9))
+        if clip_input:
+            background = clip_input(tmp, width, height, target_fps, offset, count, ffmpeg)
         filter_graph = build_still_filter_graph(
             width=width, height=height, duration=full_duration, fps=target_fps, audio_visual=audio_visual,
-            offset_frames=offset, frame_count=count, sprite=sprite_frames is not None,
+            offset_frames=offset, frame_count=count, sprite=sprite_frames is not None, clips=bool(clip_input),
             start_frame=start_frame, end_frame=end_frame, subtle_zoom=subtle_zoom, ass_file=ass_file)
         if frame:
             filter_graph += ';[a_out]anullsink'
@@ -404,7 +411,7 @@ def render_still_pv(
 
     receipt = {
         'version': 1,
-        'video_policy': 'sprite_pv' if sprite_frames else 'still_image_pv',
+        'video_policy': 'clip_pv' if clip_input else 'sprite_pv' if sprite_frames else 'still_image_pv',
         'output': str(out),
         'sha256': file_hash(out),
         'encoder': encoder_name,

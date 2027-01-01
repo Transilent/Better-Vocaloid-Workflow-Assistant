@@ -60,9 +60,10 @@ ColumnLayout {
 
     ColumnLayout {
         Layout.fillWidth: true
-        visible: page.handoff || page.pvMode === "jizura" || (page.pvMode === "still" && !!page.draft.pv_still_subtitles)
+        visible: page.handoff || page.pvMode === "jizura" || (page.pvMode === "still" && (!!page.draft.pv_still_subtitles || !!page.draft.pv_clip_enabled))
         spacing: 6
-        DeliveryControls.Heading { text: page.pvMode === "jizura" ? qsTr("歌词时间轴来源") : qsTr("字幕歌词来源") }
+        DeliveryControls.Heading { text: (page.handoff || page.pvMode === "still") && page.draft.pv_clip_enabled
+            ? qsTr("MIDI / 歌词来源") : page.pvMode === "jizura" ? qsTr("歌词时间轴来源") : qsTr("字幕歌词来源") }
         RowLayout {
             Layout.fillWidth: true
             spacing: 6

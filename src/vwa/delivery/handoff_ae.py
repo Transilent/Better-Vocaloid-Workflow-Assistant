@@ -1,12 +1,15 @@
 """Generate a self-contained ES3 script alongside its readable composition data."""
+from dataclasses import asdict
 import json
 from pathlib import Path
 
+from vwa.delivery.pv_clip_slicer import clip_tracks
 from vwa.app.vwa_io import canonical_json
 from vwa.delivery.choreography import note_onsets
 
 
-def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=(), alpha=None, overlays=None):
+def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=(), alpha=None, overlays=None,
+                         clip_events=None, clip_sources=None):
     stage = Path(stage_dir)
     folder = stage / 'after-effects'
     folder.mkdir()
@@ -43,6 +46,9 @@ def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=()
                 sections=[dict(start=s.start / rate, end=s.end / rate, label=s.label) for s in clip.sections],
                 beats=[dict(time=b.frame / rate, strength=b.strength) for b in clip.beats],
                 font_name='MicrosoftYaHei', warnings=clip.warnings)
+    data['clip_sources'] = [dict(asdict(s), path='../' + s.path) for s in clip_sources or ()]
+    data['clip_tracks'] = [dict(track_index=i, events=[asdict(e) for e in rows])
+                           for i, rows in clip_tracks(clip_events)]
     (folder / 'Composition.json').write_text(canonical_json(data, pretty=True), encoding='utf-8')
     literal = json.dumps(data, ensure_ascii=True, allow_nan=False, indent=2)
     (folder / 'BuildComposition.jsx').write_text(_SCRIPT.replace('__DATA__', literal), encoding='utf-8-sig')
@@ -84,6 +90,39 @@ _SCRIPT = r"""(function () {
         if (k && Math.abs(prop.keyTime(k) - time) < 0.000001)
             text = prop.keyValue(k).comment + " / " + text;
         prop.setValueAtTime(time, new MarkerValue(text));
+    }
+
+    function addClips() {
+        var folder = app.project.items.addFolder("Clips"), sources = [];
+        var k, t, path, item, events, e, layer, scale, start, end, source_in;
+        for (k = 0; k < d.clip_sources.length; k++) {
+            path = d.clip_sources[k].path;
+            try {
+                item = app.project.importFile(new ImportOptions(File(base.fsName + "/" + path)));
+                item.parentFolder = folder;
+                sources[k] = item;
+            } catch (err) { issues.push("Import failed: " + path); }
+        }
+        for (t = 0; t < d.clip_tracks.length; t++) {
+            events = d.clip_tracks[t].events;
+            for (k = 0; k < events.length; k++) {
+                e = events[k];
+                item = sources[e.source_index];
+                if (!item) continue;
+                start = e.start_frame / fps;
+                end = e.end_frame / fps;
+                source_in = e.source_start_seconds;
+                layer = comp.layers.add(item);
+                if (layer.hasAudio) layer.audioEnabled = false;
+                layer.startTime = start - source_in;
+                layer.inPoint = start;
+                layer.outPoint = end;
+                scale = 100 * Math.min(d.width / item.width, d.height / item.height);
+                layer.property("ADBE Transform Group").property("ADBE Scale").setValue(
+                    e.flip_x ? [-scale, scale] : [scale, scale]);
+                if (e.hold_tail) mark(layer.property("ADBE Marker"), start, "Hold last frame");
+            }
+        }
     }
 
     function addNoteController(track) {
@@ -145,6 +184,7 @@ _SCRIPT = r"""(function () {
         asset(d.master, audio, false, false);
         for (i = 0; i < d.stems.length; i++) asset(d.stems[i].path, audio, true, false);
         asset(d.cover, artwork, false, false);
+        if (d.clip_sources.length) addClips();
         if (d.overlays) {
             for (i = 0; i < d.overlays.length; i++) {
                 var overlay = d.overlays[i];
