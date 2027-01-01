@@ -34,7 +34,7 @@ UiCard {
                 UiBadge { text: page.pvAspect }
                 UiBadge {
                     text: ({classic: qsTr("经典"), karaoke: qsTr("卡拉 OK"), vertical_jp: qsTr("日式竖排"),
-                        chorus_vertical: qsTr("竖屏副歌")})[stage.draft.pv_template] || ""
+                        chorus_vertical: qsTr("竖屏副歌"), kichiku_bold: qsTr("鬼畜大字报")})[stage.draft.pv_template] || ""
                 }
                 UiBadge {
                     text: stage.draft.pv_range_mode === "full" ? qsTr("全曲")
@@ -42,7 +42,8 @@ UiCard {
                 }
                 UiBadge {
                     text: !stage.draft.pv_still_subtitles ? qsTr("无字幕")
-                        : ({line: qsTr("行级"), karaoke: qsTr("逐字"), vertical_jp: qsTr("竖排")})[stage.draft.pv_lyric_style] || ""
+                        : ({line: qsTr("行级"), karaoke: qsTr("逐字"), vertical_jp: qsTr("竖排"),
+                            kichiku_bold: qsTr("鬼畜大字报")})[stage.draft.pv_lyric_style] || ""
                 }
             }
             Loader {

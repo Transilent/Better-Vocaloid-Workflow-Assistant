@@ -4,10 +4,11 @@ PV_TEMPLATES = {
     'classic': dict(aspect='16:9', lyric_style='line'),
     'karaoke': dict(aspect='16:9', lyric_style='karaoke'),
     'vertical_jp': dict(aspect='16:9', lyric_style='vertical_jp'),
+    'kichiku_bold': dict(aspect='16:9', lyric_style='kichiku_bold'),
     'chorus_vertical': dict(aspect='9:16', lyric_style='karaoke'),
 }
 AUDIO_VISUAL_MODES = ('none', 'waveform', 'spectrum')
-LYRIC_STYLES = ('line', 'karaoke', 'vertical_jp')
+LYRIC_STYLES = ('line', 'karaoke', 'vertical_jp', 'kichiku_bold')
 
 
 def resolve_template_config(template_id, *, aspect=None, lyric_style=None, audio_visual=None):

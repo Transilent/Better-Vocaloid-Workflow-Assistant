@@ -51,6 +51,12 @@ UiCard {
                         checked: !!page.draft.handoff_include_ae
                         onToggled: page.controller.edit("handoff_include_ae", checked)
                     }
+                    DeliveryControls.Caption {
+                        Layout.fillWidth: true
+                        visible: !!page.draft.handoff_has_score && !!page.draft.handoff_include_ae
+                        wrapMode: Text.Wrap
+                        text: qsTr("AE 为每条音轨创建 VWA Notes 控制空对象，提供音高、力度、翻转和时长。")
+                    }
                     UiCheckBox {
                         theme: page.theme
                         enabled: !page.busy
@@ -106,6 +112,7 @@ UiCard {
                             + (page.draft.pv_effective_lyrics ? "subtitles/Lyrics.ass · .srt · .lrc · .enhanced.lrc · .vtt\n" : "")
                             + (page.draft.pv_translation_path ? "subtitles/Translation.srt\n" : "")
                             + (page.draft.handoff_include_ae ? "after-effects/BuildComposition.jsx · Composition.json\n" : "")
+                            + (page.draft.handoff_has_score ? "markers/Notes.csv\n" : "")
                             + (page.draft.handoff_include_otio ? "timeline/Song.otio\n" : "")
                             + (page.draft.handoff_alpha_preset === "prores_4444" ? "overlays/Lyrics-4444.mov\n" : "")
                             + (page.draft.handoff_alpha_preset === "png_sequence" ? "overlays/png/Lyrics_000000.png …\n" : "")

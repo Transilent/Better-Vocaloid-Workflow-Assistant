@@ -17,6 +17,7 @@ from vwa.delivery.handoff_jianying import build_jianying_draft
 from vwa.delivery.handoff_otio import build_otio_timeline
 from vwa.delivery.choreography_sources import build_song_choreography
 from vwa.delivery.pv_sections import choreography_cues, slice_choreography_range, slice_cues_range
+from vwa.delivery.timebase import output_frame
 from vwa.delivery.pv_still import ASPECT_DIMENSIONS, probe_sample_clock
 
 _GUIDE = """剪辑交接包 / Editor handoff
@@ -26,6 +27,10 @@ After Effects (AE) / AviUtl2 / YMM4：导入音频和插画，按编辑器支持
 ASS 保留排版，增强 LRC 保留逐字时间。CSV 供核对或脚本读取，帧号指音频采样帧。
 Keep the folders together. Place all tracks at the same origin. Check the project timecode before importing SRT.
 Run after-effects/BuildComposition.jsx from After Effects. The script embeds Composition.json data.
+Notes.csv lists PCM and video frames. Track indices are zero-based, filenames and editor labels one-based.
+VWA Notes guide nulls hold Pitch, Velocity (-1 if unknown), Flip and Duration (seconds) at each onset.
+Purple OTIO markers show note onsets. Chords share one trigger. Sustains from before the cut stay in CSV.
+AviUtl2 + AutoZWJ users can import Lyrics.lrc onto a styled template object.
 Stems are muted. Enable the straight-alpha overlay only after hiding the editable text.
 Open timeline/Song.otio in a compatible editor. Check stem mutes before playback.
 Import PNGs as a sequence from frame 000000 using the manifest frame rate.
@@ -75,7 +80,7 @@ def _cover(source, target, ffmpeg_path):
                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
-def _markers(ir):
+def _markers(ir, fps):
     rate = ir.clock.sample_rate
     for name, rows, field in [('Sections', ir.sections, 'label'), ('Lyrics', ir.lyrics, 'text')]:
         yield name, subs.render_markers_csv(
@@ -85,6 +90,22 @@ def _markers(ir):
     yield 'Beats', subs.render_markers_csv(
         (dict(frame=b.frame, seconds=b.frame / rate, strength=b.strength) for b in ir.beats),
         columns=['frame', 'seconds', 'strength'])
+
+    if ir.notes:
+        columns = ['note_id', 'track', 'channel', 'pitch', 'velocity', 'start_pcm', 'end_pcm',
+                   'start_frame', 'end_frame', 'carried_over', 'lyric']
+        rows, tracks = [], {}
+        for n in ir.notes:
+            row = dict(note_id=n.note_id, track=n.track_index, channel=n.channel, pitch=n.pitch,
+                       velocity=n.velocity, start_pcm=n.start, end_pcm=n.end,
+                       start_frame=output_frame(n.start, rate, fps), end_frame=output_frame(n.end, rate, fps),
+                       carried_over=n.carried_over, lyric=n.lyric)
+            rows.append(row)
+            tracks.setdefault(n.track_index, []).append(row)
+        yield 'Notes', subs.render_markers_csv(rows, columns=columns)
+        if len(tracks) > 1:
+            for track, items in sorted(tracks.items()):
+                yield f'Notes-Track-{track + 1:02d}', subs.render_markers_csv(items, columns=columns)
 
 
 def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, translation_cues=None,
@@ -164,8 +185,10 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
             warnings.append('No timed lyrics in this range.')
         if translations:
             write('subtitles/Translation.srt', subs.render_srt(translations), 'translation')
-        for name, text in _markers(clip):
-            write(f'markers/{name}.csv', text, 'markers')
+        for name, text in _markers(clip, alpha_fps):
+            asset = write(f'markers/{name}.csv', text, 'markers')
+            if name == 'Notes':
+                assets['score'] = asset
         # Rebase references and exclude unconstrained diagnostic metadata from external projects.
         clip = replace(clip, assets=assets, warnings=warnings,
                        lyrics=[replace(line, source=assets['lyrics']['path']) for line in clip.lyrics],

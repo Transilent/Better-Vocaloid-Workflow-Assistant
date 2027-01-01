@@ -10,23 +10,25 @@ ColumnLayout {
     enabled: !page.busy
     spacing: 6
     DeliveryControls.Heading { visible: still; text: qsTr("视频模板") }
-    UiSegmentedControl {
+    UiComboBox {
         visible: still
         Layout.fillWidth: true
         theme: page.theme
-        readonly property var choices: ["classic", "karaoke", "vertical_jp", "chorus_vertical"]
-        labels: [qsTr("经典"), qsTr("卡拉 OK"), qsTr("日式竖排"), qsTr("竖屏副歌")]
-        currentIndex: Math.max(0, choices.indexOf(page.draft.pv_template))
-        onActivated: idx => page.controller.edit("pv_template", choices[idx])
+        model: [{value: "classic", label: qsTr("经典")}, {value: "karaoke", label: qsTr("卡拉 OK")},
+                {value: "vertical_jp", label: qsTr("日式竖排")}, {value: "chorus_vertical", label: qsTr("竖屏副歌")},
+                {value: "kichiku_bold", label: qsTr("鬼畜大字报")}]
+        currentIndex: Math.max(0, model.findIndex(row => row.value === page.draft.pv_template))
+        onActivated: page.controller.edit("pv_template", currentValue)
     }
-    UiSegmentedControl {
+    UiComboBox {
         visible: page.handoff || still
         theme: page.theme
         Layout.fillWidth: true
-        readonly property var choices: ["line", "karaoke", "vertical_jp"]
-        labels: [qsTr("行级"), qsTr("逐字"), qsTr("竖排")]
-        currentIndex: Math.max(0, choices.indexOf(page.draft.pv_lyric_style))
-        onActivated: idx => page.controller.edit("pv_lyric_style", choices[idx])
+        fieldLabel: qsTr("字幕样式")
+        model: [{value: "line", label: qsTr("行级")}, {value: "karaoke", label: qsTr("逐字")},
+                {value: "vertical_jp", label: qsTr("竖排")}, {value: "kichiku_bold", label: qsTr("鬼畜大字报")}]
+        currentIndex: Math.max(0, model.findIndex(row => row.value === page.draft.pv_lyric_style))
+        onActivated: page.controller.edit("pv_lyric_style", currentValue)
     }
     UiSegmentedControl {
         visible: still

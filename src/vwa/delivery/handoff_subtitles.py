@@ -43,6 +43,11 @@ def render_karaoke_ass(
     portrait = height > width
     scale = min(width, height) / 1080
     font_size = max(12, round((66 if portrait else 58) * scale))
+    bold = style_mode == 'kichiku_bold'
+    if bold:
+        font_size = max(12, round((88 if portrait else 104) * scale))
+    colors = '&H0000EAFF,&H00FFFFFF' if bold else '&H00FFFFFF,&H0000FFFF'
+    border = '6.0,3.0' if bold else '3.2,1.6'
     margin_v = round((420 if portrait else 74) * scale)
     margin_lr = round((172 if portrait else 110) * scale)
     base = margin_v + (round(font_size * 1.5) if translations else 0)
@@ -58,8 +63,8 @@ def render_karaoke_ass(
         'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, '
         'Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, '
         'Alignment, MarginL, MarginR, MarginV, Encoding\n'
-        f'Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000FFFF,&H00181822,&H88000000,'
-        f'-1,0,0,0,100,100,1.5,0,1,3.2,1.6,2,{margin_lr},{margin_lr},{base},1\n'
+        f'Style: Default,{font_name},{font_size},{colors},&H00181822,&H88000000,'
+        f'-1,0,0,0,100,100,1.5,0,1,{border},2,{margin_lr},{margin_lr},{base},1\n'
         f'Style: Translation,{font_name},{round(font_size*.67)},&H00FFFFFF,&H00FFFFFF,&H00181822,&H88000000,'
         f'0,0,0,0,100,100,0,0,1,2,1,2,{margin_lr},{margin_lr},{margin_v},1\n\n'
         '[Events]\n'
@@ -77,6 +82,10 @@ def render_karaoke_ass(
             continue
         if style_mode == 'vertical_jp':
             _vertical(event, cue, width, height, font_size, offset_seconds, base)
+        elif bold:
+            body = _karaoke(cue, offset_seconds, sample_rate, bold=True) if cue.words else ''
+            pop = r'{\fscx124\fscy124\t(0,110,\fscx100\fscy100)}'
+            event(start, end, pop + (body or _escape_ass(cue.text)))
         else:
             body = r'{\fad(120,120)}' + _escape_ass(cue.text)
             if style_mode == 'karaoke' and cue.words:
@@ -101,7 +110,7 @@ def _parts(cue):
         cursor = index + len(word.text)
 
 
-def _karaoke(cue, offset, rate):
+def _karaoke(cue, offset, rate, *, bold=False):
     left = max(0., cue.start + offset)
     end = cue.end + offset
     bounds = [left]
@@ -133,7 +142,8 @@ def _karaoke(cue, offset, rate):
         if duration:
             result.append(r'{\kf' + str(duration) + '}' + pending)
             pending = ''
-    return r'{\1c&H70EFFF&\2c&HFFFFFF&}' + ''.join(result) + pending if result else ''
+    colors = '' if bold else r'{\1c&H70EFFF&\2c&HFFFFFF&}'
+    return colors + ''.join(result) + pending if result else ''
 
 
 def _vertical(event, cue, width, height, size, offset, margin):

@@ -1,13 +1,16 @@
 """Read song artifacts without treating an external mix as a verified render."""
 from __future__ import annotations
 
+from functools import partial
 import json
 import math
 from pathlib import Path
 from zipfile import BadZipFile
 
 from vwa.app.vwa_io import cached_file_hash
-from vwa.delivery.choreography import LyricLine, LyricToken, MixClock, SongChoreographyIR, TimeMapEntry
+from vwa.delivery.choreography import (
+    LyricLine, LyricToken, MixClock, NoteSpan, SongChoreographyIR, TimeMapEntry, VocalActivitySpan,
+)
 from vwa.delivery.pv_lyrics import choose_lyric_source
 from vwa.delivery.pv_still import probe_audio_duration, probe_sample_clock
 from vwa.delivery.timebase import map_frame, scale_frames, seconds_to_frames
@@ -55,7 +58,59 @@ def _origin(root, receipt, digest, rate, frames, warnings):
     return begin
 
 
-def _metadata(lead, warnings):
+SCORE_EXTENSIONS = ('.svp', '.ustx', '.mid', '.midi')
+
+
+def score_candidates(root, lyrics_source=None):
+    if lyrics_source and Path(lyrics_source).suffix.lower() in SCORE_EXTENSIONS:
+        yield Path(lyrics_source).resolve()
+        return
+    if not root:
+        return
+    for folder in (root / 'tuning', root / 'exports'):
+        paths = (p for p in folder.glob('*') if p.suffix.lower() in SCORE_EXTENSIONS)
+        for path in sorted(paths, key=lambda p: (SCORE_EXTENSIONS.index(p.suffix.lower()), p.name.casefold())):
+            if path.is_file() and '.vwa.' not in path.name.lower() and path.resolve().parent == folder:
+                yield path
+    for path in (root / 'midi/lead/lead.mid', root / 'midi/vocals.mid'):
+        if path.is_file() and path.resolve() == path:
+            yield path
+
+
+def _frame(clock, mapping, seconds):
+    return map_frame(seconds_to_frames(seconds, mapping.source_rate), mapping.source_rate,
+                     clock.sample_rate, mapping.offset_frames, mapping.scale_num, mapping.scale_den)
+
+
+def _notes(path, clock, mapping):
+    from vwa.formats.project_score_reader import read_score
+
+    notes = []
+    seen = set()
+    for row in read_score(path)['notes']:
+        if row['end_seconds'] is None or row['note_id'] in seen:
+            continue
+        onset = _frame(clock, mapping, row['onset_seconds'])
+        end = min(clock.duration_frames, _frame(clock, mapping, row['end_seconds']))
+        if max(0, onset) < end:
+            notes.append(NoteSpan(max(0, onset), end, row['note_id'], row['track_index'], row['pitch'],
+                                  mapping.id, row.get('channel'), row.get('velocity'), row.get('lyric'), onset < 0))
+            seen.add(row['note_id'])
+    return sorted(notes, key=lambda n: (n.start, n.track_index, n.pitch, n.note_id))
+
+
+def _activity(data, clock, mapping):
+    from vwa.analysis.pitch_accuracy import _pitch_runs
+
+    for a, b in _pitch_runs(data.voiced_mask):
+        left = max(0, _frame(clock, mapping, int(a) * data.time_step_seconds))
+        right = min(clock.duration_frames, _frame(clock, mapping, int(b) * data.time_step_seconds))
+        if left < right:
+            yield VocalActivitySpan(left, right, float(data.rms_db[a:b].max()))
+
+
+def _metadata(lead, warnings, clock, mapping):
+    activity = []
     features = {}
     report = {}
     path = lead / 'report.json'
@@ -90,17 +145,16 @@ def _metadata(lead, warnings):
             if (data.schema not in (1, 2) or not size or data.rms_db is None
                     or not np.isfinite(data.rms_db).all()):
                 raise ValueError('unsupported pitch schema or RMS data')
+            activity = list(_activity(data, clock, mapping))
             features['pitch'] = dict(schema=data.schema, time_step=data.time_step_seconds, frames=size,
                                      sha256=data.source_sha256)
         except (*_READ_ERRORS, ImportError, AttributeError) as exc:
             warnings.append(f'Invalid lead.pitch.npz: {exc}')
-    return report, features
+    return report, features, activity
 
 
 def _lines(cues, timing, source, language, clock, mapping):
-    def frame(seconds):
-        return map_frame(seconds_to_frames(seconds, mapping.source_rate), mapping.source_rate,
-                         clock.sample_rate, mapping.offset_frames, mapping.scale_num, mapping.scale_den)
+    frame = partial(_frame, clock, mapping)
 
     for cue in cues:
         start, end = max(0, frame(cue.start)), min(clock.duration_frames, frame(cue.end))
@@ -139,7 +193,7 @@ def cues_for_rendered_mix(job_dir, mix_audio_path, cues):
 
 
 def build_song_choreography(job_dir, *, mix_audio_path, lyrics_source=None, cover_path=None,
-                            video_offset_ms=None, mix_receipt=None) -> SongChoreographyIR:
+                            video_offset_ms=None, mix_receipt=None, score_path=None) -> SongChoreographyIR:
     root = Path(job_dir).resolve()
     mix = Path(mix_audio_path).resolve()
     warnings = []
@@ -165,13 +219,35 @@ def build_song_choreography(job_dir, *, mix_audio_path, lyrics_source=None, cove
         maps.append(TimeMapEntry('mix_to_video', 'mix_pcm', 'video', rate,
                                  offset_frames=scale_frames(video_offset_ms, rate, 1000),
                                  confidence=1.0, status='confirmed', method='delivery.offset_ms'))
-    report, features = _metadata(root / 'midi/lead', warnings)
+    report, features, activity = _metadata(root / 'midi/lead', warnings, clock, mapping)
     pitch = features.get('pitch')
     if pitch and verified:
         coverage = pitch['frames'] * pitch['time_step']
         if coverage + .1 < (clock.render_start_frame + frames) / rate:
             warnings.append('Pitch data does not cover the entire mix selection.')
-    path, cues, timing = choose_lyric_source(root, lyrics_source, report, warnings)
+    notes = []
+    selected_score = None
+    candidates = [Path(score_path).resolve()] if score_path else score_candidates(root, lyrics_source)
+    for candidate in candidates:
+        try:
+            rows = _notes(candidate, clock, mapping)
+            if rows:
+                assets['score'] = _asset(root, candidate)
+                selected_score = candidate
+                notes = rows
+                break
+        except (*_READ_ERRORS, ImportError, IndexError, AttributeError):
+            if score_path:
+                raise
+            warnings.append('Skipped unreadable score.')
+    try:
+        path, cues, timing = choose_lyric_source(root, lyrics_source, report, warnings)
+    except ValueError:
+        if not lyrics_source or Path(lyrics_source).resolve() != selected_score:
+            raise
+        # An explicitly selected instrumental score can still drive note controllers.
+        path = None
+        warnings.append('No readable timed lyrics in the selected score.')
     lyrics = []
     if path:
         assets['lyrics'] = _asset(root, path)
@@ -181,6 +257,7 @@ def build_song_choreography(job_dir, *, mix_audio_path, lyrics_source=None, cove
         lyrics = list(_lines(cues, timing, assets['lyrics']['path'], language, clock, mapping))
         if len(lyrics) < len(cues):
             warnings.append('Lyrics outside the rendered selection were omitted.')
-    ir = SongChoreographyIR(clock, assets, maps, lyrics, features=features, warnings=warnings)
+    ir = SongChoreographyIR(clock, assets, maps, lyrics, features=features, warnings=warnings,
+                             notes=notes, vocal_activity=activity)
     ir.validate()
     return ir

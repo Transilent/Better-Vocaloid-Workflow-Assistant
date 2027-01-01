@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from vwa.app.vwa_io import canonical_json
+from vwa.delivery.choreography import note_onsets
 
 
 def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=(), alpha=None):
@@ -21,8 +22,16 @@ def build_ae_composition(stage_dir, clip, *, width, height, fps, translations=()
         match = max(matches, key=lambda cue: min(cue.end, row['end']) - max(cue.start, row['start']), default=None)
         lyrics.append(dict(row, translation=match.text if match else line.translation or '',
                            tokens=[timed(token) for token in line.tokens]))
+    note_tracks = {}
+    for track, frame, note, label, size in note_onsets(clip, fps):
+        events = note_tracks.setdefault(track, [])
+        events.append(dict(frame=frame, pitch=note.pitch, velocity_known=note.velocity is not None,
+                           velocity=note.velocity if note.velocity is not None else -1,
+                           duration=(note.end - note.start) / rate, flip=len(events) % 2 == 0,
+                           label=label, chord_size=size))
     data = dict(schema='vwa.ae_composition/v1', width=width, height=height, fps_num=fps, fps_den=1,
                 duration_seconds=clip.clock.duration_frames / rate, sample_rate=rate,
+                note_tracks=[dict(track_index=i, events=events) for i, events in note_tracks.items()],
                 master='../audio/Master.wav',
                 stems=[dict(path='../' + item.relative_to(stage).as_posix(), muted=True)
                        for item in sorted((stage / 'audio').glob('*.wav')) if item.name != 'Master.wav'],
@@ -74,6 +83,35 @@ _SCRIPT = r"""(function () {
         prop.setValueAtTime(time, new MarkerValue(text));
     }
 
+    function addNoteController(track) {
+        var events = track.events, times = [], values = [[], [], [], []];
+        var names = ["Pitch", "Velocity", "Flip", "Duration"], k, s, e, effect, slider;
+        if (!events.length) return;
+        var ctrl = comp.layers.addNull(d.duration_seconds);
+        ctrl.name = "VWA Notes Track " + (track.track_index + 1);
+        ctrl.guideLayer = true;
+        ctrl.startTime = 0;
+        var markers = ctrl.property("ADBE Marker");
+        for (k = 0; k < events.length; k++) {
+            e = events[k];
+            times.push(e.frame / fps);
+            values[0].push(e.pitch);
+            values[1].push(e.velocity);
+            values[2].push(e.flip ? 1 : -1);
+            values[3].push(e.duration);
+            markers.setValueAtTime(times[k], new MarkerValue(e.label));
+        }
+        // Adding another effect invalidates existing indexed property references.
+        for (s = 0; s < names.length; s++) {
+            effect = ctrl.property("ADBE Effect Parade").addProperty("ADBE Slider Control");
+            effect.name = names[s];
+            slider = effect.property("ADBE Slider Control-0001");
+            slider.setValuesAtTimes(times, values[s]);
+            for (k = 1; k <= slider.numKeys; k++)
+                slider.setInterpolationTypeAtKey(k, KeyframeInterpolationType.HOLD, KeyframeInterpolationType.HOLD);
+        }
+    }
+
     function addText(row, translated) {
         var l = comp.layers.addText(translated ? row.translation : row.text);
         l.name = (translated ? "Translation " : "Lyric ") + (i + 1);
@@ -105,6 +143,7 @@ _SCRIPT = r"""(function () {
         for (i = 0; i < d.stems.length; i++) asset(d.stems[i].path, audio, true, false);
         asset(d.cover, artwork, false, false);
         asset(d.overlay, lyrics, false, true);
+        for (i = 0; i < d.note_tracks.length; i++) addNoteController(d.note_tracks[i]);
         if (app.fonts && app.fonts.getFontsByPostScriptName) {
             var fonts = app.fonts.getFontsByPostScriptName(d.font_name);
             fontOK = fonts.length > 0 && !fonts[0].isSubstitute;

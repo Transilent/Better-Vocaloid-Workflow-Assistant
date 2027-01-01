@@ -37,7 +37,7 @@ class WaveTests(unittest.TestCase):
         self.ir.sections = [SectionSpan(0, 8000, 'intro'), SectionSpan(8000, 32000, 'verse')]
 
     def test_graph(self):
-        self.assertEqual(set(PV_TEMPLATES), {'classic', 'karaoke', 'vertical_jp', 'chorus_vertical'})
+        self.assertEqual(set(PV_TEMPLATES), {'classic', 'karaoke', 'vertical_jp', 'chorus_vertical', 'kichiku_bold'})
         for name in PV_TEMPLATES:
             config = resolve_template_config(name)
             self.assertEqual(config['aspect'], '9:16' if name == 'chorus_vertical' else '16:9')

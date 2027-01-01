@@ -6,6 +6,7 @@
   "ACEP 已有音高锚点或未知曲线，此片段保持只读。": "This clip has authored pitch anchors or an unknown curve and remains read-only.",
   "ACEP 裁剪穿过音符；此片段保持只读。": "This ACEP clip cuts through a note and remains read-only.",
   "AE / 剪映 / 达芬奇 / Premiere · 将主音频和字幕放在同一起点。": "AE / Jianying / Resolve / Premiere · Align the master audio and subtitles at the same starting point.",
+  "AE 为每条音轨创建 VWA Notes 控制空对象，提供音高、力度、翻转和时长。": "AE adds a VWA Notes null to each track with Pitch, Velocity, Flip and Duration controls.",
   "AE 可编辑工程 (.jsx)": "Editable AE project (.jsx)",
   "B站": "Bilibili",
   "CCS 含不同步的歌唱轨时间轴、非小节边界拍号或无法无损转换的时钟；请保留完整工程。": "The CCS contains incompatible track clocks or time signatures. Keep the complete project.",
@@ -136,6 +137,7 @@
   "声部": "Part",
   "备份完成（与原文件完全一致）": "Backup complete (byte-identical)",
   "复用准备阶段原视频": "Use the video from Preparation",
+  "字幕样式": "Caption style",
   "字幕歌词来源": "Subtitle lyrics source",
   "存在相近的多个峰值，无法唯一确认偏移。": "Multiple similar peaks exist, so the offset cannot be identified uniquely.",
   "安装并打开动态文字 PV 工作台": "Install & Open Lyric PV Studio",
@@ -408,5 +410,6 @@
   "预计体积约 %1 MB，实际大小取决于歌词内容。": "Estimated size is %1 MB. Actual size varies with the lyrics.",
   "频谱": "Spectrum",
   "首次点击将自动从国内魔搭镜像补齐 JIZURA 离线引擎（约 3.2 MB），之后可纯离线秒开。": "First launch downloads the offline JIZURA engine (~3.2 MB via mirror); fully offline afterwards.",
-  "鬼畜 / 音MAD": "Kichiku / Otomad"
+  "鬼畜 / 音MAD": "Kichiku / Otomad",
+  "鬼畜大字报": "Kichiku Bold"
 }

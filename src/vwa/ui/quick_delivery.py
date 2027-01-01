@@ -13,7 +13,7 @@ from vwa.app.common import DATA_ROOT, extract_bv
 from vwa.app.i18n import tr
 from vwa.delivery import publication, pv_sections, pv_templates
 from vwa.delivery.pv_still import probe_sample_clock
-from vwa.delivery.choreography_sources import build_song_choreography
+from vwa.delivery.choreography_sources import build_song_choreography, score_candidates
 from vwa.delivery.choreography_sources import cues_for_rendered_mix
 from vwa.app.vwa_io import cached_file_hash, json_digest, resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
@@ -186,6 +186,7 @@ class QuickDelivery(QObject):
         self.bridge, self.worker = bridge, worker
         self._handoff_worker = WorkerLane(self, 'vwa-delivery-handoff')
         self._adapter = {}
+        self._has_score = False
         self._mix_clock = ('', None)
         self._pv_frame = self._pv_clip = ''
         self._probe_worker = WorkerLane(self, 'vwa-delivery-probe')
@@ -218,16 +219,21 @@ class QuickDelivery(QObject):
         if self.draft.get('delivery_task') != 'handoff' or self._handoff_worker.kind:
             return
 
+        job, source = self.job, self.draft.get('pv_lyrics_path')
+        root = Path(job) if job else Path(audio).parent if audio else None
+
         def work(stop, send):
-            return jianying_adapter_status(), probe_sample_clock(Path(audio)) if audio else None
+            score = next(score_candidates(root.resolve() if root else None, source), None)
+            return jianying_adapter_status(), probe_sample_clock(Path(audio)) if audio else None, bool(score)
 
         def finish(result, error):
-            if not error:
-                self._adapter, clock = result
+            if (job, source, audio) != (self.job, self.draft.get('pv_lyrics_path'),
+                                         self.draft.get('mix_audio_path') or self.default_mix):
+                QTimer.singleShot(0, self._probe_handoff)
+            elif not error:
+                self._adapter, clock, self._has_score = result
                 self._mix_clock = audio, clock
                 self.changed.emit()
-            if audio != (self.draft.get('mix_audio_path') or self.default_mix):
-                QTimer.singleShot(0, self._probe_handoff)
 
         self._handoff_worker.start('handoff-probe', work, finish)
 
@@ -280,6 +286,7 @@ class QuickDelivery(QObject):
                 'pv_recommended_clips': self._clips, 'pv_timing_level': self._timing,
                 'pv_lyric_options': self.lyric_sources,
                 'pv_preview_image': self._pv_frame, 'pv_preview_clip': self._pv_clip,
+                'handoff_has_score': self._has_score,
                 'handoff_jianying_available': bool(self._adapter.get('available')),
                 'handoff_jianying_reason': '' if self._adapter.get('available') else tr('可选组件 pv_jianying 不可用。'),
                 'handoff_alpha_estimate_mb': max(1, round(estimate / 1e6)) if estimate else 0,
@@ -296,6 +303,7 @@ class QuickDelivery(QObject):
         if job != self.job:
             self.flush()
             self.job = job
+            self._has_score = False
             self._reference_edited = False
             self._jizura_cues = 0
             self._pv_frame = self._pv_clip = ''
@@ -462,7 +470,8 @@ class QuickDelivery(QObject):
         if any(key.startswith('pv_') or key in ('mix_audio_path', 'cover_path') for key in values):
             self._pv_frame = self._pv_clip = ''
         self.draft.update(values)
-        if 'delivery_task' in values or 'mix_audio_path' in values:
+        if values.keys() & {'delivery_task', 'mix_audio_path', 'pv_lyrics_path'}:
+            self._has_score = False
             self._probe_handoff()
         self.pending.update(values)
         if self.job:

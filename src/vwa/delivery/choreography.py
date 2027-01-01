@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import math
 from pathlib import Path, PureWindowsPath
 import re
 
 from vwa.app.vwa_io import atomic_json, canonical_json
-from vwa.delivery.timebase import scale_frames
+from vwa.delivery.timebase import output_frame, scale_frames
 
 SCHEMA_VERSION = 'vwa.song_choreography/v1'
 
@@ -58,6 +59,28 @@ class LyricLine:
 
 
 @dataclass
+class NoteSpan:
+    start: int
+    end: int
+    note_id: str
+    track_index: int
+    pitch: int
+    map_id: str
+    channel: int | None = None
+    velocity: int | None = None
+    lyric: str | None = None
+    carried_over: bool = False
+
+
+@dataclass
+class VocalActivitySpan:
+    start: int
+    end: int
+    peak_db: float | None = None
+    source: str = 'rms'
+
+
+@dataclass
 class BeatPoint:
     frame: int
     strength: float = 1.0
@@ -104,6 +127,8 @@ class SongChoreographyIR:
     features: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     schema: str = SCHEMA_VERSION
+    notes: list[NoteSpan] = field(default_factory=list)
+    vocal_activity: list[VocalActivitySpan] = field(default_factory=list)
 
     def validate(self):
         _require(self.schema == SCHEMA_VERSION, 'schema')
@@ -113,7 +138,7 @@ class SongChoreographyIR:
                  and type(c.duration_frames) is int and c.duration_frames >= 0
                  and type(c.render_start_frame) is int, 'clock')
         _require(isinstance(self.assets, dict) and 'mix' in self.assets
-                 and self.assets.keys() <= {'mix', 'cover', 'lyrics'}, 'assets')
+                 and self.assets.keys() <= {'mix', 'cover', 'lyrics', 'score'}, 'assets')
         for asset in self.assets.values():
             _require(isinstance(asset, dict) and set(asset) == {'path', 'sha256'}
                      and _text(asset['path']) and _text(asset['sha256'])
@@ -140,6 +165,20 @@ class SongChoreographyIR:
                      and (line.timing not in ('syllable', 'word') or line.tokens), 'lyric line')
             for token in _spans(line.tokens, LyricToken, line.start, line.end):
                 _require(_text(token.text) and (token.reading is None or isinstance(token.reading, str)), 'token')
+        ids = set()
+        for note in _spans(self.notes, NoteSpan, 0, c.duration_frames):
+            _require(_text(note.note_id) and note.note_id not in ids
+                     and _text(note.map_id) and note.map_id in maps and maps[note.map_id].to_domain == c.domain
+                     and type(note.track_index) is int and note.track_index >= 0
+                     and type(note.pitch) is int and 0 <= note.pitch <= 127
+                     and (note.channel is None or type(note.channel) is int and 0 <= note.channel <= 15)
+                     and (note.velocity is None or type(note.velocity) is int and 0 <= note.velocity <= 127)
+                     and (note.lyric is None or isinstance(note.lyric, str))
+                     and type(note.carried_over) is bool, 'note')
+            ids.add(note.note_id)
+        for span in _spans(self.vocal_activity, VocalActivitySpan, 0, c.duration_frames):
+            _require(_text(span.source) and (span.peak_db is None or
+                     type(span.peak_db) in (float, int) and math.isfinite(span.peak_db)), 'vocal activity')
         _require(isinstance(self.beats, list), 'beats')
         previous = -1
         for beat in self.beats:
@@ -162,8 +201,10 @@ class SongChoreographyIR:
             doc = dict(data)
             _require(doc.get('schema') == SCHEMA_VERSION, 'schema')
             doc['clock'] = MixClock(**doc['clock'])
+            doc.setdefault('notes', [])
+            doc.setdefault('vocal_activity', [])
             for key, model in (('maps', TimeMapEntry), ('beats', BeatPoint), ('sections', SectionSpan),
-                               ('lyrics', LyricLine)):
+                               ('lyrics', LyricLine), ('notes', NoteSpan), ('vocal_activity', VocalActivitySpan)):
                 _require(isinstance(doc.get(key), list), key)
                 doc[key] = [model(**item) for item in doc[key]]
             for line in doc['lyrics']:
@@ -174,6 +215,21 @@ class SongChoreographyIR:
             return ir
         except (KeyError, TypeError) as exc:
             raise ValueError('Malformed choreography document') from exc
+
+
+def note_onsets(clip, fps):
+    """One trigger per track and video frame, with the highest note first."""
+    groups = {}
+    for note in clip.notes:
+        if not note.carried_over:
+            frame = output_frame(note.start, clip.clock.sample_rate, fps)
+            groups.setdefault((note.track_index, frame), []).append(note)
+    for (track, frame), chord in sorted(groups.items()):
+        chord.sort(key=lambda n: (-n.pitch, n.start, n.note_id))
+        label = ' + '.join(f'N{n.pitch} {n.lyric or ""}'.strip() for n in chord)
+        if len(chord) > 1:
+            label += f' ({len(chord)} notes)'
+        yield track, frame, chord[0], label, len(chord)
 
 
 def save_choreography(path, ir):

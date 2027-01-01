@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from vwa.delivery.choreography import NoteSpan
 from vwa.delivery.timebase import scale_frames
 from vwa.formats.lyrics_io import Cue, TimedWord
 
@@ -10,6 +11,8 @@ def _clip(rows, left, right):
     for row in rows:
         start, end = max(left, row.start), min(right, row.end)
         if start < end:
+            if isinstance(row, NoteSpan) and row.start < left:
+                row = replace(row, carried_over=True)
             yield replace(row, start=start - left, end=end - left)
 
 
@@ -50,6 +53,8 @@ def slice_choreography_range(ir, start_frame, end_frame):
     result = replace(ir, clock=replace(clock, duration_frames=end_frame - start_frame,
                                       render_start_frame=clock.render_start_frame + start_frame),
                      maps=maps, lyrics=lyrics,
+                     notes=list(_clip(ir.notes, start_frame, end_frame)),
+                     vocal_activity=list(_clip(ir.vocal_activity, start_frame, end_frame)),
                      beats=[replace(b, frame=b.frame - start_frame) for b in ir.beats
                             if start_frame <= b.frame < end_frame],
                      sections=list(_clip(ir.sections, start_frame, end_frame)))

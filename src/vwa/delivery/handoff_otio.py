@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from vwa.app.vwa_io import canonical_json
+from vwa.delivery.choreography import note_onsets
 
 
 def build_otio_timeline(stage_dir, clip, *, fps, alpha=None):
@@ -23,6 +24,12 @@ def build_otio_timeline(stage_dir, clip, *, fps, alpha=None):
     markers = [marker(s.label, 'GREEN', s.start, s.end) for s in clip.sections]
     markers.extend(marker(l.text, 'BLUE', l.start, l.end) for l in clip.lyrics)
     markers.extend(marker('Beat', 'RED', b.frame, b.frame) for b in clip.beats)
+    for track, frame, note, label, size in note_onsets(clip, fps):
+        item = marker(f'T{track + 1} {label}', 'PURPLE', note.start, note.end)
+        velocity = note.velocity if note.velocity is not None else 'unknown'
+        item['comment'] = f'pitch={note.pitch} track={track + 1} velocity={velocity}'
+        item['metadata'] = dict(frame=frame, chord_size=size)
+        markers.append(item)
     tracks = []
     duration = span(0, clip.clock.duration_frames)
     for name, path in [('V1', 'artwork/Cover.png'), ('V2', alpha and alpha['path']),
