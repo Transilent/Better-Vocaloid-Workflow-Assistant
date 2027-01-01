@@ -11,9 +11,14 @@ from types import ModuleType
 from typing import Any
 
 
-# Respect explicit launch settings before any GUI panel loads NumPy.
+# Respect explicit launch settings before any GUI panel loads NumPy or QtQml.
 for _variable in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(_variable, str(min(4, os.cpu_count() or 4)))
+# Qt 6.8–6.10 incremental QV4 GC (default non-zero time slice) can segfault
+# (0xC0000005 in QV4::MarkStack::drain / Heap::Object) across PySide6
+# QVariantMap re-evaluations and rapid page switches. Setting 0 keeps full
+# synchronous GC without incremental mark-phase tearing.
+os.environ.setdefault("QV4_GC_TIMELIMIT", "0")
 
 
 QT6_VERSION = "6.10.3"
@@ -164,6 +169,11 @@ def configure_quick_runtime(root, override=None, *, software: bool = False) -> P
     os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = strip_extended_prefix(plugins / "platforms")
     os.environ["QML2_IMPORT_PATH"] = strip_extended_prefix(qml)
     os.environ["QML_IMPORT_PATH"] = strip_extended_prefix(qml)
+    # Qt 6.8–6.10 incremental QV4 GC (default non-zero time slice) can segfault
+    # (0xC0000005 in QV4::MarkStack::drain / Heap::Object) across PySide6
+    # QVariantMap re-evaluations and rapid page switches. Setting 0 keeps full
+    # synchronous GC without incremental mark-phase tearing.
+    os.environ.setdefault("QV4_GC_TIMELIMIT", "0")
     if software:
         os.environ["QT_QUICK_BACKEND"] = "software"
     else:

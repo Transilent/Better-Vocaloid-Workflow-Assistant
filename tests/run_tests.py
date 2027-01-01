@@ -250,6 +250,7 @@ def _run_one(
             TMP=str(sandbox / 'work/temp'),
             NUMBA_CACHE_DIR=native_path(sandbox / 'cache/numba'),
             BVWA_TEST_CI_L0='1' if ci_l0 else env.get('BVWA_TEST_CI_L0', '0'),
+            QV4_GC_TIMELIMIT=env.get('QV4_GC_TIMELIMIT', '0'),
         )
         test_file = str(sandbox / 'tests' / name)
         bootstrap = (

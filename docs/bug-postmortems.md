@@ -70,3 +70,8 @@ Before editing code for any real bug report, answer three questions:
 - **Root Cause**: Render receipts omitted selection origin, subtitle extraction failures and low input cadence hid timing errors, and shared browser state treated every JSON download as the current song's project.
 - **Fix & Sweep**: Carry hash-bound PCM origins through export and registration, retain word boundaries, fail requested subtitles explicitly, and bind project, AE and media saves to immutable sessions.
 - **Guard**: The delivery timebase, choreography, PV timing and JIZURA session suites exercise selection, drift, stale inputs, JSON classification and queued callbacks.
+
+### PM-065 — Qt 6.10.3 incremental QV4 GC `0xC0000005` crash on `DeliveryPage` load & reopen
+- **Root Cause**: Qt 6.8–6.10 enables incremental QV4 JS garbage collection by default (`QV4_GC_TIMELIMIT > 0`), causing torn mark-stack access violations (`0xC0000005`) during `DeliveryPage` QML re-instantiation and PySide6 `QVariantMap` binding churn (hit in both `3599eb2a` baseline and `8cdfb189` `qt6-offscreen` CI).
+- **Fix & Sweep**: Set `os.environ.setdefault("QV4_GC_TIMELIMIT", "0")` inside `src/vwa/ui/quick_runtime.py:configure_quick_runtime()` before importing `PySide6` / `QtQml` so both desktop runs and `qt6_bootstrap.py` use atomic synchronous QV4 GC.
+- **Guard**: `test_delivery_preflight_presentation`, `test_delivery_wave_p1`, `test_delivery_history_presentation`, `test_delivery_handoff` (16/16 stress-verified) and `qt6-offscreen` CI.
