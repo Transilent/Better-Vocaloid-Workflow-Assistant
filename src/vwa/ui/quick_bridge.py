@@ -1281,7 +1281,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         return [{'pageId': spec.page_id, 'title': tr('设置与支持' if spec.page_id == 'updates' else spec.title),
                  'short': tr({'processing': '准备', 'tuning': '校对', 'chorus': '修音',
                               'audio_mixdown': '混音',
-                              'video_mixdown': '视频', 'publishing': '发布', 'project_convert': '互转',
+                              'video_mixdown': 'PV', 'publishing': '投稿', 'project_convert': '互转',
                               'components': '组件', 'results': '任务', 'updates': '设置'}[spec.page_id]),
                  'icon': icons.get(spec.page_id, '')}
                 for spec in self.state.routes]

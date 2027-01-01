@@ -196,11 +196,13 @@ class QuickDelivery(QObject):
         self.audio_options = []
         self._suggested_offset = self._preview_input = None
         self.prepared_bv = ""
+        self._reference_edited = False
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
         self._probe_error = ''
         self._frame_error = ''
         self.lyric_sources = []
         self._jizura_server = None
+        self._jizura_cues = 0
         self._jizura_ready_cache = None
         self._async_flush = None
         self._save = QTimer(self, singleShot=True, interval=240)
@@ -270,7 +272,7 @@ class QuickDelivery(QObject):
                 'suggested_offset_ms': suggestion[1] if suggestion and suggestion[0] == media[:2] else None,
                 'preview_ready': self._preview_input == media,
                 'export_stale': stale, 'export_status': export_status,
-                'reference_bv': draft.get('reference_bv') or self.prepared_bv,
+                'reference_bv': draft['reference_bv'] if self._reference_edited else draft['reference_bv'] or self.prepared_bv,
                 'has_output_folder': self._best_folder() is not None,
                 'title_limit': publication.DELIVERY_TITLE_LIMITS.get(draft['platform'], 80),
                 'jizura_ready': bool(j_stat.get('ready')),
@@ -283,6 +285,8 @@ class QuickDelivery(QObject):
                 'handoff_alpha_estimate_mb': max(1, round(estimate / 1e6)) if estimate else 0,
                 'pv_effective_lyrics': effective_lyrics,
                 'pv_effective_still_image': effective_still_img,
+                'pv_jizura_cues': self._jizura_cues,
+                'pv_jizura_has_ae': bool(pv_proj and pv_proj.with_name('jizura-ae.json').is_file()),
                 'pv_jizura_has_project': bool(pv_proj and pv_proj.is_file()),
                 'pv_jizura_running': self._jizura_server is not None}
 
@@ -292,6 +296,8 @@ class QuickDelivery(QObject):
         if job != self.job:
             self.flush()
             self.job = job
+            self._reference_edited = False
+            self._jizura_cues = 0
             self._pv_frame = self._pv_clip = ''
             self._clips = []
             self._timing = ""
@@ -339,6 +345,7 @@ class QuickDelivery(QObject):
         if self._jizura_server is not None:
             self._jizura_server.close()
             self._jizura_server = None
+            self._jizura_cues = 0
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
         self._clips = []
@@ -346,6 +353,7 @@ class QuickDelivery(QObject):
         self.audio_options = []
         self._suggested_offset = self._preview_input = None
         self.prepared_bv = ''
+        self._reference_edited = False
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
         self._probe_error = ''
         self._frame_error = ''
@@ -465,6 +473,9 @@ class QuickDelivery(QObject):
     def edit(self, key, value):
         if key == 'platform' and value in publication.DELIVERY_TITLE_LIMITS:
             self._change(platform=value)
+        elif key == 'reference_bv':
+            self._reference_edited = True
+            self._change(reference_bv=str(value).strip())
         elif key in ('title', 'description'):
             self._change(**{key: str(value)})
         elif key == 'tags' and isinstance(value, (list, tuple)):
@@ -509,6 +520,7 @@ class QuickDelivery(QObject):
     def _media_path(key, url):
         allowed = {
             'video_path': VIDEO_EXTENSIONS,
+            'last_mp4_path': {'.mp4'},
             'mix_audio_path': AUDIO_EXTENSIONS,
             'cover_path': {'.png', '.jpg', '.jpeg', '.webp'},
             'pv_still_image': IMAGE_EXTENSIONS,
@@ -548,6 +560,18 @@ class QuickDelivery(QObject):
         self._change(**{key: str(path.resolve())})
         if key == 'video_path':
             self.inspect()
+
+    @Slot()
+    def openPublishing(self):
+        self.bridge.navigate('publishing')
+
+    @Slot()
+    def openPvStudio(self):
+        self.bridge.navigate('video_mixdown')
+
+    @Slot(QUrl)
+    def pickFinishedVideo(self, url):
+        self.pick('last_mp4_path', url)
 
     def accept_handoff(self, route, job, rows):
         if self.worker.kind or not rows:
@@ -605,6 +629,7 @@ class QuickDelivery(QObject):
         if self._jizura_server is not None:
             self._jizura_server.close()
             self._jizura_server = None
+            self._jizura_cues = 0
         self.flush()
         self._handoff_worker.close(timeout=max(0.0, deadline - monotonic()))
         self._probe_worker.close(timeout=max(0.0, deadline - monotonic()))
@@ -635,7 +660,8 @@ class QuickDelivery(QObject):
             else:
                 self.message = ''
             self.changed.emit()
-        self.worker.start('delivery-' + action, work, done, route='video_mixdown', label=tr(label),
+        route = 'publishing' if self.bridge.route == 'publishing' else 'video_mixdown'
+        self.worker.start('delivery-' + action, work, done, route=route, label=tr(label),
                           facts={'job': job} if job else None)
         self.changed.emit()
 
@@ -1108,6 +1134,7 @@ class QuickDelivery(QObject):
             if not was_ready and payload['status'].get('ready'):
                 self.bridge.refresh()
             sess = payload['session']
+            self._jizura_cues = sess['cue_count']
             self._jizura_inputs = payload['inputs']
             if not lyrics_src:
                 self._change(pv_auto_lyrics_path=self._jizura_inputs['lyrics_path'])

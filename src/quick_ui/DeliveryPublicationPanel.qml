@@ -6,7 +6,6 @@ import "core"
 
 UiCard {
     required property var page
-    readonly property alias referenceText: reference.text
     theme: page.theme
     objectName: "deliveryPublicationPanel"
     ColumnLayout {
@@ -35,6 +34,8 @@ UiCard {
                         leadingGlyph: "link"
                         placeholderText: qsTr("粘贴本家 BV 号或链接")
                         text: page.draft.reference_bv || ""
+                        enabled: !page.busy
+                        onTextEdited: page.controller.edit("reference_bv", text)
                         onAccepted: readReference.clicked()
                     }
                     DeliveryControls.Action {
@@ -101,6 +102,18 @@ UiCard {
                                 text: qsTr("虚拟歌手翻唱")
                                 onTriggered: insertCredits(qsTr("原曲：\n演唱：\n调校：\n混音：\n视频："))
                             }
+                            UiMenuItem {
+                                text: qsTr("鬼畜 / 音MAD")
+                                onTriggered: insertCredits(qsTr("原曲：\n素材：\n调音 / 剪辑：\n混音：\nPV："))
+                            }
+                            UiMenuItem {
+                                text: qsTr("哈基米 / 音乐二创")
+                                onTriggered: insertCredits(qsTr("原曲：\n采样 / 音源：\n编曲 / 调音：\n混音：\n视频："))
+                            }
+                            UiMenuItem {
+                                text: qsTr("纯 MIDI / 器乐展示")
+                                onTriggered: insertCredits(qsTr("原曲：\n扒谱 / MIDI：\n音源 / 混音：\n可视化 / PV："))
+                            }
                         }
                     }
                 }
@@ -145,7 +158,7 @@ UiCard {
         DeliveryControls.Caption {
             objectName: "deliveryPublishUnverified"
             Layout.fillWidth: true; wrapMode: Text.Wrap
-            visible: page.draft.export_status === "unknown" && page.pvMode !== "remux"
+            visible: page.draft.export_status === "unknown"
             text: qsTr("此视频不是由当前参数刚生成的，发布前建议先播一遍确认音画同步。")
         }
         UiDivider { theme: page.theme; Layout.fillWidth: true }

@@ -366,12 +366,20 @@
       "source": "src/quick_ui/DeliveryControls.qml"
     },
     {
+      "file": "src/quick_ui/DeliveryCoverPanel.qml",
+      "source": "src/quick_ui/DeliveryCoverPanel.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryHandoffPanel.qml",
       "source": "src/quick_ui/DeliveryHandoffPanel.qml"
     },
     {
       "file": "src/quick_ui/DeliveryLyricOptions.qml",
       "source": "src/quick_ui/DeliveryLyricOptions.qml"
+    },
+    {
+      "file": "src/quick_ui/DeliveryOutput.qml",
+      "source": "src/quick_ui/DeliveryOutput.qml"
     },
     {
       "file": "src/quick_ui/DeliveryPage.qml",
@@ -394,8 +402,16 @@
       "source": "src/quick_ui/DeliverySourceStrip.qml"
     },
     {
+      "file": "src/quick_ui/DeliveryStagePanel.qml",
+      "source": "src/quick_ui/DeliveryStagePanel.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryVideoPanel.qml",
       "source": "src/quick_ui/DeliveryVideoPanel.qml"
+    },
+    {
+      "file": "src/quick_ui/DeliveryWorkspace.qml",
+      "source": "src/quick_ui/DeliveryWorkspace.qml"
     },
     {
       "file": "src/quick_ui/DiagnosticsDialog.qml",
@@ -512,6 +528,10 @@
     {
       "file": "src/quick_ui/ProjectConvertReceiptCard.qml",
       "source": "src/quick_ui/ProjectConvertReceiptCard.qml"
+    },
+    {
+      "file": "src/quick_ui/PublishingPage.qml",
+      "source": "src/quick_ui/PublishingPage.qml"
     },
     {
       "file": "src/quick_ui/RecoveryBanner.qml",

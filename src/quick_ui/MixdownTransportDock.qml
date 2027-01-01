@@ -72,7 +72,7 @@ RowLayout {
     }
     DawControls.Tool {
         visible: !!page.view.result && !page.view.resultStale
-        text: page.t("去做视频与发布"); trailingGlyph: "arrow_right"
+        text: page.t("送入 PV 制作"); trailingGlyph: "arrow_right"
         onClicked: page.controller.openStudioDelivery()
     }
     DawControls.Tool {

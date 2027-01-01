@@ -69,9 +69,9 @@ def _file_handoff_actions(path: Path) -> list[dict[str, str]]:
     elif suffix in _HANDOFF_AUDIO:
         actions.append({'id': 'chorus', 'label': tr('送入人声修音')})
         actions.append({'id': 'audio_mixdown', 'label': tr('送入混音')})
-        actions.append({'id': 'video_mixdown', 'label': tr('送入交付')})
+        actions.append({'id': 'video_mixdown', 'label': tr('送入 PV 制作')})
     elif suffix in _HANDOFF_VIDEO:
-        actions.append({'id': 'video_mixdown', 'label': tr('送入交付')})
+        actions.append({'id': 'video_mixdown', 'label': tr('送入 PV 制作')})
     return actions
 
 

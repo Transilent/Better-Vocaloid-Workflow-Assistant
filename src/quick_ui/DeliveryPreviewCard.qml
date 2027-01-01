@@ -9,15 +9,17 @@ ColumnLayout {
     spacing: 8
 
     UiG2Rect {
-        Layout.fillWidth: true
-        Layout.preferredHeight: page.pvAspect === "9:16" ? 260 : Math.min(230, width * 9 / 16)
+        readonly property bool portrait: page.pvAspect === "9:16"
+        Layout.alignment: Qt.AlignHCenter
+        Layout.preferredWidth: portrait ? Math.min(preview.width, 540 * 9 / 16) : preview.width
+        Layout.preferredHeight: width * (portrait ? 16 / 9 : 9 / 16)
         radius: page.theme.radiusLg
         fillColor: page.theme.bgRaised
         Image {
             id: frame
             anchors.fill: parent
             anchors.margins: 6
-            source: page.fileUrl(page.draft.pv_preview_image || "")
+            source: page.fileUrl(page.draft.pv_preview_image || page.draft.pv_effective_still_image)
             fillMode: Image.PreserveAspectFit
             cache: false
             asynchronous: true

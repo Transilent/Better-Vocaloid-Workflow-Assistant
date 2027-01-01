@@ -4,20 +4,13 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import "core"
 
-Item {
+DeliveryWorkspace {
     id: page
     objectName: "deliveryPage"
-    required property QtObject theme
-    required property QtObject controller
-    readonly property var draft: controller ? controller.view : ({})
     readonly property bool handoff: draft.delivery_task === "handoff"
-    readonly property bool busy: !!draft.busy
-    readonly property bool hasVideo: !!draft.video_path
     readonly property bool canProcess: hasVideo && !!draft.mix_audio_path && !busy && !draft.probing && !draft.video_probe_error
-    readonly property var platforms: ["bilibili", "xiaohongshu", "general"]
     readonly property var pvModes: ["remux", "jizura", "still"]
     readonly property var pvAspects: ["16:9", "9:16"]
-    readonly property string pvMode: draft.pv_mode || "remux"
     readonly property string pvAspect: draft.pv_aspect || "16:9"
     readonly property var formats: ["MP4", "MKV", "MOV"]
     readonly property var lyricOptions: (draft.pv_lyric_options || []).concat(
@@ -29,17 +22,7 @@ Item {
         ? [{value: draft.mix_audio_path, label: fileName(draft.mix_audio_path)}] : [])
     readonly property real offset: draft.offset_ms || 0
 
-    function fileName(path) { return String(path || "").split(/[\\/]/).pop() }
-    function fileUrl(path) {
-        let value = String(path || "").replace(/\\/g, "/")
-        if (!value) return ""
-        if (value.startsWith("//?/UNC/")) value = "//" + value.slice(8)
-        else if (value.startsWith("//?/")) value = value.slice(4)
-        return (value.startsWith("//") ? "file:" : (value.startsWith("/") ? "file://" : "file:///"))
-            + value.split("/").map(encodeURIComponent).join("/").replace(/%3A/i, ":")
-    }
-    onVisibleChanged: if (visible && controller) controller.inspect()
-    Component.onCompleted: if (visible) controller.inspect()
+    function openPublishing() { controller.openPublishing() }
 
     MasterDetailScaffold {
         anchors.fill: parent
@@ -53,14 +36,14 @@ Item {
                 anchors.leftMargin: 20; anchors.rightMargin: 20
                 spacing: 12
                 Label {
-                    text: qsTr("交付")
+                    text: qsTr("PV 制作")
                     font.pixelSize: 18
                     font.bold: true
                     color: page.theme.text
                     HoverHandler { id: deliveryHeaderHover }
                     ToolTip.visible: deliveryHeaderHover.hovered
                     ToolTip.delay: 500
-                    ToolTip.text: qsTr("合成成品视频（换音轨 / 做歌词 PV / 一图流），并一键整理投稿封面与文案。")
+                    ToolTip.text: qsTr("为原视频换音，制作曲绘与歌词 PV、动态文字 PV，或交接给专业剪辑。")
                 }
                 UiSegmentedControl {
                     objectName: "deliveryTaskSwitch"
@@ -71,11 +54,17 @@ Item {
                     onActivated: idx => page.controller.edit("delivery_task", idx ? "handoff" : "render")
                 }
                 Item { Layout.fillWidth: true }
+                DeliveryControls.Action {
+                    quiet: true
+                    text: qsTr("前往投稿打包")
+                    trailingGlyph: "arrow_right"
+                    onClicked: page.openPublishing()
+                }
             }
         }
-        masterContent: DeliveryVideoPanel { page: page; referenceText: publication.referenceText }
+        masterContent: DeliveryVideoPanel { page: page }
         detailContent: Item {
-            DeliveryPublicationPanel { id: publication; page: page; anchors.fill: parent; visible: !page.handoff }
+            DeliveryStagePanel { page: page; anchors.fill: parent; visible: !page.handoff }
             DeliveryHandoffPanel { page: page; anchors.fill: parent; visible: page.handoff }
         }
         footerContent: DeliveryControls.Caption {

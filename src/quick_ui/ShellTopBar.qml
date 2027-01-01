@@ -158,7 +158,8 @@ Rectangle {
                             managedPill: true
                             active: topBar.peekOpen && topBar.activePeekStage === step.stage
                             currentStage: topBar.shell.sameSection(topBar.shell.activeWorkPage, step.route)
-                            text: step.label
+                                || (step.stage === "delivery" && topBar.shell.activeWorkPage === "publishing")
+                            text: step.stage === "delivery" && topBar.shell.compact ? topBar.shell.t("PV") : step.label
                             status: task.id ? "running" : failure ? "error" : dataRow.state || "idle"
                             count: dataRow.count || 0
                             fraction: task.total ? task.fraction : -1

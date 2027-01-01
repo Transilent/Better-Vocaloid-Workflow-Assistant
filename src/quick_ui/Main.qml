@@ -74,7 +74,7 @@ ApplicationWindow {
         {stage: "tuning", route: "tuning", label: window.t("校对")},
         {stage: "chorus", route: "chorus", label: window.t("修音")},
         {stage: "mixdown", route: "audio_mixdown", label: window.t("混音")},
-        {stage: "delivery", route: "video_mixdown", label: window.t("导出")}
+        {stage: "delivery", route: "video_mixdown", label: window.t("PV 制作")}
     ].filter(step => window.showChorus || step.route !== "chorus")
 
     readonly property var navGroups: [
@@ -83,9 +83,10 @@ ApplicationWindow {
             {route: "tuning", label: window.t("校对与快速调教"), short: window.t("校对"), icon: "nav_tuning"},
             {route: "chorus", label: window.t("真人人声修音"), short: window.t("修音"), icon: "nav_chorus"}
         ].filter(item => window.showChorus || item.route !== "chorus")},
-        {label: window.t("混音与导出"), pages: [
+        {label: window.t("混音与 PV"), pages: [
             {route: "audio_mixdown", label: window.t("混音"), short: window.t("混音"), icon: "nav_mixdown"},
-            {route: "video_mixdown", label: window.t("导出视频"), short: window.t("导出"), icon: "nav_publishing"}
+            {route: "video_mixdown", label: window.t("PV 制作"), short: window.t("PV"), icon: "nav_video"},
+            {route: "publishing", label: window.t("投稿打包"), short: window.t("投稿"), icon: "nav_publishing"}
         ]},
         {label: window.t("工具与系统"), pages: [
             {route: "project_convert", label: window.t("格式互转"), short: window.t("互转"), icon: "nav_convert"},
@@ -101,12 +102,12 @@ ApplicationWindow {
     readonly property string pendingRoute: window.navCommitQueued ? window.navQueuedRoute : ""
     readonly property string targetRoute: window.requestedRoute !== ""
         ? window.requestedRoute
-        : (window.stageTool || (window.workPage === "publishing" ? "video_mixdown" : window.workPage))
+        : (window.stageTool || window.workPage)
     readonly property string activeWorkPage: {
         const route = window.requestedRoute !== "" ? window.requestedRoute : window.workPage
         if (window.controller.isStageTool(route))
-            return window.workPage === "publishing" ? "video_mixdown" : window.workPage
-        return route === "publishing" ? "video_mixdown" : route
+            return window.workPage
+        return route
     }
     property int navRequestId: 0
     property int navQueuedId: 0
@@ -248,14 +249,11 @@ ApplicationWindow {
 
     function t(label) { return controller.text(label) }
     function sameSection(a, b) {
-        if (a === "publishing") a = "video_mixdown"
-        if (b === "publishing") b = "video_mixdown"
         return a === b
     }
     function normalizeRoute(route) {
         const value = String(route || "")
         if (value === "tuning_workshop") return "tuning"
-        if (value === "publishing") return "video_mixdown"
         return value
     }
     function go(route) {
@@ -634,7 +632,7 @@ ApplicationWindow {
 
                     readonly property var routeLoaders: ({
                         processing: processingLoader, tuning: tuningLoader, chorus: chorusLoader,
-                        audio_mixdown: audiomixdownLoader, video_mixdown: videomixdownLoader,
+                        audio_mixdown: audiomixdownLoader, video_mixdown: videomixdownLoader, publishing: publishingLoader,
                         results: resultsLoader, updates: updatesLoader,
                         components: componentsLoader, project_convert: projectconvertLoader
                     })
@@ -776,6 +774,7 @@ ApplicationWindow {
                     PageLoader { id: chorusLoader; route: "chorus"; file: "ChorusPage.qml"; panel: "chorus" }
                     PageLoader { id: audiomixdownLoader; route: "audio_mixdown"; file: "MixdownPage.qml"; panel: "mixdown" }
                     PageLoader { id: videomixdownLoader; route: "video_mixdown"; file: "DeliveryPage.qml"; panel: "delivery" }
+                    PageLoader { id: publishingLoader; route: "publishing"; file: "PublishingPage.qml"; panel: "delivery" }
                     PageLoader { id: resultsLoader; route: "results"; file: "ResultsPage.qml" }
                     PageLoader { id: updatesLoader; route: "updates"; file: "SettingsPage.qml"; panel: "support" }
                     PageLoader { id: componentsLoader; route: "components"; file: "ComponentsPage.qml" }
@@ -1036,7 +1035,7 @@ ApplicationWindow {
 
     GlobalDropOverlay {
         theme: window.tokens; controller: window.controller
-        z: window.sameSection(window.controller.route, "video_mixdown") || window.controller.route === "tuning" ? -1 : 0
+        z: ["video_mixdown", "publishing"].includes(window.controller.route) || window.controller.route === "tuning" ? -1 : 0
     }
     UiToastStack { theme: window.tokens; controller: window.controller }
 

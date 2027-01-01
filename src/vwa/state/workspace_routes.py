@@ -46,14 +46,14 @@ PAGE_SPECS = (
              english_title='Models'),
     PageSpec(page_id='results', legacy_index=2, title='任务与结果', sidebar_order=9,
              english_title='Tasks and results'),
-    PageSpec(page_id='publishing', legacy_index=3, title='发布', sidebar_order=6),
+    PageSpec(page_id='publishing', legacy_index=3, title='投稿打包', sidebar_order=6),
     PageSpec(page_id='updates', legacy_index=4, title='设置与更新', sidebar_order=10,
              english_title='Settings'),
     PageSpec(page_id='workflow', legacy_index=5, title='工作流', target='processing'),
     PageSpec(page_id='storage', legacy_index=6, title='缓存与磁盘', target='updates'),
     PageSpec(page_id='subtitles', legacy_index=7, title='歌词转字幕', target='processing',
              focus_step='subtitles'),
-    PageSpec(page_id='video_mixdown', legacy_index=8, title='合成视频', sidebar_order=5),
+    PageSpec(page_id='video_mixdown', legacy_index=8, title='PV 制作', sidebar_order=5),
     PageSpec(page_id='tuning', legacy_index=9, title='校对与快速调教', sidebar_order=1),
     PageSpec(page_id='audio_mixdown', legacy_index=10, title='简易混音', sidebar_order=4),
     PageSpec(page_id='tuning_workshop', legacy_index=11, title='风格卡片库', target='tuning'),
@@ -65,7 +65,6 @@ PAGE_SPECS = (
 
 STAGE_TOOL_ROUTES = frozenset({'components'})
 _SECTION_MAP = {
-    'publishing': 'video_mixdown',
     'workflow': 'processing',
     'subtitles': 'processing',
     'storage': 'updates',
@@ -129,7 +128,7 @@ def is_stage_tool(destination: str | RouteSpec | None) -> bool:
 
 
 def same_section(first: str | RouteSpec | None, second: str | RouteSpec | None) -> bool:
-    """Compare two routes by canonical workspace section (e.g. publishing == video_mixdown)."""
+    """Compare two routes by canonical workspace section."""
     a = resolve_route(first)
     b = resolve_route(second)
     if a is None or b is None:

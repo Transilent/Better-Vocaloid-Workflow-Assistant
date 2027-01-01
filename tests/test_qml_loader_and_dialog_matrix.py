@@ -87,7 +87,7 @@ class LoaderMatrix(unittest.TestCase):
                 with self.subTest(route=route):
                     controller.navigate(route, skip_song_apply=True)
                     self.assertEqual(controller.route, route)
-                    loaded('shellLoader_' + ('video_mixdown' if route == 'publishing' else route))
+                    loaded('shellLoader_' + route)
                     if route == 'processing':
                         separate('shellSongButton', 'shellFeedbackButton', 'shellSidebarFooter')
                         find('shellFeedbackButton').clicked.emit()
@@ -137,8 +137,10 @@ class LoaderMatrix(unittest.TestCase):
                     elif route == 'audio_mixdown':
                         separate('mixdownTrackDeck', 'mixdownFooter')
                     elif route == 'video_mixdown':
-                        separate('deliveryVideoPanel', 'deliveryPublicationPanel')
+                        separate('deliveryVideoPanel', 'deliveryStagePanel')
                         separate('deliveryPvMode', 'deliveryAudioDrop')
+                    elif route == 'publishing':
+                        separate('publishingSummaryPanel', 'deliveryPublicationPanel')
                     elif route == 'updates':
                         wait(lambda: find('settingsPresetLibraryButton'), 'general tab')
                         separate('settingsTabs', 'settingsFormContent')
