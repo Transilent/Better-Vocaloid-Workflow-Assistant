@@ -346,6 +346,19 @@
       "rule": "Every real user or developer bug fix MUST follow the Root-Cause-First 3-Question SOP and 3-layer memory funnel: add automated guards first, record a 3-line PM-NNN card in docs/bug-postmortems.md (active window <= 25 entries and <= 24 KB, LF-only), distill recurring rules into subsystem AGENTS.md, and archive older test-hardened entries to docs/archive/postmortems-vX.Y.md.",
       "anchor": "docs/bug-postmortems.md",
       "guard": "tests/test_architecture_guards.py::test_i18n_json_lf_and_postmortem_registry"
+    },
+    {
+      "id": "architecture.static_quality_ratchets",
+      "area": ["architecture", "ui", "quality"],
+      "severity": "must",
+      "rule": "Application code MUST have zero bare excepts or silent except Exception: pass/continue/return <literal> handlers, obey the two-tier file-size ratchet (<=1000 lines new .py, <=800 lines new .qml, downward-only grandfathered ceilings), and hold downward-only ceilings on cross-object private attribute access and non-core QML hardcoded #hex/numeric radius literals.",
+      "anchor": "tests/test_architecture_guards.py",
+      "guard": [
+        "tests/test_architecture_guards.py::test_no_silent_except_exception",
+        "tests/test_architecture_guards.py::test_file_size_ratchet",
+        "tests/test_architecture_guards.py::test_cross_object_private_attr_ratchet",
+        "tests/test_architecture_guards.py::test_qml_design_token_ratchet"
+      ]
     }
   ]
 }

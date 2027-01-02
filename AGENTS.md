@@ -30,7 +30,8 @@ Sentinel tests are alarms, not obstacles. When one fires, fix the root cause (or
    - No `PySide6` / `PyQt*` imports outside `src/vwa/ui/`.
    - No core-domain imports of `vwa.chorus` (`test_core_domains_do_not_import_chorus`).
    - No GPL `pedalboard` imports (retired in Wave 4).
-   - No bare `except:` or silent `except Exception: pass/continue`.
+   - No bare `except:` or silent `except Exception: pass/continue/return <literal>`.
+   - Two-tier file-size ratchet (`<= 1000` lines new `.py`, `<= 800` lines new `.qml`, downward-only grandfathered ceilings), downward-only cross-object private `._x` coupling ratchet, and non-core QML `#hex`/`radius:` design-token ratchet.
    - Always pass `ignore_cleanup_errors=True` to `tempfile.TemporaryDirectory()`.
    - Use `vwa_io.replace_file` (never bare `os.replace`) and `vwa_paths.is_link_reparse` (never raw `0x400`).
    - Strip Windows `\\?\` prefixes before `QDesktopServices.openUrl(QUrl.fromLocalFile(...))`.
@@ -43,7 +44,12 @@ Sentinel tests are alarms, not obstacles. When one fires, fix the root cause (or
 6. **No secrets or personal data**: Never commit tokens, `config.json`, `jobs/`, models, songs, or local memory files.
 7. **Scout-Before-Build (anti-NIH gate)**: Before adding a new feature, algorithm/model, format parser, or editor bridge, load `.agents/skills/vwa-tech-scout/SKILL.md`, spend 15 minutes checking mature upstream solutions, and record an explicit **Adopt / Wrap / Port Algorithm / Build** decision. Do not hand-roll new per-model separation runners or duplicate upstream format/bridge ecosystems; keep adapters thin and retire superseded glue code.
 8. **Root-Cause-First & 3-Layer Memory SOP (`docs/bug-postmortems.md`)**: On any user or developer bug report, never stop at a symptom patch. Before editing, answer three questions: (a) what is the architectural root cause, (b) what sibling files/formats/UI surfaces share the same failure family, and (c) what automated sentinel or regression test prevents recurrence. After landing the fix, follow the 3-layer funnel: **L1** add the regression test / architecture guard / `docs/invariants.json` entry first; **L2** append one 3-line `PM-NNN` card to `docs/bug-postmortems.md` (and distill recurring cross-module rules into the matching subsystem `AGENTS.md`); **L3** when `docs/bug-postmortems.md` exceeds 25 entries or 24 KB (or at each minor release), archive test-hardened older entries to `docs/archive/postmortems-vX.Y.md` rather than growing an unbounded append-only log.
-9. **Thematic local commits by default**: After each self-contained feature, wave, or bugfix passes its verification gates, proactively create a clean, thematic local `git commit` with explicit file paths (never `git add .` / `git add -A`) instead of accumulating a large pile of uncommitted changes across unrelated topics. Only push to remote when explicitly requested.
+9. **Agent Engineering Contract**:
+   - **Red -> Green for bugs & core logic**: Reproduce the real root cause with a failing test first (never mock away the failing layer), then fix. For exploratory UI layout/visual work, prototype first and add behavior-level offscreen tests once settled (prefer real behavior assertions over brittle `.read_text()` regex tests).
+   - **Anti-over-defense (Warn-by-Default, Block-Only-Bucket-C)**: Only hard-block on safety/data-integrity invariants (release RSA-SHA256 signing & asset SHA-256, zip-slip/XXE, `output == input` overwrite protection, `NaN`/`Inf` audio guards, PII/token redaction, human-only final publication). For everything else (external edits, format quirks, non-fatal metadata), prefer recoverable fallback + explicit warning/toast.
+   - **SSOT & Extension-First**: Prefer declarative registries/protocols over multi-way `if/elif` chains, duplicated extension tuples, cross-object private `._x` access, or hardcoded QML colors/radii outside `core/` and `VwaTheme`.
+   - **Separate Structural vs Behavioral commits (thematic local commits by default)**: Keep pure refactors/splits separate from feature or bugfix commits. After each self-contained change passes its verification gates, proactively create a clean local `git commit` with explicit file paths (never `git add .` / `git add -A`); only push to remote when explicitly requested.
+   - **Explicit Definition of Done (DoD)**: A task is done only when wired into real entry points, errors preserve diagnostic context (no silent swallowing), regression guards exist, 4-dimension verification is reported honestly, and `tests/run_tests.py --ci-l0` + `.\VWA.ps1 check` pass locally before any push.
 
 ## Verification commands (aligned with `.github/workflows/ci.yml`)
 

@@ -33,9 +33,12 @@ extend-exclude = [
 ]
 
 [tool.ruff.lint]
-# Critical runtime correctness & undefined-name rules enforced in CI;
+# Critical runtime correctness, undefined-name, and high-signal bugbear rules enforced in CI;
 # broaden gradually as legacy modules are cleaned up.
-select = ["E9", "F63", "F7", "F82", "F401", "F841", "F541", "E711", "E712"]
+select = [
+    "E9", "F63", "F7", "F82", "F401", "F841", "F541", "E711", "E712",
+    "B006", "B008", "B011", "B012", "B015", "B018", "B024", "B025", "B026", "B033",
+]
 ignore = []
 
 [tool.ruff.format]

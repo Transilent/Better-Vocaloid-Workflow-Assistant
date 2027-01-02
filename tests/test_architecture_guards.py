@@ -114,17 +114,48 @@ def test_no_qt_in_domain_modules():
     assert not offenders, f'Domain/DSP modules must not import Qt: {sorted(set(offenders))}'
 
 
+def _is_literal_return(stmt: ast.stmt) -> bool:
+    if not isinstance(stmt, ast.Return):
+        return False
+    val = stmt.value
+    if val is None or isinstance(val, ast.Constant):
+        return True
+    if isinstance(val, (ast.List, ast.Tuple, ast.Set)):
+        return all(isinstance(item, ast.Constant) for item in val.elts)
+    if isinstance(val, ast.Dict):
+        return all(
+            (k is None or isinstance(k, ast.Constant)) and isinstance(v, ast.Constant)
+            for k, v in zip(val.keys, val.values)
+        )
+    if (
+        isinstance(val, ast.UnaryOp)
+        and isinstance(val.op, (ast.UAdd, ast.USub))
+        and isinstance(val.operand, ast.Constant)
+    ):
+        return True
+    return False
+
+
 def test_no_silent_except_exception():
     offenders = []
     for path in _iter_source_py():
+        rel = path.relative_to(SRC).as_posix()
         for node in _nodes(path)[ast.ExceptHandler]:
-            if isinstance(node, ast.ExceptHandler):
-                if node.type is None:
-                    offenders.append(f'{path.name}:{node.lineno} (bare except)')
-                elif isinstance(node.type, ast.Name) and node.type.id == 'Exception':
-                    if len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
-                        offenders.append(f'{path.name}:{node.lineno}')
-    assert not offenders, f'Silent except Exception: pass/continue forbidden: {offenders}'
+            if not isinstance(node, ast.ExceptHandler):
+                continue
+            if node.type is None:
+                offenders.append(f'{rel}:{node.lineno} (bare except)')
+            elif isinstance(node.type, ast.Name) and node.type.id == 'Exception' and len(node.body) == 1:
+                stmt = node.body[0]
+                if isinstance(stmt, (ast.Pass, ast.Continue)):
+                    offenders.append(f'{rel}:{node.lineno} (pass/continue)')
+                elif _is_literal_return(stmt):
+                    offenders.append(f'{rel}:{node.lineno} ({ast.unparse(stmt)})')
+    assert not offenders, (
+        'Silent except Exception: pass/continue/return <literal> is forbidden; '
+        'narrow the exception type (e.g. (OSError, ValueError, TypeError)) or log diagnostic context '
+        f'(e.g. _LOG.debug(...)): {offenders}'
+    )
 
 
 def test_circular_import_ratchet():
@@ -239,12 +270,61 @@ def test_chorus_cache_never_inside_src():
             os.environ['VWA_CAS_CACHE_DIR'] = prev_dir
 
 
-# Generous sanity ceiling only to catch accidental generated-file dumps (not a tight per-file ratchet).
+# Two-tier file-size ratchet: hard sanity ceiling + tight defaults for new files +
+# downward-only per-file ceilings (next 50-line increment) for grandfathered modules.
 MAX_SOURCE_FILE_LINES = 5000
+NEW_PY_MAX_LINES = 1000
+NEW_QML_MAX_LINES = 800
+
+OVERSIZED_SOURCE_CEILINGS = {
+    'vwa/analysis/pitch_accuracy.py': 1850,
+    'vwa/analysis/transcription_quality.py': 1700,
+    'vwa/analysis/vocal_analyzer.py': 1100,
+    'vwa/app/component_operations.py': 1550,
+    'vwa/app/operation_diagnostics.py': 1450,
+    'vwa/chorus/chorus_agent_ops.py': 1550,
+    'vwa/chorus/chorus_analysis.py': 1350,
+    'vwa/chorus/chorus_audio.py': 1300,
+    'vwa/formats/project_convert_compat.py': 1300,
+    'vwa/formats/project_convert_service.py': 1100,
+    'vwa/formats/project_convert_worker.py': 2100,
+    'vwa/formats/project_exports.py': 1500,
+    'vwa/mixdown/mixdown_bus.py': 1900,
+    'vwa/mixdown/mixdown_realtime_service.py': 1250,
+    'vwa/mixdown/mixdown_workspace_state.py': 1300,
+    'vwa/preparation/pipeline.py': 2250,
+    'vwa/state/preset_store.py': 1800,
+    'vwa/state/song_whitebox_ops.py': 1050,
+    'vwa/state/task_contract.py': 1200,
+    'vwa/tuning/style_authoring.py': 1700,
+    'vwa/tuning/tuning_score_edits.py': 1750,
+    'vwa/tuning/tuning_timeline.py': 1600,
+    'vwa/tuning/tuning_workflow.py': 2100,
+    'vwa/tuning/vocal_timbre.py': 1050,
+    'vwa/ui/quick_bridge.py': 1750,
+    'vwa/ui/quick_bridge_tasks.py': 1300,
+    'vwa/ui/quick_chorus.py': 1400,
+    'vwa/ui/quick_chorus_edits.py': 1700,
+    'vwa/ui/quick_delivery.py': 1750,
+    'vwa/ui/quick_mixdown.py': 1400,
+    'vwa/ui/quick_support.py': 2100,
+    'vwa/ui/quick_tuning.py': 2150,
+    'vwa/ui/quick_tuning_edits.py': 1700,
+    'vwa/ui/quick_tuning_phrases.py': 1050,
+    'vwa/ui/quick_tuning_review.py': 1600,
+    'vwa/ui/quick_tuning_studio.py': 1300,
+    'quick_ui/ChorusPitchLane.qml': 1500,
+    'quick_ui/Main.qml': 1250,
+    'quick_ui/MixdownEq.qml': 850,
+    'quick_ui/TuningArrangement.qml': 950,
+    'quick_ui/TuningInspectorPane.qml': 1100,
+    'quick_ui/TuningTimeline.qml': 1950,
+}
 
 
 def test_file_size_ratchet():
-    offenders = []
+    sanity_offenders = []
+    ratchet_offenders = []
     targets = list(_iter_source_py())
     qml_dir = SRC / 'quick_ui'
     if qml_dir.is_dir():
@@ -253,9 +333,180 @@ def test_file_size_ratchet():
         rel = path.relative_to(SRC).as_posix()
         lines = len(_text(path).splitlines())
         if lines > MAX_SOURCE_FILE_LINES:
-            offenders.append(f'{rel}: {lines} lines > sanity limit {MAX_SOURCE_FILE_LINES}')
+            sanity_offenders.append(f'{rel}: {lines} lines > sanity limit {MAX_SOURCE_FILE_LINES}')
+            continue
+        default_limit = NEW_QML_MAX_LINES if path.suffix == '.qml' else NEW_PY_MAX_LINES
+        ceiling = OVERSIZED_SOURCE_CEILINGS.get(rel, default_limit)
+        if lines > ceiling:
+            ratchet_offenders.append(f'{rel}: {lines} lines > ceiling {ceiling}')
+    assert not sanity_offenders, 'Source file exceeds sanity limit: ' + ', '.join(sanity_offenders)
+    assert not ratchet_offenders, (
+        'Source file exceeds two-tier size ratchet (new .py <= 1000, new .qml <= 800; '
+        'split cohesive helpers/subcomponents instead of widening OVERSIZED_SOURCE_CEILINGS): '
+        + ', '.join(ratchet_offenders)
+    )
+
+
+_NAMEDTUPLE_PUBLIC_ATTRS = frozenset({'_replace', '_asdict', '_fields', '_make', '_field_defaults'})
+
+# Frozen per-file counts of cross-object private attribute access (`other._attr`).
+# Ceilings only move downward; expose a public method/property instead of widening this map.
+CROSS_OBJECT_PRIVATE_ATTR_CEILINGS = {
+    'vwa/analysis/transcription_quality.py': 1,
+    'vwa/analysis/vocal_analyzer.py': 3,
+    'vwa/app/compute_worker.py': 1,
+    'vwa/app/http_transfer.py': 1,
+    'vwa/app/process_control.py': 2,
+    'vwa/app/runtime_devices.py': 2,
+    'vwa/delivery/jizura_studio.py': 7,
+    'vwa/formats/libresvip_compat.py': 3,
+    'vwa/formats/vsqx_adapter.py': 4,
+    'vwa/formats/xml_engine.py': 1,
+    'vwa/mixdown/mixdown_realtime_service.py': 1,
+    'vwa/mixdown/mixdown_workspace_state.py': 2,
+    'vwa/preparation/pipeline.py': 1,
+    'vwa/state/task_actions_service.py': 1,
+    'vwa/tuning/curve_evaluator.py': 6,
+    'vwa/tuning/desktop_score.py': 3,
+    'vwa/tuning/tuning_pitch_layer.py': 1,
+    'vwa/tuning/tuning_score_edits.py': 3,
+    'vwa/tuning/tuning_timeline.py': 9,
+    'vwa/ui/quick_app.py': 1,
+    'vwa/ui/quick_bridge.py': 13,
+    'vwa/ui/quick_bridge_tasks.py': 2,
+    'vwa/ui/quick_chorus.py': 2,
+    'vwa/ui/quick_delivery.py': 1,
+    'vwa/ui/quick_feedback.py': 13,
+    'vwa/ui/quick_history.py': 9,
+    'vwa/ui/quick_mixdown.py': 1,
+    'vwa/ui/quick_mixdown_controls.py': 3,
+    'vwa/ui/quick_preparation_sources.py': 3,
+    'vwa/ui/quick_recovery.py': 2,
+    'vwa/ui/quick_render_diff.py': 5,
+    'vwa/ui/quick_song_workspace.py': 1,
+    'vwa/ui/quick_style_board.py': 23,
+    'vwa/ui/quick_support.py': 4,
+    'vwa/ui/quick_tuning.py': 4,
+    'vwa/ui/quick_tuning_canvas.py': 5,
+    'vwa/ui/quick_tuning_edits.py': 3,
+    'vwa/ui/quick_tuning_phrases.py': 82,
+    'vwa/ui/quick_tuning_review.py': 3,
+    'vwa/ui/quick_undo.py': 3,
+    'vwa/ui/quick_ux_hub.py': 13,
+}
+
+
+def test_cross_object_private_attr_ratchet():
+    """Freeze cross-object private attribute coupling (obj._attr outside self/cls/super/module)."""
+    offenders = []
+    for path in _iter_source_py():
+        nodes = _nodes(path)
+        imported_modules = set()
+        for imp in nodes[ast.Import]:
+            for alias in imp.names:
+                imported_modules.add(alias.asname or alias.name.split('.')[0])
+        for imp in nodes[ast.ImportFrom]:
+            for alias in imp.names:
+                bound = alias.asname or alias.name
+                if bound and not bound[0].isupper():
+                    imported_modules.add(bound)
+        hits = []
+        for attr_node in nodes[ast.Attribute]:
+            attr = attr_node.attr
+            if not attr.startswith('_') or (attr.startswith('__') and attr.endswith('__')):
+                continue
+            if attr in _NAMEDTUPLE_PUBLIC_ATTRS:
+                continue
+            val = attr_node.value
+            if isinstance(val, ast.Name) and (val.id in ('self', 'cls') or val.id in imported_modules):
+                continue
+            if isinstance(val, ast.Call) and isinstance(val.func, ast.Name) and val.func.id == 'super':
+                continue
+            hits.append(f'L{attr_node.lineno}:{ast.unparse(attr_node)}')
+        rel = path.relative_to(SRC).as_posix()
+        ceiling = CROSS_OBJECT_PRIVATE_ATTR_CEILINGS.get(rel, 0)
+        if len(hits) > ceiling:
+            sample = ', '.join(hits[:5])
+            offenders.append(f'{rel}: {len(hits)} > {ceiling} ({sample})')
     assert not offenders, (
-        'Source file exceeds sanity limit: ' + ', '.join(offenders)
+        'Cross-object private attribute coupling increased; expose a public method/property/protocol '
+        f'instead of reaching into other._private or widening CROSS_OBJECT_PRIVATE_ATTR_CEILINGS: {offenders}'
+    )
+
+
+_QML_COMMENT_OR_STR_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*[\s\S]*?\*/|//[^\n]*'
+)
+_QML_HEX_COLOR_RE = re.compile(r'["\']#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})["\']')
+_QML_NUMERIC_RADIUS_RE = re.compile(
+    r'\bradius\s*:\s*(?!0(?:\.0+)?(?:\s*(?:[;\n\r}]|$)))\d+(?:\.\d+)?\s*(?=[;\n\r}]|$)'
+)
+
+# Frozen non-core QML design-token exceptions (excluding core/ and VwaTheme/).
+# Ceilings only move downward; use VwaTheme semantic colors and VwaTheme.radius* tokens.
+QML_HEX_COLOR_CEILINGS = {
+    'ChorusPitchLane.qml': 2,
+    'TuningEmptyLauncher.qml': 7,
+    'TuningPhraseDirectory.qml': 2,
+    'UiCheckBox.qml': 2,
+    'VwaControls/Slider.qml': 2,
+    'YearRecapDialog.qml': 2,
+}
+
+QML_NUMERIC_RADIUS_CEILINGS = {
+    'ChorusCanvas.qml': 1,
+    'ChorusPitchLane.qml': 2,
+    'ChorusTimeline.qml': 2,
+    'MixdownInspectorPane.qml': 1,
+    'MixdownMeter.qml': 1,
+    'MixdownTrackDeck.qml': 1,
+    'ShellActivityIsland.qml': 1,
+    'ShellTopBar.qml': 1,
+    'SongHubPopover.qml': 1,
+    'TuningArrangement.qml': 1,
+    'TuningPhraseDirectory.qml': 1,
+    'TuningTimeline.qml': 6,
+    'UiToastStack.qml': 1,
+    'YearRecapDialog.qml': 2,
+}
+
+
+def _strip_qml_comments(text: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token.startswith(('/*', '//')):
+            return '\n' * token.count('\n')
+        return token
+    return _QML_COMMENT_OR_STR_RE.sub(_repl, text)
+
+
+def test_qml_design_token_ratchet():
+    """Enforce VwaTheme color and radius tokens in non-core QML files (downward-only ceilings)."""
+    qml_dir = SRC / 'quick_ui'
+    if not qml_dir.is_dir():
+        return
+    hex_offenders = []
+    radius_offenders = []
+    for path in sorted(qml_dir.rglob('*.qml')):
+        rel = path.relative_to(qml_dir).as_posix()
+        if rel.startswith(('core/', 'VwaTheme/')):
+            continue
+        cleaned = _strip_qml_comments(_text(path))
+        hex_hits = _QML_HEX_COLOR_RE.findall(cleaned)
+        hex_ceiling = QML_HEX_COLOR_CEILINGS.get(rel, 0)
+        if len(hex_hits) > hex_ceiling:
+            hex_offenders.append(f'{rel}: {len(hex_hits)} > {hex_ceiling} ({hex_hits[:4]})')
+        radius_hits = _QML_NUMERIC_RADIUS_RE.findall(cleaned)
+        radius_ceiling = QML_NUMERIC_RADIUS_CEILINGS.get(rel, 0)
+        if len(radius_hits) > radius_ceiling:
+            radius_offenders.append(f'{rel}: {len(radius_hits)} > {radius_ceiling}')
+    assert not hex_offenders, (
+        'Hardcoded #hex color literal outside core/ and VwaTheme/; bind semantic VwaTheme color tokens '
+        f'instead of widening QML_HEX_COLOR_CEILINGS: {hex_offenders}'
+    )
+    assert not radius_offenders, (
+        'Hardcoded numeric radius literal outside core/ and VwaTheme/; bind VwaTheme.radius* tokens '
+        f'(or 0 / width / 2 expressions) instead of widening QML_NUMERIC_RADIUS_CEILINGS: {radius_offenders}'
     )
 
 
@@ -826,6 +1077,8 @@ def _run_guards():
     test_no_eager_heavy_imports_in_ui_and_mdx()
     test_chorus_cache_never_inside_src()
     test_file_size_ratchet()
+    test_cross_object_private_attr_ratchet()
+    test_qml_design_token_ratchet()
     test_no_bare_temporary_directory()
     test_all_tests_import_existing_vwa_symbols()
     test_no_unguarded_open_url_from_local_file()
