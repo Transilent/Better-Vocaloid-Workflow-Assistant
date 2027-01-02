@@ -862,6 +862,43 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     def styleBoard(self):
         return self._style_board
 
+    # Public collaborator facade for PhraseDirectory, QuickStyleBoard, and QuickBridge
+    active_track = property(lambda self: self._active)
+    display_source = property(lambda self: self._display_source)
+    editing_blocked = property(lambda self: self._editing_blocked)
+    preset_library = property(lambda self: self._library)
+    region_records = property(lambda self: self._regions)
+    selected_notes = property(lambda self: self._selected_notes)
+    selected_tracks = property(lambda self: tuple(self._selected))
+    tuning_options = property(lambda self: self._options)
+
+    def can_edit_regions(self): return self._can_edit_regions()
+    def commit_notes(self, changes, notice): return self._commit_notes(changes, notice)
+    def commit_regions(self, rows, notice): return self._commit_regions(rows, notice)
+    def flush_draft(self): return self._flush_draft()
+    def has_phrase_reference_audio(self): return self._resolve_phrase_audio_path() is not None
+    def is_review_ready(self): return self._review_ready()
+    def notify_review_blocked(self, text): return self._review_blocked(text)
+    def preset_entry(self, key): return self._presets.get(key)
+    def region_record(self, identity): return self._region(identity)
+    def report_error(self, error): self._error(error)
+    def review_tracks(self): return self._review_tracks()
+    def score_block_reason(self): return self._score_block()
+    def set_preset_catalog(self, snapshot): self._set_catalog(snapshot)
+
+    def clear_review_notice(self):
+        self._review_notice = ''
+        self.reviewFocusChanged.emit()
+
+    def load_project_path(self, path, job='', artifact=None, *, after_load=None):
+        return self._load(path, job, artifact, after_load=after_load)
+
+    def push_history_command(self, label, undo, redo, *, skip_initial_redo=False):
+        self._history.push_command(label, undo, redo, skip_initial_redo=skip_initial_redo)
+
+    def run_command(self, kind, label, work, finish, *, on_error=None):
+        return self._command(kind, label, work, finish, on_error=on_error)
+
     preparedStyleProfileChanged = Signal()
 
     @Property('QVariantMap', notify=preparedStyleProfileChanged)

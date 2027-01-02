@@ -27,6 +27,30 @@ _LOG = logging.getLogger(__name__)
 class QuickTuningStudioMixin:
     """Vertical controller slice extracted from quick_tuning.py."""
 
+    curve_worker = property(lambda self: self._curve_worker)
+    def studio_options(self, *, preview=False): return self._studio_options(preview=preview)
+    def has_unsaved_local_edits(self): return self._has_unsaved_local_edits()
+    def reference_pitch_series(self): return getattr(self, '_reference_step', None), self._reference_points
+    def curve_preview_status(self):
+        plot, expr = self._studio_plot or {}, self._studio_expression or {}
+        return {
+            'busy': bool(self._curve_worker.kind), 'hasStylePitch': bool(plot.get('style')),
+            'hasOriginalPitch': bool(plot.get('original')), 'hasLoudness': bool(expr.get('loudness')),
+            'hasTension': bool(expr.get('tension')), 'hasBreathiness': bool(expr.get('breathiness')),
+        }
+    def studio_export_state(self):
+        need = bool(self.project and (self.project.has_score_changes or self._regions or self._expression_gestures))
+        return (self._studio_options() if need else None), dict(self._studio_amounts), self._expression_gestures
+    def style_board_target(self):
+        picked, first, last = self.project, self._start, self._end
+        return {
+            'canApply': bool(picked and self._targets and not self._editing_blocked and not self._legacy),
+            'targetTitle': Path(self._display_source).name if picked else '',
+            'targetTracks': len(self._targets) if picked else 0,
+            'targetRange': f'{first:.2f}–{last:.2f} s' if picked and last > first else '',
+            'hasTargets': bool(self._targets),
+        }
+
     def has_prepared_style(self, identity):
         return bool(identity and any(row['id'] == identity for row in self._presets.values()))
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import getpass
 from pathlib import Path
 import platform
 import sys
@@ -29,8 +30,11 @@ from vwa.app.support_info import (
     build_structured_failure_title,
     compact_os_tag,
     feedback_category_for_failure,
+    infer_feedback_area,
+    infer_feedback_host,
+    normalize_feedback_backend,
 )
-from vwa.app.vwa_paths import effective_data_root
+from vwa.app.vwa_paths import LAYOUT, effective_data_root
 from vwa.state.task_store import format_size
 from vwa.ui.quick_work import WorkerLane
 
@@ -139,13 +143,72 @@ class QuickFeedbackBridge(QObject):
     def text(self, message: str) -> str:
         return tr(message)
 
+    def _install_mode(self) -> str:
+        return str(getattr(LAYOUT, 'mode', '') or '')
+
+    def _feedback_backend(self) -> str:
+        status = getattr(self._support.owner, 'shellStatus', None)
+        accel = str(status.get('accelerator') or '') if isinstance(status, dict) else ''
+        return normalize_feedback_backend(accel)
+
+    def _feedback_host(self) -> str:
+        owner = self._support.owner
+        loader = getattr(owner, 'loaded_panel', None)
+        tuning = loader('tuning') if callable(loader) else None
+        if tuning is not None:
+            view = getattr(tuning, 'view', None)
+            if isinstance(view, dict):
+                fmt = str(view.get('format') or '')
+                if fmt:
+                    return infer_feedback_host(
+                        fmt, svp_version='sv2_native' if view.get('sv2Native') else 'sv1_compat'
+                    )
+        prep = getattr(owner, 'preparation', None)
+        if isinstance(prep, dict):
+            fmts = prep.get('project_formats') or ()
+            if fmts:
+                return infer_feedback_host(str(fmts[0]), svp_version=str(prep.get('svp_version') or ''))
+        return ''
+
+    def _active_area(self, issue: dict | None = None) -> str:
+        raw_route = getattr(self._support.owner, 'route', '')
+        route = raw_route if isinstance(raw_route, str) else ''
+        if isinstance(issue, dict) and issue:
+            return infer_feedback_area(
+                route=str(issue.get('route') or route),
+                kind=str(issue.get('kind') or ''),
+                phase=str(issue.get('phase') or ''),
+            )
+        return infer_feedback_area(route=route)
+
+    def _issue_private_terms(self) -> list[str]:
+        terms = [Path.home().name]
+        try:
+            terms.append(getpass.getuser())
+        except OSError:
+            pass
+        owner = self._support.owner
+        songs = getattr(owner, 'songs', None)
+        current = getattr(songs, 'current', None)
+        draft = getattr(owner, 'preparation', None)
+        names = [
+            current.get('title', '') if isinstance(current, dict) else '',
+            Path(draft.get('music_path', '')).name if isinstance(draft, dict) and draft.get('music_path') else '',
+        ]
+        terms.extend(name for name in names if name)
+        terms.extend(Path(name).stem for name in names if name)
+        return terms
+
+    def _open_url(self, url: str) -> None:
+        self._support._open_external_url(url)
+
     def _build_env_summary(self) -> str:
         windows = sys.getwindowsversion() if sys.platform == 'win32' else None
         system = (f'Windows {11 if windows.build >= 22000 else 10} (build {windows.build})'
                   if windows else platform.platform())
-        install = self._support._install_mode()
-        backend = self._support._feedback_backend() or 'cpu'
-        host = self._support._feedback_host() or '-'
+        install = self._install_mode()
+        backend = self._feedback_backend() or 'cpu'
+        host = self._feedback_host() or '-'
         return '\n'.join((
             f'VWA: {self._support.version} ({install})',
             f'Qt Quick: {qVersion()}',
@@ -168,7 +231,7 @@ class QuickFeedbackBridge(QObject):
             op_id=self._dialog['op'],
             error_code=self._dialog['code'],
             title=self._dialog['title'],
-            extra_terms=self._support._issue_private_terms(),
+            extra_terms=self._issue_private_terms(),
         )
 
     def _open_with_context(
@@ -189,13 +252,13 @@ class QuickFeedbackBridge(QObject):
             category=cat,
             title=str(title or '').strip()[:140],
             source=str(source or 'app_settings'),
-            area=self._support._active_area(issue),
+            area=self._active_area(issue),
             code=str((issue or {}).get('code') or ''),
             op=str((issue or {}).get('id') or ''),
             version=str(self._support.version or ''),
-            backend=self._support._feedback_backend(),
-            host=self._support._feedback_host(),
-            install=self._support._install_mode(),
+            backend=self._feedback_backend(),
+            host=self._feedback_host(),
+            install=self._install_mode(),
             os=compact_os_tag(),
             lang=str(self._support.state.values.get('ui_language') or ''),
             attachBundle=True,
@@ -220,7 +283,7 @@ class QuickFeedbackBridge(QObject):
         category = feedback_category_for_failure(
             issue.get('kind', ''), issue.get('phase', ''), issue.get('code', '')
         )
-        title = build_structured_failure_title(issue, extra_terms=self._support._issue_private_terms())
+        title = build_structured_failure_title(issue, extra_terms=self._issue_private_terms())
         self._open_with_context(category=category, title=title, source=source, issue=issue)
 
     @Slot()
@@ -458,7 +521,7 @@ class QuickFeedbackBridge(QObject):
     @Slot()
     def openWebFallback(self):
         url = str(self._dialog.get('fallbackUrl') or '').strip() or self._prefilled_web_url()
-        self._support._open_external_url(url)
+        self._open_url(url)
 
     @Slot()
     @Slot(bool)
@@ -542,13 +605,13 @@ class QuickFeedbackBridge(QObject):
     def openTrackUrl(self, ticket_id: str):
         url = self._store.track_url_for(ticket_id) or str(self._dialog.get('submittedTrackUrl') or '')
         if url:
-            self._support._open_external_url(url)
+            self._open_url(url)
 
     @Slot(str)
     def openGithubIssue(self, url: str):
         clean = str(url or '').strip()
         if clean.startswith('https://github.com/'):
-            self._support._open_external_url(clean)
+            self._open_url(clean)
 
     @Slot(str)
     def removeLocalTicket(self, ticket_id: str):
@@ -597,4 +660,4 @@ class QuickFeedbackBridge(QObject):
         elif hint == 'open_diagnostics':
             self._support.showDiagnostics()
         else:
-            self._support._open_external_url(FEEDBACK_BASE_URL)
+            self._open_url(FEEDBACK_BASE_URL)

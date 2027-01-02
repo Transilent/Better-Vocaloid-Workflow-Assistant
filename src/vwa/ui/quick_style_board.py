@@ -27,10 +27,10 @@ class QuickStyleBoard(QObject):
         super().__init__(tuning)
         from vwa.tuning.style_authoring import structure_templates
 
-        self.tuning, self.library = tuning, tuning._library
+        self.tuning, self.library = tuning, tuning.preset_library
         self.worker = WorkerLane(self, 'vwa-style-board', needs_scipy=True, journal=getattr(tuning.worker, '_journal', None))
-        if hasattr(tuning.parent(), '_observe_lane'):
-            tuning.parent()._observe_lane(self.worker)
+        if hasattr(tuning.parent(), 'observe_lane'):
+            tuning.parent().observe_lane(self.worker)
         self._factory_templates = {row['id']: row for row in structure_templates()}
         self._board_name = self._board_tags = self._board_notice = ''
         self._board_sources, self._board_rows = [], []
@@ -73,7 +73,7 @@ class QuickStyleBoard(QObject):
         baseline_draft = self._board_mix(include_overrides=False)
         draft = self._board_mix(include_overrides=True)
         picked = self.tuning.project
-        first, last = self.tuning._start, self.tuning._end
+        target = self.tuning.style_board_target()
         return {
             'name': self._board_name, 'tags': self._board_tags, 'notice': self._board_notice,
             'sources': [{
@@ -88,10 +88,10 @@ class QuickStyleBoard(QObject):
             'features': self._features_map(draft),
             'learnedCurves': self._mix_learned_curves(),
             'timbrePreview': {channel: structure_preview(draft, channel)['note'] for channel in TIMBRE_CHANNELS},
-            'canApply': bool(picked and self.tuning._targets and not self.tuning._editing_blocked and not self.tuning._legacy),
-            'targetTitle': Path(self.tuning._display_source).name if picked else '',
-            'targetTracks': len(self.tuning._targets) if picked else 0,
-            'targetRange': f'{first:.2f}–{last:.2f} s' if picked and last > first else '',
+            'canApply': target['canApply'],
+            'targetTitle': target['targetTitle'],
+            'targetTracks': target['targetTracks'],
+            'targetRange': target['targetRange'],
             'hasProject': bool(picked), 'busy': bool(self.worker.kind),
         }
 
@@ -108,7 +108,7 @@ class QuickStyleBoard(QObject):
         if snapshot is None:
             self.tuning.refresh_presets()
             return
-        self.tuning._set_catalog(snapshot)
+        self.tuning.set_preset_catalog(snapshot)
 
     def update_library_rows(self, snapshot):
         try:
@@ -230,9 +230,9 @@ class QuickStyleBoard(QObject):
             ] if inputs else []
         return mixed
 
-    @staticmethod
-    def _summarize_draft(draft, curves):
-        f = QuickStyleBoard._features_map(draft)
+    @classmethod
+    def _summarize_draft(cls, draft, curves):
+        f = cls._features_map(draft)
         parts = []
         if abs(f['onset']) >= 2:
             parts.append(f"起音 {int(round(f['onset'])):+d}¢")
@@ -602,7 +602,7 @@ class QuickStyleBoard(QObject):
         audio_ref = self.tuning.studioReference
         audio_path = Path(audio_ref) if audio_ref and Path(audio_ref).is_file() else None
         try:
-            options = None if audio_path else self.tuning._studio_options()
+            options = None if audio_path else self.tuning.studio_options()
         except (ValueError, OSError):
             options = None
         self._board_name = str(name or '')
@@ -650,8 +650,8 @@ class QuickStyleBoard(QObject):
 
     @Slot()
     def distillSelection(self):
-        if self.tuning._phrases.current:
-            self.tuning._phrases.distill()
+        if self.tuning.phrases.current:
+            self.tuning.phrases.distill()
         else:
             self.addBoardSelection()
 
@@ -675,9 +675,9 @@ class QuickStyleBoard(QObject):
             return
         path, sha, track, span = seed
         if span[1] <= span[0]:
-            span = self.tuning._left, self.tuning._left + self.tuning._span
+            span = self.tuning.viewportStart, self.tuning.viewportStart + self.tuning.viewportSpan
         try:
-            options = self.tuning._studio_options()
+            options = self.tuning.studio_options()
         except (ValueError, OSError):
             options = None
         self._measure_board_source(Path(path), None, Path(path).stem + ' · ' + tr('当前唱段'), sha, track, span, options)
@@ -699,9 +699,11 @@ class QuickStyleBoard(QObject):
         from vwa.tuning.style_authoring import make_structure_recipe
 
         names = self._board_name.strip()[:80]
-        if not names or self.worker.kind or (apply and (not self.tuning._can_edit_regions() or not self.tuning._targets)):
+        if not names or self.worker.kind or (
+            apply and (not self.tuning.can_edit_regions() or not self.tuning.style_board_target()['hasTargets'])
+        ):
             return
-        target = (self.tuning._display_source, self.tuning.project.sha256) if apply else None
+        target = (self.tuning.display_source, self.tuning.project.sha256) if apply else None
         draft = self._board_mix()
         original = self._board_document
         keep_original = original and not self._board_overrides and any(
@@ -745,8 +747,8 @@ class QuickStyleBoard(QObject):
             self._board_notice = tr('已保存唱腔风格。')
             self.refreshBoardLibrary(snapshot)
             self.styleSaved.emit(f"{document['id']}@{document['version']}")
-            if (target and self.tuning._can_edit_regions()
-                    and target == (self.tuning._display_source, self.tuning.project.sha256)):
+            if (target and self.tuning.can_edit_regions()
+                    and target == (self.tuning.display_source, self.tuning.project.sha256)):
                 self.applyBoardStyle(document['id'], document['version'])
 
         self._board_command('style-save', '正在保存唱腔风格…',

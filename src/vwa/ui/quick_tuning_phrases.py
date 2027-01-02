@@ -72,7 +72,7 @@ class PhraseDirectory(QObject):
         tuning.reviewAudioChanged.connect(self.changed)
         tuning.regionsChanged.connect(self.changed)
         tuning.studioCurvesChanged.connect(self.changed)
-        tuning._curve_worker.changed.connect(self.changed)
+        tuning.curve_worker.changed.connect(self.changed)
         tuning.selectionChanged.connect(self.follow)
         tuning.changed.connect(self.track_changed)
         tuning.changed.connect(self.changed)
@@ -85,14 +85,14 @@ class PhraseDirectory(QObject):
         self.refresh()
 
     def track_changed(self):
-        if self.track != self.tuning._active:
+        if self.track != self.tuning.active_track:
             self.refresh()
 
     @property
     def voice(self):
         if not self.tuning.project:
             return 'lead'
-        return next((voice for voice, track in self.tuning._review_tracks().items()
+        return next((voice for voice, track in self.tuning.review_tracks().items()
                      if track == self.track), 'lead')
 
     @property
@@ -105,8 +105,8 @@ class PhraseDirectory(QObject):
 
     def refresh(self):
         owner = self.tuning
-        reset = self.track != owner._active or not self.track
-        self.track = owner._active
+        reset = self.track != owner.active_track or not self.track
+        self.track = owner.active_track
         if not owner.project or not self.track:
             self.items = ()
             self.selected.clear()
@@ -151,8 +151,8 @@ class PhraseDirectory(QObject):
         if not self.tuning.project:
             return {}
         result = {}
-        for voice, track in self.tuning._review_tracks().items():
-            recipe = next((r['recipe'] for r in self.tuning._regions
+        for voice, track in self.tuning.review_tracks().items():
+            recipe = next((r['recipe'] for r in self.tuning.region_records
                            if r['track_id'] == track and r['recipe'].get('base')), None)
             if recipe:
                 result[voice] = 'soft' if recipe['source'] == 'blend' else self._card(recipe)
@@ -165,7 +165,7 @@ class PhraseDirectory(QObject):
         if not self.current:
             return {}
         p = self.current
-        recipe = next((r['recipe'] for r in self.tuning._regions if r['track_id'] == self.track
+        recipe = next((r['recipe'] for r in self.tuning.region_records if r['track_id'] == self.track
                        and r['recipe']['start'] <= p.start < r['recipe']['end']), None)
         if not recipe:
             return {}
@@ -183,7 +183,7 @@ class PhraseDirectory(QObject):
 
     @Property(bool, notify=changed)
     def hasReferenceAudio(self):
-        return self.tuning._resolve_phrase_audio_path() is not None
+        return self.tuning.has_phrase_reference_audio()
 
     @Property(str, notify=changed)
     def lookupNotice(self):
@@ -193,7 +193,7 @@ class PhraseDirectory(QObject):
     def hasBackingTrack(self):
         if not self.tuning.project:
             return False
-        review_tracks = self.tuning._review_tracks()
+        review_tracks = self.tuning.review_tracks()
         if 'backing' in review_tracks:
             return True
         return len(self.tuning.tracks) >= 2
@@ -273,7 +273,7 @@ class PhraseDirectory(QObject):
         fmt = str(owner.project.project.get('format') or '').lower()
         sv2 = bool(owner.project.snapshot.score.geometry[1].sv2) if fmt == 'svp' and getattr(owner.project.snapshot, 'score', None) else None
         caps = inspect_project_capabilities(owner.project.snapshot.data, fmt, sv2_native=sv2)
-        opts = owner._options
+        opts = owner.tuning_options
         rows = []
         for feat_key, zh_label, opt_key in _FEATURE_LABELS:
             if feat_key == 'pitch':
@@ -296,26 +296,16 @@ class PhraseDirectory(QObject):
 
     @Property('QVariantMap', notify=changed)
     def curvePreviewStatus(self):
-        owner = self.tuning
-        plot = owner._studio_plot or {}
-        expr = owner._studio_expression or {}
-        return {
-            'busy': bool(owner._curve_worker.kind),
-            'hasStylePitch': bool(plot.get('style')),
-            'hasOriginalPitch': bool(plot.get('original')),
-            'hasLoudness': bool(expr.get('loudness')),
-            'hasTension': bool(expr.get('tension')),
-            'hasBreathiness': bool(expr.get('breathiness')),
-        }
+        return self.tuning.curve_preview_status()
 
     @Property(str, notify=changed)
     def expressionDensity(self):
-        return str(self.tuning._options.get('expression_density', 'editable'))
+        return str(self.tuning.tuning_options.get('expression_density', 'editable'))
 
     @Slot(str, bool)
     def setReferenceChannel(self, key, enabled):
         owner = self.tuning
-        if not owner.project or owner._editing_blocked:
+        if not owner.project or owner.editing_blocked:
             return
         if key == 'export_pitch':
             owner.setStylePitch(bool(enabled))
@@ -326,7 +316,7 @@ class PhraseDirectory(QObject):
 
     @Slot(str)
     def setExpressionDensity(self, density):
-        if density in ('editable', 'dense') and self.tuning.project and not self.tuning._editing_blocked:
+        if density in ('editable', 'dense') and self.tuning.project and not self.tuning.editing_blocked:
             self.tuning.setTuningOption('expression_density', density)
             self.tuning.refreshCurvePreviewNow()
             self.changed.emit()
@@ -387,12 +377,12 @@ class PhraseDirectory(QObject):
             has_ref = bool(p.lyric_display and p.source_tier != 'acoustic_fallback'
                            and _words(score_text) != _words(p.lyric_display))
             region = next((r for r in regions if r['start'] < p.end and r['end'] > p.start), None)
-            if region and owner._region(region['id'])['recipe'].get('base'):
+            if region and owner.region_record(region['id'])['recipe'].get('base'):
                 region = None
             is_custom = region is not None
             label = region['label'] if region else tr('继承底色')
             style_color = region.get('color', '#7c6cf6') if region else ''
-            if region and region['style'] == 'none' and owner._region(region['id'])['recipe'].get('source') == 'reference':
+            if region and region['style'] == 'none' and owner.region_record(region['id'])['recipe'].get('source') == 'reference':
                 label = tr('紧贴当前原唱')
                 style_color = '#4f8ef7'
             results.append(dict(number=i, selected=i in self.selected, start=p.start, end=p.end,
@@ -406,8 +396,7 @@ class PhraseDirectory(QObject):
     def select(self, index, extend=False, toggle=False):
         if self.tuning.worker.kind or not 0 <= index < len(self.items):
             return
-        self.tuning._review_notice = ''
-        self.tuning.reviewFocusChanged.emit()
+        self.tuning.clear_review_notice()
         if extend:
             self.selected = set(range(min(self.anchor, index), max(self.anchor, index) + 1))
         elif toggle:
@@ -428,8 +417,7 @@ class PhraseDirectory(QObject):
     def toggleSelect(self, index):
         if self.tuning.worker.kind or not 0 <= index < len(self.items):
             return
-        self.tuning._review_notice = ''
-        self.tuning.reviewFocusChanged.emit()
+        self.tuning.clear_review_notice()
         if index in self.selected:
             if len(self.selected) > 1:
                 self.selected.remove(index)
@@ -486,7 +474,7 @@ class PhraseDirectory(QObject):
 
     def follow(self):
         self.track_changed()
-        keys = self.tuning._selected_notes
+        keys = self.tuning.selected_notes
         if keys and self.current and keys[-1] not in self.current.note_ids:
             for i, p in enumerate(self.items):
                 if keys[-1] in p.note_ids:
@@ -518,8 +506,8 @@ class PhraseDirectory(QObject):
 
         if not job:
             done(None)
-        elif not owner._command('phrases', '正在保存乐句…', work, done):
-            owner._review_blocked(tr('请等待任务完成并处理草稿后再修正。'))
+        elif not owner.run_command('phrases', '正在保存乐句…', work, done):
+            owner.notify_review_blocked(tr('请等待任务完成并处理草稿后再修正。'))
 
     def can_realign(self, batch):
         if not batch['rows'] or batch['scopeMode'] != 'track' or batch.get('batchKind') != 'replace':
@@ -562,7 +550,7 @@ class PhraseDirectory(QObject):
                            replace(p, start=cut, phrase_id=f'{p.phrase_id}@{cut}',
                                    note_ids=p.note_ids[j:], lyric_display=text[pos:])]
         else:
-            return self.tuning._review_blocked(tr('无法在此处拆分或合并乐句。'))
+            return self.tuning.notify_review_blocked(tr('无法在此处拆分或合并乐句。'))
         self._save(rows)
 
     @Slot(str)
@@ -577,7 +565,7 @@ class PhraseDirectory(QObject):
             if ids:
                 owner.selectNotes(ids)
         elif scope == 'from_note' and self.current:
-            if len(owner._selected_notes) != 1:
+            if len(owner.selected_notes) != 1:
                 ids = [k for k in self.current.note_ids if k in owner.project.notes]
                 if ids:
                     owner.selectNote(ids[0])
@@ -586,7 +574,7 @@ class PhraseDirectory(QObject):
     def attachReferenceLyrics(self, text):
         raw = str(text or '').strip()
         if not raw or not self.tuning.project:
-            self.tuning._review_blocked(tr('请先输入或搜索歌词。'))
+            self.tuning.notify_review_blocked(tr('请先输入或搜索歌词。'))
             return False
         ref = self.lookup if (self.lookup and self.lookup.display_text.strip() == raw) else None
         if ref is None:
@@ -599,11 +587,11 @@ class PhraseDirectory(QObject):
     @Slot()
     def clearSelectedStyles(self):
         owner = self.tuning
-        if not owner._can_edit_regions() or not self.selected:
+        if not owner.can_edit_regions() or not self.selected:
             return
         spans = [(self.items[i].start, self.items[i].end) for i in sorted(self.selected) if 0 <= i < len(self.items)]
         kept = []
-        for r in owner._regions:
+        for r in owner.region_records:
             if r['track_id'] != self.track or r['recipe'].get('base'):
                 kept.append(r)
                 continue
@@ -611,8 +599,8 @@ class PhraseDirectory(QObject):
             if any(rec['start'] < b and rec['end'] > a for a, b in spans):
                 continue
             kept.append(r)
-        if len(kept) != len(owner._regions):
-            owner._commit_regions(kept, '已恢复选中乐句继承底色，可撤销。')
+        if len(kept) != len(owner.region_records):
+            owner.commit_regions(kept, '已恢复选中乐句继承底色，可撤销。')
             owner.refreshCurvePreviewNow()
 
     @Slot(str)
@@ -644,7 +632,7 @@ class PhraseDirectory(QObject):
             if songs is not None:
                 if not songs:
                     self._lookup_notice = tr('未找到歌曲，可试试「歌名 + 歌手」或直接粘贴歌词。')
-                    self.tuning._review_blocked(self._lookup_notice)
+                    self.tuning.notify_review_blocked(self._lookup_notice)
                 self.songsFound.emit(songs)
             if fetched is not None:
                 self.lookup = fetched
@@ -665,18 +653,18 @@ class PhraseDirectory(QObject):
                                    else tr('未能搜索歌词，请检查网络或直接粘贴歌词。'))
             self.changed.emit()
 
-        if not self.tuning._command('lyrics', '正在查找歌曲版本…', work, done, on_error=on_fail):
+        if not self.tuning.run_command('lyrics', '正在查找歌曲版本…', work, done, on_error=on_fail):
             self._lookup_notice = tr('当前有其他调音操作正在进行，请稍后再搜词。')
             self.changed.emit()
 
     def target_pitch(self, start, end, fallback=None):
         owner = self.tuning
-        step = getattr(owner, '_reference_step', None)
+        step, points = owner.reference_pitch_series()
         center = None
-        if step and owner._reference_points:
+        if step and points:
             left = max(0, int(start / step))
             samples = [p[1] if p else float('nan')
-                       for p in owner._reference_points[left:int(end / step) + 1]]
+                       for p in points[left:int(end / step) + 1]]
             center = note_body_median_pitch(samples, step, start - left * step, end - left * step)['median']
         if center is None:
             if fallback is None:
@@ -688,13 +676,13 @@ class PhraseDirectory(QObject):
     @Slot(str, result=bool)
     def action(self, name):
         owner = self.tuning
-        keys = owner._selected_notes
+        keys = owner.selected_notes
         if not keys:
-            return owner._review_blocked(tr('请先选择音符。'))
-        if not owner._review_ready():
+            return owner.notify_review_blocked(tr('请先选择音符。'))
+        if not owner.is_review_ready():
             return False
-        if reason := owner._score_block():
-            return owner._review_blocked(tr(reason))
+        if reason := owner.score_block_reason():
+            return owner.notify_review_blocked(tr(reason))
         try:
             if name == 'merge':
                 if len(keys) == 1:
@@ -711,16 +699,15 @@ class PhraseDirectory(QObject):
                 changes = {k: {'pitch': self.target_pitch(notes[k]['start'], notes[k]['end'])} for k in keys}
                 if all(notes[k]['pitch'] == change['pitch'] for k, change in changes.items()):
                     raise ValueError(tr('已对齐原唱音高。'))
-                ok = owner._commit_notes(changes, '已对齐原唱音高。')
+                ok = owner.commit_notes(changes, '已对齐原唱音高。')
             else:
                 ok = owner.transposeSelectedNotes(int(name))
             if not ok:
                 raise ValueError(owner.message if owner.state == 'failed' else tr('工程受保护或修正无法无损写入。'))
-            owner._review_notice = ''
-            owner.reviewFocusChanged.emit()
+            owner.clear_review_notice()
             return True
         except (ValueError, KeyError, StopIteration) as error:
-            return owner._review_blocked(tr(str(error)) or tr('请先选择音符。'))
+            return owner.notify_review_blocked(tr(str(error)) or tr('请先选择音符。'))
 
     @staticmethod
     def _format_phrase_ranges(ordered):
@@ -752,8 +739,8 @@ class PhraseDirectory(QObject):
             previous = i
         board = owner.styleBoard
         if board.worker.kind:
-            return owner._review_blocked(tr('请等待任务完成并处理草稿后再修正。'))
-        stem = Path(owner._display_source).stem
+            return owner.notify_review_blocked(tr('请等待任务完成并处理草稿后再修正。'))
+        stem = Path(owner.display_source).stem
         if custom_name:
             name = custom_name
         elif len(ordered) == 1:
@@ -776,13 +763,13 @@ class PhraseDirectory(QObject):
     @Slot(str, 'QVariantMap')
     def apply(self, scope, settings):
         owner = self.tuning
-        if not owner._can_edit_regions() or not self.current:
-            return owner._review_blocked(tr('请先选择乐句。'))
+        if not owner.can_edit_regions() or not self.current:
+            return owner.notify_review_blocked(tr('请先选择乐句。'))
         if scope == 'copy':
-            source = next((r['recipe'] for r in owner._regions if r['track_id'] == self.track
+            source = next((r['recipe'] for r in owner.region_records if r['track_id'] == self.track
                            and r['recipe']['start'] <= self.current.start < r['recipe']['end']), None)
             if not source:
-                return owner._review_blocked(tr('请先为当前乐句设置风格。'))
+                return owner.notify_review_blocked(tr('请先为当前乐句设置风格。'))
             self.clipboard = {k: v for k, v in source.items() if k not in ('track_index', 'start', 'end')}
             self.clipboard['base'] = False
             self.changed.emit()
@@ -800,19 +787,19 @@ class PhraseDirectory(QObject):
             brush.update(preset=card, pitch=source == 'reference' or style_catalog.style_pitch_default(card))
             self._apply_regions(scope, brush)
         else:
-            row = owner._presets.get(card)
+            row = owner.preset_entry(card)
             if not row:
-                return owner._review_blocked(tr('请选择一种风格。'))
+                return owner.notify_review_blocked(tr('请选择一种风格。'))
 
             def work(stop, send):
-                return freeze_recipe(owner._library.get_snapshot(row['id'], row['version'])['raw'])
+                return freeze_recipe(owner.preset_library.get_snapshot(row['id'], row['version'])['raw'])
 
             def finish(recipe):
                 from vwa.tuning.style_patch import recipe_has_pitch
                 brush.update(preset='none', pitch=recipe_has_pitch(recipe), style_recipe=recipe)
                 self._apply_regions(scope, brush)
 
-            owner._command('style', '正在更新唱腔风格库…', work, finish)
+            owner.run_command('style', '正在更新唱腔风格库…', work, finish)
 
     @Property(bool, notify=changed)
     def canPaste(self):
@@ -822,9 +809,9 @@ class PhraseDirectory(QObject):
         owner = self.tuning
         project = owner.project
         base = scope in ('lead', 'backing')
-        track = owner._review_tracks().get(scope) if base else self.track
+        track = owner.review_tracks().get(scope) if base else self.track
         if not track:
-            return owner._review_blocked(tr('找不到对应的工程声部。'))
+            return owner.notify_review_blocked(tr('找不到对应的工程声部。'))
         spans = [(project.minimum, project.maximum)] if base else [
             (self.items[i].start, self.items[i].end) for i in sorted(self.selected)]
         try:
@@ -832,20 +819,19 @@ class PhraseDirectory(QObject):
             if not all(additions):
                 raise ValueError(tr('请先选择音符。'))
             if base:
-                kept = [r for r in owner._regions if r['track_id'] != track or not r['recipe'].get('base')]
+                kept = [r for r in owner.region_records if r['track_id'] != track or not r['recipe'].get('base')]
                 rows = project.overlay_regions(additions, kept)
             else:
-                rows = project.overlay_regions(owner._regions, additions)
-            if track not in owner._selected:
+                rows = project.overlay_regions(owner.region_records, additions)
+            if track not in owner.selected_tracks:
                 owner.toggleTrack(track)
-            if brush.get('source') != 'style' and owner._studio_reference and not owner._studio_reference_reason():
+            if brush.get('source') != 'style' and owner.studioReference and not owner.studioReferenceReason:
                 owner.setStudioModeKey('reference')
-            owner._commit_regions(rows, '已更新片段唱腔风格，可撤销。')
+            owner.commit_regions(rows, '已更新片段唱腔风格，可撤销。')
             owner.refreshCurvePreviewNow()
-            owner._review_notice = ''
-            owner.reviewFocusChanged.emit()
+            owner.clear_review_notice()
         except (ValueError, KeyError, TypeError) as error:
-            owner._review_blocked(tr(str(error)))
+            owner.notify_review_blocked(tr(str(error)))
 
     @Slot(str)
     def handoff(self, host):
@@ -853,10 +839,10 @@ class PhraseDirectory(QObject):
         if not owner.project or owner.worker.kind:
             return
         if host == 'folder':
-            self._open(host, Path(owner.lastExportPath or owner._display_source))
+            self._open(host, Path(owner.lastExportPath or owner.display_source))
             return
-        source = Path(owner._display_source or owner.project.project['path']).resolve()
-        if owner._has_unsaved_local_edits():
+        source = Path(owner.display_source or owner.project.project['path']).resolve()
+        if owner.has_unsaved_local_edits():
             owner.saveStudioProjectInPlace(after_save=lambda target: self._open(host, target))
             return
         self._open(host, source)
@@ -902,9 +888,9 @@ class PhraseDirectory(QObject):
         def finish(path):
             owner.state = 'ready'
             if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(str(path)))):
-                owner._review_blocked(tr('系统未能打开工程。请先安装对应的虚拟歌手软件。'))
+                owner.notify_review_blocked(tr('系统未能打开工程。请先安装对应的虚拟歌手软件。'))
 
-        owner._command('handoff', '正在导出虚拟歌手工程…', work, finish)
+        owner.run_command('handoff', '正在导出虚拟歌手工程…', work, finish)
 
     @Slot('QVariantMap', result='QVariantMap')
     def previewHarmony(self, options):
@@ -934,23 +920,22 @@ class PhraseDirectory(QObject):
         from vwa.tuning.tuning_workflow import export_current_project
 
         owner = self.tuning
-        if not owner._can_edit_regions() or not self.previewHarmony(options).get('note_count'):
+        if not owner.can_edit_regions() or not self.previewHarmony(options).get('note_count'):
             return False
-        if not owner._flush_draft():
+        if not owner.flush_draft():
             _LOG.warning('Draft cache flush failed before generateHarmony; continuing with live in-memory state')
         project, job, artifact = owner.project, owner.job, owner.artifact
-        source = Path(owner._display_source or project.snapshot.path)
+        source = Path(owner.display_source or project.snapshot.path)
         path = source.with_name(f'{source.stem}-Harmony-{uuid4().hex[:8]}{source.suffix}')
         index = project.tracks[self.track]['index']
         positions = {n['id']: i for i, n in enumerate(self.notes())}
         groups = [[positions[k] for k in p.note_ids if k in positions] for p in self.items]
         selected = sorted(self.selected)
         try:
-            export = owner._studio_options() if project.has_score_changes or owner._regions or owner._expression_gestures else None
+            export, amounts, gestures = owner.studio_export_state()
         except ValueError as error:
-            owner._error(error)
+            owner.report_error(error)
             return False
-        amounts, gestures = dict(owner._studio_amounts), owner._expression_gestures
 
         def work(stop, send):
             staged = path.with_name(f'.vwa-{uuid4().hex}{path.suffix}')
@@ -986,16 +971,16 @@ class PhraseDirectory(QObject):
                                               job=job or None, source=str(source))
 
             def undo():
-                owner._load(str(source), job, artifact, after_load=lambda: record(source))
+                owner.load_project_path(str(source), job, artifact, after_load=lambda: record(source))
 
             def loaded():
                 owner.focusTrack(next(key for key, row in owner.project.tracks.items() if row['index'] == number))
-                owner._history.push_command(tr('生成和声轨'), undo,
-                                            lambda: owner._load(str(path), job), skip_initial_redo=True)
+                owner.push_history_command(tr('生成和声轨'), undo,
+                                           lambda: owner.load_project_path(str(path), job), skip_initial_redo=True)
                 record(path)
                 owner.changed.emit()
 
             owner.state = 'ready'
-            owner._load(str(path), job, after_load=loaded)
+            owner.load_project_path(str(path), job, after_load=loaded)
 
-        return owner._command('harmony', '生成和声轨', work, finish)
+        return owner.run_command('harmony', '生成和声轨', work, finish)

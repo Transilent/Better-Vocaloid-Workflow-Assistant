@@ -49,14 +49,21 @@ _ACTIVITY_LABELS = {
     'project-convert-inspect': '读取虚拟歌手工程',
     'project-convert-run': '互转虚拟歌手工程', 'component-remove': '卸载组件',
 }
-
-
 _TASK_STATE_FILTERS = frozenset(('all', 'done', 'pending', 'failed', 'running'))
 _TASK_SORTS = frozenset(('recent', 'title'))
 _PENDING_TASK_STATES = frozenset(('ready', 'partial', 'paused', 'cancelled', 'interrupted'))
 _COMPONENT_CATEGORIES = ('separation', 'lyrics', 'analysis', 'delivery', 'runtime')
-
-
+# Declarative cancel-dispatch table: (exact_set_or_prefix_tuple, is_prefix, handler).
+_CANCEL_HANDLERS = (
+    (frozenset(('component',)), False, lambda b, _l: b.cancelOperation()),
+    (frozenset(('preparation',)), False, lambda b, _l: b.cancelPreparation()),
+    (frozenset(('update-download',)), False, lambda b, _l: b.support.cancelUpdate()),
+    (('delivery-', 'style-board-'), True, lambda _b, lane: lane.cancel()),
+    (('chorus-',), True, lambda b, _l: b.chorus.cancel()),
+    (('convert-', 'project-convert-'), True, lambda b, _l: b.converter.cancel()),
+    (('tuning-',), True, lambda b, _l: b.tuning.cancel()),
+    (frozenset(('mixdown-export', 'mixdown-install', 'mixdown-support-probe')), False, lambda b, _l: b.mixdown.cancel()),
+)
 from vwa.ui.quick_models import RowsModel
 
 
@@ -330,7 +337,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             signal.connect(self._schedule_task_safety)
             signal.connect(self._refresh_support_activity)
 
-    def _observe_lane(self, lane):
+    def observe_lane(self, lane):
         self._activities.append(lane)
         lane.activityChanged.connect(self._refresh_activity)
 
@@ -371,7 +378,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         panel.feedback.ticketsChanged.connect(self.shellFeedbackChanged)
         QTimer.singleShot(0, self.shellFeedbackChanged.emit)
         for lane in (panel.storage_lane, panel.preset_lane, panel.inspect_lane, panel.discovery, panel.audio_probe_lane):
-            self._observe_lane(lane)
+            self.observe_lane(lane)
         self._quiet_lanes.extend((panel.inspect_lane, panel.discovery))
         return panel
 
@@ -594,11 +601,11 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def _mixdown(self):
         from vwa.ui.quick_mixdown import QuickMixdown
         panel = QuickMixdown(self, self._mixdown_work)
-        self._observe_lane(panel.audio_release_lane)
+        self.observe_lane(panel.audio_release_lane)
         self._quiet_lanes.append(panel.audio_release_lane)
         self._observe_panel(panel.viewChanged, panel.tracksChanged)
         panel.viewChanged.connect(self._mix_transport_changed)
-        self._observe_lane(panel.support_lane)
+        self.observe_lane(panel.support_lane)
         self._recovery.attach_mixdown(panel)
         self._observe_recent('mixdown', panel)
         return panel
@@ -610,7 +617,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         panel.mixdownHandoffReady.connect(self._open_chorus_mixdown)
         self._observe_panel(panel.tracksChanged, panel.worker.changed)
         panel.changed.connect(self.shellStatusChanged)
-        self._observe_lane(panel.worker)
+        self.observe_lane(panel.worker)
         self._recovery.attach_chorus(panel)
         self._observe_recent('chorus', panel)
         return panel
@@ -622,7 +629,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         panel.tuningHandoffRequested.connect(self._open_converted_in_tuning)
         panel.chorusScoreHandoffRequested.connect(self._open_converted_in_chorus)
         self._observe_panel(panel.worker.changed)
-        self._observe_lane(panel.worker)
+        self.observe_lane(panel.worker)
         self._observe_recent('converter', panel)
         return panel
 
@@ -659,6 +666,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         # closing. Only operations initiated by the user need the exit choice.
         return any(lane.kind for lane in self._activities if lane not in self._quiet_lanes)
 
+    def _finalize_support_update(self, support):
+        return support._finalize_pending_update_apply()
+
     def _refresh_activity(self):
         # Quiet reads (task scan/detail, catalog, log, discovery) must not keep the
         # 1s taskbar pulse alive; still emit so UI bindings always see the change.
@@ -670,7 +680,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         self.operationActivityChanged.emit()
         if not self.hasActiveOperations and self._exit_when_idle and not self._closed:
             if self._pending_update_apply and (support := self.loaded_panel('support')) is not None:
-                if not support._finalize_pending_update_apply():
+                if not self._finalize_support_update(support):
                     self._exit_when_idle = False
             else:
                 self.closeReady.emit()
@@ -701,24 +711,12 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             kind = row['kind']
             if not _can_cancel(kind) or row['cancelling']:
                 return
-            if kind == 'component':
-                self.cancelOperation()
-            elif kind == 'preparation':
-                self.cancelPreparation()
-            elif kind == 'update-download':
-                self._support.cancelUpdate()
-            elif kind.startswith(('delivery-', 'style-board-')):
-                lane.cancel()
-            elif kind.startswith('chorus-'):
-                self._chorus.cancel()
-            elif kind.startswith(('convert-', 'project-convert-')):
-                self._converter.cancel()
-            elif kind.startswith('tuning-'):
-                self._tuning.cancel()
-            elif kind in ('mixdown-export', 'mixdown-install', 'mixdown-support-probe'):
-                self._mixdown.cancel()
-            else:
-                lane.cancel()
+            handler = next(
+                (fn for keys, is_prefix, fn in _CANCEL_HANDLERS
+                 if (kind.startswith(keys) if is_prefix else kind in keys)),
+                lambda _b, active_lane: active_lane.cancel(),
+            )
+            handler(self, lane)
             return
 
     @Property('QVariantList', notify=operationActivityChanged)
@@ -1128,9 +1126,9 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         chorus = self.loaded_panel('chorus')
         support = self.loaded_panel('support')
         mix = mixdown.view if mixdown is not None else {}
+        chorus_view = chorus.view if chorus is not None else {}
         startup = support.state if support is not None else None
-        pending_reviews = (sum(1 for index, review in enumerate(chorus._suggestions)
-                               if review.review and index not in chorus._resolved) if chorus is not None else 0)
+        pending_reviews = len(chorus_view.get('issues') or ())
         accel = self._shell_accelerator()
         return {
             'catalogLoaded': self.state.rows_runtime is not None,
@@ -1145,7 +1143,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             'mixPlaying': bool(mix.get('playing')),
             'mixLoading': bool(mix.get('loading')),
             'chorusDirty': bool(chorus is not None and chorus.dirty),
-            'chorusPlaying': bool(chorus is not None and chorus._intent),
+            'chorusPlaying': bool(chorus_view.get('playing')),
             'chorusReviews': pending_reviews,
             'updateReadyInSession': bool(startup and startup.silent_download_state == 'ready'
                                          and startup.update_plan is not None and not startup.recovered_pending),
@@ -1167,7 +1165,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     @Slot()
     def pauseBackgroundChorus(self):
         panel = self.loaded_panel('chorus')
-        if panel is not None and panel._intent:
+        if panel is not None and panel.view.get('playing'):
             panel.togglePlay()
 
     @Slot(result='QVariantMap')
@@ -1177,7 +1175,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         mix = self.loaded_panel('mixdown')
         if mix is not None and mix.view.get('playing'):
             pos_ms = max(0, int(mix.position or 0))
-            dur_ms = max(0, int(mix._state.duration or mix.view.get('duration') or 0))
+            dur_ms = max(0, int(mix.view.get('duration') or 0))
             return {
                 'active': True,
                 'kind': 'mixdown',
@@ -1187,7 +1185,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                 'fraction': min(1.0, max(0.0, pos_ms / dur_ms)) if dur_ms > 0 else 0.0,
             }
         chorus = self.loaded_panel('chorus')
-        if chorus is not None and chorus._intent:
+        if chorus is not None and chorus.view.get('playing'):
             pos_s = max(0.0, float(chorus.position or 0.0))
             proj = getattr(chorus, 'project', None)
             dur_s = max(0.0, float(getattr(proj, 'end', 0.0) or 0.0))
@@ -1207,12 +1205,12 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         frac = min(1.0, max(0.0, float(fraction)))
         mix = self.loaded_panel('mixdown')
         if mix is not None and mix.view.get('playing'):
-            dur_ms = max(0, int(mix._state.duration or mix.view.get('duration') or 0))
+            dur_ms = max(0, int(mix.view.get('duration') or 0))
             if dur_ms > 0 and hasattr(mix, 'seek'):
                 mix.seek(int(round(frac * dur_ms)))
             return
         chorus = self.loaded_panel('chorus')
-        if chorus is not None and chorus._intent:
+        if chorus is not None and chorus.view.get('playing'):
             proj = getattr(chorus, 'project', None)
             dur_s = max(0.0, float(getattr(proj, 'end', 0.0) or 0.0))
             if dur_s > 0 and hasattr(chorus, 'seek'):
@@ -1603,7 +1601,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             ok = False
         if (tn := self.loaded_panel('tuning')) is not None:
             try:
-                if not tn._flush_draft():
+                if not tn.flush_draft():
                     ok = False
             except Exception:
                 ok = False
@@ -1655,7 +1653,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
                 lane.cancel()
         if not self.hasActiveOperations and not self.mixPreviewLoading:
             if self._pending_update_apply and (support := self.loaded_panel('support')) is not None:
-                if not support._finalize_pending_update_apply():
+                if not self._finalize_support_update(support):
                     self._exit_when_idle = False
                     return False
                 return True
@@ -1668,7 +1666,7 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         if self._pending_update_apply and (support := self.loaded_panel('support')) is not None:
             self._preparation_writes.flush(SHUTDOWN_TIMEOUT)
             support.flushSettings(SHUTDOWN_TIMEOUT)
-            support._finalize_pending_update_apply()
+            self._finalize_support_update(support)
             return False
         return True
 

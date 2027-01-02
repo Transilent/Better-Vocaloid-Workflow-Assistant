@@ -1,9 +1,11 @@
 """Qt UX hub for global MRU recent items and window-level smart file routing."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import os
 from pathlib import Path
+from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Property, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QKeySequence
@@ -100,6 +102,98 @@ def _to_local_path(value) -> str:
     if text.startswith('file://'):
         return strip_extended_prefix(QUrl(text).toLocalFile())
     return text
+
+
+@dataclass(frozen=True)
+class _DropRouteRule:
+    target_id: str
+    route: str
+    dispatch: Callable[[Any, list[str], Any], None]
+    recent_kind: str = ''
+    guard_panel: str = ''
+    check_dirty: bool = False
+    dirty_toast: str = ''
+    busy_toast: str = ''
+
+
+def _import_chorus_audio_and_score(bridge: Any, audio_paths: list[str], score_path: str) -> None:
+    chorus = bridge.chorus
+    if not audio_paths:
+        if score_path:
+            from vwa.ui.quick_runtime import local_file_url
+            chorus.importScore(local_file_url(score_path))
+        return
+    if score_path:
+        pending = {'done': False}
+
+        def _after_audio():
+            if pending['done'] or getattr(chorus.worker, 'kind', ''):
+                return
+            pending['done'] = True
+            try:
+                chorus.worker.changed.disconnect(_after_audio)
+            except (RuntimeError, TypeError):
+                pass
+            if not getattr(chorus, '_closed', False):
+                from vwa.ui.quick_runtime import local_file_url
+                chorus.importScore(local_file_url(score_path))
+
+        chorus.worker.changed.connect(_after_audio)
+    from vwa.ui.quick_runtime import local_file_url
+    chorus.importAudio('vocal', [local_file_url(p) for p in audio_paths])
+
+
+def _dispatch_chorus_audio(bridge: Any, clean: list[str], _first_url: Any) -> None:
+    from vwa.ui.quick_runtime import local_file_url
+    bridge.chorus.importAudio('vocal', [local_file_url(p) for p in clean])
+
+
+def _dispatch_chorus_audio_and_score(bridge: Any, clean: list[str], _first_url: Any) -> None:
+    audio_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.AUDIO_EXTS]
+    midi_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.MIDI_EXTS]
+    _import_chorus_audio_and_score(bridge, audio_paths, midi_paths[0] if midi_paths else '')
+
+
+def _dispatch_chorus_score(bridge: Any, clean: list[str], _first_url: Any) -> None:
+    from vwa.ui.quick_runtime import local_file_url
+    midi_or_proj = next(
+        (p for p in clean if Path(p).suffix.lower() in (recent_items.MIDI_EXTS | recent_items.VOCAL_PROJECT_EXTS)),
+        clean[0],
+    )
+    bridge.chorus.importScore(local_file_url(midi_or_proj))
+
+
+_CHORUS_BUSY_MSG = '修音工作台正在处理，请稍候再试'
+_CHORUS_DIRTY_MSG = '修音工作台有未保存修改，请先保存或放弃后再打开其他工程'
+_DROP_ROUTE_RULES: tuple[_DropRouteRule, ...] = (
+    _DropRouteRule('style_import', 'tuning_workshop', lambda b, _c, u: b.tuning.styleBoard.importBoardStyle(u)),
+    _DropRouteRule(
+        'chorus_project', 'chorus', lambda b, _c, u: b.chorus.openProject(u, False),
+        recent_kind='chorus', guard_panel='chorus', check_dirty=True,
+        dirty_toast=_CHORUS_DIRTY_MSG, busy_toast=_CHORUS_BUSY_MSG,
+    ),
+    _DropRouteRule(
+        'chorus_audio', 'chorus', _dispatch_chorus_audio,
+        guard_panel='chorus', busy_toast=_CHORUS_BUSY_MSG,
+    ),
+    _DropRouteRule(
+        'chorus_audio_and_score', 'chorus', _dispatch_chorus_audio_and_score,
+        guard_panel='chorus', busy_toast=_CHORUS_BUSY_MSG,
+    ),
+    _DropRouteRule(
+        'chorus_score', 'chorus', _dispatch_chorus_score,
+        guard_panel='chorus', busy_toast=_CHORUS_BUSY_MSG,
+    ),
+    _DropRouteRule('tuning_project', 'tuning', lambda b, _c, u: b.tuning.chooseProject(u), recent_kind='tuning'),
+    _DropRouteRule(
+        'convert_project', 'project_convert', lambda b, _c, u: b.converter.loadSource(u),
+        recent_kind='project_convert', guard_panel='converter', busy_toast='工程互转正在处理，请稍候再试',
+    ),
+    _DropRouteRule('prep_audio', 'processing', lambda b, c, _u: b.acceptPreparationFiles(c), recent_kind='preparation'),
+    _DropRouteRule('mixdown_vocal', 'audio_mixdown', lambda b, _c, u: b.mixdown.chooseSource('vocal-1', u), recent_kind='mixdown'),
+    _DropRouteRule('video_source', 'video_mixdown', lambda b, _c, u: b.delivery.pick('video_path', u), recent_kind='video'),
+)
+_DROP_ROUTE_BY_ID: dict[str, _DropRouteRule] = {rule.target_id: rule for rule in _DROP_ROUTE_RULES}
 
 
 class QuickUxHub(QObject):
@@ -348,7 +442,7 @@ class QuickUxHub(QObject):
         url = local_file_url(local)
         k = str(kind or '').strip()
         if k == 'chorus':
-            chorus = self._bridge._chorus
+            chorus = self._bridge.chorus
             if getattr(chorus, 'dirty', False):
                 self._bridge.navigate('chorus')
                 self._bridge.pushToast(tr('真人人声修音有未保存修改，请先保存或放弃后再打开其他工程'), 'warning')
@@ -361,9 +455,9 @@ class QuickUxHub(QObject):
             chorus.openProject(url, False)
         elif k == 'tuning':
             self._bridge.navigate('tuning', skip_song_apply=True)
-            self._bridge._tuning.chooseProject(url)
+            self._bridge.tuning.chooseProject(url)
         elif k == 'project_convert':
-            conv = self._bridge._converter
+            conv = self._bridge.converter
             if getattr(getattr(conv, 'worker', None), 'kind', ''):
                 self._bridge.navigate('project_convert')
                 self._bridge.pushToast(tr('格式互转正在处理，请稍候再试'), 'warning')
@@ -372,7 +466,7 @@ class QuickUxHub(QObject):
             conv.loadSource(url)
         elif k == 'mixdown':
             self._bridge.navigate('audio_mixdown', skip_song_apply=True)
-            self._bridge._mixdown.chooseSource('vocal-1', url)
+            self._bridge.mixdown.chooseSource('vocal-1', url)
         elif k == 'video':
             self._bridge.navigate('video_mixdown', skip_song_apply=True)
             self._bridge.delivery.pick('video_path', url)
@@ -402,112 +496,32 @@ class QuickUxHub(QObject):
         return info
 
     def _import_chorus_audio_and_score(self, audio_paths: list[str], score_path: str):
-        chorus = self._bridge._chorus
-        if not audio_paths:
-            if score_path:
-                from vwa.ui.quick_runtime import local_file_url
-                chorus.importScore(local_file_url(score_path))
-            return
-        if score_path:
-            pending = {'done': False}
-
-            def _after_audio():
-                if pending['done'] or getattr(chorus.worker, 'kind', ''):
-                    return
-                pending['done'] = True
-                try:
-                    chorus.worker.changed.disconnect(_after_audio)
-                except (RuntimeError, TypeError):
-                    pass
-                if not getattr(chorus, '_closed', False):
-                    from vwa.ui.quick_runtime import local_file_url
-                    chorus.importScore(local_file_url(score_path))
-
-            chorus.worker.changed.connect(_after_audio)
-        from vwa.ui.quick_runtime import local_file_url
-        chorus.importAudio('vocal', [local_file_url(p) for p in audio_paths])
+        _import_chorus_audio_and_score(self._bridge, audio_paths, score_path)
 
     @Slot(str, 'QVariantList')
     def routeDroppedFiles(self, target_id, paths):
         clean = [p for p in (_to_local_path(v) for v in (paths or ())) if p and Path(p).is_file()]
         if not clean:
             return
+        rule = _DROP_ROUTE_BY_ID.get(str(target_id or '').strip())
+        if rule is None:
+            return
+        if rule.guard_panel:
+            panel = getattr(self._bridge, rule.guard_panel)
+            if rule.check_dirty and getattr(panel, 'dirty', False):
+                self._bridge.navigate(rule.route)
+                self._bridge.pushToast(rule.dirty_toast, 'warning')
+                return
+            if rule.busy_toast and getattr(getattr(panel, 'worker', None), 'kind', ''):
+                self._bridge.navigate(rule.route)
+                self._bridge.pushToast(rule.busy_toast, 'warning')
+                return
         from vwa.ui.quick_runtime import local_file_url
         first_url = local_file_url(clean[0])
-        tid = str(target_id or '').strip()
-        if tid == 'style_import':
-            self._bridge.navigate('tuning_workshop', skip_song_apply=True)
-            self._bridge.tuning.styleBoard.importBoardStyle(first_url)
-        elif tid == 'chorus_project':
-            chorus = self._bridge._chorus
-            if getattr(chorus, 'dirty', False):
-                self._bridge.navigate('chorus')
-                self._bridge.pushToast('修音工作台有未保存修改，请先保存或放弃后再打开其他工程', 'warning')
-                return
-            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
-                self._bridge.navigate('chorus')
-                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
-                return
-            self._bridge.navigate('chorus', skip_song_apply=True)
-            chorus.openProject(first_url, False)
-            self.recordRecent(clean[0], 'chorus')
-        elif tid == 'chorus_audio':
-            chorus = self._bridge._chorus
-            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
-                self._bridge.navigate('chorus')
-                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
-                return
-            self._bridge.navigate('chorus', skip_song_apply=True)
-            chorus.importAudio('vocal', [local_file_url(p) for p in clean])
-        elif tid == 'chorus_audio_and_score':
-            chorus = self._bridge._chorus
-            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
-                self._bridge.navigate('chorus')
-                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
-                return
-            audio_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.AUDIO_EXTS]
-            midi_paths = [p for p in clean if Path(p).suffix.lower() in recent_items.MIDI_EXTS]
-            self._bridge.navigate('chorus', skip_song_apply=True)
-            self._import_chorus_audio_and_score(audio_paths, midi_paths[0] if midi_paths else '')
-        elif tid == 'chorus_score':
-            chorus = self._bridge._chorus
-            if getattr(getattr(chorus, 'worker', None), 'kind', ''):
-                self._bridge.navigate('chorus')
-                self._bridge.pushToast('修音工作台正在处理，请稍候再试', 'warning')
-                return
-            midi_or_proj = next(
-                (p for p in clean if Path(p).suffix.lower() in (recent_items.MIDI_EXTS | recent_items.VOCAL_PROJECT_EXTS)),
-                clean[0],
-            )
-            self._bridge.navigate('chorus', skip_song_apply=True)
-            chorus.importScore(local_file_url(midi_or_proj))
-        elif tid == 'tuning_project':
-            self._bridge.navigate('tuning', skip_song_apply=True)
-            self._bridge._tuning.chooseProject(first_url)
-            self.recordRecent(clean[0], 'tuning')
-        elif tid == 'convert_project':
-            conv = self._bridge._converter
-            if getattr(getattr(conv, 'worker', None), 'kind', ''):
-                self._bridge.navigate('project_convert')
-                self._bridge.pushToast('工程互转正在处理，请稍候再试', 'warning')
-                return
-            self._bridge.navigate('project_convert', skip_song_apply=True)
-            conv.loadSource(first_url)
-            self.recordRecent(clean[0], 'project_convert')
-        elif tid == 'prep_audio':
-            self._bridge.navigate('processing', skip_song_apply=True)
-            self._bridge.acceptPreparationFiles(clean)
-            self.recordRecent(clean[0], 'preparation')
-        elif tid == 'mixdown_vocal':
-            self._bridge.navigate('audio_mixdown', skip_song_apply=True)
-            self._bridge._mixdown.chooseSource('vocal-1', first_url)
-            self.recordRecent(clean[0], 'mixdown')
-        elif tid == 'video_source':
-            self._bridge.navigate('video_mixdown', skip_song_apply=True)
-            self._bridge.delivery.pick('video_path', first_url)
-            self.recordRecent(clean[0], 'video')
-        else:
-            return
+        self._bridge.navigate(rule.route, skip_song_apply=True)
+        rule.dispatch(self._bridge, clean, first_url)
+        if rule.recent_kind:
+            self.recordRecent(clean[0], rule.recent_kind)
         self._bridge.pushToast(f'已导入：{Path(clean[0]).name}', 'success')
 
     # --- T3-M5: WASAPI device enumeration, hot-swap reconnect & multi-song prep queue ---
