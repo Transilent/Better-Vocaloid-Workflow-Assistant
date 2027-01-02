@@ -255,7 +255,15 @@ def _ace_curve(clip, channel=PITCH_CHANNEL):
         return None
     spans, total = [], 0
     for row in curves:
-        if not isinstance(row, dict) or row.get('type', 'data') != 'data':
+        if not isinstance(row, dict):
+            return None
+        kind = row.get('type', 'data')
+        if kind == 'anchor':
+            pts = row.get('points')
+            if pts is not None and (not isinstance(pts, list) or len(pts) > CURVE_LIMIT):
+                return None
+            continue
+        if kind != 'data':
             return None
         if (row.get('points') is not None or row.get('pointsVUV') is not None
                 or set(row) - {'type','offset','values','points','pointsVUV'}):
@@ -341,7 +349,7 @@ class _Layout:
         if type(version) is not int or not 0 < version < 10000:
             raise ValueError('ACEP / UFData 工程版本无效。')
         editable = (data['container'] in ('acep-json', 'acep-plain') and version == 9
-                    and type(project.get('versionRevision', 0)) is int and project.get('versionRevision', 0) == 0
+                    and type(project.get('versionRevision', 0)) is int and project.get('versionRevision', 0) >= 0
                     if native else version == 1)
         self.version = (('2 / ' if data['container'] == 'acep2' else 'JSON / ') if native else '') + str(version)
         self.notice = (ACE_HOME if editable else ACE_READ_ONLY) if native else UF_STYLE
@@ -401,7 +409,9 @@ class _Layout:
             max_end = -math.inf
             for i, (start, end, _, _, part) in enumerate(spans):
                 if start < max_end or (i + 1 < len(spans) and spans[i + 1][0] < end):
-                    part.protection = part.protection or ('ace_overlap', '重叠音符所在片段保持只读。')
+                    local_start = (start - part.offset) // BLICK
+                    local_end = (end - part.offset) // BLICK
+                    part.protected.append((local_start, local_end))
                 max_end = max(max_end, end)
             if not row.style_placements:
                 row.issues.setdefault('track.no_editable_clip', next((p.protection[1] for p in row.placements
@@ -455,6 +465,8 @@ def _native_pitch(original, grid, amount, *, neutral=0., limits=(-MAX_EDIT_SEMIT
     output = deepcopy(original)
     edited = 0
     for row in output:
+        if row.get('type', 'data') != 'data':
+            continue
         values = row['values']
         offset = row['offset']
         lo, hi = max(0, offset-start), min(len(grid), offset+len(values)-start)
@@ -478,14 +490,18 @@ def _native_pitch(original, grid, amount, *, neutral=0., limits=(-MAX_EDIT_SEMIT
                        'values':[round(float(new_values[i]),6) for i in run]})
     if not new and not edited:
         return None, 'no_native_pitch_delta', 0
-    if len(output) > CURVE_LIMIT or sum(len(row['values']) for row in output) > 2_000_000:
+    data_rows = [row for row in output if row.get('type', 'data') == 'data']
+    if len(output) > CURVE_LIMIT or sum(len(row['values']) for row in data_rows) > 2_000_000:
         return None, 'pitch_capacity', 0
     # Keep the original curve order if it was noncanonical and no new segment
     # is needed. New data could otherwise silently reorder that old topology.
-    if new and any(a['offset'] > b['offset'] for a,b in zip(original,original[1:])):
+    orig_data = [row for row in original if row.get('type', 'data') == 'data']
+    if new and any(a['offset'] > b['offset'] for a,b in zip(orig_data, orig_data[1:])):
         return None, 'ace_unsorted_original_pitch', 0
     if new:
-        output.sort(key=lambda row: row['offset'])
+        anchors = [row for row in output if row.get('type', 'data') != 'data']
+        data_rows.sort(key=lambda row: row['offset'])
+        output = anchors + data_rows
     return output, '', edited+len(new)
 
 
@@ -530,9 +546,11 @@ def blend_reference_expression(original, output, amounts):
                     else:
                         target['parameters'].pop(name)
                     continue
-                spans = sorted(old, key=lambda row: row['offset'])
+                spans = sorted((row for row in old if row.get('type', 'data') == 'data'), key=lambda row: row['offset'])
                 starts = [row['offset'] for row in spans]
                 for span in new:
+                    if span.get('type', 'data') != 'data':
+                        continue
                     for slot, value in enumerate(span['values']):
                         if value is None:
                             continue
@@ -600,6 +618,8 @@ def _ace_pitch_samples(curves, grid, _keys):
 
     values = np.zeros(len(grid), dtype=float)
     for row in curves:
+        if row.get('type', 'data') != 'data':
+            continue
         offset = row['offset']
         lo, hi = np.searchsorted(grid, [offset, offset + len(row['values'])])
         if lo < hi:

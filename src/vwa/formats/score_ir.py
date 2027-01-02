@@ -52,6 +52,8 @@ def score_note(track, placement, note, clock):
     flags = set()
     if protection := getattr(placement, 'protection', None):
         flags.update(('read_only', protection[0]))
+    if note_prot := getattr(placement, 'note_protections', {}).get(note.index):
+        flags.update(('read_only', note_prot[0]))
     if track.issues:
         flags.add('read_only')
     return ScoreNote(

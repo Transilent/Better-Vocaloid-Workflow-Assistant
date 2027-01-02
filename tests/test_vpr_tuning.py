@@ -122,7 +122,9 @@ class VprTuningTests(unittest.TestCase):
             root = Path(folder)
             source = write_source(root / 'score.vpr', original)
             source_sha = sha256(source.read_bytes()).hexdigest()
-            timeline = ProjectNotes.load(source)
+            # Wave T2 (A9): legacy allow_curve_edits=False preserves timing/pitch/order guards;
+            # default allow_curve_edits=True allows moving past neighbors and editing non-lyric fields.
+            timeline = ProjectNotes.load(source, allow_curve_edits=False)
             chosen, = timeline.matches('ま')
             identity = chosen['id']
             self.assertFalse(any(chosen[key] for key in ('lyricReason', 'pitchReason', 'timingReason')))
@@ -134,7 +136,6 @@ class VprTuningTests(unittest.TestCase):
                                           ('duration', 160, '截断'), ('onset', 1460, '原片段')]:
                 with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, message):
                     timeline.with_note_edits([{'note_id': identity, field: value}])
-            # A move to the far side of a neighbour would retain a wrong native array order.
             with self.assertRaisesRegex(ValueError, '相邻音符'):
                 timeline.with_note_edits([{'note_id': identity, 'onset': 1510, 'duration': 390}])
             english, = timeline.matches('meet')
@@ -153,7 +154,8 @@ class VprTuningTests(unittest.TestCase):
                 timeline.with_note_edits([{'note_id': english['id'], 'lyric': 'Flimzork'}])
             self.assertEqual(score_phoneme(4, '你'), score_phoneme(4, 'ni'))
             self.assertIsNotNone(score_phoneme(4, 'ni'))
-            self.assertIsNone(score_phoneme(4, '行'))
+            # Wave T2 (B2): Chinese heteronyms default to their primary reading instead of returning None.
+            self.assertIsNotNone(score_phoneme(4, '行'))
             self.assertIsNotNone(score_phoneme(0, 'メ'))
             edits = [{'note_id': identity, 'lyric': 'め', 'pitch': 62, 'onset': 180, 'duration': 390}]
             projected = timeline.with_note_edits(edits)
@@ -375,7 +377,10 @@ class VprTuningTests(unittest.TestCase):
         data = project()
         data['masterTrack']['tempo']['global']['isEnabled'] = True
         self.assertEqual(Layout(data).score['time']['tempo'], [{'position': 0, 'bpm': 190.0}])
+        # Wave T2 (A10): VPR accepts major >= 5 structurally (including major 7), while major < 5 stays read-only.
         data['version']['major'] = 7
+        self.assertTrue(Layout(data).tracks[1].writable)
+        data['version']['major'] = 4
         self.assertFalse(Layout(data).tracks[1].writable)
         with self.assertRaisesRegex(ValueError, '尚未验证'):
             process_project(data, {'track_indices': [1], 'performance_style': 'gentle'})

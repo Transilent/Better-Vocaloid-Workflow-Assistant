@@ -152,7 +152,7 @@ def selected_indices(data, options, *, layout=None):
         track = layout.tracks[index]
         if not track.writable:
             raise ValueError(f"演唱轨 {index + 1}：{track.reason}")
-        if track.style_only and options["expression_mode"] != "preserve":
+        if track.style_only and options["expression_mode"] == "retained":
             raise ValueError(GROUP_STYLE_ONLY)
     return list(indices)
 

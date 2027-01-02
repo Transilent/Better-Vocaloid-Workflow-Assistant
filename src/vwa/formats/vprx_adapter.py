@@ -28,8 +28,8 @@ class Layout(vpr.Layout):
 def read(source):
     data = vpr.read(source)
     version = data.get('version')
-    if not isinstance(version, dict) or type(version.get('major')) is not int or version['major'] != 7:
-        raise ValueError('VPRX 需要 VOCALOID7 工程。')
+    if not isinstance(version, dict) or type(version.get('major')) is not int or version['major'] < 7:
+        raise ValueError('VPRX 需要 VOCALOID7 及以上工程。')
     return data
 
 

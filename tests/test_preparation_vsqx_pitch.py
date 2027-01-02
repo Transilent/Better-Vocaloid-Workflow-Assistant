@@ -125,12 +125,15 @@ class PreparationVsqxPitchTests(unittest.TestCase):
             assert loaded.time_signature_list[0].numerator == 3
             assert [(n.start_pos, n.length, n.key_number, n.lyric) for n in loaded.track_list[0].note_list] == notes
             # The protected preparation output enters Tuning with the same playable clock.
+            # Wave T2 (A9): default allow_curve_edits=True allows timing edits, while explicit False preserves legacy guard.
             from vwa.tuning.tuning_timeline import ProjectNotes
             timeline = ProjectNotes.load(output)
             lead_note, = timeline.matches('好')
             assert abs(lead_note['start'] - 1.2) < 1e-10
             assert abs(lead_note['end'] - 2.3) < 1e-10
-            assert lead_note['drawReason'] == '' and lead_note['timingReason']
+            assert lead_note['drawReason'] == '' and lead_note['timingReason'] == ''
+            legacy_lead, = ProjectNotes.load(output, allow_curve_edits=False).matches('好')
+            assert legacy_lead['timingReason']
             assert file_hash(sidecar) == raw_hash and file_hash(lead) == receipt['native_sha256']['ustx']
             assert outputs_intact(job, request)
             original = output.read_bytes()

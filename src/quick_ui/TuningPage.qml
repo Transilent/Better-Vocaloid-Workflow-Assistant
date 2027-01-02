@@ -91,19 +91,12 @@ Rectangle {
     readonly property var reviewItems: controller.reviewItems
     property var protectionIssues: ({rows: [], truncated: false})
     readonly property var draftReview: editStatus.draftReview || ({})
-    function showDraftReview() {
-        if (visible && workspaceTab === 0 && draftReview.notes !== undefined && !draftDialog.visible)
-            draftDialog.open()
-    }
-    onDraftReviewChanged: Qt.callLater(showDraftReview)
     onVisibleChanged: {
         if (!visible) {
             if (lyrics) lyrics.close()
             quantizeOpen = false
-            if (draftDialog && draftDialog.visible) draftDialog.close()
             if (controller) controller.stopReviewAudio()
         }
-        Qt.callLater(showDraftReview)
     }
     function openLibrary() {
         if (controller.styleBoard) controller.styleBoard.refreshBoardLibrary()
@@ -304,6 +297,38 @@ Rectangle {
                 DawControls.Button { text: page.t("刷新同步"); onClicked: page.controller.syncExternal() }
             },
             Rectangle {
+                objectName: "tuningDraftRecoveryBanner"
+                visible: page.draftReview.notes !== undefined
+                Layout.fillWidth: true
+                Layout.preferredHeight: visible ? recoveryRow.implicitHeight + 14 : 0
+                color: page.theme.bgRaised
+                RowLayout {
+                    id: recoveryRow
+                    anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
+                    UiStatusDot { theme: page.theme; state: "info" }
+                    DawControls.Small {
+                        Layout.fillWidth: true; color: page.theme.text; wrapMode: Text.Wrap
+                        text: page.t("已恢复上次自动保存") + " · "
+                            + page.t("音符改动 {0} 项 · 曲线 {1} 段 · 唱段 {2} 处")
+                                .replace("{0}", page.draftReview.notes || 0)
+                                .replace("{1}", page.draftReview.curves || 0)
+                                .replace("{2}", page.draftReview.phrases || 0)
+                    }
+                    DawControls.Button {
+                        objectName: "tuningReviewOriginal"
+                        text: page.t("还原到磁盘原文件")
+                        onClicked: page.controller.resolveDraftRecovery(false)
+                    }
+                    DawControls.Button {
+                        objectName: "tuningRestoreDraft"
+                        primary: true
+                        text: page.t("知道了")
+                        onClicked: page.controller.resolveDraftRecovery(true)
+                    }
+                }
+                UiDivider { theme: page.theme; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+            },
+            Rectangle {
                 objectName: "tuningDraftConflictBanner"
                 visible: !!page.view.draftConflict
                 Layout.fillWidth: true
@@ -429,45 +454,9 @@ Rectangle {
         Component.onCompleted: setSource(Qt.resolvedUrl("PreparedStyleDialog.qml"), {theme: page.theme, actions: page.studio})
     }
 
-    UiDialog {
-        id: draftDialog
-        objectName: "tuningDraftReviewDialog"
-        theme: page.theme
-        width: Math.min(500, page.width - 32)
-        title: page.t("核对上次自动保存")
-        closePolicy: Popup.NoAutoClose
-        contentItem: ColumnLayout {
-            spacing: 10
-            DawControls.Small {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: page.t("上次编辑时程序意外退出。你可以继续自动保存的编辑，或先查看原工程。")
-            }
-            DawControls.Small {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: page.t("音符改动 {0} 项 · 曲线 {1} 段 · 唱段 {2} 处")
-                    .replace("{0}", page.draftReview.notes || 0).replace("{1}", page.draftReview.curves || 0)
-                    .replace("{2}", page.draftReview.phrases || 0)
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Item { Layout.fillWidth: true }
-                DawControls.Button {
-                    objectName: "tuningReviewOriginal"
-                    text: page.t("查看原工程")
-                    onClicked: { draftDialog.close(); page.controller.resolveDraftRecovery(false) }
-                }
-                DawControls.Button {
-                    objectName: "tuningRestoreDraft"
-                    text: page.t("继续上次编辑"); primary: true
-                    onClicked: { draftDialog.close(); page.controller.resolveDraftRecovery(true) }
-                }
-            }
-        }
-    }
-
     readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
     readonly property bool shortcutReady: page.visible && !page.textFocus
-        && !VwaTheme.hasActiveOverlay && !lyrics.opened && !draftDialog.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
+        && !VwaTheme.hasActiveOverlay && !lyrics.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
     Shortcut { sequence: "A"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
     Shortcut { sequence: "Q"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.scoreEditable && !page.view.busy; onActivated: page.quantizeOpen ? page.closeQuantize() : page.openQuantize() }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }

@@ -313,7 +313,7 @@ class ProjectNotes:
 
     @classmethod
     def load(cls, path, *, expected_sha256=None, review_job='', review_source=None, stop_check=None,
-             allow_curve_edits=False, snapshot=None, policy: EditPolicy | None = None):
+             allow_curve_edits=True, snapshot=None, policy: EditPolicy | None = None):
         path = Path(path).expanduser().resolve()
         snapshot = snapshot or read_source(path, stop_check=stop_check)
         if expected_sha256 and snapshot.sha256 != expected_sha256:
@@ -367,11 +367,16 @@ class ProjectNotes:
                 result.native_preview = apply_native(self.score_editor, self.snapshot.data, rows)
             else:
                 result.native_preview = self.snapshot.data
-            self._project_note_edits(result, rows)
-            if self.score_editor.allow_curve_edits:
+            if self.score_editor.allow_curve_edits and self.pitch_layer is not None:
                 result.pitch_layer = copy(self.pitch_layer)
-                result.pitch_layer.notes = self.pitch_layer.notes.copy()
+                base_notes = getattr(self.pitch_layer, '_base_notes', None)
+                if base_notes is None:
+                    base_notes = {k: v for k, v in self.pitch_layer.notes.items() if not k.startswith('ins_')}
+                    self.pitch_layer._base_notes = base_notes
+                result.pitch_layer.notes = base_notes.copy()
+                result.pitch_layer._base_notes = base_notes
                 result.pitch_layer.bind_inserts(self.score_editor, rows)
+            self._project_note_edits(result, rows)
         if strokes == self.pitch_strokes:
             sizes = self._stroke_sizes
             strokes = self.pitch_strokes
@@ -428,8 +433,6 @@ class ProjectNotes:
                 notes = [row for row in track_notes if row['id'] in identities]
         elif end > start:
             notes = self.visible((track,), start, end, limit=LYRIC_BATCH_LIMIT + 1)
-            if any(note['start'] < start - 1e-7 or note['end'] > end + 1e-7 for note in notes):
-                raise ValueError('选区切到了音符，请选中完整音符。')
         else:
             notes = list(track_notes[:LYRIC_BATCH_LIMIT + 1])
         if not notes:
@@ -684,31 +687,35 @@ class ProjectNotes:
         return region_settings([row['recipe'] for row in values])
 
     def rebase_regions(self, previous, rows):
-        """Keep every style attached to exactly the same set of native notes."""
+        """Recompute affected style region spans smoothly after note moves, resizes, splits, or deletes."""
         rebased = []
         for row in rows:
             track, recipe = row['track_id'], row['recipe']
             members = {note['id'] for note in previous.visible([track], recipe['start'], recipe['end'], limit=None)
                        if not note.get('readOnlyReason')}
-            if 'source' in recipe:
-                # Deleted notes cease to own a capsule. New notes within its
-                # boundaries (including split tails) inherit the phrase style.
-                members.intersection_update(self.notes)
-                members.update(n['id'] for n in self.visible([track], recipe['start'], recipe['end'], limit=None)
-                               if n['id'] not in previous.notes and not n.get('readOnlyReason'))
-                if not members:
-                    continue
+            members.intersection_update(self.notes)
+            members.update(n['id'] for n in self.visible([track], recipe['start'], recipe['end'], limit=None)
+                           if n['id'] not in previous.notes and not n.get('readOnlyReason'))
+            if not members:
+                continue
             start = min(self.notes[key]['start'] for key in members)
             end = max(self.notes[key]['end'] for key in members)
             brush = {key: value for key, value in recipe.items() if key not in ('start', 'end', 'track_index')}
             moved = self.region(track, start, end, brush, identity=row['id'])
-            now = {note['id'] for note in self.visible([track], start, end, limit=None)
-                   if not note.get('readOnlyReason')}
-            if now != members or moved is None:
-                raise ValueError('这个位置会改变风格片段包含的音符。请先调整相关风格片段。')
+            if moved is None:
+                continue
             rebased.append(moved)
-        self.verify_regions(rebased)
-        return rebased
+        if not rebased:
+            return []
+        try:
+            self.verify_regions(rebased)
+            return rebased
+        except ValueError:
+            # Resolve any overlaps created when a note moved across another region's span.
+            resolved = []
+            for item in rebased:
+                resolved = self.overlay_regions(resolved, [item])
+            return resolved
 
     def expand_legacy(self, data, fallback):
         indices = data.get('track_indices', [])

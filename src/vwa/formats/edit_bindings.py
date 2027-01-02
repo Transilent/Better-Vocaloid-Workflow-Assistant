@@ -103,7 +103,7 @@ def ace_container(data, fmt):
         type(ver) is int
         and ver == 9
         and type(project.get("versionRevision", 0)) is int
-        and project.get("versionRevision", 0) == 0
+        and project.get("versionRevision", 0) >= 0
         and data.get("container", "acep-plain") in ("acep-json", "acep-plain")
     )
 

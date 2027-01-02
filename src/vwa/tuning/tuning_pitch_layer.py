@@ -276,6 +276,11 @@ class PitchLayer:
         self.clock = self.native.clock
         placements = {(track.index, place.key): place for track in layout.tracks if track.writable
                       for place in track.style_placements}
+        if self.format == 'svp' and score.allow_curve_edits:
+            for track in layout.tracks:
+                for place in track.placements:
+                    if place.protection and place.protection[0] == 'track.group_shared':
+                        placements.setdefault((track.index, place.key), place)
         rows_by_track = {}
         for row in score.rows.values():
             rows_by_track.setdefault(row['track_index'], []).append(row)
@@ -293,7 +298,8 @@ class PitchLayer:
             part_key = row['track_index'], key
             part = placements.get(part_key)
             target = score.targets.get(identity)
-            if (part is None or row.get('read_only_reason') or identity in overlapping or not row['singing']
+            if (part is None or (row.get('read_only_reason') and identity not in score.shared_ids)
+                    or identity in overlapping or not row['singing']
                     or self.format in DIRECT_FORMATS and target is None):
                 continue
             if part_key not in groups:
@@ -717,6 +723,16 @@ def _apply_native_layer(base, output, format, spans, *, cancel):
     changes = []
     for path, batch in by_group.items():
         cancel()
+        if format == 'svp' and path[:1] == ('library',) and batch:
+            sample = batch[0]
+            group_key = sample.key
+            track = output['tracks'][sample.track]
+            ref = track['mainRef'] if group_key == 'main' else track['groups'][int(group_key.split(':')[1])]
+            gid = ref.get('groupID')
+            if gid:
+                slot = next((i for i, g in enumerate(output.get('library', ())) if g.get('uuid') == gid), None)
+                if slot is not None:
+                    path = ('library', slot)
         original, dest = _get(base, path), _get(output, path)
         batch.sort(key=lambda span: span.points[0][0])
         if format in TICK_FORMATS:

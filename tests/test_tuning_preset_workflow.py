@@ -636,14 +636,13 @@ class TuningPresetWorkflowTests(unittest.TestCase):
             document = make_document(
                 preserve_options(), 'candidate fixture', identifier='user.test.candidate')
 
-            pending = plan_application(document, info, {'vocal_tracks': [0]})
-            self.assertIsNone(pending['options'])
-            self.assertTrue(any('候选作为新基线' in item for item in pending['missing']))
+            # Wave T2 (A5): candidate_origin is passive provenance and no longer blocks preset plans.
+            opened = plan_application(document, info, {'vocal_tracks': [0]})
+            self.assertIsNotNone(opened['options'])
+            self.assertEqual(opened['missing'], [])
             self.assertNotIn('confirm_candidate_baseline',
                              json.dumps(document, ensure_ascii=False))
-            with self.assertRaises(PresetError) as caught:
-                validate_plan(pending)
-            self.assertEqual(caught.exception.code, 'plan_incomplete')
+            self.assertEqual(validate_plan(opened)['missing'], [])
 
             confirmed = plan_application(
                 document, info,

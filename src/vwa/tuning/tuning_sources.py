@@ -32,7 +32,7 @@ def all_standard_vpr(tracks, indices):
 
 
 def reference_controls(format, *, grouped=False, vpr_standard=False):
-    if format == 'svp' and not grouped:
+    if format == 'svp':
         return SVP_REFERENCE_CONTROLS
     if format not in NATIVE_REFERENCE_FORMATS:
         return ()
@@ -43,7 +43,7 @@ def reference_controls(format, *, grouped=False, vpr_standard=False):
 def source_reason(format, mode, *, grouped=False):
     if mode == 'preserve':
         return ''
-    if format == 'svp' and grouped:
+    if format == 'svp' and grouped and mode == 'retained':
         return GROUP_STYLE_ONLY
     if mode == 'calibrated':
         return NO_CALIBRATION

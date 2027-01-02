@@ -59,7 +59,8 @@ class VsqxTuningTests(unittest.TestCase):
             plot = project.pitch_layer.plot(rows, 0, 5, {})
             self.assertIn(rows[-1]['id'], {line['noteId'] for line in plot['original']})
             hold = rows[-1]
-            self.assertTrue(hold['lyricReason'] and hold['timingReason'])
+            # Wave T2 (A9): slurs ('-') are unlocked for pitch/timing edits in allow_curve_edits=True mode.
+            self.assertEqual(hold['timingReason'], '')
             edited = project.with_note_edits([{'note_id': hold['id'], 'pitch': 64}])
             self.assertEqual(edited.visible([track], 0, 5)[-1]['pitch'], 64)
             session = workflow.create_session(source, self.root / f'hold-{version}')
@@ -137,7 +138,7 @@ class VsqxTuningTests(unittest.TestCase):
                     stream.writeframes(b'\0\0' * 800)
                 before, audio_sha = file_hash(source), file_hash(wav)
                 baseline = workflow.read_project(source)
-                timeline = ProjectNotes.load(source)
+                timeline = ProjectNotes.load(source, allow_curve_edits=False)
                 self.assertEqual(timeline.project['format_version'], str(version))
                 chosen, = timeline.matches('ま')
                 protected, = timeline.matches('そ')
@@ -187,7 +188,7 @@ class VsqxTuningTests(unittest.TestCase):
             with self.subTest(version=version):
                 source = write_fixture(self.root / f'style-{version}.vsqx', version)
                 snap = workflow.read_source(source)
-                timeline = ProjectNotes.load(source)
+                timeline = ProjectNotes.load(source, allow_curve_edits=False)
                 chosen, = timeline.matches('ら')
                 start = chosen['start']
                 region = timeline.region(chosen['trackId'], start+.015, chosen['end']-.015,

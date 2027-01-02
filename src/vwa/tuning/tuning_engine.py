@@ -111,21 +111,19 @@ def _curve_changes(before,after,layout,indices):
 
 
 def _review_reference_offsets(data,indices,options):
-    """Relative reference mapping cannot infer an authored bias's baseline."""
+    """Inspect existing voice/note offsets as baseline bias (non-blocking)."""
     names=[('loudness' if name=='dynamics' else name) for name in REFERENCE if options['reference_'+name]]
-    conflicts=[]
+    offsets=[]
     for index in indices:
         track=data['tracks'][index]
         for name in names:
             key='param'+name[0].upper()+name[1:]
             if track.get('mainRef',{}).get('voice',{}).get(key,0)!=0:
-                conflicts.append({'track_index':index,'parameter':name,'location':'voice'})
+                offsets.append({'track_index':index,'parameter':name,'location':'voice'})
             for note_index,note in enumerate(track.get('mainGroup',{}).get('notes',[])):
                 if note.get('attributes',{}).get(key,0)!=0:
-                    conflicts.append({'track_index':index,'parameter':name,'location':'note','note_index':note_index})
-    if conflicts:
-        first=conflicts[0]
-        raise ValueError(f'第 {first["track_index"] + 1} 轨的所选项目已经调过。请选择保留原表现，或改选其他参考项目。')
+                    offsets.append({'track_index':index,'parameter':name,'location':'note','note_index':note_index})
+    return offsets
 
 
 def finalize_project(output,indices,mode,cancel,*,before=None,regions=()):
@@ -174,25 +172,51 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
             'source_content_sha256':source_sha,'semantic_model_used':False,'synthesized':False,'listened':False,
             'acoustic_improvement_verified':False,'expression_source_exclusive':True}
     primary={'status':'preserved','mode':mode};strength=options['dynamics_strength']
+    grouped_reference = False
     if mode=='reference':
         sources=sources_for(options,indices)
         if strength>0:
             progress('处理参数来源：'+mode)
-            view={'time':output['time'],'tracks':[output['tracks'][i] for i in indices],
-                  'version':output.get('version'), 'library':output.get('library', [])}
-            sources = [dict(source, track_index=i) for source, i in zip(sources, indices)]
             from vwa.tuning.vocal_expression import apply_project
             _review_reference_offsets(output,indices,options)
             timbre = tuple(name for name in ('tension','breathiness','voicing') if options['reference_'+name])
             if options['reference_mouth_opening']:
                 timbre += ('mouthOpening',)
-            transformed,primary=apply_project(view,sources,strength,cancel,
-                sv2_native=sv2_native, requested_features=requested_features,
-                dynamics=options['reference_dynamics'],
-                timbre=timbre, feature_cache=cache,density_mode=options['expression_density'],finalize=False,
-                phoneme_timing=options['reference_phoneme_timing'], auto_breath=options['reference_auto_breath'],
-                **({'pitch_bindings': [pitch_bindings.get(i) for i in indices]} if pitch_bindings else {}))
-            for index,track in zip(indices,transformed['tracks']):output['tracks'][index]=track
+            grouped_reference = any(layout.tracks[i].style_only for i in indices)
+            if grouped_reference:
+                ref_placements = []
+                ref_sources = []
+                ref_pitch_bindings = []
+                for source, i in zip(sources, indices):
+                    for p in layout.tracks[i].style_placements:
+                        ref_placements.append(p)
+                        ref_sources.append(dict(source, track_index=len(ref_sources)))
+                        if pitch_bindings:
+                            ref_pitch_bindings.append(pitch_bindings.get(i))
+                view={'time':output['time'],'tracks':[p.style_track(output) for p in ref_placements],
+                      'version':output.get('version'), 'library':[]}
+                transformed,primary=apply_project(view,ref_sources,strength,cancel,
+                    sv2_native=sv2_native, requested_features=requested_features,
+                    dynamics=options['reference_dynamics'],
+                    timbre=timbre, feature_cache=cache,density_mode=options['expression_density'],finalize=False,
+                    phoneme_timing=False, auto_breath=False,
+                    **({'pitch_bindings': ref_pitch_bindings} if pitch_bindings else {}))
+                for placement, styled in zip(ref_placements, transformed['tracks']):
+                    group = placement.group_in(output)
+                    for name, value in styled['mainGroup'].get('parameters', {}).items():
+                        if name in (*EXPRESSION, 'mouthOpening', 'pitchDelta'):
+                            group.setdefault('parameters', {})[name] = value
+            else:
+                view={'time':output['time'],'tracks':[output['tracks'][i] for i in indices],
+                      'version':output.get('version'), 'library':output.get('library', [])}
+                sources = [dict(source, track_index=i) for source, i in zip(sources, indices)]
+                transformed,primary=apply_project(view,sources,strength,cancel,
+                    sv2_native=sv2_native, requested_features=requested_features,
+                    dynamics=options['reference_dynamics'],
+                    timbre=timbre, feature_cache=cache,density_mode=options['expression_density'],finalize=False,
+                    phoneme_timing=options['reference_phoneme_timing'], auto_breath=options['reference_auto_breath'],
+                    **({'pitch_bindings': [pitch_bindings.get(i) for i in indices]} if pitch_bindings else {}))
+                for index,track in zip(indices,transformed['tracks']):output['tracks'][index]=track
         else:primary={'status':'not_selected','reason':'zero_strength','mode':mode,'strength':strength,
                       'tracks':[],'voicebank_calibrated':False}
     elif mode=='retained':
@@ -213,23 +237,28 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
         ('loudness' if name=='dynamics' else name) for name in REFERENCE if options['reference_'+name])
     if mode == 'reference' and options['reference_mouth_opening']:
         primary_controls += ('mouthOpening',)
-    details = dict(zip(indices, primary.get('tracks', []))) if mode == 'reference' else {}
+    details = dict(zip(indices, primary.get('tracks', []))) if (mode == 'reference' and not grouped_reference) else {}
     if mode!='preserve' and _protected(
-        data,indices,primary_controls,False,mode=='retained',reference_details=details
-    ) != _protected(output,indices,primary_controls,False,mode=='retained',reference_details=details):
+        data,indices,primary_controls,False,mode=='retained',layout=layout,reference_details=details
+    ) != _protected(output,indices,primary_controls,False,mode=='retained',layout=layout,reference_details=details):
         raise ValueError('参数来源处理改变了未选择的通道或工程对象，未提交。')
     replacements=[]
     for index in indices if primary_controls else ():
-        before=data['tracks'][index].get('mainGroup',{}).get('parameters',{})
-        after=output['tracks'][index].get('mainGroup',{}).get('parameters',{})
-        for name in primary_controls:
-            old,new=before.get(name),after.get(name)
-            if old!=new:
-                replacements.append({'track_index':index,'parameter':name,
-                    'before_sha256':digest(old),'after_sha256':digest(new),
-                    'points_before':len((old or {}).get('points',[]))//2,
-                    'points_after':len((new or {}).get('points',[]))//2,
-                    'operation':'explicit_primary_source_replacement','recoverable_from_input':True})
+        groups_before = ([p.group_in(data) for p in layout.tracks[index].style_placements]
+                         if layout.tracks[index].style_only else [data['tracks'][index].get('mainGroup',{})])
+        groups_after = ([p.group_in(output) for p in layout.tracks[index].style_placements]
+                        if layout.tracks[index].style_only else [output['tracks'][index].get('mainGroup',{})])
+        for gb, ga in zip(groups_before, groups_after):
+            before=gb.get('parameters',{})
+            after=ga.get('parameters',{})
+            for name in primary_controls:
+                old,new=before.get(name),after.get(name)
+                if old!=new:
+                    replacements.append({'track_index':index,'parameter':name,
+                        'before_sha256':digest(old),'after_sha256':digest(new),
+                        'points_before':len((old or {}).get('points',[]))//2,
+                        'points_after':len((new or {}).get('points',[]))//2,
+                        'operation':'explicit_primary_source_replacement','recoverable_from_input':True})
     report['primary_curve_replacements']=replacements
     report['primary']=primary;report['stages'].append('primary')
     targets=_svp_targets(output,layout,indices)

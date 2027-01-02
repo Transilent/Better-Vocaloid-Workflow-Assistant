@@ -294,20 +294,16 @@ class TuningPresetDocumentTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'plan_incomplete')
 
     def test_candidate_baseline_requires_explicit_local_confirmation(self):
+        # Wave T2 (A5): candidate_origin is passive provenance and no longer blocks preset plans.
         value = document('preserve')
         candidate_project = project(candidate_origin={
             'kind': 'sidecar', 'verified': False, 'candidate': 'C:/fixtures/candidate.svp'})
-        pending = plan_application(value, candidate_project, {'vocal_tracks': [0, 2]})
-        self.assertEqual(pending['missing'], ['请确认将此候选作为新基线。'])
-        self.assertIsNone(pending['options'])
-        self.assertEqual(pending['project']['candidate_origin']['verified'], False)
-        with self.assertRaises(PresetError) as caught:
-            validate_plan(pending)
-        self.assertEqual(caught.exception.code, 'plan_incomplete')
+        opened = plan_application(value, candidate_project, {'vocal_tracks': [0, 2]})
+        self.assertEqual(opened['missing'], [])
+        self.assertIsNotNone(opened['options'])
+        self.assertEqual(opened['project']['candidate_origin']['verified'], False)
+        self.assertEqual(validate_plan(opened)['missing'], [])
 
-        denied = plan_application(value, candidate_project, {
-            'vocal_tracks': [0, 2], 'confirm_candidate_baseline': False})
-        self.assertEqual(denied['missing'], ['请确认将此候选作为新基线。'])
         ready = plan_application(value, candidate_project, {
             'vocal_tracks': [0, 2], 'confirm_candidate_baseline': True})
         self.assertEqual(ready['missing'], [])

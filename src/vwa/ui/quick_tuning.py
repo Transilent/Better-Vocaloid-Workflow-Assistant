@@ -358,10 +358,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     def _execution(self):
         if not self.project:
             raise ValueError('请先载入调音工程。')
-        if self._origin and not self._confirmed:
-            raise ValueError('请确认是否把已生成的候选当作新基线。')
-        if self._legacy:
-            raise ValueError('请先处理这个工程的旧版草稿。')
         if self._preset:
             if self._preset['missing']:
                 raise ValueError(' '.join(self._preset['missing']))
@@ -567,9 +563,11 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         done.wait(2.0)
 
     def _dirty_draft(self, *, invalidate=True, keep_style=False, schedule_curves=True, notify=True):
-        if self.project and not self._legacy:
+        if self.project:
             self._draft_epoch += 1
-            self._draft_review = None
+            if self._draft_review is not None:
+                self._clear_recovery_marker(self._draft_review.get('marker'))
+                self._draft_review = None
             self._dirty = True
             self._autosave.schedule()
         if invalidate:
@@ -1221,13 +1219,17 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             return
         self._draft_review = None
         self._clear_recovery_marker(review['marker'])
-        if use_local:
-            self._adopt_draft(review['stored'])
+        if not use_local:
+            clean = review.get('clean_project') or self.project.with_edits((), ())
+            self._adopt_draft({'data': None, 'revision': self._draft_revision}, projected=clean)
             self._select_saved_tracks()
             self._left, self._span = _session_store.initial_viewport(self.project, self._active)
             self._refresh_studio_reference()
             self._schedule_studio_curves()
-            self._studio_notice = tr('已恢复上次自动保存的调音编辑。')
+            self._studio_notice = tr('已还原到磁盘原文件。')
+            self._dirty = True
+            self._flush_draft()
+            self._clear_recovery_marker(self._owned_recovery_marker)
             self.tracksChanged.emit()
             self.regionsChanged.emit()
             self._update_notes()
@@ -1256,7 +1258,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
 
     @Slot()
     def saveDraftRevision(self):
-        if self.project and not self.worker.kind and not self._legacy:
+        if self.project and not self.worker.kind:
             self._dirty = True
             self._draft_epoch += 1
             self._autosave.schedule()
@@ -1319,6 +1321,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         from vwa.ui.quick_results import prepared_style_view
 
         project, stored, old_draft, session, receipt, warning = value
+        clean_project = project
         marker = self._recovery_marker(project, job, display_source)
         was_ours = marker == self._owned_recovery_marker
         if not was_ours:
@@ -1327,13 +1330,12 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         if stored.get('data') and not was_ours and marker.is_file():
             draft = stored['data']
             options = draft['options']
-            review = {'marker': marker, 'stored': stored, 'summary': {
+            review = {'marker': marker, 'stored': stored, 'clean_project': clean_project, 'summary': {
                 'notes': len(options.get('note_edits', [])),
                 'curves': len(options.get('pitch_strokes', []))
                     + len(draft.get('studio', {}).get('expression_gestures', [])),
                 'phrases': len(draft['regions']),
             }}
-            stored = {'data': None, 'revision': None}
         previous = old_draft['data']
         payload = stored['data']
         project = _draft_projection(project, payload)
@@ -1366,9 +1368,10 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._external_changed = False
         self.externalChangeChanged.emit()
         self._watch_editor()
-        self._legacy = previous if previous and previous.get('mode') == 'regions' and previous['style_regions'] else None
-        self._legacy_revision = old_draft['revision'] if self._legacy else None
-        if previous and not self._legacy:
+        # Obsolete v1 legacy region drafts no longer lock the editor (Wave T2 A6).
+        self._legacy = None
+        self._legacy_revision = None
+        if previous and not (previous.get('mode') == 'regions' and previous['style_regions']):
             self._options.update(deepcopy(previous['tool']))
             self._options['track_indices'] = previous['track_indices'] or None
         self._select_saved_tracks()
@@ -1422,7 +1425,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
 
     @property
     def _editing_blocked(self):
-        return bool(self.worker.kind or self._draft_conflict or self._draft_review)
+        return bool(self.worker.kind or self._draft_conflict)
 
     def _resume(self, session):
         from vwa.ui.quick_results import load_prepared_style
@@ -1798,7 +1801,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                 'reason': tr(reason), 'blocked': blocked, 'changes': changes,
                 'pending': bool(review.get('pending')),
                 'track': review['track'], 'canApply': bool((changes or self._phrases.can_realign(review))
-                                                          and not (reason or blocked)
+                                                          and not reason
                                                           and not self._editing_blocked)}
 
 
@@ -1997,7 +2000,7 @@ def build_view(
     duration = project_obj.maximum - project_obj.minimum if project_obj else 0.
     note_count = len(project_obj.note_edits) if project_obj else 0
     pitch_count = len(project_obj.pitch_strokes) if project_obj else 0
-    usable = bool(regions or targets or note_count or pitch_count) and not legacy and not missing and not draft_conflict
+    usable = bool(regions or targets or note_count or pitch_count) and not missing and not draft_conflict
     session_exists = bool(session and Path(native_path(session)).is_file())
     session_root = (Path(session).parent if session_exists else
                     ((Path(job) / 'tuning-sessions') if job else session_parent))
@@ -2036,7 +2039,7 @@ def build_view(
         'canReload': bool(project and not busy),
         'mode': mode, 'activeTrack': active_track, 'selectedTracks': list(selected_tracks),
         'noteTool': score_tool == 'note' and not score_block, 'scoreEditReason': tr(score_block),
-        'styleTool': mode == 'multi' or score_tool == 'style',
+        'styleTool': score_tool == 'style',
         'pitchTool': score_tool if score_tool in ('draw', 'erase') and not pitch_block else '',
         'pitchEditReason': tr(pitch_block), 'pitchStrokeCount': pitch_count,
         'pitchMaxCents': MAX_CENTS, 'pitchEdgeSeconds': EDGE_SECONDS,
@@ -2062,8 +2065,8 @@ def build_view(
         'styleDetail': dict(options['style_detail']),
         'stylePitch': options['style_pitch'], 'busy': busy, 'state': state, 'message': message,
         'canUndoRegions': bool(region_undo), 'canRedoRegions': bool(region_redo),
-        'canReloadDraft': bool(project and not busy and not legacy),
-        'canSaveDraftRevision': bool(project and not busy and not legacy),
+        'canReloadDraft': bool(project and not busy),
+        'canSaveDraftRevision': bool(project and not busy),
         'draftDirty': bool(draft_dirty),
         'draftSavedAt': str(draft_saved_at or ''),
         'snapEnabled': view_preferences['snap'],
@@ -2071,7 +2074,7 @@ def build_view(
         'parameterOpen': view_preferences['parameter_open'],
         'beatDivision': view_preferences['beat_division'],
         'canUseBeatGrid': bool(project_obj and project_obj.score_editor.clock),
-        'canFreeze': bool(project and not busy and usable and (not origin or confirmed)),
+        'canFreeze': bool(project and not busy and usable),
         'canRun': bool(plan and not busy), 'canRegister': bool(job and receipt.get('receipt_verified')
                    and fmt != 'acep' and not candidate_stale and not busy and state != 'registered'),
         'candidate': receipt.get('output', ''), 'candidateStale': candidate_stale,
@@ -2096,7 +2099,7 @@ def build_view(
                 .format(count=len(legacy['style_regions'])),
             'missingTracks': [] if legacy['track_indices'] else ['targets'],
         } if legacy else None),
-        'candidateNeedsConfirmation': bool(origin), 'candidateConfirmed': confirmed,
+        'candidateNeedsConfirmation': False, 'candidateConfirmed': bool(confirmed or origin),
         'presetName': preset['preset']['name'] if preset else '', 'presetPending': missing,
         'presetReview': preset_review['summary'] if preset_review else {},
         'expressionMode': options['expression_mode'], 'calibration': options['reference_calibration'] or '',

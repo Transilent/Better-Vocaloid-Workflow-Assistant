@@ -575,7 +575,7 @@ def context_for_snapshot(snapshot, geometry=None) -> dict[str, Any]:
                     "pitch.unknown", "音符音高缺失或不是有限数字。",
                     track_index, note_index=note_index,
                 ))
-            protection = getattr(placement, 'protection', None)
+            protection = getattr(placement, 'protection', None) or getattr(placement, 'note_protections', {}).get(note_index)
             note_rows.append({
                 "note_id": note_id,
                 "track_id": track_id,

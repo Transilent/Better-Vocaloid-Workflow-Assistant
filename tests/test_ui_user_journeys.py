@@ -558,18 +558,19 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(panel.project.notes[identity]['pitch'], 68)
 
     def test_shared(self):
+        # Wave T2 (B1): editing a shared SVP library group auto-detaches it in one undoable step.
         panel, _ = self.load(shared=True)
         editor = panel.project.score_editor
         self.assertTrue(editor.shared_ids)
         identity = next(iter(editor.shared_ids))
-        self.assertFalse(panel.editNoteField(identity, 'pitch', 71))
-        self.assertIn('SHARED_SCOPE_REQUIRED', panel.message)
-        self.assertTrue(panel.detachSharedGroup(identity), panel.message)
         self.assertTrue(panel.editNoteField(identity, 'pitch', 71), panel.message)
+        self.assertIn('自动独立', panel.studioNotice)
         data, _ = editor.materialize(panel.project.snapshot.data, list(panel.project.note_edits))
         self.assertEqual(len(data['library']), 2)
         self.assertIn(71, [n['pitch'] for n in data['library'][1]['notes']])
         self.assertNotIn(71, [n['pitch'] for n in data['library'][0]['notes']])
+        panel.undo()
+        self.assertFalse(panel.project.note_edits)
 
     def test_style_undo(self):
         from vwa.tuning.style_catalog import VISIBLE_STYLES

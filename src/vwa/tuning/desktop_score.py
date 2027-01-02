@@ -77,7 +77,9 @@ def apply_native(editor, data, rows, *, validate_core=None, review=False):
             ops.insert(0, EditOperation('delete', dict(note_id=note.note_id)))
             continue
         if review or identity == validate_core:
-            patch.update({k: row[k] for k in ('pitch', 'lyric', 'onset', 'duration') if k in row})
+            for k in ('pitch', 'lyric', 'onset', 'duration'):
+                if k in row:
+                    patch[k] = row[k] - target.pitch_offset if (k == 'pitch' and target.pitch_offset) else row[k]
         if patch:
             if any((editor.format, k) not in SPECS for k in patch):
                 raise HardBoundaryError('UNREPRESENTABLE_CURVE')

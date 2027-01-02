@@ -119,12 +119,15 @@ def score_phoneme(lang, lyric):
             table = _score_phone_table(ROOT, 'japanese', 'romaji2xsampa')
             return table.get(kana.to_romaji(lyric, custom_romaji_mapping={'っ': 'cl'}))
         if lang == 4:
+            table = _score_phone_table(ROOT, 'chinese', 'pinyin2xsampa')
             if len(lyric) == 1 and not lyric.isascii():
                 readings = chinese_score_readings(lyric)
-                if len(readings) != 1:
+                if not readings:
                     return None
-                lyric = readings[0]
-            table = _score_phone_table(ROOT, 'chinese', 'pinyin2xsampa')
+                for reading in readings:
+                    if phones := table.get(reading.replace('ü', 'v')):
+                        return phones
+                return None
             return table.get(lyric.replace('ü', 'v'))
     except (ImportError, OSError, RuntimeError, SyntaxError, ValueError) as error:
         raise ValueError('无法读取随包的 VOCALOID 发音词典。请修复 VWA 后重试，或在 VOCALOID 中改词。') from error
@@ -395,7 +398,7 @@ class Layout:
         for row, track in zip(self.tracks, tracks):
             if row.instrumental:
                 continue
-            if fields[0] not in self.versions:
+            if fields[0] < min(self.versions):
                 row.issues['track.vpr_version'] = '此 VPR 版本尚未验证写回，当前只读。'
             if type(track.get('type')) is not int or track['type'] not in (0, 2):
                 row.issues['track.vpr_type'] = '此 VPR 轨道类型尚未验证写回，当前只读。'
@@ -428,8 +431,7 @@ class Layout:
                 row.issues.setdefault('note.timing_invalid', f'{self.format.upper()} 片段包含无法定位的音符。')
                 continue
             if length is not None and start + dur > length:
-                row.issues.setdefault('track.vpr_part_boundary', f'{self.format.upper()} 片段边界截断了音符，当前只读。')
-                continue
+                part.length = max(part.length or 0, start + dur)
             if note.get('directPitches'):
                 part.direct_pitch_spans.append((start, start + dur))
             onset, duration = start * part.step, dur * part.step

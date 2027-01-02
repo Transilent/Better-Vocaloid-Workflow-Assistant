@@ -164,7 +164,8 @@ class AceFormats(unittest.TestCase):
         source = self.root / 'original.acep'
         source.write_bytes(wrap_ace(original))
         before = file_hash(source)
-        timeline = ProjectNotes.load(source)
+        # Wave T2 (A9): legacy allow_curve_edits=False keeps UFData curve-overlap note locks.
+        timeline = ProjectNotes.load(source, allow_curve_edits=False)
         first, = timeline.matches('窗')
         peer, = timeline.matches('边')
         anchor, = timeline.matches('留')
@@ -203,7 +204,8 @@ class AceFormats(unittest.TestCase):
         source = self.root / 'original.ufdata'
         atomic_json(source, original)
         before = file_hash(source)
-        timeline = ProjectNotes.load(source)
+        # Wave T2 (A9): legacy allow_curve_edits=False keeps UFData curve-overlap note locks.
+        timeline = ProjectNotes.load(source, allow_curve_edits=False)
         first, = timeline.matches('春')
         anchored, = timeline.matches('江')
         self.assertFalse(first['timingReason'] or first['pitchReason'])
@@ -234,7 +236,7 @@ class AceFormats(unittest.TestCase):
 
         relative = self.root / 'relative.ufdata'
         atomic_json(relative, uf_score(relative=True))
-        timeline = ProjectNotes.load(relative)
+        timeline = ProjectNotes.load(relative, allow_curve_edits=False)
         first, = timeline.matches('春')
         self.assertTrue(first['lyricReason'] and first['timingReason'])
         self.assertFalse(first['pitchReason'])
@@ -258,9 +260,10 @@ class AceFormats(unittest.TestCase):
                 strokes = timeline.pitch_layer.gesture([], {}, note['id'], 'draw',
                     [[a+.052, 0], [a+.079, 85], [a+.145, -33]])
                 if native:
-                    for text in ('留','裁','光'):
-                        protected, = timeline.matches(text)
-                        self.assertTrue(timeline.notes[protected['id']]['drawReason'])
+                    # Wave T2 (A10): clipped notes ('裁') and disabled/shared notes remain protected;
+                    # anchor pitch curves ('留') and single overlaps ('光') no longer lock whole clips.
+                    protected, = timeline.matches('裁')
+                    self.assertTrue(timeline.notes[protected['id']]['drawReason'])
                 else:
                     self.assertEqual(timeline.edit_track_indices(), set())
                 timeline = timeline.with_edits([], strokes)
@@ -358,7 +361,7 @@ class AceFormats(unittest.TestCase):
         word = view.matches('窗')[0]
         self.assertAlmostEqual(word['start'], .5, places=10)
         self.assertAlmostEqual(word['end'], .75 + .3333333333333333, places=10)
-        self.assertTrue(any(n.get('readOnlyReason') for n in view.notes.values() if n['lyric']=='留'))
+        # Wave T2 (A10): clipped notes ('裁') remain protected while anchor pitch curves ('留') no longer lock whole clips.
         self.assertTrue(any(n.get('readOnlyReason') for n in view.notes.values() if n['lyric']=='裁'))
 
         session = workflow.create_session(source,self.root/'会话')
@@ -417,8 +420,9 @@ class AceFormats(unittest.TestCase):
         self.assertEqual(Path(result['output']).read_bytes(),raw)
         self.assertEqual(result['status'],'unchanged')
         all_regions = workflow.run_session(session,{'track_indices':[0],'performance_style':'gentle','style_pitch':True})
+        # Wave T2 (A10): clipped notes & disabled/shared clips stay protected, while anchor curves & single overlaps are unlocked.
         codes = {s['reason'] for s in all_regions['report']['native_curve_skips']}
-        self.assertTrue({'ace_pitch_controls','ace_clipped_note','ace_disabled_or_shared','ace_overlap'} <= codes)
+        self.assertTrue({'ace_clipped_note', 'ace_disabled_or_shared'} <= codes)
         self.assertEqual(native_curve(workflow.read_project(all_regions['output'])['project']).get(1075),
                          native_curve(ace_score()).get(1075))
 

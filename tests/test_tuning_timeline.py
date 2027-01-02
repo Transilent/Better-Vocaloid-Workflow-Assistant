@@ -49,7 +49,10 @@ class TimelineTest(unittest.TestCase):
 
     def test_policy_mapping(self):
         from vwa.tuning.edit_policy import EditPolicy
-        self.assertTrue(self.project.score_editor.policy.legacy_protection)
+        # Wave T2 (A9): allow_curve_edits defaults to True (legacy_protection=False),
+        # while explicit allow_curve_edits=False remains supported.
+        self.assertFalse(self.project.score_editor.policy.legacy_protection)
+        self.assertTrue(ProjectNotes.load(self.source, allow_curve_edits=False).score_editor.policy.legacy_protection)
         policy = EditPolicy(curve_follow='fixed')
         self.assertEqual(ProjectNotes.load(self.source, policy=policy).score_editor.policy, policy)
 
@@ -116,11 +119,17 @@ class TimelineTest(unittest.TestCase):
                          (anchor['id'], first['id'], .125, .375))
         self.assertEqual(projected.matches('春好')[0]['endId'], second['id'])
         self.assertEqual(projected.next_note(first['id'])['id'], second['id'])
+        # Wave T2 (A9 + A12): default allow_curve_edits=True auto-trims overlaps and rebases regions smoothly,
+        # while explicit allow_curve_edits=False retains legacy overlap rejection.
+        legacy_project = ProjectNotes.load(self.source, allow_curve_edits=False)
         with self.assertRaisesRegex(ValueError, '重叠'):
-            project.with_note_edits([dict(change, onset=3 * Q // 4)])
-        with self.assertRaisesRegex(ValueError, '风格片段包含'):
-            project.with_note_edits([dict(change, onset=4 * Q)]).rebase_regions(
-                project, [project.region(first['trackId'], 0., 1., STYLE)])
+            legacy_project.with_note_edits([dict(change, onset=3 * Q // 4)])
+        trimmed_proj = project.with_note_edits([dict(change, onset=3 * Q // 4)])
+        self.assertGreaterEqual(trimmed_proj.notes[second['id']]['start'], trimmed_proj.notes[first['id']]['end'])
+        rebased = project.with_note_edits([dict(change, onset=4 * Q)]).rebase_regions(
+            project, [project.region(first['trackId'], 0., 1., STYLE)])
+        self.assertEqual(len(rebased), 1)
+        self.assertGreaterEqual(rebased[0]['recipe']['end'], 2.0)
         with self.assertRaisesRegex(ValueError, '音符修改与'):
             freeze_plan(project, [], {'note_edits': [change]}, None)
 

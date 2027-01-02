@@ -118,9 +118,11 @@ class StructuralTests(unittest.TestCase):
         self.assertEqual(len(result.notes), 4)
 
     def test_protection_guards(self):
+        # Wave T2 (A9): explicit allow_curve_edits=False preserves legacy guards, while default
+        # allow_curve_edits=True unlocks curve-bearing notes and deleting the last singing note.
         for format in FORMATS:
             with self.subTest(format=format):
-                protected = ProjectNotes.load(self.source(format, 'protected', protected=True))
+                protected = ProjectNotes.load(self.source(format, 'protected', protected=True), allow_curve_edits=False)
                 a, b, _ = protected.notes
                 scale = BLICK if format == 'svp' else 1
                 for edit in ({'note_id': a, 'deleted': True}, {'note_id': a, 'split': {'onset': 240 * scale}}):
@@ -128,14 +130,18 @@ class StructuralTests(unittest.TestCase):
                         protected.with_note_edits([edit])
                 with self.assertRaisesRegex(ValueError, '[\u4e00-\u9fff]'):
                     plan_merge_notes(protected.score_editor, a, b)
-                project = ProjectNotes.load(self.source(format))
+                project = ProjectNotes.load(self.source(format), allow_curve_edits=False)
                 with self.assertRaisesRegex(ValueError, '重叠'):
                     project.with_note_edits([insert(at=260, scale=scale)])
                 with self.assertRaisesRegex(ValueError, '25 毫秒'):
                     project.with_note_edits([{'note_id': next(iter(project.notes)), 'split': {'onset': 4 * scale}}])
-                only = ProjectNotes.load(self.source(format, 'one', notes=NOTES[:1]))
+                only = ProjectNotes.load(self.source(format, 'one', notes=NOTES[:1]), allow_curve_edits=False)
                 with self.assertRaisesRegex(ValueError, '至少一个'):
                     only.with_note_edits([{'note_id': next(iter(only.notes)), 'deleted': True}])
+                # Wave T2 (A9): default allow_curve_edits=True permits deleting the last singing note.
+                only_unlocked = ProjectNotes.load(self.source(format, 'one-unlocked', notes=NOTES[:1]))
+                emptied = only_unlocked.with_note_edits([{'note_id': next(iter(only_unlocked.notes)), 'deleted': True}])
+                self.assertEqual(len(emptied.notes), 0)
         linked = ProjectNotes.load(self.source('vpr', 'linked', linked=True))
         with self.assertRaisesRegex(ValueError, '保护|续唱'):
             linked.with_note_edits([{'note_id': next(iter(linked.notes)), 'deleted': True}])

@@ -320,7 +320,10 @@ class Stage4(unittest.TestCase):
         self.assertEqual(result.output_data["tracks"][0]["patterns"][0]["parameters"]["pitchDelta"][1]["values"],
                          [.1, None, .3])
         self.assertEqual(data, original)
-        for field in [dict(container="acep2"), dict(plugin=dict(stateBlob=b"opaque")), dict(versionRevision=1)]:
+        # Wave T2 (A10): ACEP v9 versionRevision >= 0 is writable; ACEP2 CBOR / stateBlob / unsupported major stay blocked.
+        rev1 = edit(dict(data, versionRevision=1), "acep", anchors=[[5, 63]], value_basis="absolute_pitch")
+        self.assertTrue(rev1.ok, rev1.preview.conflicts)
+        for field in [dict(container="acep2"), dict(plugin=dict(stateBlob=b"opaque")), dict(version=10)]:
             result = edit(dict(data, **field), "acep", anchors=[[1, 62]])
             self.assertEqual(result.preview.conflicts[0].code, "UNSAFE_CONTAINER_WRITE")
 

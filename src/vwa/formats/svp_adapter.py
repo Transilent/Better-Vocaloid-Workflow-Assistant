@@ -48,6 +48,7 @@ class Placement:
     offset: int
     notes: list[Note] = field(default_factory=list)
     protection: tuple[str, str] | None = None
+    note_protections: dict[int, tuple[str, str]] = field(default_factory=dict)
 
     @property
     def adapted(self):
@@ -176,18 +177,21 @@ class Layout:
             issue('track.main_group_missing', '轨道缺少有效的主音符组。')
         for i, item in enumerate(groups):
             self._reference(row, i, item)
-        # Each displayed note must resolve to one style target at its time.
-        # Overlapping notes *within* a group still use the existing style rules.
+        # Scope cross-group overlaps to the colliding notes instead of locking the entire track.
         if len(row.placements) > 1:
             furthest = -float('inf')
             previous = None
-            spans = sorted((n.start, n.end, p.key) for p in row.placements for n in p.notes)
-            for start, end, key in spans:
+            prev_entry = None
+            spans = sorted((n.start, n.end, p.key, p, n.index) for p in row.placements for n in p.notes)
+            for start, end, key, p, n_idx in spans:
                 if start < furthest and key != previous:
-                    issue('track.group_overlap', '同一轨道的多个音符组在此处重叠，当前只读。')
-                    break
+                    p.note_protections.setdefault(
+                        n_idx, ('note.group_overlap', '与其他音符组重叠的音符保持只读。'))
+                    if prev_entry is not None:
+                        prev_entry[0].note_protections.setdefault(
+                            prev_entry[1], ('note.group_overlap', '与其他音符组重叠的音符保持只读。'))
                 if end > furthest:
-                    furthest, previous = end, key
+                    furthest, previous, prev_entry = end, key, (p, n_idx)
         if not row.note_count:
             issue('track.no_notes', '轨道没有可安全定位的音符。')
         elif not row.style_placements:
@@ -249,13 +253,12 @@ class Layout:
                 continue
             left, right = start + offset, start + offset + duration
             if trimmed and (left < begin or (end != -1 and right > end)):
-                if placement.protection is None:
-                    placement.protection = ('track.group_trimmed_notes', '裁剪隐藏了全部或部分音符；此组当前只读。')
                 left, right = max(left, begin), min(right, end) if end != -1 else right
                 if left >= right:
                     continue
+                placement.note_protections[i] = ('note.trimmed', '此音符被片段裁剪边界截断，保持只读。')
             if self.sv2 and note.get('musicalType') == 'rap':
-                issue('track.rap', '此轨包含 SV2 说唱音符，当前只读。')
+                placement.note_protections[i] = ('note.rap', 'SV2 说唱音符保持只读，其余演唱音符可正常编辑。')
             pitch = note.get('pitch')
             if type(pitch) in (int, float) and -1e6 <= pitch <= 1e6:
                 if pitch_offset:

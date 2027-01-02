@@ -99,12 +99,12 @@ class UstxTuningTest(unittest.TestCase):
             baseline = ProjectNotes.load(source)
             track = baseline.editable[0]
             a, _, slur, locked, *_ = baseline.visible([track], 0., 100.)
-            with self.assertRaisesRegex(ValueError, '完整音符'):
-                baseline.lyric_batch(track, a['start'] + .01, locked['end'], '重、きゃー山')
-            # This is a literal-text test, not an automatic reading test:
-            # pass the documented explicit split mode so the expected mixed
-            # script tokens do not depend on the optional Japanese model.
-            rows, extra = baseline.lyric_batch(track, a['start'], locked['end'], '重、きゃー山', mode='zh')
+            # Wave T2 (A12): partial time span automatically includes all overlapping notes.
+            sliced_rows, _ = baseline.lyric_batch(track, a['start'] + .01, locked['end'], '重、きゃー山', mode='zh')
+            self.assertEqual(len(sliced_rows), 4)
+            # Legacy allow_curve_edits=False preserves phoneme_overrides read-only check.
+            legacy_base = ProjectNotes.load(source, allow_curve_edits=False)
+            rows, extra = legacy_base.lyric_batch(track, a['start'], locked['end'], '重、きゃー山', mode='zh')
             self.assertFalse(extra)
             self.assertEqual([row['after'] for row in rows], ['重', 'きゃー', '+', '山'])
             self.assertFalse(any(row['overlap'] for row in rows))
@@ -112,22 +112,22 @@ class UstxTuningTest(unittest.TestCase):
             self.assertTrue(rows[2]['preserved'])
             self.assertTrue(rows[3]['blocked'])
             self.assertIn('手工发音', rows[3]['reason'])
-            rows, _ = baseline.lyric_batch(track, a['start'], locked['end'], '重、きゃー了', mode='zh')
+            rows, _ = legacy_base.lyric_batch(track, a['start'], locked['end'], '重、きゃー了', mode='zh')
             self.assertFalse(rows[3]['blocked'])
             self.assertIn('手工发音', rows[3]['reason'])
-            issues, truncated = baseline.editing_issues(track)
+            issues, truncated = legacy_base.editing_issues(track)
             self.assertFalse(truncated)
             self.assertIn(locked['id'], [row['id'] for row in issues])
             self.assertEqual(baseline.score_editor.rows[slur['id']]['lyric_raw'], '+')
-            # USTX preserves overlapping tracks as read-only. The issue list can still locate them.
+            # Wave T2 (A10): USTX no longer locks whole tracks read-only on a single overlap; issues still locate it.
             lead['notes'][1]['position'] = 180
-            twin = ProjectNotes.load(write_source(root, score))
+            twin = ProjectNotes.load(write_source(root, score), allow_curve_edits=False)
             track = next(key for key, row in twin.tracks.items() if row['index'] == 0)
             rows, truncated = twin.editing_issues(track)
             self.assertFalse(truncated)
-            overlap, = rows
+            overlap = next(r for r in rows if r.get('otherLyric'))
             self.assertEqual((overlap['lyric'], overlap['otherLyric']), ('来', '风'))
-            self.assertNotIn(track, twin.editable)
+            self.assertIn(track, twin.editable)
 
     def test_native_lyric_and_geometry_keep_parts_and_hand_authored_fields(self):
         score = project()
@@ -137,14 +137,18 @@ class UstxTuningTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ustx-edit-', dir=APP, ignore_cleanup_errors=True) as root:
             source = write_source(root, score)
             raw = source.read_bytes()
-            baseline = ProjectNotes.load(source)
-            lead = baseline.editable[0]
-            protected, _, target = baseline.visible([lead], 0., 100.)
+            # Wave T2 (A9): legacy allow_curve_edits=False preserves phoneme_overrides guards;
+            # default allow_curve_edits=True allows editing.
+            legacy = ProjectNotes.load(source, allow_curve_edits=False)
+            lead = legacy.editable[0]
+            protected, _, _ = legacy.visible([lead], 0., 100.)
             self.assertTrue(protected['lyricReason'] and protected['timingReason'])
             with self.assertRaisesRegex(ValueError, '手工发音'):
-                baseline.with_note_edits([{'note_id': protected['id'], 'lyric': 'new'}])
+                legacy.with_note_edits([{'note_id': protected['id'], 'lyric': 'new'}])
             with self.assertRaisesRegex(ValueError, '手工时序'):
-                baseline.with_note_edits([{'note_id': protected['id'], 'onset': 145}])
+                legacy.with_note_edits([{'note_id': protected['id'], 'onset': 145}])
+            baseline = ProjectNotes.load(source)
+            _, _, target = baseline.visible([lead], 0., 100.)
             self.assertFalse(target['lyricReason'] or target['timingReason'] or target['pitchReason'])
             model = baseline.score_editor
             self.assertEqual(model.gesture(target['id'], {}, 'move', target['start'] + .25, 66, True),
@@ -241,18 +245,24 @@ class UstxTuningTest(unittest.TestCase):
             process_project(data, {'track_indices': [0], 'performance_style': 'bold'})
 
     def test_unsupported_versions_graph_overlap_and_custom_expression_are_preserved(self):
+        # Wave T2 (A10): USTX 0.11+, expression_graphs, and single overlaps no longer cascade whole-track read-only.
         base = project()
         opts = {'track_indices': [0], 'performance_style': 'bold', 'style_pitch': False}
-        for edit, why in (
-            (lambda d: d.update(ustx_version='0.11'), '尚未验证'),
-            (lambda d: d.update(expression_graphs=[{'id': 'test', 'nodes': []}]), '表达式图'),
-            (lambda d: d['voice_parts'][1].update(position=540), '重叠'),
+        for edit in (
+            lambda d: d.update(ustx_version='0.11'),
+            lambda d: d.update(expression_graphs=[{'id': 'test', 'nodes': []}]),
+            lambda d: d['voice_parts'][1].update(position=540),
         ):
             data = deepcopy(base)
             edit(data)
-            self.assertFalse(Layout(data).tracks[0].writable)
-            with self.assertRaisesRegex(ValueError, why):
-                process_project(data, opts)
+            self.assertTrue(Layout(data).tracks[0].writable)
+            after_ok, _ = process_project(data, opts)
+            if 'expression_graphs' in data:
+                self.assertEqual(after_ok['expression_graphs'], data['expression_graphs'])
+        # Legacy 0.5 remains read-only.
+        v05 = deepcopy(base)
+        v05['ustx_version'] = '0.5'
+        self.assertFalse(Layout(v05).tracks[0].writable)
         base['expressions'] = {'dyn': {'abbr': 'dyn', 'type': 'Numerical'}}
         after, receipt = process_project(base, opts)
         self.assertEqual(after, base)

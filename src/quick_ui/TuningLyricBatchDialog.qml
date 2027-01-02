@@ -457,12 +457,18 @@ Pane {
             visible: !panel.attachOnly
             objectName: "tuningLyricReviewStatus"
             Layout.fillWidth: true
-            color: (panel.review.reason || (panel.current && panel.review.blocked)) ? panel.theme.error : panel.theme.muted
+            color: (panel.review.reason || (panel.current && panel.review.blocked && !(panel.review.changes || 0)))
+                ? panel.theme.error
+                : (panel.current && panel.review.blocked ? panel.theme.warning : panel.theme.muted)
             font.pixelSize: Math.round(11 * panel.uiScale)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: panel.awaitingRows ? panel.label("正在配对歌词…") : panel.review.reason || (
                 panel.reviewed && !panel.current ? panel.label("输入已修改，正在更新预览…")
+                : panel.current && panel.review.blocked && (panel.review.changes || 0) > 0
+                    ? panel.label("拟修改 %1 处 · 将跳过 %2 处受保护音符")
+                        .replace("%1", String(panel.review.changes || 0))
+                        .replace("%2", String(panel.review.blocked || 0))
                 : panel.current && panel.review.blocked
                     ? panel.label("有音符存在手工发音保护，请修改或点击保留。")
                 : panel.current && panel.isCompare && panel.review.compareStats && panel.review.compareStats.reference_chars > 0

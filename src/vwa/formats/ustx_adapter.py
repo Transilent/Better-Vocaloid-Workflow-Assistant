@@ -92,6 +92,17 @@ QUARTER = 705600000
 RESOLUTION = 480
 BLICK = QUARTER // RESOLUTION
 VERSIONS = frozenset(f'0.{minor}' for minor in range(6, 11))
+
+
+def _supported_ustx_version(version):
+    """Accept USTX 0.6+ structurally instead of capping at a fixed minor version."""
+    if not isinstance(version, str):
+        return False
+    parts = version.strip().split('.')
+    if len(parts) < 2 or not all(p.isdigit() for p in parts[:2]):
+        return False
+    major, minor = int(parts[0]), int(parts[1])
+    return major > 0 or minor >= 6
 STYLE_ONLY = 'USTX 支持「保留原表现」下的响度和音高偏差风格编辑。'
 CHANNELS = {'dyn': ('loudness', 10, -240, 120), 'pitd': ('pitchDelta', 1, -1200, 1200)}
 REFERENCE_CURVES = {
@@ -222,6 +233,7 @@ class Part:
     index: int
     offset: int
     notes: list[Note] = field(default_factory=list)
+    overlap_spans: list[tuple[int, int]] = field(default_factory=list)
     adapted = True
 
     @property
@@ -299,15 +311,17 @@ class Layout:
                                     'voice': {'singer': t.get('singer'), 'phonemizer': t.get('phonemizer')}}}
                        for i, t in enumerate(tracks)],
         }
+        self.warnings = []
         for i, row in enumerate(self.tracks):
             if row.instrumental:
                 continue
-            if self.version not in VERSIONS:
+            if not _supported_ustx_version(self.version):
                 row.issues['track.ustx_version'] = (
                     'USTX 0.5 可预览；请在 OpenUtau 另存为新版工程后再调音。' if self.version == '0.5'
                     else '此 USTX 版本尚未验证写回，当前只读。')
             if data.get('expression_graphs') or tracks[i].get('expression_graph'):
-                row.issues['track.ustx_graph'] = '此轨使用 OpenUtau 表达式图，当前只读。'
+                self.warnings.append({'track_index': i, 'code': 'track.ustx_graph',
+                                      'message': '保留原 OpenUtau 表达式图（未修改）。'})
         for i, part in enumerate(voice):
             self._part(i, part)
         for row in self.tracks:
@@ -315,12 +329,17 @@ class Layout:
                 continue
             if not row.note_count:
                 row.issues.setdefault('track.no_notes', '轨道没有可安全定位的音符。')
+            spans = sorted((n.start, n.end, p) for p in row.placements for n in p.notes)
             latest = -math.inf
-            for start, end in sorted((n.start, n.end) for p in row.placements for n in p.notes):
-                if start < latest:
-                    row.issues['track.ustx_overlap'] = '此轨包含重叠音符，当前只读。'
-                    break
-                latest = end
+            has_overlap = False
+            for idx_s, (start, end, part) in enumerate(spans):
+                if start < latest or (idx_s + 1 < len(spans) and spans[idx_s + 1][0] < end):
+                    part.overlap_spans.append(((start - part.offset) // BLICK, (end - part.offset) // BLICK))
+                    has_overlap = True
+                latest = max(latest, end)
+            if has_overlap:
+                self.warnings.append({'track_index': row.index, 'code': 'track.ustx_overlap',
+                                      'message': '轨道存在局部重叠音符，非重叠音符仍可正常编辑。'})
         if notice := _ustx_romaji_default_phonemizer_notice(tracks, voice):
             self.notice = notice
 
@@ -432,10 +451,8 @@ def native_copy_document(data, track_indices, *, include_instrumental, source_di
         voice_parts = [part for part in voice if part['track_no'] in keep]
     wave_parts = waves if include_instrumental else []
     clips_changed = len(voice_parts) != len(voice) or len(wave_parts) != len(waves)
-    if clips_changed and (data.get('ustx_version') not in VERSIONS
-                          or data.get('expression_graphs')
-                          or any(t.get('expression_graph') for t in data['tracks'])):
-        raise ValueError('此 USTX 版本或表达式图尚未验证原生分轨，请使用「原样另存」。')
+    if clips_changed and not _supported_ustx_version(data.get('ustx_version')):
+        raise ValueError('此 USTX 版本尚未验证原生分轨，请使用「原样另存」。')
 
     output = deepcopy(data)
     if len(voice_parts) != len(voice):

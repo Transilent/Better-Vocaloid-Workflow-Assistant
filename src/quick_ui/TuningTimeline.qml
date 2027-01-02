@@ -58,10 +58,10 @@ CoreTimelineCanvas {
     readonly property string sourceKey: String(view.source || "") + "|" + String(view.sha256 || "")
     readonly property bool hasSource: !!view.source
     readonly property bool multi: view.mode === "multi"
-    readonly property bool scoreEditable: hasSource && !multi && !view.busy && view.scoreEditReason === ""
+    readonly property bool scoreEditable: hasSource && !view.busy && view.scoreEditReason === ""
     readonly property bool noteTool: scoreEditable && !!view.noteTool
     readonly property bool styleTool: !view.busy && !!view.styleTool
-    readonly property string pitchTool: !view.busy && !multi ? String(view.pitchTool || "") : ""
+    readonly property string pitchTool: !view.busy ? String(view.pitchTool || "") : ""
     readonly property var pitchPlot: drawingActive ? controller.studioPitch : ({})
     readonly property var referencePitch: drawingActive ? controller.studioReferencePitch : []
     readonly property color handColor: drawnCurveColor
@@ -490,7 +490,7 @@ CoreTimelineCanvas {
             return
         revealPitch(note.pitch, note.trackId, note.id)
         controller.selectNote(note.id)
-        if (!multi && !styleTool && !pitchTool)
+        if (!styleTool && !pitchTool)
             noteFocused()
     }
 

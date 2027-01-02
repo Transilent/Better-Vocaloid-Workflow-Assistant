@@ -27,6 +27,55 @@ _REGION_BRUSH_FIELDS = {
 class QuickTuningEditsMixin:
     """Vertical controller slice extracted from quick_tuning.py."""
 
+    def _is_shared_placement_detached(self, edits, identity):
+        editor = self.project.score_editor if self.project else None
+        if not editor or identity not in editor.shared_ids:
+            return True
+        row = editor.rows.get(identity)
+        if not row:
+            return True
+        target_key = (row['track_index'], row.get('group_placement', 'main'))
+        for edit in edits:
+            nid = edit.get('note_id')
+            if nid and edit.get('native', {}).get('detach') is True and nid in editor.rows:
+                erow = editor.rows[nid]
+                if (erow['track_index'], erow.get('group_placement', 'main')) == target_key:
+                    return True
+        return False
+
+    def _ensure_shared_detached(self, edits, identities):
+        """Auto-detach shared SVP library groups on first edit in the same undoable transaction."""
+        editor = self.project.score_editor if self.project else None
+        if not editor or not editor.shared_ids:
+            return edits, False
+        result = [deepcopy(row) for row in edits]
+        by_id = {row['note_id']: row for row in result if 'note_id' in row}
+        detached_any = False
+        for identity in identities:
+            if identity not in editor.shared_ids:
+                continue
+            if self._is_shared_placement_detached(result, identity):
+                continue
+            detached_any = True
+            existing = by_id.get(identity)
+            if existing is not None:
+                native = deepcopy(existing.get('native', {}))
+                native['detach'] = True
+                existing['native'] = native
+            else:
+                entry = {'note_id': identity, 'native': {'detach': True}}
+                result.append(entry)
+                by_id[identity] = entry
+        if detached_any:
+            return normalize_edits(result), True
+        return edits, False
+
+    def _notify_auto_detach(self):
+        notice = tr('已自动独立此复用音符组并应用修改')
+        self._studio_notice = notice
+        if hasattr(self.parent(), 'pushToast'):
+            self.parent().pushToast(notice, 'info')
+
     @Slot(str, str, 'QVariant', result=bool)
     def editNoteField(self, identity, key, value):
         from vwa.tuning.note_field_specs import SPECS, TOKENS
@@ -53,7 +102,15 @@ class QuickTuningEditsMixin:
             if key in ('vibrato.frequency_hz', 'vibrato.period_ms'):
                 patch.pop('vibrato.period_ms' if key.endswith('hz') else 'vibrato.frequency_hz', None)
             patch[key] = value
-            return self._desktop_edit(identity, {'native': native})
+            auto_detached = False
+            if (identity in self.project.score_editor.shared_ids
+                    and not self._is_shared_placement_detached(self.project.note_edits, identity)):
+                native['detach'] = True
+                auto_detached = True
+            ok = self._desktop_edit(identity, {'native': native})
+            if ok and auto_detached:
+                self._notify_auto_detach()
+            return ok
         except (TypeError, ValueError) as error:
             self._error(error)
             return False
@@ -210,17 +267,13 @@ class QuickTuningEditsMixin:
             self._error(error)
 
     def _can_edit_regions(self):
-        return bool(self.project and not self._editing_blocked and not self._legacy)
+        return bool(self.project and not self._editing_blocked)
 
     def _editor_block(self):
         if not self.project:
             return '请先载入调音工程。'
-        if self._mode != 'single':
-            return '切到单轨后可以改谱或手绘。'
-        if self._legacy or self._draft_conflict or (self._origin and not self._confirmed):
-            return '请先处理草稿或确认候选基线。'
-        if self._preset:
-            return '请先解除当前工程的预设绑定。'
+        if self._draft_conflict:
+            return '请先处理草稿冲突。'
         return ''
 
     def _score_block(self):
@@ -495,7 +548,9 @@ class QuickTuningEditsMixin:
             return False
 
     def _commit_pitch(self, strokes, notice):
-        project = self.project.with_edits(self.project.note_edits, strokes)
+        touched_ids = [row['note_id'] for row in strokes if row.get('note_id')]
+        note_edits, auto_detached = self._ensure_shared_detached(self.project.note_edits, touched_ids)
+        project = self.project.with_edits(note_edits, strokes)
         if project is not self.project:
             had_issue = self._edit_issue is not None
             self._edit_issue = None
@@ -503,6 +558,8 @@ class QuickTuningEditsMixin:
                 self.editingIssuesChanged.emit()
             self._record_edit()
             self._replace_edits(project, self._regions, notice)
+            if auto_detached:
+                self._notify_auto_detach()
 
     @Slot(str, float, float, float, float, result=bool)
     def drawPitchLine(self, identity, first, first_cents, last, last_cents):
@@ -706,6 +763,8 @@ class QuickTuningEditsMixin:
 
     def _commit_structural_edits(self, edits, notice, *, selected=None):
         previous = self.project
+        touched_ids = [row['note_id'] for row in edits if 'note_id' in row]
+        edits, auto_detached = self._ensure_shared_detached(edits, touched_ids)
         normalized = normalize_edits(edits)
         strokes = self._rebase_pitch_strokes(previous, normalized)
         project = self._review_project(previous, normalized, strokes=strokes)
@@ -721,6 +780,8 @@ class QuickTuningEditsMixin:
         else:
             self._start = self._end = 0.0
         self._replace_edits(project, rows, notice)
+        if auto_detached:
+            self._notify_auto_detach()
         return True
 
     @Slot(result=bool)
@@ -1215,6 +1276,7 @@ class QuickTuningEditsMixin:
     def _commit_notes(self, changes, notice, *, preserve_selection=False):
         previous = self.project
         edits = previous.score_editor.update_many(previous.note_edits, changes)
+        edits, auto_detached = self._ensure_shared_detached(edits, changes.keys())
         if tuple(edits) == previous.note_edits:
             return True
         strokes = self._rebase_pitch_strokes(previous, edits)
@@ -1233,6 +1295,8 @@ class QuickTuningEditsMixin:
             self._selected_region, self._selected_notes = '', selected
             self._start, self._end = self._note_bounds(project, self._selected_notes)
         self._replace_edits(project, rows, notice)
+        if auto_detached:
+            self._notify_auto_detach()
         return True
 
     def _edit_state(self):
@@ -1537,8 +1601,9 @@ class QuickTuningEditsMixin:
         def restore(state):
             nonlocal pitch_only
             project, rows, muted, gestures, resolved, user_locked, user_unlocked = state
-            if project.has_score_changes and self._preset:
-                raise ValueError('请先解除预设绑定，再恢复改谱或手绘。')
+            if self._preset:
+                self._preset = None
+                self._preset_review = None
             if project.sha256 != self.project.sha256:
                 raise ValueError('原工程已更改，请刷新同步。')
             restored_review = self._review_resolved - resolved

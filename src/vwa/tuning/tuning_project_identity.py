@@ -43,24 +43,21 @@ def _sha(value: Any) -> str | None:
 
 
 def _path_issue(path: str) -> str | None:
-    """Check the path itself and every parent without resolving links."""
+    """Check the leaf path itself without rejecting symlinked/reparse parent folders (e.g. OneDrive/junctions)."""
+    if not isinstance(path, str) or not path or "\x00" in path:
+        return "路径无效"
     value = os.path.abspath(path)
-    while True:
-        try:
-            attributes = os.lstat(_native(value))
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError):
-            return "路径无法进行安全检查"
-        else:
-            if stat.S_ISLNK(attributes.st_mode):
-                return "路径包含符号链接"
-            if is_link_reparse(attributes, value):
-                return "路径包含重解析点"
-        parent = os.path.dirname(value)
-        if parent == value:
-            return None
-        value = parent
+    try:
+        attributes = os.lstat(_native(value))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return "路径无法进行安全检查"
+    if stat.S_ISLNK(attributes.st_mode):
+        return "路径包含符号链接"
+    if is_link_reparse(attributes, value):
+        return "路径包含重解析点"
+    return None
 
 
 def _open_regular(path: str, limit: int) -> tuple[int | None, int, str | None]:

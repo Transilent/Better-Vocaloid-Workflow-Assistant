@@ -204,19 +204,27 @@ class TuningEngineTests(unittest.TestCase):
         self.assertEqual(report['stages'], ['primary', 'density'])
 
     def test_reference_refuses_to_stack_existing_selected_channel_offsets(self):
+        # Wave T2 (A11): SynthV voice/note parameter offsets are treated as baseline bias
+        # and no longer crash Reference mode; original offsets remain untouched.
         data=base_project();frozen=copy.deepcopy(data)
         with tempfile.TemporaryDirectory(prefix='reference-bias-',dir=TEST_TEMP, ignore_cleanup_errors=True) as temp:
             reference=write_dummy(Path(temp)/'reference.wav')
             options={'expression_mode':'reference','track_indices':[0],'reference_dynamics':True,
                      'reference_sources':[{'track_index':0,'voice':'lead','path':str(reference)}],
                      'expression_density':'original'}
-            with patch('vwa.tuning.vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
-                with self.assertRaisesRegex(ValueError,'请选择保留原表现'):
-                    process_project(data,options)
-            data['tracks'][0]['mainRef']['voice'].pop('paramLoudness')
-            with patch('vwa.tuning.vocal_expression.apply_project',side_effect=AssertionError('analysis must not run')):
-                with self.assertRaisesRegex(ValueError,'请选择保留原表现'):
-                    process_project(data,options)
+            called = []
+            def fake_apply(view, sources, strength, cancel, **kwargs):
+                called.append(True)
+                out = copy.deepcopy(view)
+                out['tracks'][0]['mainGroup']['parameters']['loudness'] = {
+                    'mode': 'linear', 'points': [0, -1.0, Q, 0.0],
+                }
+                return out, {'status': 'applied', 'mode': 'reference', 'tracks': [{}]}
+            with patch('vwa.tuning.vocal_expression.apply_project', side_effect=fake_apply):
+                output, report = process_project(data, options)
+            self.assertEqual(len(called), 1)
+            self.assertEqual(output['tracks'][0]['mainRef']['voice']['paramLoudness'], .25)
+            self.assertEqual(report['status'], 'applied')
         self.assertEqual(frozen['tracks'][0]['mainRef']['voice']['paramLoudness'],.25)
         self.assertEqual(data['tracks'][0]['mainGroup'],frozen['tracks'][0]['mainGroup'])
 

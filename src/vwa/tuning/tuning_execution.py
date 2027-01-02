@@ -622,8 +622,6 @@ def _prepare_bindings(document, project, bindings):
     if project is not None and project['candidate_origin'] is not None:
         if confirmation is True:
             result['confirm_candidate_baseline'] = True
-        else:
-            missing.append('请确认将此候选作为新基线。')
     return result, selected, missing
 
 

@@ -413,14 +413,17 @@ class PhraseWorkspaceTests(unittest.TestCase):
                 self.assertLessEqual(inserted['end'], 3.)
                 t.undoRegions()
                 t.selectNote(first['id'])
-                for gesture in ('move', 'resize'):
-                    preview = t.previewNoteGeometry(first['id'], gesture, 2., first['pitch'], True, False)
-                    self.assertTrue(preview.get('notes'), preview)
-                    for row in preview['notes']:
-                        self.assertLessEqual(row['end'], second['start'])
-                    t.editNoteGeometry(first['id'], gesture, 2., first['pitch'], True, False)
-                    self.assertLessEqual(t.project.notes[first['id']]['end'], second['start'])
-                    self.assertEqual(t.project.notes[second['id']]['start'], second['start'])
+                # Wave T2 (A9): moving past a neighbor re-sorts cleanly; resizing into a neighbor auto-trims.
+                preview_move = t.previewNoteGeometry(first['id'], 'move', 2., first['pitch'], True, False)
+                self.assertTrue(preview_move.get('notes'), preview_move)
+                self.assertTrue(t.editNoteGeometry(first['id'], 'move', 2., first['pitch'], True, False))
+                self.assertAlmostEqual(t.project.notes[first['id']]['start'], 2., places=3)
+                t.undoRegions()
+                preview_resize = t.previewNoteGeometry(first['id'], 'resize', .75, first['pitch'], True, False)
+                self.assertTrue(preview_resize.get('notes'), preview_resize)
+                self.assertTrue(t.editNoteGeometry(first['id'], 'resize', .75, first['pitch'], True, False))
+                self.assertLessEqual(t.project.notes[first['id']]['end'], t.project.notes[second['id']]['start'])
+                t.undoRegions()
                 directory.select(0, False, False)
                 directory.apply('lead', dict(source='style', card='bold', pitch=1., dynamics=.6,
                                              strength=.5, transition=100, adherence=1.))

@@ -80,16 +80,22 @@ class SV2TuningTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='sv2-note-edit-', dir=APP, ignore_cleanup_errors=True) as temp:
             path = write_project(temp, original, native_envelope=True)
             raw = path.read_bytes()
+            # Wave T2 (A9): legacy allow_curve_edits=False preserves pitchOffset/retake guards;
+            # default allow_curve_edits=True unlocks pitchOffset and retake notes cleanly.
+            legacy = ProjectNotes.load(path, allow_curve_edits=False)
+            cropped_legacy, _, retake_legacy, _ = legacy.visible([legacy.editable[0]], 0., 20.)
+            self.assertTrue(cropped_legacy['lyricReason'] and cropped_legacy['pitchReason'])
+            self.assertTrue(retake_legacy['pitchReason'] and retake_legacy['timingReason'])
             baseline = ProjectNotes.load(path)
             cropped, _, retake, note = baseline.visible([baseline.editable[0]], 0., 20.)
-            self.assertTrue(cropped['lyricReason'] and cropped['pitchReason'])
-            self.assertTrue(retake['pitchReason'] and retake['timingReason'])
+            self.assertFalse(cropped['lyricReason'] or cropped['pitchReason'])
+            self.assertFalse(retake['pitchReason'] or retake['timingReason'])
             self.assertFalse(note['lyricReason'] or note['timingReason'] or note['pitchReason'])
             edit = {'note_id': note['id'], 'lyric': '空', 'pitch': 65, 'onset': 5 * Q // 2}
             with self.assertRaisesRegex(ValueError, '原生编辑能力'):
-                baseline.with_note_edits([dict(edit, note_id=cropped['id'])])
+                legacy.with_note_edits([dict(edit, note_id=cropped_legacy['id'])])
             with self.assertRaisesRegex(ValueError, '重录'):
-                baseline.with_note_edits([{'note_id': retake['id'], 'pitch': 61}])
+                legacy.with_note_edits([{'note_id': retake_legacy['id'], 'pitch': 61}])
             with self.assertRaisesRegex(ValueError, '超出原片段'):
                 baseline.with_note_edits([dict(edit, onset=4 * Q)])
             result = run_session(create_session(path, Path(temp) / 'session'), {'note_edits': [edit]})
@@ -157,22 +163,31 @@ class SV2TuningTest(unittest.TestCase):
         shared['tracks'][1]['groups'] = [ref('a', mute=True)]
         cropped = deepcopy(source)
         cropped['tracks'][0]['groups'][0]['blickAbsoluteBegin'] = 9 * Q
-        for data, why in ((shared, '多个片段'), (cropped, '裁剪')):
-            with self.subTest(why=why), tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
-                notes = ProjectNotes.load(write_project(temp, data))
-                lead = notes.editable[0]
-                visible = notes.visible([lead], 0, 20)
-                self.assertEqual(visible[0]['start'], 4.5 if data is cropped else 4.)
-                self.assertIn(why, visible[0]['readOnlyReason'])
-                self.assertIsNone(notes.region(lead, 4.5, 5., {'preset': 'gentle'}))
-                self.assertIsNotNone(notes.region(lead, 7.2, 7.7, {'preset': 'gentle'}))
-                result, report = process_project(data, {'track_indices': [0], 'performance_style': 'gentle'})
-                self.assertEqual(result['library'][::2], data['library'][::2])
-                self.assertEqual(result['tracks'], data['tracks'])
-                self.assertEqual(report['status'], 'partial')
-                self.assertIn(why, report['style']['protected_groups'][0]['message'])
-                self.assertTrue(report['curve_changes'])
-                self.assertTrue(all(row['group_placement']=='group:1' for row in report['curve_changes']))
+        # Wave T2 (A10): shared library groups remain protected while trimmed placements protect only clipped notes.
+        with tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
+            notes = ProjectNotes.load(write_project(temp, shared))
+            lead = notes.editable[0]
+            visible = notes.visible([lead], 0, 20)
+            self.assertEqual(visible[0]['start'], 4.)
+            self.assertIn('多个片段', visible[0]['readOnlyReason'])
+            self.assertIsNone(notes.region(lead, 4.5, 5., {'preset': 'gentle'}))
+            self.assertIsNotNone(notes.region(lead, 7.2, 7.7, {'preset': 'gentle'}))
+            result, report = process_project(shared, {'track_indices': [0], 'performance_style': 'gentle'})
+            self.assertEqual(result['library'][::2], shared['library'][::2])
+            self.assertEqual(result['tracks'], shared['tracks'])
+            self.assertEqual(report['status'], 'partial')
+            self.assertIn('多个片段', report['style']['protected_groups'][0]['message'])
+            self.assertTrue(report['curve_changes'])
+            self.assertTrue(all(row['group_placement'] == 'group:1' for row in report['curve_changes']))
+
+        with tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
+            notes = ProjectNotes.load(write_project(temp, cropped))
+            lead = notes.editable[0]
+            visible = notes.visible([lead], 0, 20)
+            self.assertEqual(visible[0]['start'], 4.5)
+            self.assertIn('裁剪', visible[0]['readOnlyReason'])
+            self.assertFalse(visible[1].get('readOnlyReason'))
+            self.assertIsNotNone(notes.region(lead, 7.2, 7.7, {'preset': 'gentle'}))
 
         # When there are no independent groups, the track stays read-only.
         shared['tracks'][0]['groups'].pop()
@@ -194,7 +209,9 @@ class SV2TuningTest(unittest.TestCase):
             self.assertEqual(score.format_id, 'svp')
             notes = score.tracks[0].notes
             self.assertEqual((notes[0].start_sec, notes[0].pitch), (4., 62))
-            self.assertIn('read_only', notes[0].flags)
+            # Wave T2 (A10): clip trim protects only the clipped note (notes[1]), leaving unclipped notes[0] editable.
+            self.assertNotIn('read_only', notes[0].flags)
+            self.assertIn('read_only', notes[1].flags)
             self.assertNotIn('read_only', notes[-1].flags)
             self.assertEqual(read_score(path)['notes'][0]['onset_seconds'], notes[0].start_sec)
 
@@ -217,7 +234,15 @@ class SV2TuningTest(unittest.TestCase):
         missing['tracks'][0]['groups'][0]['groupID'] = 'unresolved'
         broken_notes = deepcopy(source)
         broken_notes['library'][0]['notes'] = 'invalid'
-        for data, why in ((overlap, '重叠'), (missing, '引用缺失'), (broken_notes, '音符列表')):
+        # Wave T2 (A10): group overlap protects only colliding notes instead of cascading whole-track read-only.
+        with tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
+            notes = ProjectNotes.load(write_project(temp, overlap))
+            lead = next(iter(notes.tracks))
+            self.assertTrue(notes.tracks[lead]['editable'])
+            visible = notes.visible([lead], 0, 20)
+            self.assertTrue(any('重叠' in n.get('readOnlyReason', '') for n in visible))
+            self.assertTrue(any(not n.get('readOnlyReason') for n in visible))
+        for data, why in ((missing, '引用缺失'), (broken_notes, '音符列表')):
             with self.subTest(why=why), tempfile.TemporaryDirectory(dir=APP, ignore_cleanup_errors=True) as temp:
                 notes = ProjectNotes.load(write_project(temp, data))
                 lead = next(iter(notes.tracks))
@@ -231,9 +256,14 @@ class SV2TuningTest(unittest.TestCase):
                     notes.region(lead, 4, 5, {'preset': 'gentle'})
 
     def test_group_sources_gate_replacement_modes(self):
-        with self.assertRaisesRegex(ValueError, 'SV2 轨道.*保留原表现'):
+        # Wave T2 (A10): SV2 grouped tracks allow Reference mode (only requiring reference audio),
+        # while Retained mode still stays gated.
+        with self.assertRaisesRegex(ValueError, '参考音频'):
             process_project(project(), {'track_indices': [1], 'expression_mode': 'reference',
                                         'reference_dynamics': True})
+        with self.assertRaisesRegex(ValueError, 'SV2 轨道.*保留原表现'):
+            process_project(project(), {'track_indices': [1], 'expression_mode': 'retained',
+                                        'retained_project': 'dummy.svp'})
 
 
 if __name__ == '__main__':

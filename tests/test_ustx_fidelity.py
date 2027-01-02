@@ -99,8 +99,11 @@ class USTXFidelityTests(unittest.TestCase):
         _fixture(self.src, graph=True)
         with self.assertRaisesRegex(ValueError, '已更改'):
             svc.convert_project_file(self.src, 'ustx', inspection=info)
-        with self.assertRaisesRegex(ValueError, '表达式图'):
-            svc.convert_project_file(self.src, 'ustx', options={'selected_tracks': [2]})
+        # Wave T2 (A10): expression_graphs no longer blocks native track filtering; untouched graphs are preserved.
+        split_res = svc.convert_project_file(self.src, 'ustx', self.root / 'graph-split', options={'selected_tracks': [2]})
+        split_doc = read_ustx(split_res['outputs'][0]['path'])
+        self.assertTrue(split_doc.get('expression_graphs'))
+        self.assertEqual(len(split_doc['voice_parts']), 1)
         result = svc.convert_project_file(self.src, 'ustx')
         self.assertTrue(result['outputs'][0]['byteIdentical'])
 

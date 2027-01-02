@@ -202,9 +202,17 @@ class QuickTuningReviewMixin:
             self._phrases.realign(self._lyric_batch['rawText'])
             self.dismissLyricBatch()
             return True
+        applicable = {
+            row['id']: {'lyric': row['after'].strip()}
+            for row in self._lyric_batch['rows']
+            if row['changed'] and not row.get('blocked')
+        }
+        skipped_blocked = sum(bool(row.get('blocked')) for row in self._lyric_batch['rows'])
+        if not applicable:
+            return False
         try:
-            edits = self.project.score_editor.update_many(self.project.note_edits, {
-                row['id']: {'lyric': row['after'].strip()} for row in self._lyric_batch['rows'] if row['changed']})
+            edits = self.project.score_editor.update_many(self.project.note_edits, applicable)
+            edits, auto_detached = self._ensure_shared_detached(edits, applicable.keys())
             project = self.project.with_note_edits(edits)
         except ValueError as error:
             self._lyric_batch['reason'] = str(error)
@@ -214,7 +222,14 @@ class QuickTuningReviewMixin:
         batch = self._lyric_batch
         self._lyric_batch = None
         self._edit_issue = None
-        self._replace_edits(project, self._regions, '整句歌词已更新，可一次撤销。')
+        if skipped_blocked:
+            notice = tr('已填入 {0} 处歌词（跳过 {1} 处受保护音符），可一次撤销。').replace(
+                '{0}', str(len(applicable))).replace('{1}', str(skipped_blocked))
+        else:
+            notice = '整句歌词已更新，可一次撤销。'
+        self._replace_edits(project, self._regions, notice)
+        if auto_detached:
+            self._notify_auto_detach()
         self._review_resolved |= self._review_draft_resolutions()
         if batch['scopeMode'] == 'track' and batch['batchKind'] == 'replace':
             self._phrases.realign(batch['rawText'])
