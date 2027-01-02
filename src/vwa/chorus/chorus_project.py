@@ -38,6 +38,18 @@ def number(value):
     return result
 
 
+def _normalize_score_bpm(value, default=120.):
+    if isinstance(value, bool) or value is None:
+        return float(default)
+    try:
+        bpm = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if not math.isfinite(bpm) or bpm <= 0.:
+        return float(default)
+    return max(20., min(400., bpm))
+
+
 @dataclass(frozen=True)
 class Recording:
     id: str
@@ -108,6 +120,7 @@ class Score:
     source_job: str = ''
     source_label: str = ''
     confirmed: bool = True
+    bpm: float = 120.
 
     @staticmethod
     def read(path, *, source_kind='external', source_job='', source_label='', confirmed=None):
@@ -118,6 +131,7 @@ class Score:
         if suffix not in SCORE_SUFFIXES:
             raise ValueError('请选择 MIDI、SVP、USTX、VPR、VPRX、VSQX、ACEP 或 UFData。')
         before = fingerprint(path)
+        raw_bpm = None
         if suffix in ('.mid', '.midi'):
             from vwa.formats.project_io import read_score
 
@@ -130,6 +144,20 @@ class Score:
             tracks = ((track['track_index'], track['name'], rows.get(track['track_index'], ()))
                       for track in score['tracks'])
             digest = score['source_sha256']
+            for event in (score.get('timing') or {}).get('tempo_events') or ():
+                if not isinstance(event, dict):
+                    continue
+                cand = event.get('bpm')
+                if cand is None and event.get('tempo_microseconds_per_quarter') is not None:
+                    try:
+                        tempo_us = float(event['tempo_microseconds_per_quarter'])
+                        if math.isfinite(tempo_us) and tempo_us > 0.:
+                            cand = 60_000_000.0 / tempo_us
+                    except (TypeError, ValueError):
+                        cand = None
+                if cand is not None:
+                    raw_bpm = cand
+                    break
         else:
             from vwa.formats.project_io import read_source
 
@@ -139,6 +167,11 @@ class Score:
                 for note in track.notes if note.pitch is not None and 0 <= int(note.pitch) <= 127
             ]) for track in source.score.tracks)
             digest = source.sha256
+            raw_bpm = next(
+                (tempo for _, tempo in (getattr(source.score, 'tempo_map', ()) or ()) if tempo is not None),
+                None,
+            )
+        bpm = _normalize_score_bpm(raw_bpm)
         lanes = tuple(
             ScoreLane(str(index), name or f'谱轨 {index + 1}',
                       tuple(sorted(notes, key=lambda note: (note.start, note.end, note.pitch))))
@@ -150,7 +183,7 @@ class Score:
             raise ValueError('乐谱中没有可用音符。')
         is_confirmed = (source_kind != 'preparation_draft') if confirmed is None else bool(confirmed)
         return Score(str(path), digest, lanes, 0., source_kind, str(source_job or ''),
-                     str(source_label or ''), is_confirmed)
+                     str(source_label or ''), is_confirmed, bpm=bpm)
 
 
 @dataclass(frozen=True)
@@ -533,7 +566,11 @@ class ChorusProject:
             )
             if score.sha != raw_score['sha']:
                 raise ValueError('乐谱和保存工程时不一致，请重新绑定。')
-            score = replace(score, offset=number(raw_score['offset']))
+            score = replace(
+                score,
+                offset=number(raw_score['offset']),
+                bpm=_normalize_score_bpm(raw_score.get('bpm'), default=score.bpm),
+            )
         phrases = tuple(Phrase(number(row['start']), number(row['end']), str(row['label']),
                                str(row.get('id', '')),
                                tuple(Lyric(str(line['track']), str(line['text']), str(line['language']),

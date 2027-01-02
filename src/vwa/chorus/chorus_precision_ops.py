@@ -38,11 +38,8 @@ def describe(name=''):
 
 
 def source_times(project, track, grid):
-    source = grid.copy()
-    for edit in project.edits_for(track.id, 'timing'):
-        hit = (grid >= edit.start) & (grid < edit.end)
-        source[hit] = np.interp(grid[hit], *zip(*edit.points)) if edit.points else grid[hit] - edit.value
-    return source - track.offset
+    from vwa.chorus.chorus_review_service import source_times as _source_times
+    return _source_times(project, track, grid)
 
 
 def output_time(project, track, t):

@@ -47,6 +47,10 @@ Rectangle {
     property string settingsTrack: ""
     property string importRole: "vocal"
     property bool exportAll: true
+    property bool exportWhole: true
+    property bool exportIncludeMix: false
+    property bool exportBalanceVocals: false
+    property bool lyricShared: false
     property int pendingIssue: -1
     color: theme.pageBackground ?? theme.bgBase
     clip: true
@@ -64,6 +68,7 @@ Rectangle {
     function openLyrics() {
         lyricText.text = activeLyric.text || ""
         lyricLanguage = activeLyric.language || view.ensembleLanguage || "zh"
+        lyricShared = !(view.phrase.local || {}).text && !!(view.phrase.shared || {}).text
         lyricDialog.open()
     }
     function clock(seconds) {
@@ -332,6 +337,20 @@ Rectangle {
                 enabled: !!page.view.score
                 onActivated: page.controller.setTrackScoreOctave(page.settingsTrack, currentValue)
             }
+            DawControls.Small { text: page.t("起始偏移（ms）") }
+            UiSpinBox {
+                objectName: "chorusTrackOffsetField"
+                theme: page.theme; Layout.fillWidth: true; editable: true; from: -60000; to: 60000; stepSize: 10
+                enabled: !page.view.busy && !!page.settingsTrack
+                value: Math.round((page.editedTrack.offset || 0) * 1000)
+                onValueModified: if (page.settingsTrack) page.controller.offsetTrack(page.settingsTrack, value / 1000.0)
+            }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 4
+                DawControls.Tool { Layout.fillWidth: true; text: "-50ms"; enabled: !page.view.busy && !!page.settingsTrack; onClicked: if (page.settingsTrack) page.controller.offsetTrack(page.settingsTrack, ((page.editedTrack.offset || 0) * 1000 - 50) / 1000.0) }
+                DawControls.Tool { Layout.fillWidth: true; text: page.t("归零"); enabled: !page.view.busy && !!page.settingsTrack && Math.round((page.editedTrack.offset || 0) * 1000) !== 0; onClicked: if (page.settingsTrack) page.controller.offsetTrack(page.settingsTrack, 0) }
+                DawControls.Tool { Layout.fillWidth: true; text: "+50ms"; enabled: !page.view.busy && !!page.settingsTrack; onClicked: if (page.settingsTrack) page.controller.offsetTrack(page.settingsTrack, ((page.editedTrack.offset || 0) * 1000 + 50) / 1000.0) }
+            }
             DawControls.Small {
                 Layout.fillWidth: true
                 visible: !!page.editedTrack.wetWarning
@@ -357,11 +376,25 @@ Rectangle {
         primaryText: page.t("导出")
         onSecondaryTriggered: exportOptions.reject()
         onPrimaryTriggered: exportOptions.accept()
-        contentItem: UiSegmentedControl {
-            theme: page.theme
-            labels: [page.t("本轨"), page.t("全部人声轨")]
-            currentIndex: page.exportAll ? 1 : 0
-            onActivated: index => page.exportAll = index === 1
+        contentItem: ColumnLayout {
+            spacing: 8
+            UiSegmentedControl {
+                theme: page.theme
+                Layout.fillWidth: true
+                labels: [page.t("本轨"), page.t("全部人声轨")]
+                currentIndex: page.exportAll ? 1 : 0
+                onActivated: index => page.exportAll = index === 1
+            }
+            DawControls.Small { text: page.t("导出范围") }
+            UiSegmentedControl {
+                objectName: "chorusExportWhole"
+                theme: page.theme; Layout.fillWidth: true
+                labels: [page.t("整曲"), page.t("仅当前选区")]
+                currentIndex: (page.exportWhole || !page.selectedRange) ? 0 : 1
+                onActivated: index => { if (index === 0 || page.selectedRange) page.exportWhole = index === 0 }
+            }
+            UiCheckBox { objectName: "chorusExportIncludeMix"; theme: page.theme; text: page.t("附带合唱干声合轨"); checked: page.exportIncludeMix; onToggled: page.exportIncludeMix = checked }
+            UiCheckBox { objectName: "chorusExportBalanceVocals"; theme: page.theme; text: page.t("导出前自动平衡人声响度"); checked: page.exportBalanceVocals; onToggled: page.exportBalanceVocals = checked }
         }
         onAccepted: exportOptions.openAfterClosed(() => exportFolder.open())
     }
@@ -385,23 +418,14 @@ Rectangle {
                 theme: page.theme; Layout.fillWidth: true
                 placeholderText: page.t("填写听到的歌词")
             }
+            UiCheckBox { objectName: "chorusSharedLyricsCheck"; theme: page.theme; text: page.t("同步为全组共享歌词"); checked: page.lyricShared; onToggled: page.lyricShared = checked }
             RowLayout {
                 Layout.fillWidth: true
-                DawControls.Button {
-                    text: page.t("按此语言识别")
-                    enabled: !page.view.busy && page.selectedRange && !page.activeLyric.confirmed
-                    onClicked: { lyricDialog.close(); page.controller.recognizeLyrics(page.lyricLanguage, false) }
-                }
+                DawControls.Button { text: page.t("按此语言识别"); enabled: !page.view.busy && page.selectedRange && !page.activeLyric.confirmed; onClicked: { lyricDialog.close(); page.controller.recognizeLyrics(page.lyricLanguage, false) } }
+                DawControls.Button { objectName: "chorusDialogRecognizeWholeBtn"; text: page.t("识别整轨"); enabled: !page.view.busy && page.view.take.role === "vocal"; onClicked: { lyricDialog.close(); page.controller.recognizeLyrics(page.lyricLanguage, true) } }
                 Item { Layout.fillWidth: true }
-                DawControls.Button {
-                    text: page.t("取消"); quiet: true
-                    onClicked: lyricDialog.close()
-                }
-                DawControls.Button {
-                    text: page.t("确认歌词"); primary: true
-                    enabled: !page.view.busy && page.selectedRange && !!lyricText.text.trim()
-                    onClicked: { page.controller.setLyrics("track", lyricText.text, page.lyricLanguage, true); lyricDialog.close() }
-                }
+                DawControls.Button { text: page.t("取消"); quiet: true; onClicked: lyricDialog.close() }
+                DawControls.Button { text: page.t("确认歌词"); primary: true; enabled: !page.view.busy && page.selectedRange && !!lyricText.text.trim(); onClicked: { page.controller.setLyrics(page.lyricShared ? "shared" : "track", lyricText.text, page.lyricLanguage, true); lyricDialog.close() } }
             }
         }
     }
@@ -484,6 +508,12 @@ Rectangle {
     FolderDialog {
         id: exportFolder
         title: page.t("选择修后分轨的保存目录")
-        onAccepted: { const d = selectedFolder, all = page.exportAll; Qt.callLater(() => page.controller.exportStudioStems(d, all)) }
+        onAccepted: {
+            const d = selectedFolder, all = page.exportAll
+            const whole = page.exportWhole || !page.selectedRange
+            const includeMix = page.exportIncludeMix
+            const balance = page.exportBalanceVocals
+            Qt.callLater(() => page.controller.exportStudioStems(d, all, whole, includeMix, balance))
+        }
     }
 }

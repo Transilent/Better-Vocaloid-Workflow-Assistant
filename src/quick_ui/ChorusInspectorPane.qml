@@ -4,7 +4,9 @@ import QtQuick.Layouts
 import "core"
 
 ColumnLayout {
+    id: inspectorRoot
     required property Item page
+    property string harmonyMode: "lower_3rd"
     component Section: UiInspectorSection { theme: page.theme; Layout.fillWidth: true }
     component Amount: UiSlider {
         required property string key
@@ -148,6 +150,109 @@ ColumnLayout {
                         onClicked: page.controller.autoTuneToScore(page.inspectAll ? "all" : "track", page.currentLayer === 1 ? "timing" : "pitch")
                     }
                 }
+                UiCheckBox {
+                    objectName: "chorusAllLanesMatch"
+                    theme: page.theme
+                    visible: (page.view.scoreLanes || []).length > 1
+                    text: page.t("跨全部谱轨自动匹配")
+                    checked: !!page.view.allLanesMatch
+                    enabled: !page.view.busy
+                    onToggled: page.controller.setAllLanesMatch(checked)
+                }
+                UiComboBox {
+                    id: chorusRegionLaneCombo
+                    objectName: "chorusRegionLaneCombo"
+                    theme: page.theme; Layout.fillWidth: true
+                    fieldLabel: page.t("为选区绑定参考谱轨")
+                    model: page.scoreOptions()
+                    enabled: !!page.view.score && page.selectedRange && page.view.take.role === "vocal"
+                }
+                DawControls.Button {
+                    objectName: "chorusBindRegionLaneBtn"
+                    Layout.fillWidth: true
+                    text: page.t("绑定选区谱轨")
+                    enabled: !!page.view.score && page.selectedRange && page.view.take.role === "vocal"
+                    onClicked: page.controller.bindSelectionScoreLane(chorusRegionLaneCombo.currentValue, page.view.take.scoreOctave || 0)
+                }
+                DawControls.Small {
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                    visible: (page.view.laneBindings || []).length > 0
+                    text: page.t("已绑定 {0} 处局部谱轨").replace("{0}", (page.view.laneBindings || []).length)
+                }
+            }
+            Section {
+                objectName: "chorusHarmonySection"
+                visible: page.currentLayer === 0
+                title: page.t("选区和声生成")
+                UiComboBox {
+                    id: chorusHarmonyMode
+                    objectName: "chorusHarmonyMode"
+                    theme: page.theme; Layout.fillWidth: true
+                    fieldLabel: page.t("和声声部")
+                    model: [
+                        {label: page.t("下三度"), value: "lower_3rd"},
+                        {label: page.t("上三度"), value: "upper_3rd"},
+                        {label: page.t("最近和声"), value: "closest_harmony"},
+                        {label: page.t("下五度"), value: "lower_5th"},
+                        {label: page.t("下六度"), value: "lower_6th"},
+                        {label: page.t("齐唱"), value: "unison"}
+                    ]
+                    currentIndex: Math.max(0, indexOfValue(inspectorRoot.harmonyMode))
+                    enabled: !!page.view.score && page.selectedRange && page.view.take.role === "vocal"
+                    onActivated: inspectorRoot.harmonyMode = currentValue
+                }
+                DawControls.Button {
+                    objectName: "chorusGenerateHarmonyBtn"
+                    Layout.fillWidth: true
+                    leadingGlyph: "sparkles"
+                    text: page.t("生成和声")
+                    enabled: !!page.view.score && page.selectedRange && page.view.take.role === "vocal"
+                    onClicked: page.controller.generateHarmonyRegion(inspectorRoot.harmonyMode)
+                }
+            }
+            Section {
+                objectName: "chorusUnisonSection"
+                visible: page.currentLayer === 0 && (page.view.vocals || 0) >= 2
+                title: page.t("齐唱音差体检")
+                DawControls.Button {
+                    objectName: "chorusScanUnisonBtn"
+                    Layout.fillWidth: true
+                    leadingGlyph: "align_tracks"
+                    text: page.t("齐唱音差体检")
+                    enabled: page.canProcess && (page.view.vocals || 0) >= 2
+                    onClicked: page.controller.scanUnisonIssues()
+                }
+                ColumnLayout {
+                    objectName: "chorusUnisonIssuesList"
+                    Layout.fillWidth: true; spacing: 4
+                    visible: (page.view.unisonIssues || []).length > 0
+                    Repeater {
+                        model: page.view.unisonIssues || []
+                        delegate: UiCard {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: unisonContent.implicitHeight + 12
+                            theme: page.theme
+                            ColumnLayout {
+                                id: unisonContent
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 6; spacing: 3
+                                DawControls.Small {
+                                    Layout.fillWidth: true
+                                    text: page.clock(modelData.start) + "–" + page.clock(modelData.end) + " · " + modelData.tracks
+                                }
+                                DawControls.Small {
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                    text: page.t(modelData.detail || "")
+                                }
+                                DawControls.Tool {
+                                    text: page.t("定位")
+                                    onClicked: page.controller.focusUnisonIssue(modelData.index)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Section {
                 visible: page.currentLayer === 0
@@ -217,15 +322,62 @@ ColumnLayout {
                     enabled: page.selectedRange && page.view.canApplyTiming
                     onClicked: page.controller.acceptPhraseTiming()
                 }
+                DawControls.Small { text: page.t("选区微移") }
+                RowLayout {
+                    objectName: "chorusSlideSelectionRow"
+                    Layout.fillWidth: true; spacing: 4
+                    Repeater {
+                        model: [
+                            {label: "-20ms", ms: -20},
+                            {label: "-5ms", ms: -5},
+                            {label: "+5ms", ms: 5},
+                            {label: "+20ms", ms: 20}
+                        ]
+                        delegate: DawControls.Tool {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            text: modelData.label
+                            enabled: page.selectedRange && !page.view.busy
+                            onClicked: page.controller.slideSelection(modelData.ms)
+                        }
+                    }
+                }
             }
             Section {
                 objectName: "chorusAudioCleanupSection"
                 title: page.t("干声去爆音与喷麦")
-                expanded: false
+                expanded: (page.view.damageHits || []).length > 0
+                DawControls.Button {
+                    objectName: "chorusScanDamageBtn"
+                    Layout.fillWidth: true
+                    leadingGlyph: "sparkles"
+                    text: page.t("自动扫描损伤")
+                    enabled: page.canProcess && page.view.take.role === "vocal"
+                    onClicked: page.controller.scanTrackDamage()
+                }
                 DawControls.Small {
                     Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
                     visible: !page.selectedRange
-                    text: page.t("在波形上拖选出现爆音或喷麦的片段后即可局部修复。")
+                    text: page.t("在波形上拖选出现爆音、喷麦或咔嗒的片段，或先自动扫描损伤。")
+                }
+                Flow {
+                    Layout.fillWidth: true; spacing: 4
+                    DawControls.Tool {
+                        text: page.t("去爆音")
+                        enabled: page.selectedRange
+                        onClicked: page.controller.repairSelection("declip")
+                    }
+                    DawControls.Tool {
+                        text: page.t("去喷麦")
+                        enabled: page.selectedRange
+                        onClicked: page.controller.repairSelection("depop")
+                    }
+                    DawControls.Tool {
+                        objectName: "chorusRepairDeclickBtn"
+                        text: page.t("去咔嗒脉冲")
+                        enabled: page.selectedRange
+                        onClicked: page.controller.repairSelection("declick")
+                    }
                 }
                 UiComboBox {
                     objectName: "chorusSourceRepair"
@@ -234,6 +386,7 @@ ColumnLayout {
                     model: [{label: page.t("选择处理方式"), value: ""},
                             {label: page.t("修复爆音破音（去削波）"), value: "declip"},
                             {label: page.t("消除喷麦噗声"), value: "depop"},
+                            {label: page.t("去咔嗒脉冲"), value: "declick"},
                             {label: page.t("撤销此处修复"), value: "clear"}]
                     currentIndex: 0
                     enabled: page.selectedRange
@@ -241,6 +394,45 @@ ColumnLayout {
                         var picked = currentValue;
                         currentIndex = 0;
                         if (picked) page.controller.repairSelection(picked);
+                    }
+                }
+                ColumnLayout {
+                    objectName: "chorusDamageHitsList"
+                    Layout.fillWidth: true; spacing: 4
+                    visible: (page.view.damageHits || []).length > 0
+                    Repeater {
+                        model: page.view.damageHits || []
+                        delegate: UiCard {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: damageHitContent.implicitHeight + 12
+                            theme: page.theme
+                            ColumnLayout {
+                                id: damageHitContent
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 6; spacing: 3
+                                DawControls.Small {
+                                    Layout.fillWidth: true
+                                    text: page.clock(modelData.start) + " · " + page.t(modelData.label || "")
+                                }
+                                DawControls.Small {
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                                    text: page.t(modelData.detail || "")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    DawControls.Tool {
+                                        text: page.t("定位")
+                                        onClicked: page.controller.focusDamageHit(modelData.index)
+                                    }
+                                    DawControls.Tool {
+                                        text: modelData.repaired ? page.t("已修复") : page.t("修复")
+                                        enabled: !page.view.busy && !modelData.repaired
+                                        onClicked: page.controller.applyDamageHit(modelData.index)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -305,6 +497,7 @@ ColumnLayout {
                     model: [
                         {label: page.t("自动"), value: ""},
                         {label: page.t("普通话"), value: "zh"},
+                        {label: page.t("粤语"), value: "yue"},
                         {label: page.t("日语"), value: "ja"},
                         {label: page.t("英语"), value: "en"},
                     ]
@@ -317,14 +510,22 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     text: page.activeLyric.text || page.t("先选一段人声，再识别或填写歌词。")
                 }
-                RowLayout {
-                    Layout.fillWidth: true
+                Flow {
+                    Layout.fillWidth: true; spacing: 4
                     DawControls.Tool {
                         leadingGlyph: "sparkles"
                         text: page.t("识别这句")
                         enabled: page.selectedRange && !page.activeLyric.confirmed
                         helpText: page.t("按歌词语言识别选区，识别完成后可核对文字。")
                         onClicked: page.controller.recognizeLyrics(page.activeLyric.language || page.view.ensembleLanguage || "zh", false)
+                    }
+                    DawControls.Tool {
+                        objectName: "chorusRecognizeWholeBtn"
+                        leadingGlyph: "sparkles"
+                        text: page.t("识别整轨")
+                        enabled: page.canProcess && page.view.take.role === "vocal"
+                        helpText: page.t("按歌词语言识别当前人声轨的整轨歌词。")
+                        onClicked: page.controller.recognizeLyrics(page.activeLyric.language || page.view.ensembleLanguage || "zh", true)
                     }
                     DawControls.Tool {
                         leadingGlyph: "lyrics"

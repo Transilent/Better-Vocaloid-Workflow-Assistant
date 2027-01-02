@@ -30,7 +30,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from vwa.mixdown import audio_device_recovery as adr
-from vwa.chorus import chorus_model_worker as cmw
+from vwa.app import model_batch as cmw
 from vwa.app import vwa_io
 
 

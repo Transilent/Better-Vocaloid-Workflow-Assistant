@@ -487,9 +487,8 @@ def resolve_pitch_engine(engine='auto'):
     return 'signalsmith' if signalsmith_available() else 'vwa'
 
 
-def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', pedalboard_loader=None, f0_hz=None):
+def render_continuous_pitch(clip, rate, shift, check, *, engine='auto', f0_hz=None):
     """Unified continuous pitch rendering path independent of manual/auto edit flags."""
-    del pedalboard_loader  # Retained only for signature compatibility; Pedalboard/R3 hack retired.
     if clip.shape[1] != len(shift):
         raise ValueError('修音曲线与音频长度不一致。')
     if not np.any(shift):

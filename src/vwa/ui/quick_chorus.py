@@ -2,7 +2,7 @@
 from collections import OrderedDict
 from dataclasses import replace
 import logging
-from math import nextafter
+from math import isfinite, nextafter
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
@@ -68,7 +68,7 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         self._path = None
         self._features, self._curves, self._notes_cache = {}, {}, {}
         self._pitch_observations = {}
-        self._match_cache, self._rec_cache, self._lyric_inputs = {}, {}, {}
+        self._match_cache, self._rec_cache = {}, {}
         self._speech = OrderedDict()
         self._suggestions, self._syllables, self._syllable_route, self._gain_audition = (), (), '', ''
         self._resolved, self._issue = set(), -1
@@ -87,11 +87,13 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         self._edit_publish = QTimer(self, singleShot=True, interval=32)
         self._edit_publish.timeout.connect(self._publish_edits)
         self._pending_tracks = False
-        self._mode, self._inspector_open, self._inspector_section = 'all', True, 'batch'
+        self._mode = 'all'
         self._batch_strength, self._timing_ref_mode = {'timing': 100., 'pitch': 88.}, ''
         self._studio_amounts = {'smooth': 50., 'gainTarget': -18., 'gainSmooth': 45., 'volume': 85.}
-        self._pitch_draw, self._pitch_tool, self._pitch_snap = False, 'note', True
+        self._pitch_tool, self._pitch_snap = 'note', True
         self._show_score_background, self._midi_audition = True, False
+        self._all_lanes_match = False
+        self._damage_hits, self._unison_issues = (), ()
         self._selected_notes, self._prep_scores = (), ()
         self._variant, self._active_variant, self._solo = 'original', '', ''
         self._intent = self._loop = self._follow_hold = False
@@ -166,9 +168,6 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             view_first=self._view_first,
             view_span=self._view_span,
             mode=self._mode,
-            inspector_open=self._inspector_open,
-            inspector_section=self._inspector_section,
-            pitch_draw=self._pitch_draw,
             pitch_tool=self._pitch_tool,
             pitch_snap=self._pitch_snap,
             show_score_background=self._show_score_background,
@@ -189,6 +188,9 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             export_str=str(self._export or ''),
             prep_scores=self._prep_scores,
             focus_revision=getattr(self, '_focus_revision', 0),
+            all_lanes_match=self._all_lanes_match,
+            damage_hits=self._damage_hits,
+            unison_issues=self._unison_issues,
         )
         plans = self._take_plans
         if plans and plans[:4] == (self.project, self._selected, self._selection, self._variant):
@@ -200,8 +202,14 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         track = self.project.track(self._selected)
         score = self.project.score
         tempo = getattr(score, 'bpm', None)
+        valid_tempo = (
+            isinstance(tempo, (float, int))
+            and not isinstance(tempo, bool)
+            and isfinite(tempo)
+            and tempo > 0.
+        )
         return {**self._studio_amounts, **self._batch_strength,
-                'tempo': float(tempo) if isinstance(tempo, (float, int)) else 120.,
+                'tempo': float(tempo) if valid_tempo else 120.,
                 'timingChoice': self._timing_ref_mode,
                 'timingReferenceName': ref.name if track and (ref := self.project.reference(track)) else '',
                 'enabledVocals': sum(t.role == 'vocal' and not t.muted for t in self.project.tracks),
@@ -225,10 +233,6 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             if key == 'volume' and self._session:
                 self._session.set_volume(value)
             self.changed.emit()
-
-    @Slot()
-    def openHardwareSettings(self):
-        self.parent().openSettingsTab('hardware')
 
     @Slot(int)
     def focusStudioIssue(self, index):
@@ -463,18 +467,27 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             self._say('未能调整这个音符，请缩小移动范围。', error=True)
 
     @Slot(QUrl, bool)
-    def exportStudioStems(self, folder, all_tracks):
-        if not all_tracks and not self._selected_vocal():
+    @Slot(QUrl, bool, bool, bool, bool)
+    def exportStudioStems(self, folder, all_tracks, whole=True, include_mix=False, balance_vocals=False):
+        track = self.project.track(self._selected)
+        if not all_tracks and (track is None or track.role != 'vocal'):
             self._say('请先选择一条人声轨。', error=True)
             return
-        self.exportStems(folder, True, variant='processed' if self.project.edits else 'original',
+        if not whole and self._selection[0] >= self._selection[1]:
+            self._say('请先在波形上拖选要导出的唱段范围。', error=True)
+            return
+        self.exportStems(folder, bool(whole), include_mix=bool(include_mix),
+                         variant='processed' if self.project.edits else 'original',
+                         balance_vocals=bool(balance_vocals),
                          vocal_ids=None if all_tracks else (self._selected,))
 
     @Slot()
-    def sendStudioMix(self):
+    @Slot(bool)
+    def sendStudioMix(self, balance_vocals=True):
         active = tuple(track.id for track in self.project.tracks if track.role == 'vocal' and not track.muted)
         if active:
-            self.sendToMixdown(True, 'processed' if self.project.edits else 'original', False, False, vocal_ids=active)
+            self.sendToMixdown(True, 'processed' if self.project.edits else 'original', False,
+                               bool(balance_vocals), vocal_ids=active)
 
     def _effective_timing_ref_mode(self):
         return _vm.resolve_timing_ref_mode(self._timing_ref_mode, has_score=bool(self.project.score and self.project.score.lanes))
@@ -626,7 +639,6 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         self._match_cache.clear()
         self._rec_cache.clear()
         self._speech.clear()
-        self._lyric_inputs.clear()
         self._features = features
         self._path = path
         self._saved = project
@@ -635,10 +647,11 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         if self._solo:
             self._solo = ''
             self.soloChanged.emit()
-        self._inspector_section, self._pitch_draw = 'batch', False
         self._timing_ref_mode = ''
         self._pitch_tool, self._selected_notes = 'note', ()
         self._midi_audition = False
+        self._all_lanes_match = False
+        self._damage_hits, self._unison_issues = (), ()
         self._follow_hold = False
         self._last_nav_action = 'selection'
         self._selection = (project.start, project.end)
@@ -1187,32 +1200,11 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         self._follow_hold = bool(held)
 
     @Slot(str)
-    def inspectorSection(self, section):
-        if section in ('phrase', 'gain', 'batch', 'track') and section != self._inspector_section:
-            self._inspector_section = section
-            if section != 'gain':
-                self.stopGainAudition()
-            self.changed.emit()
-
-    @Slot()
-    def toggleInspector(self):
-        self._inspector_open = not self._inspector_open
-        if not self._inspector_open:
-            self.stopGainAudition()
-        self.changed.emit()
-
-    @Slot(bool)
-    def pitchDraw(self, enabled):
-        self.setPitchTool('draw' if enabled else 'note')
-
-    @Slot(str)
     def setPitchTool(self, tool):
         if tool not in ('note', 'split', 'draw'):
             return
-        draw = tool == 'draw'
-        if self._pitch_tool != tool or self._pitch_draw != draw:
+        if self._pitch_tool != tool:
             self._pitch_tool = tool
-            self._pitch_draw = draw
             self.changed.emit()
 
     @Slot(bool)

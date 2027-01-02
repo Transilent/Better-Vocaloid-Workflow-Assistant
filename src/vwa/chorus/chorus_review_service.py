@@ -122,9 +122,6 @@ def build_view(
     view_first: float,
     view_span: float,
     mode: str,
-    inspector_open: bool,
-    inspector_section: str,
-    pitch_draw: bool,
     pitch_tool: str,
     pitch_snap: str,
     show_score_background: bool,
@@ -145,6 +142,9 @@ def build_view(
     export_str: str,
     prep_scores: list,
     focus_revision: int,
+    all_lanes_match: bool = False,
+    damage_hits: tuple = (),
+    unison_issues: tuple = (),
 ) -> dict[str, Any]:
     selected = project.track(selected_id)
     phrase = phrase_for(project, selection)
@@ -168,6 +168,27 @@ def build_view(
                  if edit.start <= (mapped_time(project, selected, middle) if selected else middle) < edit.end), '')
     score = project.score
     issues = build_issues_list(project, suggestions, resolved)
+    lane_names = {lane.id: lane.name for lane in score.lanes} if score else {}
+    active_bindings = [
+        {
+            'start': b.start,
+            'end': b.end,
+            'lane': b.lane,
+            'laneName': lane_names.get(b.lane, b.lane),
+            'octave': b.octave,
+        }
+        for b in (project.lane_bindings_for(selected_id) if selected_id else ())
+    ]
+    repairs_for_selected = project.edits_for(selected_id, 'repair') if selected_id else ()
+    damage_rows = []
+    for hit in damage_hits:
+        if hit.get('trackId') and hit['trackId'] != selected_id:
+            continue
+        repaired = any(
+            e.basis == hit['kind'] and e.start <= hit['start'] + 1e-4 and e.end >= hit['end'] - 1e-4
+            for e in repairs_for_selected
+        )
+        damage_rows.append({**hit, 'repaired': repaired})
 
     return {
         'title': project.title, 'path': path_str, 'dirty': dirty,
@@ -194,8 +215,6 @@ def build_view(
                                and suggestions.index(timing) not in resolved),
         'viewFirst': view_first, 'viewSpan': view_span,
         'rangeFirst': selection[0], 'rangeLast': selection[1], 'mode': mode,
-        'inspector': inspector_open, 'inspectorSection': inspector_section,
-        'pitchDraw': pitch_draw,
         'pitchTool': pitch_tool,
         'pitchSnap': pitch_snap,
         'showScoreBackground': show_score_background,
@@ -214,13 +233,16 @@ def build_view(
         'scoreConfirmed': score.confirmed if score else True,
         'scoreLanes': [{'id': lane.id, 'name': lane.name, 'notes': len(lane.notes)} for lane in score.lanes]
         if score else [],
+        'allLanesMatch': bool(all_lanes_match),
+        'laneBindings': active_bindings,
+        'laneBindingCount': len(active_bindings),
+        'damageHits': damage_rows,
+        'unisonIssues': list(unison_issues),
         'scoreRecommendations': score_recommendations_fn(selected),
         'prepScores': list(prep_scores),
         'issues': issues, 'issue': issue_index,
         'focusRevision': focus_revision,
         'highIssueCount': sum(1 for item in issues if item['severity'] == 'high'),
-        'canAcceptIssue': (0 <= issue_index < len(suggestions)
-                           and issue_index not in resolved and suggestions[issue_index].can_apply),
         'suggestions': sum(row.can_apply and index not in resolved
                            for index, row in enumerate(suggestions)),
     }
@@ -266,6 +288,7 @@ def run_auto_tune_work(
     cache,
     stop,
     send,
+    lane_mode: str = 'track',
 ):
     from vwa.chorus.chorus_analysis import proposals
     from vwa.analysis.vocal_analyzer import estimate_many
@@ -287,6 +310,7 @@ def run_auto_tune_work(
             features, known, check,
             lambda i, label: _meter(send, 'analyze', i, len(active_targets), f'对照 MIDI 修音 · {label}'),
             audio=audio, pitch_strength=pitch_strength, use_midi_timing=(kind != 'pitch'),
+            lane_mode=lane_mode,
         )
     check()
     return working, suggestions, known, added, aligned_info
@@ -583,6 +607,7 @@ def run_analysis_work(
     stop,
     send,
     pitch_smooth=.5,
+    lane_mode: str = 'track',
 ):
     from vwa.chorus.chorus_analysis import proposals
     from vwa.analysis.vocal_analyzer import estimate_many
@@ -628,7 +653,8 @@ def run_analysis_work(
                            ensemble_language=language, pitch_strength=pitch_strength,
                            use_midi_timing=use_midi_timing,
                            drift_strength=min(1., 1.1 * pitch_smooth),
-                           phone_progress=lambda i, n, label: _meter(send, 'align', i, n, label))
+                           phone_progress=lambda i, n, label: _meter(send, 'align', i, n, label),
+                           lane_mode=lane_mode)
     check()
     return (working, *result, curves, speech, added, failure)
 
@@ -804,3 +830,152 @@ def find_next_review_target(
         'note': note,
         'message': f'已定位待核对音符（共 {len(flagged)} 处）· {reason}',
     }
+
+
+_DAMAGE_LABELS = {
+    'declip': '爆音',
+    'depop': '喷麦',
+    'declick': '咔嗒',
+}
+
+
+def format_damage_hits(raw_events, *, track_id: str) -> tuple[dict[str, Any], ...]:
+    """Normalize raw `scan_damage` hits into time-sorted UI rows."""
+    ordered = sorted(
+        (row for row in (raw_events or ()) if row.get('kind') in _DAMAGE_LABELS),
+        key=lambda row: (float(row.get('start', 0.0)), float(row.get('end', 0.0))),
+    )
+    rows = []
+    for idx, item in enumerate(ordered):
+        kind = str(item['kind'])
+        start = float(item['start'])
+        end = float(item['end'])
+        score = float(item.get('score', 0.0))
+        label = _DAMAGE_LABELS[kind]
+        if kind == 'declip':
+            detail = f'疑似爆音削波（{max(1, int(round(score)))} 采样平顶）'
+        elif kind == 'depop':
+            detail = f'疑似低频喷麦（低频突增 {score:.1f}x）'
+        else:
+            detail = f'疑似咔嗒脉冲（尖峰比 {score:.1f}x）'
+        rows.append({
+            'index': idx,
+            'trackId': track_id,
+            'kind': kind,
+            'label': label,
+            'start': start,
+            'end': end,
+            'score': score,
+            'detail': detail,
+        })
+    return tuple(rows)
+
+
+def _is_harmonized_span(project, track_id: str, start: float, end: float) -> bool:
+    return any(
+        e.kind == 'pitch' and e.basis.startswith('harmony:') and e.end > start + 1e-4 and e.start < end - 1e-4
+        for e in project.edits_for(track_id, 'pitch')
+    )
+
+
+def source_times(project, track, grid):
+    """Map output timeline grid (seconds) back to source take seconds."""
+    import numpy as np
+
+    source = grid.copy()
+    for edit in project.edits_for(track.id, 'timing'):
+        hit = (grid >= edit.start) & (grid < edit.end)
+        source[hit] = np.interp(grid[hit], *zip(*edit.points)) if edit.points else grid[hit] - edit.value
+    return source - track.offset
+
+
+def detect_unison_spread(
+    project,
+    targets,
+    curves: dict,
+    *,
+    start: float | None = None,
+    end: float | None = None,
+    include_edits: bool = True,
+    min_cents: float = 60.0,
+    max_cents: float = 180.0,
+    min_duration: float = 0.25,
+) -> tuple[dict[str, Any], ...]:
+    """Detect simultaneous multi-track vocal unison spans diverging > 60 cents."""
+    import numpy as np
+    from vwa.chorus.chorus_audio import compiled_pitch_semitones
+    from vwa.chorus.chorus_gain import take_spans
+
+    begin = project.start if start is None else max(project.start, float(start))
+    finish = project.end if end is None else min(project.end, float(end))
+    if finish <= begin or len(targets) < 2:
+        return ()
+
+    def _norm_eval(tr, midi, step, grid):
+        tk = source_times(project, tr, grid)
+        idx = np.rint(tk / step).astype(np.int64)
+        ok = (idx >= 0) & (idx < len(midi))
+        out = np.full(len(grid), np.nan, dtype=np.float64)
+        out[ok] = midi[idx[ok]]
+        if include_edits:
+            pe = project.edits_for(tr.id, 'pitch')
+            if pe:
+                out = out + compiled_pitch_semitones(
+                    pe, np.clip(tk, 0.0, tr.duration), duration=tr.duration, sample_rate=1000,
+                )
+        return out - tr.score_octave
+
+    findings = []
+    for i in range(len(targets)):
+        for j in range(i + 1, len(targets)):
+            ta, tb = targets[i], targets[j]
+            if ta.id not in curves or tb.id not in curves:
+                continue
+            ma, sa = curves[ta.id]
+            mb, sb = curves[tb.id]
+            step_u = min(float(sa), float(sb))
+            if step_u <= 0:
+                continue
+            grid = np.arange(begin, finish, step_u)
+            if len(grid) < 10:
+                continue
+            na, nb = _norm_eval(ta, ma, sa, grid), _norm_eval(tb, mb, sb, grid)
+            both = np.isfinite(na) & np.isfinite(nb)
+            diff_c = np.where(both, (na - nb) * 100.0, np.nan)
+            bad = both & (np.abs(diff_c) >= float(min_cents)) & (np.abs(diff_c) < float(max_cents))
+            idx_bad = np.flatnonzero(bad)
+            if not len(idx_bad):
+                continue
+            clusters = [[int(idx_bad[0])]]
+            for k in idx_bad[1:]:
+                ik = int(k)
+                if ik - clusters[-1][-1] <= 8:
+                    clusters[-1].append(ik)
+                else:
+                    clusters.append([ik])
+            for cl in clusters:
+                dur_s = len(cl) * step_u
+                if dur_s < float(min_duration):
+                    continue
+                ta_s, tb_s = float(grid[cl[0]]), float(grid[cl[-1]]) + step_u
+                if include_edits:
+                    ta_spans = take_spans(project, ta, (ta_s, tb_s))
+                    tb_spans = take_spans(project, tb, (ta_s, tb_s))
+                    if (any(_is_harmonized_span(project, ta.id, s0, s1) for s0, s1 in ta_spans)
+                            or any(_is_harmonized_span(project, tb.id, s0, s1) for s0, s1 in tb_spans)):
+                        continue
+                peak_u = float(np.percentile(np.abs(diff_c[cl]), 90))
+                findings.append({
+                    'trackA': ta.id,
+                    'trackB': tb.id,
+                    'tracks': f'{ta.name} + {tb.name}',
+                    'start': round(ta_s, 3),
+                    'end': round(min(finish, tb_s), 3),
+                    'peakCents': round(peak_u, 1),
+                    'duration': round(dur_s, 2),
+                    'detail': f'齐唱音差偏大（P90 {peak_u:.0f}¢ · 持续 {dur_s:.2f}s）',
+                })
+    findings.sort(key=lambda row: (row['start'], -row['peakCents']))
+    for idx, row in enumerate(findings):
+        row['index'] = idx
+    return tuple(findings)

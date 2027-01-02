@@ -21,9 +21,9 @@ CoreTimelineCanvas {
     required property var view
     required property int headerWidth
     property var editActions: null
-    property int externalSnap: -1
+    property int externalSnap: 0
     property var curve: ({first: 0, step: .01, midi: [], target: [], notes: [], scoreNotes: [], trackReview: ({})})
-    readonly property string tool: view.pitchTool || (view.pitchDraw ? "draw" : "note")
+    readonly property string tool: view.pitchTool || "note"
     readonly property bool drawing: tool === "draw" && canDraw
     readonly property bool splitting: tool === "split" && hasNotes
     readonly property bool hasNotes: (curve.notes || []).length > 0
@@ -74,8 +74,8 @@ CoreTimelineCanvas {
     timeLimit: Number(view.last || 0)
     timeInset: headerWidth + 1
     timeRight: width - 1
-    bpm: externalSnap >= 0 ? controller.studio.tempo : snapDivision > 0 ? gridTempo.value : 0
-    snapDivision: externalSnap >= 0 ? externalSnap : [0, 4, 8, 16][gridChoice.currentIndex]
+    bpm: controller.studio.tempo
+    snapDivision: Math.max(0, externalSnap)
     timeRulerHeight: Math.round(25 * theme.scale)
     property int pressedKeyPitch: -1
     property int hoveredKeyPitch: -1
@@ -131,7 +131,7 @@ CoreTimelineCanvas {
     }
     UiG2Rect {
         id: chorusPitchZoomBar
-        visible: lane.externalSnap >= 0 && lane.timeInset >= 36 && lane.timeRulerHeight >= 18
+        visible: lane.timeInset >= 36 && lane.timeRulerHeight >= 18
         x: 1
         y: 1
         width: Math.max(0, lane.timeInset - 2)
@@ -191,38 +191,6 @@ CoreTimelineCanvas {
                 }
             }
         }
-    }
-    UiComboBox {
-        id: gridChoice
-        theme: lane.theme
-        visible: lane.externalSnap < 0
-        z: 4
-        width: Math.min(94, lane.headerWidth)
-        height: 32
-        font.pixelSize: Math.max(12, lane.theme.fontSm)
-        fieldLabel: lane.t("网格吸附")
-        model: [
-            { label: lane.t("关闭吸附"), value: 0 },
-            { label: "1/4", value: 4 },
-            { label: "1/8", value: 8 },
-            { label: "1/16", value: 16 }
-        ]
-    }
-    UiSpinBox {
-        id: gridTempo
-        theme: lane.theme
-        z: 4
-        x: lane.timeInset + 4
-        y: lane.timeRulerHeight + 3
-        visible: lane.externalSnap < 0 && lane.snapDivision > 0
-        width: 110
-        height: 32
-        value: 120
-        from: 30
-        to: 320
-        editable: true
-        font.pixelSize: Math.max(12, lane.theme.fontSm)
-        Accessible.name: lane.t("每分钟拍数")
     }
     UiTextField {
         theme: lane.theme

@@ -5,10 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 from PySide6.QtCore import QUrl, Slot
 from vwa.chorus.chorus_precision import mapped_time, phrase_for
-from vwa.chorus.chorus_project import (ALIGNMENT_ENGINES, LYRIC_LANGUAGES, SYLLABLE_GAIN, Edit, Lyric, Score, number)
+from vwa.chorus.chorus_project import (LYRIC_LANGUAGES, SYLLABLE_GAIN, Edit, Lyric, Score, number)
 from vwa.chorus import chorus_review_service as _review_svc
 from vwa.chorus.chorus_review_service import _analysis_sources, _check, _meter
-from vwa.chorus.chorus_speech import alignment_ready
 def _path(value):
     if isinstance(value, QUrl):
         if not value.isLocalFile():
@@ -222,12 +221,14 @@ class QuickChorusEditsMixin:
         pitch_strength = max(0., min(1., self._batch_strength['pitch'] / 100.))
         selection = (project.start, project.end)
         cache = self._cache_dir()
+        lane_mode = 'all_lanes' if self._all_lanes_match else 'track'
 
         def work(stop, send):
             return _review_svc.run_auto_tune_work(
                 project=project, all_vocals=all_vocals, targets=targets, kind=kind,
                 selection=selection, timing_strength=timing_strength, pitch_strength=pitch_strength,
                 known=known, cached_features=self._features.copy(), cache=cache, stop=stop, send=send,
+                lane_mode=lane_mode,
             )
 
         def done(result):
@@ -391,20 +392,10 @@ class QuickChorusEditsMixin:
         try:
             project = update_phrase(self.project, self._selection,
                                     line=Lyric(identity, text.strip(), language, bool(confirmed)))
-            self._lyric_inputs.pop((identity, self._selection), None)
             self._commit(project)
             self._say('已存入工程' if text.strip() else '已清除该轨歌词')
         except ValueError as error:
             self._say(error, error=True)
-
-    @Slot(str, result=bool)
-    def alignmentReady(self, engine):
-        return alignment_ready(engine)
-
-    @Slot(str)
-    def setAlignmentEngine(self, engine):
-        if engine in ALIGNMENT_ENGINES and not self.worker.kind and engine != self.project.alignment_engine:
-            self._commit(replace(self.project, alignment_engine=engine))
 
     @Slot(str)
     def setEnsembleLanguage(self, language):
@@ -418,16 +409,6 @@ class QuickChorusEditsMixin:
             if value != self._batch_strength[kind]:
                 self._batch_strength[kind] = value
                 self.changed.emit()
-
-    @Slot(str, str, str)
-    def lyricInput(self, scope, text, language):
-        identity = self._selected if scope == 'track' else ''
-        self._lyric_inputs[identity, self._selection] = {'text': text, 'language': language}
-
-    @Slot(str, result='QVariantMap')
-    def pendingLyricInput(self, scope):
-        identity = self._selected if scope == 'track' else ''
-        return self._lyric_inputs.get((identity, self._selection), {})
 
     @Slot(str)
     def phraseReference(self, identity):
@@ -560,6 +541,7 @@ class QuickChorusEditsMixin:
         strength = max(0., min(1., number(strength) / 100.))
         pitch_strength = strength if pitch_strength is None else max(0., min(1., number(pitch_strength) / 100.))
         cache = self._cache_dir()
+        lane_mode = 'all_lanes' if self._all_lanes_match else 'track'
 
         def work(stop, send):
             result = _review_svc.run_analysis_work(
@@ -568,6 +550,7 @@ class QuickChorusEditsMixin:
                 has_score=has_score, use_midi_timing=use_midi_timing, language=language,
                 cached_features=cached, curves=curves, speech=speech, cache=cache, stop=stop, send=send,
                 pitch_smooth=studio[0] / 100. if studio else .5,
+                lane_mode=lane_mode,
             )
             working, phrases, suggestions, found, measured, added, failure = result
             prepared = _review_svc.apply_analysis_result(
@@ -629,11 +612,6 @@ class QuickChorusEditsMixin:
     def applySuggestions(self, include_review):
         self._say(f'已应用 {self._apply(include_review)} 项处理')
 
-    @Slot()
-    def acceptIssue(self):
-        if 0 <= self._issue < len(self._suggestions):
-            self.acceptIssueAt(self._issue)
-
     @Slot(int)
     def acceptIssueAt(self, index):
         if not 0 <= index < len(self._suggestions) or index in self._resolved:
@@ -687,11 +665,6 @@ class QuickChorusEditsMixin:
             current, candidate = self._timing_pose(track, sum(self._selection) / 2.)
             if candidate and not (current and current.manual):
                 self._say(f'已应用 {self._apply(True, (self._suggestions.index(candidate),))} 项对齐')
-
-    @Slot()
-    def keepIssue(self):
-        if 0 <= self._issue < len(self._suggestions):
-            self.keepIssueAt(self._issue)
 
     @Slot(int)
     def keepIssueAt(self, index):
@@ -1032,10 +1005,6 @@ class QuickChorusEditsMixin:
             return
         self._piano_tone.play(midi, soft=bool(soft))
 
-    @Slot()
-    def stopPianoNote(self):
-        self._piano_tone.stop()
-
     @Slot('QVariantList')
     def selectPitchNotes(self, spans):
         parsed = self._parse_note_spans(spans)
@@ -1235,12 +1204,6 @@ class QuickChorusEditsMixin:
         else:
             self.changed.emit()
 
-    @Slot(float)
-    def stepPosition(self, delta_seconds):
-        if self.project.frames <= 0:
-            return
-        self.seek(self._position + number(delta_seconds))
-
     @Slot('QVariantList')
     def drawPitch(self, stroke):
         from vwa.chorus.chorus_audio import recording_key
@@ -1318,6 +1281,17 @@ class QuickChorusEditsMixin:
         takes = [t for t in project.tracks if t.role == 'take']
         source = self._take_span(track, *span)
         args = dict(start=source[0] + track.offset, end=source[1] + track.offset, source_clock=True)
+        phrase = phrase_for(project, span)
+        if phrase is None:
+            phrase = next(
+                (p for p in project.phrases if p.start <= span[0] + .02 and p.end >= span[1] - .02),
+                None,
+            )
+        lyric = phrase.resolved_lyric(track.id) if phrase else None
+        if lyric and lyric.confirmed and lyric.text.strip():
+            args['lyrics'] = lyric.text.strip()
+            if lyric.language in ('zh', 'yue', 'en', 'ja'):
+                args['language'] = lyric.language
 
         def work(stop, send):
             return audition_takes(project, track, takes, args, lambda: _check(stop))
@@ -1343,15 +1317,299 @@ class QuickChorusEditsMixin:
     @Slot(str)
     def repairSelection(self, kind):
         track = self._selected_vocal()
-        if track is None or self.worker.kind or kind not in ('declip', 'depop', 'clear'):
+        if track is None or self.worker.kind or kind not in ('declip', 'depop', 'declick', 'clear'):
             return
         left, right = self._take_span(track, *self._selection)
         a, b = left + track.offset, right + track.offset
-        if b > a:
-            edits = () if kind == 'clear' else (Edit(track.id, 'repair', a, b,
-                    .94 if kind == 'depop' else 1., manual=True, basis=kind),)
-            self._commit(self.project.replace_region(track.id, 'repair', a, b, edits))
-            self._say('已移除选区修复' if kind == 'clear' else '已应用选区录音修复')
+        if b <= a:
+            return
+        if kind == 'declick':
+            rate = self.project.rate
+            if (b - a) > .001 + 1e-6 or round(b * rate) - round(a * rate) > round(rate * .001) + 1:
+                self._say('单次脉冲修复区间需在 1 毫秒以内，请缩小选区或使用「自动扫描损伤」。', error=True)
+                return
+        edits = () if kind == 'clear' else (Edit(track.id, 'repair', a, b,
+                .94 if kind == 'depop' else 1., manual=True, basis=kind),)
+        self._commit(self.project.replace_region(track.id, 'repair', a, b, edits), keep_suggestions=True)
+        self._say('已移除选区修复' if kind == 'clear' else '已应用选区录音修复')
+
+    @Slot(bool)
+    def setAllLanesMatch(self, enabled):
+        flag = bool(enabled)
+        if self._all_lanes_match != flag:
+            self._all_lanes_match = flag
+            self.changed.emit()
+
+    @Slot(str, result=bool)
+    @Slot(str, int, result=bool)
+    def bindSelectionScoreLane(self, lane_id, octave=0):
+        if self.worker.kind:
+            self._say('请等待当前合唱操作完成，或先取消。')
+            return False
+        track = self._selected_vocal()
+        if track is None:
+            self._say('请先在人声音轨上选中一个范围。', error=True)
+            return False
+        score = self.project.score
+        if not score or not score.lanes:
+            self._say('请先导入参考谱，再绑定选区谱轨。', error=True)
+            return False
+        lane_text = str(lane_id or '').strip()
+        if lane_text and not any(item.id == lane_text for item in score.lanes):
+            self._say('找不到指定的参考谱轨。', error=True)
+            return False
+        oct_val = int(octave)
+        if oct_val not in (-24, -12, 0, 12, 24):
+            oct_val = max(-24, min(24, round(oct_val / 12) * 12))
+        first, last = self._selection
+        try:
+            updated = self.project.set_lane_binding(track.id, first, last, lane_text, oct_val)
+        except ValueError as error:
+            self._say(error, error=True)
+            return False
+        self._commit(updated, keep_suggestions=True)
+        if lane_text:
+            lane_name = next((item.name for item in score.lanes if item.id == lane_text), lane_text)
+            self._say(f'已为选区绑定参考谱轨：{lane_name}（可撤销）')
+        else:
+            self._say('已清除选区的局部谱轨绑定')
+        return True
+
+    @Slot(result=bool)
+    @Slot(str, result=bool)
+    def generateHarmonyRegion(self, mode='lower_3rd'):
+        from vwa.chorus.chorus_analysis import harmony_region_to_score
+        from vwa.chorus.chorus_audio import recording_key
+
+        if self.worker.kind:
+            self._say('请等待当前合唱操作完成，或先取消。')
+            return False
+        allowed_modes = ('lower_3rd', 'upper_3rd', 'closest_harmony', 'lower_6th', 'lower_5th', 'lower_4th', 'unison')
+        mode_key = str(mode or 'lower_3rd')
+        if mode_key not in allowed_modes:
+            self._say(f'不支持的和声模式：{mode_key}', error=True)
+            return False
+        project = self.project
+        track = self._selected_vocal()
+        if track is None:
+            self._say('请先在人声音轨上选中一个范围。', error=True)
+            return False
+        score = project.score
+        if not score or not score.lanes:
+            self._say('请先导入参考谱，再生成选区和声。', error=True)
+            return False
+        first, last = self._selection
+        rec_key = recording_key(project, track)
+        pitch_strength = max(0., min(1., self._batch_strength['pitch'] / 100.))
+        drift_strength = min(1., 1.1 * (self._studio_amounts['smooth'] / 100.))
+
+        def apply_curve(curve):
+            if self.project != project or self._selected != track.id:
+                self._say('工程已变化，请重新生成选区和声。')
+                return False
+            mid_t = 0.5 * (first + last)
+            b_lane, b_oct = project.score_binding_for(track.id, mid_t)
+            try:
+                updated, info = harmony_region_to_score(
+                    project, track, curve, first, last,
+                    mode=mode_key, lane_id=b_lane, target_octave=b_oct,
+                    pitch_strength=pitch_strength, drift_strength=drift_strength,
+                )
+            except ValueError as error:
+                self._say(error, error=True)
+                return False
+            applied = int(info.get('applied', 0))
+            if not applied:
+                self._say('选区内没有可匹配参考谱的人声音符，未能生成和声。')
+                return False
+            in_key_pct = round(float(info.get('in_key_pct', 0.0)))
+            warn_cnt = int(info.get('shift_warnings_count', 0))
+            self._commit(updated, keep_suggestions=True, variant='processed')
+            msg = f'已生成和声（{applied} 处音符 · 调内率 {in_key_pct}%），可撤销。'
+            if warn_cnt > 0:
+                msg += f' 另有 {warn_cnt} 处变调幅度较大，建议试听核对。'
+            self._say(msg)
+            return True
+
+        if rec_key in self._curves:
+            return apply_curve(self._curves[rec_key])
+
+        cache = self._cache_dir()
+
+        def work(stop, send):
+            from vwa.analysis.vocal_analyzer import estimate_many
+
+            check = lambda: _check(stop)
+            with _analysis_sources(project, (track,), cache, self._features.copy(), check, send) as (audio, _, added):
+                curve = estimate_many(
+                    (audio[track.id],), cache, check,
+                    lambda i, label: _meter(send, 'analyze', i, 1, label),
+                )[track.id]
+            check()
+            return curve, added
+
+        def done(result):
+            curve, added = result
+            self._features.update(added)
+            self._curves[rec_key] = curve
+            apply_curve(curve)
+
+        return bool(self._start('harmony-region', '正在生成选区和声', work, done))
+
+    @Slot()
+    def scanTrackDamage(self):
+        project = self.project
+        track = project.track(self._selected)
+        if self.worker.kind:
+            self._say('请等待当前合唱操作完成，或先取消。')
+            return
+        if track is None or track.role != 'vocal':
+            self._say('请先选择一条人声音轨再扫描损伤。', error=True)
+            return
+
+        def work(stop, send):
+            from vwa.chorus.chorus_audio import _comped_audio
+            from vwa.chorus.chorus_restoration import scan_damage
+
+            check = lambda: _check(stop)
+            _meter(send, 'analyze', 0, 1, f'扫描干声损伤 · {track.name}')
+            data = _comped_audio(project, track, project.rate, check)
+            check()
+            raw = scan_damage(data, project.rate, track.offset, 30)
+            check()
+            return _review_svc.format_damage_hits(raw, track_id=track.id)
+
+        def done(hits):
+            if self.project != project or self._selected != track.id:
+                self._say('工程已变化，请重新扫描损伤。')
+                return
+            self._damage_hits = tuple(hits)
+            if hits:
+                self._say(f'扫描完成：检测到 {len(hits)} 处疑似损伤（爆音/喷麦/咔嗒），可逐项定位或一键修复。')
+            else:
+                self._say('扫描完成：未检测到明显的爆音、喷麦或咔嗒脉冲。')
+
+        self._start('scan-damage', '正在扫描干声损伤', work, done)
+
+    def _select_damage_hit(self, hit):
+        track = self.project.track(hit.get('trackId') or self._selected)
+        if track is None or track.role != 'vocal':
+            return None
+        variant = self._active_variant if self._intent and self._active_variant else self._variant
+        timing_edits = self.project.edits_for(track.id, 'timing') if variant in ('timing', 'processed') else ()
+        if timing_edits:
+            disp_a = self._display_time_for(track, hit['start'] - track.offset, timing_edits)
+            disp_b = self._display_time_for(track, hit['end'] - track.offset, timing_edits)
+            if disp_b < disp_a:
+                disp_a, disp_b = disp_b, disp_a
+        else:
+            disp_a, disp_b = hit['start'], hit['end']
+        a, b = self._bounds(disp_a, disp_b)
+        if b <= a:
+            return None
+        self._select(track.id, (a, b))
+        center = 0.5 * (a + b)
+        span = max(.8, min(4.0, (b - a) + 1.6))
+        self._set_viewport(center - span * .5, span)
+        target_pos = max(self.project.start, min(self.project.end, a - .15))
+        self._last_nav_action = 'selection'
+        self._set_position(target_pos)
+        if self._session and self._session_geometry == self._geometry():
+            self._seek_serial = self._session.seek(self._frame(target_pos))
+        return track
+
+    @Slot(int)
+    def focusDamageHit(self, index):
+        if not 0 <= index < len(self._damage_hits):
+            return
+        hit = self._damage_hits[index]
+        if self._select_damage_hit(hit) is not None:
+            self.changed.emit()
+
+    @Slot(int)
+    def applyDamageHit(self, index):
+        if self.worker.kind or not 0 <= index < len(self._damage_hits):
+            return
+        hit = self._damage_hits[index]
+        if self._select_damage_hit(hit) is not None:
+            self.repairSelection(hit['kind'])
+
+    @Slot()
+    def scanUnisonIssues(self):
+        from vwa.chorus.chorus_audio import recording_key
+
+        if self.worker.kind:
+            self._say('请等待当前合唱操作完成，或先取消。')
+            return
+        project = self.project
+        vocals = tuple(t for t in project.tracks if t.role == 'vocal' and not t.muted)
+        if len(vocals) < 2:
+            vocals = tuple(t for t in project.tracks if t.role == 'vocal')
+        if len(vocals) < 2:
+            self._say('至少需要 2 条人声轨才能进行齐唱音差体检。', error=True)
+            return
+        known = {t.id: self._curves[k] for t in vocals if (k := recording_key(project, t)) in self._curves}
+
+        def finish_scan(curves_map):
+            if self.project != project:
+                self._say('工程已变化，请重新执行齐唱音差体检。')
+                return
+            issues = _review_svc.detect_unison_spread(project, vocals, curves_map)
+            self._unison_issues = issues
+            if issues:
+                self._say(f'齐唱体检发现 {len(issues)} 处音差偏大（> 60¢），点击可定位核对。')
+            else:
+                self._say('齐唱体检通过，未发现明显齐唱音差（> 60¢）。')
+
+        if len(known) == len(vocals):
+            finish_scan(known)
+            return
+
+        cache = self._cache_dir()
+
+        def work(stop, send):
+            from vwa.analysis.vocal_analyzer import estimate_many
+
+            check = lambda: _check(stop)
+            with _analysis_sources(project, vocals, cache, self._features.copy(), check, send) as (audio, _, added):
+                missing = tuple(audio[t.id] for t in vocals if t.id not in known)
+                if missing:
+                    known.update(estimate_many(
+                        missing, cache, check,
+                        lambda i, label: _meter(send, 'analyze', i, len(missing), label),
+                    ))
+            check()
+            return known, added
+
+        def done(result):
+            found, added = result
+            self._features.update(added)
+            self._curves.update({recording_key(project, t): found[t.id] for t in vocals if t.id in found})
+            finish_scan(found)
+
+        self._start('scan-unison', '正在检查齐唱音差', work, done)
+
+    @Slot(int)
+    def focusUnisonIssue(self, index):
+        if not 0 <= index < len(self._unison_issues):
+            return
+        row = self._unison_issues[index]
+        target_id = row['trackA'] if self.project.track(row['trackA']) else self._selected
+        a, b = self._bounds(row['start'], row['end'])
+        if b <= a:
+            return
+        self._select(target_id, (a, b))
+        self._mode = 'pitch'
+        center = 0.5 * (a + b)
+        span = max(2.5, min(8.0, (b - a) + 2.0))
+        self._set_viewport(center - span * .5, span)
+        target_pos = max(self.project.start, min(self.project.end, a - .12))
+        self._last_nav_action = 'selection'
+        self._set_position(target_pos)
+        if self._session and self._session_geometry == self._geometry():
+            self._seek_serial = self._session.seek(self._frame(target_pos))
+        self._focus_revision = getattr(self, '_focus_revision', 0) + 1
+        self.changed.emit()
 
     @Slot(str)
     def chooseTake(self, identity):
