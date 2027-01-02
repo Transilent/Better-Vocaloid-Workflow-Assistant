@@ -17,6 +17,7 @@ from typing import Any
 
 from vwa.app import component_health
 from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, cancelled as job_cancelled, exclusive_sidecar, file_hash
+from vwa.app.endpoints import MODELSCOPE
 from vwa.app.optional_components import cancelled as check_cancelled, download, remove_owned_tree, replace_verified_tree
 from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
 
@@ -27,17 +28,17 @@ MODEL_SPEC = {
     'name': 'Reverb_HQ_By_FoxJoy.onnx',
     'bytes': 66780123,
     'sha256': '233bb5c6aaa365e568659a0a81211746fa881f8f47f82d9e864fce1f7692db80',
-    'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/Reverb_HQ_By_FoxJoy.onnx',
+    'url': MODELSCOPE.foxjoy_model_url,
     'mirrors': [
         {
             'id': 'modelscope',
-            'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/Reverb_HQ_By_FoxJoy.onnx',
+            'url': MODELSCOPE.foxjoy_model_url,
             'priority': 1,
             'region': 'cn',
         },
         {
             'id': 'modelscope',
-            'url': 'https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/Reverb_HQ_By_FoxJoy.onnx',
+            'url': MODELSCOPE.foxjoy_model_upstream_url,
             'priority': 5,
             'region': 'cn',
         },
@@ -47,17 +48,17 @@ META_SPEC = {
     'name': 'model_data.json',
     'bytes': 11972,
     'sha256': 'f833d288216a2a24d440fcb2960fdd1bb5dd2be8e968c3da0596f6c32c3476d2',
-    'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/model_data.json',
+    'url': MODELSCOPE.foxjoy_meta_url,
     'mirrors': [
         {
             'id': 'modelscope',
-            'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/6b98eb7f4fdebbe4e04f18cbcefe14083286fd22/components/models/model_data.json',
+            'url': MODELSCOPE.foxjoy_meta_url,
             'priority': 1,
             'region': 'cn',
         },
         {
             'id': 'modelscope',
-            'url': 'https://modelscope.cn/models/pengzhendong/uvr-mdx-net/resolve/a08e65a10d6e95e75d24cc72d4693a3cfbc2822f/model_data/model_data.json',
+            'url': MODELSCOPE.foxjoy_meta_upstream_url,
             'priority': 5,
             'region': 'cn',
         },

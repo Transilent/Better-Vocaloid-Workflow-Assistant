@@ -24,8 +24,9 @@ from vwa.app.common import (
     file_hash,
     native_path,
 )
+from vwa.app.endpoints import BILIBILI, bilibili_video_url
 
-HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/"}
+HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": BILIBILI.referer}
 _URL_IN_ERROR = re.compile(r"https?://[^\s]+", re.I)
 _SECRET_URL_FIELD = re.compile(r"(?i)\b(token|upsig|deadline|oi|os|sig)=([^&\s]+)")
 
@@ -108,7 +109,7 @@ def prepare_metadata(
         description += [
             "",
             f"本家引用来源：{detail['bvid']}/@{detail.get('owner', {}).get('name', '待核对')}/{singer_candidate(detail.get('desc', ''), detail.get('title', ''))}",
-            f"https://www.bilibili.com/video/{detail['bvid']}/",
+            bilibili_video_url(detail["bvid"]),
             detail.get("desc", ""),
         ]
     (job / "发布简介草稿.txt").write_text("\n".join(description), encoding="utf-8")
@@ -309,7 +310,7 @@ def _bilibili_route_info(
     formats: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Build a fresh yt-dlp video result for one verified URL/format route."""
-    source_url = request.get("url") or f"https://www.bilibili.com/video/{request.get('bv')}/"
+    source_url = request.get("url") or bilibili_video_url(str(request.get("bv")))
     headers = copy.deepcopy(info.get("http_headers") or {})
     headers.setdefault("Referer", source_url)
     result = {

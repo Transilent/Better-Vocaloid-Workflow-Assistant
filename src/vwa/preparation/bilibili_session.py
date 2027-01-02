@@ -7,10 +7,11 @@ import time
 from pathlib import Path
 
 from vwa.app.common import DATA_ROOT, atomic_json, direct_urlopen, load_config, native_path
+from vwa.app.endpoints import BILIBILI
 
 BILIBILI_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-    'Referer': 'https://www.bilibili.com/',
+    'Referer': BILIBILI.referer,
 }
 
 
@@ -161,7 +162,7 @@ def fetch_view(bv, tools=None, *, headers=None, urlopen=None, sleeper=None, allo
     import urllib.request
 
     settings = task_options(tools)
-    url = 'https://api.bilibili.com/x/web-interface/view?' + urllib.parse.urlencode({'bvid': bv})
+    url = f'{BILIBILI.api_view}?' + urllib.parse.urlencode({'bvid': bv})
     req = urllib.request.Request(url, headers=dict(headers or BILIBILI_HEADERS))
     if cookie := cookie_header(download_cookies(settings), url):
         req.add_unredirected_header('Cookie', cookie)
@@ -222,8 +223,8 @@ def configure_downloader(downloader, cookies):
 def verify_login(cookies, timeout=30, *, tools=None):
     import urllib.request
     from vwa.app.common import direct_urlopen
-    url = 'https://api.bilibili.com/x/web-interface/nav'
-    request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bilibili.com/'})
+    url = BILIBILI.api_nav
+    request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Referer': BILIBILI.referer})
     if value := cookie_header(cookies, url):
         request.add_unredirected_header('Cookie', value)
     allow_proxy = bilibili_proxy_policy(tools)[0]

@@ -523,6 +523,26 @@ TRACK_FX_BOUNDS = {
     'gate': (-80., -24.), 'wet': (0., 1.), 'decay': (0., 1.), 'predelay': (0., 120.),
     'lowCut': (20., 500.), 'highCut': (1500., 20000.),
 }
+_READONLY_TRACK_FIELDS = frozenset(('id', 'label', 'path'))
+
+
+def _track_text(value: Any, label: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f'{label} must be text')
+    return value[:512]
+
+
+_TRACK_FIELD_SPECS: dict[str, tuple[Any, str | None]] = {
+    'gain': (lambda v: _clamp(v, -120.0, 24.0, 'gain'), None),
+    'pan': (lambda v: _clamp(v, -1.0, 1.0, 'pan'), None),
+    'offset': (lambda v: _clamp(v, -600.0, 600.0, 'offset'), None),  # CM-7: ±600s, incl. backing
+    'send': (lambda v: _clamp(v, 0.0, 1.0, 'send'), '混响发送仅作用于歌声轨。'),
+    'deess_enabled': (lambda v: _boolean(v, 'deess_enabled'), '柔化齿音仅作用于歌声轨。'),
+    'deess_strength': (lambda v: _clamp(v, 0.0, 1.0, 'deess_strength'), '柔化齿音仅作用于歌声轨。'),
+    'muted': (lambda v: _boolean(v, 'muted'), None),
+    'solo': (lambda v: _boolean(v, 'solo'), None),
+    'name': (lambda v: _track_text(v, 'name'), None),
+}
 
 
 class MixdownWorkspaceState:
@@ -684,32 +704,15 @@ class MixdownWorkspaceState:
     def set_track(self, identifier: Any, key: Any, value: Any) -> bool:
         row = self._find_track(identifier)
         name = str(key or '')
-        if name == 'gain':
-            row['gain'] = _clamp(value, -120.0, 24.0, 'gain')
-        elif name == 'pan':
-            row['pan'] = _clamp(value, -1.0, 1.0, 'pan')
-        elif name == 'offset':
-            # Wave U2 (CM-7): relax track offset beyond ±30s and allow backing track offset.
-            row['offset'] = _clamp(value, -600.0, 600.0, 'offset')
-        elif name == 'send':
-            if row['id'] == 'instrumental':
-                raise ValueError('混响发送仅作用于歌声轨。')
-            row['send'] = _clamp(value, 0.0, 1.0, 'send')
-        elif name in ('deess_enabled', 'deess_strength'):
-            if row['id'] == 'instrumental':
-                raise ValueError('柔化齿音仅作用于歌声轨。')
-            row[name] = (_boolean(value, name) if name == 'deess_enabled'
-                         else _clamp(value, 0.0, 1.0, name))
-        elif name in ('muted', 'solo'):
-            row[name] = _boolean(value, name)
-        elif name == 'name':
-            if not isinstance(value, str):
-                raise ValueError('name must be text')
-            row['name'] = value[:512]
-        elif name in ('id', 'label', 'path'):
+        if name in _READONLY_TRACK_FIELDS:
             raise ValueError(f'{name} is read-only; use chooseSource or addTrack')
-        else:
+        spec = _TRACK_FIELD_SPECS.get(name)
+        if spec is None:
             raise ValueError('unknown track field: ' + name)
+        coerce, vocal_only_error = spec
+        if vocal_only_error is not None and row['id'] == 'instrumental':
+            raise ValueError(vocal_only_error)
+        row[name] = coerce(value)
         return True
 
     def set_source(self, identifier: Any, path: Any, *, artifact: Mapping[str, Any] | None = None) -> bool:

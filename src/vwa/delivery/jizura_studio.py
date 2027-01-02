@@ -23,6 +23,7 @@ import zipfile
 from vwa.app import component_health
 from vwa.app.vwa_io import replace_file
 from vwa.app.common import COMPONENTS_ROOT, ROOT, SidecarBusy, atomic_json, exclusive_sidecar, file_hash, load_config
+from vwa.app.endpoints import MODELSCOPE, OFFLINE_STRIP
 from vwa.app.optional_components import (
     cancelled as check_cancelled,
     download as download_optional_file,
@@ -39,11 +40,11 @@ JIZURA_SPEC = {
     'name': 'jizura-pv-0.14.0.zip',
     'bytes': 3326084,
     'sha256': 'dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb',
-    'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cc803b04207598933851e135d77378077c28f431/components/jizura-pv/dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb/jizura-pv-0.14.0.zip',
+    'url': MODELSCOPE.jizura_archive_url,
     'mirrors': [
         {
             'id': 'modelscope',
-            'url': 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cc803b04207598933851e135d77378077c28f431/components/jizura-pv/dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb/jizura-pv-0.14.0.zip',
+            'url': MODELSCOPE.jizura_archive_url,
             'priority': 1,
             'region': 'cn',
         }
@@ -554,9 +555,9 @@ def render_offline_html(html_path: Path, token: str, *, song_id: str | None = No
     storage_key = 'jizura.project.v1.' + hashlib.sha256(key_basis.encode('utf-8')).hexdigest()[:16]
     html = html.replace('jizura.project.v1', storage_key)
     # Neutralize dynamic Google Fonts stylesheet fetches inside inline JS so zero external requests fire offline
-    html = html.replace('https://fonts.googleapis.com/css2', 'data:text/css,')
-    html = html.replace('https://fonts.googleapis.com', '')
-    html = html.replace('https://fonts.gstatic.com', '')
+    html = html.replace(OFFLINE_STRIP.google_fonts_css2, 'data:text/css,')
+    html = html.replace(OFFLINE_STRIP.google_fonts_base, '')
+    html = html.replace(OFFLINE_STRIP.google_fonts_static, '')
     if '</head>' in html:
         html = html.replace('</head>', _OFFLINE_FONT_CSS + '\n</head>', 1)
     else:

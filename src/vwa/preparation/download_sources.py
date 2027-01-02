@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 
 from vwa.app.common import ROOT, direct_urlopen
+from vwa.app.endpoints import DOWNLOAD_MIRRORS, HF_MIRROR_HOST
 from vwa.app.vwa_net import (
     _ROUTE_TIERS, _safe_parts, mirror_records as mirror_records,
     mirrored_asset, public_mirror_url,
@@ -44,10 +45,10 @@ PYPI_PREFIXES = {
     # The current TUNA help page uses the /pypi/web path. The older
     # pypi.tuna subdomain is still observed, but the canonical path avoids a
     # redirect hop.
-    'pypi-tuna': 'https://mirrors.tuna.tsinghua.edu.cn/pypi/web/',
-    'pypi-aliyun': 'https://mirrors.aliyun.com/pypi/',
+    'pypi-tuna': DOWNLOAD_MIRRORS.pypi_tuna,
+    'pypi-aliyun': DOWNLOAD_MIRRORS.pypi_aliyun,
 }
-PYTORCH_PREFIX = 'https://mirror.sjtu.edu.cn/pytorch-wheels/'
+PYTORCH_PREFIX = DOWNLOAD_MIRRORS.pytorch_sjtu
 PYTORCH_VERIFIED_WHEELS = frozenset({
     'torch-2.7.1+cpu-cp312-cp312-win_amd64.whl',
     'torch-2.7.1+cu128-cp312-cp312-win_amd64.whl',
@@ -55,7 +56,7 @@ PYTORCH_VERIFIED_WHEELS = frozenset({
 SOURCE_LABELS = {source: label for label, source in SOURCE_OPTIONS}
 
 _COMPONENT_PYPI_IDS = ('pypi-tuna', 'pypi-ustc', 'pypi-aliyun')
-_USTC_PYPI = 'https://mirrors.ustc.edu.cn/pypi/'
+_USTC_PYPI = DOWNLOAD_MIRRORS.pypi_ustc
 _COMPONENT_STATIONS = (
     ('魔搭 ModelScope（已核验文件优先）', 'modelscope'),
     ('GitHub Release（权重和配置）', 'github-release'),
@@ -70,17 +71,14 @@ COMPONENT_SOURCES = (*SOURCES, 'r2', 'github-release', 'pypi-ustc')
 
 # Alternate distribution is keyed by the original URL AND its fixed identity.
 # Keep install manifests byte-identical: existing receipts bind their hashes.
-_ROFORMER_HF = ('https://huggingface.co/becruily/bs-roformer-karaoke/resolve/'
-                'f7849ae934209184dc288d1018cd8a76a7fc8b3c/')
-_ROFORMER_RELEASE = ('https://github.com/nomadkaraoke/python-audio-separator/'
-                     'releases/download/model-configs/')
+_ROFORMER_HF = DOWNLOAD_MIRRORS.roformer_hf_base
+_ROFORMER_RELEASE = DOWNLOAD_MIRRORS.roformer_github_release_base
 _ROFORMER_WEIGHT = 'bs_roformer_karaoke_frazer_becruily.ckpt'
 _ROFORMER_ALTERNATES = {
     (_ROFORMER_HF + _ROFORMER_WEIGHT, 204436907,
      'eb90ee24c1154d83fbcfd27e96182f19e061557cc6e4746953125e08c29389f9'): (
         _ROFORMER_RELEASE + _ROFORMER_WEIGHT,
-        'https://modelscope.cn/models/CCYellowStar/bs_roformer_karaoke_frazer_becruily/'
-        'resolve/17b19a737fbf3dec88b6b770aec5778297b42423/' + _ROFORMER_WEIGHT,
+        DOWNLOAD_MIRRORS.roformer_modelscope_base + _ROFORMER_WEIGHT,
     ),
     (_ROFORMER_HF + 'config_karaoke_frazer_becruily.yaml', 1903,
      '1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34'): (
@@ -91,8 +89,8 @@ _ROFORMER_ALTERNATES = {
 # Prefixes documented by the service operators.  Only public GitHub
 # release/raw/archive URLs are ever appended to these prefixes.
 _GITHUB_PREFIXES = {
-    'gitproxy': 'https://api.gitproxy.dev/',
-    'gh-proxy': 'https://gh-proxy.com/',
+    'gitproxy': DOWNLOAD_MIRRORS.gitproxy,
+    'gh-proxy': DOWNLOAD_MIRRORS.gh_proxy,
 }
 _GITHUB_ACCELERATOR_ORDER = ('gitproxy', 'gh-proxy')
 _ALIASES = {
@@ -265,10 +263,10 @@ def _legacy_repository_url(url):
 def _accelerated_url(url, source):
     if source in _GITHUB_PREFIXES:
         prefix = _GITHUB_PREFIXES[source]
-        return prefix + (url[len('https://'):] if source == 'gitproxy' else url)
+        return prefix + (url.split('://', 1)[-1] if source == 'gitproxy' else url)
     if source == 'hf-mirror':
         parsed = urlsplit(url)
-        return urlunsplit(('https', 'hf-mirror.com', parsed.path, parsed.query, ''))
+        return urlunsplit(('https', HF_MIRROR_HOST, parsed.path, parsed.query, ''))
     if source in PYPI_PREFIXES:
         parsed = urlsplit(url)
         return PYPI_PREFIXES[source] + parsed.path.lstrip('/')

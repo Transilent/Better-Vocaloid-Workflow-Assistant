@@ -13,7 +13,7 @@ MODULES = {
     'mcp': 'server',
     'formats': 'acep_adapter acep_curve_codec conversion_registry curve_codec edit_bindings edit_ir '
                'export_receipts host_capabilities libresvip_compat lyrics_io midi_io musicxml_io music_timing '
-               'project_convert_compat project_convert_service project_convert_worker project_exports project_io '
+               'project_convert_compat project_convert_postprocess project_convert_service project_convert_stages project_convert_worker project_exports project_io '
                'project_score_reader score_contract score_ir score_model svp_adapter svp_curve_codec ustx_adapter '
                'ustx_curve_codec ustx_tuning vocaloid_curve_codec vocaloid_english vocaloid_pitch vprx_adapter '
                'vpr_adapter vsqx_adapter xml_engine',
@@ -24,7 +24,7 @@ MODULES = {
               'tuning_native_pitch tuning_note_detail tuning_pitch_layer tuning_pitch_math tuning_plan_core '
               'tuning_project_identity tuning_score_edits tuning_sources tuning_workflow vocal_expression '
               'vocal_partition vocal_timbre',
-    'app': 'common contracts i18n multi_file_commit process_control runtime_deps runtime_devices vwa_io vwa_net vwa_paths worker_runner vwa_config',
+    'app': 'common contracts endpoints i18n multi_file_commit process_control runtime_deps runtime_devices vwa_io vwa_net vwa_paths worker_runner vwa_config',
     'state': 'host_finalizer legacy_reader mcp_runtime_tier preset_sqlite_store preset_store project_state '
              'song_commands song_edit_contract song_edit_service song_ops_service song_whitebox_ops '
              'task_contract task_index task_store ui_state',

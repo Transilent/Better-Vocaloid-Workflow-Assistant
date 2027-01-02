@@ -9,6 +9,13 @@ import uuid
 from vwa import resolve_layout_roots
 from vwa.app import release_signing
 from vwa.app.common import ROOT, environment_value, file_hash, load_config
+from vwa.app.endpoints import (
+    CHANNELS_NAME as CHANNELS_NAME,
+    CHANNELS_TAG as CHANNELS_TAG,
+    GITHUB,
+    GITHUB_REPO,
+    MODELSCOPE,
+)
 from vwa.app.vwa_io import atomic_json, installation_version_data, semver_key
 from vwa.app.vwa_net import mirror_records, mirrored_asset
 from vwa.app.vwa_paths import effective_data_root, ensure_install_root_on_path
@@ -17,16 +24,12 @@ from vwa.preparation.download_sources import normalize_source, read_small
 
 ensure_install_root_on_path()
 
-REPO = 'Transilent/Better-Vocaloid-Workflow-Assistant'
-RELEASES = 'https://github.com/' + REPO + '/releases'
-API = 'https://api.github.com/repos/' + REPO + '/releases/latest'
-CHANNELS_TAG = 'channels'
-CHANNELS_NAME = 'channels.json'
-CHANNELS_URL = RELEASES + '/download/' + CHANNELS_TAG + '/' + CHANNELS_NAME
-MODELSCOPE_CHANNELS_URL = (
-    'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/master/channels/channels.json'
-)
-MODELSCOPE_RELEASES = 'https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/files'
+REPO = GITHUB_REPO
+RELEASES = GITHUB.releases_url
+API = GITHUB.releases_api_url
+CHANNELS_URL = GITHUB.channels_url
+MODELSCOPE_CHANNELS_URL = MODELSCOPE.channels_url
+MODELSCOPE_RELEASES = MODELSCOPE.releases_url
 UPDATE_NAME = 'VWA-App-Update.zip'
 PROGRAM_UPDATE_NAME = 'VWA-Program-Update.zip'
 MAX_UPDATE_BYTES = 64 * 1024**2

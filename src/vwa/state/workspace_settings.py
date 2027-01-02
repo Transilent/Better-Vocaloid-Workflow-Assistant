@@ -52,6 +52,80 @@ _COMPONENT_DOWNLOAD_KEY = 'component_download_sources'
 _DOWNLOADED_COMPONENTS = ('roformer', 'roformer_onnx', 'chinese', 'expression')
 
 
+def _choice_validator(key):
+    def _validate(_state, value):
+        if isinstance(value, bool) or value not in _CHOICES[key]:
+            raise ValueError('设置选项无效。')
+        return value
+    return _validate
+
+
+def _validate_bool(_state, value):
+    if type(value) is not bool:
+        raise ValueError('设置开关无效。')
+    return value
+
+
+def _validate_ui_scale(_state, value):
+    if isinstance(value, bool) or type(value) is not int or not (_UI_SCALE_MIN <= value <= _UI_SCALE_MAX):
+        raise ValueError('界面缩放范围应为 75%–200%。')
+    return value
+
+
+def _validate_cpu_threads(_state, value):
+    if isinstance(value, bool) or type(value) is not int or not (0 <= value <= _max_cpu_threads()):
+        raise ValueError('CPU 线程数设置无效。')
+    return value
+
+
+def _validate_mcp_exchange_dir(_state, value):
+    value = str(value).strip()
+    if value and (not Path(value).is_absolute() or Path(value).drive.startswith('\\')):
+        raise ValueError('请选择本机目录。')
+    return value
+
+
+def _validate_proxy_url(_state, value):
+    value = str(value).strip()
+    if value:
+        if any(ord(ch) <= 32 or ord(ch) == 127 for ch in value):
+            raise ValueError('代理地址不能包含空格或控制字符。')
+        parsed = urlsplit(value)
+        if (parsed.scheme.lower() not in _PROXY_SCHEMES or not parsed.hostname
+                or parsed.query or parsed.fragment or parsed.path not in ('', '/')):
+            raise ValueError('请输入有效的 HTTP / HTTPS / SOCKS5 代理地址。')
+        _ = parsed.port
+    return value
+
+
+def _validate_download_source(state, value):
+    if value not in state.sources:
+        raise ValueError('下载来源无效。')
+    return value
+
+
+def _validate_dml_adapter(_state, value):
+    if value in ('auto', '', None):
+        return 'auto'
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    if type(value) is not int or value < 0:
+        raise ValueError('显卡适配器选择无效。')
+    return value
+
+
+_SETTINGS_FIELD_SPECS = {
+    **{key: _choice_validator(key) for key in _CHOICES},
+    **{key: _validate_bool for key in _BOOL},
+    'ui_scale': _validate_ui_scale,
+    'cpu_threads': _validate_cpu_threads,
+    'mcp_exchange_dir': _validate_mcp_exchange_dir,
+    'proxy_url': _validate_proxy_url,
+    'download_source': _validate_download_source,
+    'dml_adapter': _validate_dml_adapter,
+}
+
+
 def enumerate_gpu_adapters(translate=None):
     """Safely enumerate non-software DXGI GPU adapters for the hardware settings selector."""
     _tr = translate if callable(translate) else (lambda text: text)
@@ -486,44 +560,10 @@ class SettingsState:
         self.pending_banner_dismissed = True
 
     def save(self, name, value, *, persist=None):
-        if name in _CHOICES:
-            if isinstance(value, bool) or value not in _CHOICES[name]:
-                raise ValueError('设置选项无效。')
-        elif name == 'ui_scale':
-            if isinstance(value, bool) or type(value) is not int or not (_UI_SCALE_MIN <= value <= _UI_SCALE_MAX):
-                raise ValueError('界面缩放范围应为 75%–200%。')
-        elif name == 'cpu_threads':
-            if isinstance(value, bool) or type(value) is not int or not (0 <= value <= _max_cpu_threads()):
-                raise ValueError('CPU 线程数设置无效。')
-        elif name in _BOOL:
-            if type(value) is not bool:
-                raise ValueError('设置开关无效。')
-        elif name == 'mcp_exchange_dir':
-            value = str(value).strip()
-            if value and (not Path(value).is_absolute() or Path(value).drive.startswith('\\')):
-                raise ValueError('请选择本机目录。')
-        elif name == 'proxy_url':
-            value = str(value).strip()
-            if value:
-                if any(ord(ch) <= 32 or ord(ch) == 127 for ch in value):
-                    raise ValueError('代理地址不能包含空格或控制字符。')
-                parsed = urlsplit(value)
-                if (parsed.scheme.lower() not in _PROXY_SCHEMES or not parsed.hostname
-                        or parsed.query or parsed.fragment or parsed.path not in ('', '/')):
-                    raise ValueError('请输入有效的 HTTP / HTTPS / SOCKS5 代理地址。')
-                _ = parsed.port
-        elif name == 'download_source':
-            if value not in self.sources:
-                raise ValueError('下载来源无效。')
-        elif name == 'dml_adapter':
-            if value in ('auto', '', None):
-                value = 'auto'
-            elif isinstance(value, str) and value.strip().isdigit():
-                value = int(value.strip())
-            elif type(value) is not int or value < 0:
-                raise ValueError('显卡适配器选择无效。')
-        else:
+        validator = _SETTINGS_FIELD_SPECS.get(name) if isinstance(name, str) else None
+        if validator is None:
             raise ValueError('未知的设置选项。')
+        value = validator(self, value)
         if self.values.get(name) == value:
             return False
         if persist is not None:

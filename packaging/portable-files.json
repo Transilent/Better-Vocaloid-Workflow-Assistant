@@ -1102,6 +1102,10 @@
       "source": "src/vwa/app/dependency_profiles.py"
     },
     {
+      "file": "src/vwa/app/endpoints.py",
+      "source": "src/vwa/app/endpoints.py"
+    },
+    {
       "file": "src/vwa/app/error_recovery.py",
       "source": "src/vwa/app/error_recovery.py"
     },
@@ -1228,6 +1232,10 @@
     {
       "file": "src/vwa/chorus/__init__.py",
       "source": "src/vwa/chorus/__init__.py"
+    },
+    {
+      "file": "src/vwa/chorus/chorus_agent_handlers.py",
+      "source": "src/vwa/chorus/chorus_agent_handlers.py"
     },
     {
       "file": "src/vwa/chorus/chorus_agent_ops.py",
@@ -1486,8 +1494,16 @@
       "source": "src/vwa/formats/project_convert_compat.py"
     },
     {
+      "file": "src/vwa/formats/project_convert_postprocess.py",
+      "source": "src/vwa/formats/project_convert_postprocess.py"
+    },
+    {
       "file": "src/vwa/formats/project_convert_service.py",
       "source": "src/vwa/formats/project_convert_service.py"
+    },
+    {
+      "file": "src/vwa/formats/project_convert_stages.py",
+      "source": "src/vwa/formats/project_convert_stages.py"
     },
     {
       "file": "src/vwa/formats/project_convert_worker.py",
@@ -2240,6 +2256,18 @@
     {
       "file": "src/vwa/ui/quick_support.py",
       "source": "src/vwa/ui/quick_support.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_support_audio.py",
+      "source": "src/vwa/ui/quick_support_audio.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_support_presets.py",
+      "source": "src/vwa/ui/quick_support_presets.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_support_updates.py",
+      "source": "src/vwa/ui/quick_support_updates.py"
     },
     {
       "file": "src/vwa/ui/quick_tuning.py",

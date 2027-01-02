@@ -71,6 +71,98 @@ def _default_fields():
     return {**deepcopy(workflow.DEFAULT_OPTIONS), **_FIELDS, 'imported_stems': {}}
 
 
+def _choice_validator(key):
+    def _validate(value):
+        if isinstance(value, bool) or value not in _CHOICES[key]:
+            raise ValueError('选项无效。')
+        return value
+    return _validate
+
+
+def _validate_midi_steps(value):
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or value not in _CHOICES['midi_steps']:
+        raise ValueError('选项无效。')
+    return value
+
+
+def _text_validator(key):
+    def _validate(value):
+        if not isinstance(value, str) or len(value) > _TEXT[key]:
+            raise ValueError('输入文本过长或格式无效。')
+        return value
+    return _validate
+
+
+def _validate_bool(value):
+    if type(value) is not bool:
+        raise ValueError('开关值无效。')
+    return value
+
+
+def _formats_validator(key):
+    def _validate(value):
+        if not isinstance(value, list) or any(item not in _FORMATS[key] for item in value):
+            raise ValueError('导出格式无效。')
+        return [item for item in _FORMATS[key] if item in value]
+    return _validate
+
+
+def _validate_strength(value):
+    return workflow.expression_options({'dynamics_strength': value})['dynamics_strength']
+
+
+def _validate_dml_adapter(value):
+    if value != 'auto' and (type(value) is not int or value < 0):
+        raise ValueError('DirectML 显卡选择无效。')
+    return value
+
+
+def _validate_cpu_threads(value):
+    if type(value) is not int or value < 0:
+        raise ValueError(f'CPU 线程数应为自动或 1–{_MAX_CPU_THREADS}。')
+    return min(value, _MAX_CPU_THREADS)
+
+
+_EDIT_FIELD_SPECS = {
+    **{key: _choice_validator(key) for key in _CHOICES},
+    **{key: _text_validator(key) for key in _TEXT},
+    **{key: _validate_bool for key in _BOOL},
+    **{key: _formats_validator(key) for key in _FORMATS},
+    'midi_steps': _validate_midi_steps,
+    'midi_quantize_simplicity': workflow.validate_midi_quantize_simplicity,
+    'dynamics_strength': _validate_strength,
+    'injection_strength': _validate_strength,
+    'dml_adapter': _validate_dml_adapter,
+    'cpu_threads': _validate_cpu_threads,
+}
+
+
+def _update_voice_mode(draft, value):
+    next_sep = 'duality' if value == 'single' and draft.separator_model == 'duality_karaoke' else draft.separator_model
+    if draft.voice_mode == value and draft.separator_model == next_sep:
+        return draft
+    return replace(draft, voice_mode=value, separator_model=next_sep, revision=draft.revision + 1)
+
+
+def _update_separator_model(draft, value):
+    if value == 'duality_karaoke' and draft.voice_mode == 'single':
+        value = 'duality'
+    return draft if draft.separator_model == value else replace(draft, separator_model=value, revision=draft.revision + 1)
+
+
+def _update_roformer_device(draft, value):
+    return draft if draft.roformer_device == value else replace(draft, roformer_device=value, revision=draft.revision + 1)
+
+
+_DRAFT_ATTR_UPDATERS = {
+    'voice_mode': _update_voice_mode,
+    'separator_model': _update_separator_model,
+    'roformer_device': _update_roformer_device,
+}
+
+
 _PREPARATION_PRESET_VERSION = '0.1.0'
 _PREPARATION_CAPABILITY = 'preparation.parameters'
 
@@ -287,45 +379,13 @@ class PreparationDraft:
                        recommended_devices=frozenset())
 
     def edit(self, name, value):
-        if name == 'midi_steps' and isinstance(value, float) and value.is_integer():
-            value = int(value)
-        if name in _CHOICES:
-            if isinstance(value, bool) or value not in _CHOICES[name]:
-                raise ValueError('选项无效。')
-        elif name == 'midi_quantize_simplicity':
-            value = workflow.validate_midi_quantize_simplicity(value)
-        elif name in _TEXT:
-            if not isinstance(value, str) or len(value) > _TEXT[name]:
-                raise ValueError('输入文本过长或格式无效。')
-        elif name in _BOOL:
-            if type(value) is not bool:
-                raise ValueError('开关值无效。')
-        elif name in _FORMATS:
-            if not isinstance(value, list) or any(item not in _FORMATS[name] for item in value):
-                raise ValueError('导出格式无效。')
-            value = [item for item in _FORMATS[name] if item in value]
-        elif name in ('dynamics_strength', 'injection_strength'):
-            value = workflow.expression_options({'dynamics_strength': value})['dynamics_strength']
-        elif name == 'dml_adapter':
-            if value != 'auto' and (type(value) is not int or value < 0):
-                raise ValueError('DirectML 显卡选择无效。')
-        elif name == 'cpu_threads':
-            if type(value) is not int or value < 0:
-                raise ValueError(f'CPU 线程数应为自动或 1–{_MAX_CPU_THREADS}。')
-            value = min(value, _MAX_CPU_THREADS)
-        else:
+        validator = _EDIT_FIELD_SPECS.get(name) if isinstance(name, str) else None
+        if validator is None:
             raise ValueError('未知的准备选项。')
-        if name == 'voice_mode':
-            next_sep = 'duality' if value == 'single' and self.separator_model == 'duality_karaoke' else self.separator_model
-            if self.voice_mode == value and self.separator_model == next_sep:
-                return self
-            return replace(self, voice_mode=value, separator_model=next_sep, revision=self.revision + 1)
-        if name == 'separator_model':
-            if value == 'duality_karaoke' and self.voice_mode == 'single':
-                value = 'duality'
-            return self if self.separator_model == value else replace(self, separator_model=value, revision=self.revision + 1)
-        if name == 'roformer_device':
-            return self if self.roformer_device == value else replace(self, roformer_device=value, revision=self.revision + 1)
+        value = validator(value)
+        attr_updater = _DRAFT_ATTR_UPDATERS.get(name)
+        if attr_updater is not None:
+            return attr_updater(self, value)
         if self.fields[name] == value:
             return self
         fields = {**self.fields, name: value}

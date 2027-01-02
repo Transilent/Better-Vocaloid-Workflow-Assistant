@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import urllib.request
 
 from vwa.app.common import clean_lyrics, direct_urlopen
+from vwa.app.endpoints import NETEASE, netease_song_url
 from vwa.formats.lyrics_io import Cue, TimedWord
 from vwa.app.vwa_io import atomic_json
 
@@ -32,8 +33,8 @@ def song_id(value):
 
 def request_api(path, payload, opener=direct_urlopen):
     endpoint = 'api/cloudsearch/pc' if path.startswith('cloudsearch/') else 'api/song/lyric'
-    request = urllib.request.Request('https://music.163.com/'+endpoint+'?'+urlencode(payload),
-        headers={'User-Agent':'Mozilla/5.0','Referer':'https://music.163.com/'})
+    request = urllib.request.Request(NETEASE.base_url+endpoint+'?'+urlencode(payload),
+        headers={'User-Agent':'Mozilla/5.0','Referer':NETEASE.referer})
     with opener(request,timeout=15) as response:
         data = response.read(4*1024**2+1)
     if len(data) > 4*1024**2:
@@ -150,7 +151,7 @@ def fetch(value, reader=request_api):
     else:
         raise ValueError('没有找到可用于校准的歌词。')
     return LyricReference(text,cues,{'provider':'netease','song_id':identifier,
-        'url':'https://music.163.com/song?id='+identifier,'format':format_name},raw)
+        'url':netease_song_url(identifier),'format':format_name},raw)
 
 
 # Preparation takes text in file order. The cue readers above still serve timed consumers.

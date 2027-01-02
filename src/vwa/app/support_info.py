@@ -6,12 +6,14 @@ import re
 import sys
 from urllib.parse import urlencode
 
+from vwa.app.endpoints import GITHUB, SUPPORT
+
 QQ_GROUP = '490619616'
-WEBSITE_URL = 'https://vwa.transilent.dev'
-FEEDBACK_BASE_URL = 'https://vwa.transilent.dev/feedback'
+WEBSITE_URL = SUPPORT.website_url
+FEEDBACK_BASE_URL = SUPPORT.feedback_base_url
 FEEDBACK_URL = FEEDBACK_BASE_URL
-GITHUB_REPO_URL = 'https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant'
-GITHUB_FEEDBACK_URL = f'{GITHUB_REPO_URL}/issues/new/choose'
+GITHUB_REPO_URL = GITHUB.repo_url
+GITHUB_FEEDBACK_URL = GITHUB.feedback_url
 
 FEEDBACK_SCHEMA_VERSION = 1
 DIAGNOSTIC_BUNDLE_SCHEMA_VERSION = 2
