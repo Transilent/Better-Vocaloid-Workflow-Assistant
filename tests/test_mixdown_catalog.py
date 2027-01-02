@@ -132,7 +132,8 @@ class EqNormalizationTests(unittest.TestCase):
             [{"type": "bell", "freq_hz": 100, "gain_db": 24.1}],
             [{"type": "bell", "freq_hz": 100, "q": 0.09}],
             [{"type": "bell", "freq_hz": 100, "enabled": 1}],
-            [{"type": "bell", "freq_hz": 100}] * 5,
+            # Wave U2 (CM-7): MAX_EQ_BANDS raised from 4 to 8.
+            [{"type": "bell", "freq_hz": 100}] * 9,
         )
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):
