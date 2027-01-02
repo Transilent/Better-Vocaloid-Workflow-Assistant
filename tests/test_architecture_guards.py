@@ -297,7 +297,6 @@ OVERSIZED_SOURCE_CEILINGS = {
     'vwa/tuning/style_authoring.py': 1700,
     'vwa/tuning/tuning_score_edits.py': 1750,
     'vwa/tuning/tuning_timeline.py': 1600,
-    'vwa/tuning/tuning_workflow.py': 2100,
     'vwa/tuning/vocal_timbre.py': 1050,
     'vwa/ui/quick_bridge.py': 1750,
     'vwa/ui/quick_bridge_tasks.py': 1300,
@@ -306,16 +305,15 @@ OVERSIZED_SOURCE_CEILINGS = {
     'vwa/ui/quick_delivery.py': 1700,
     'vwa/ui/quick_mixdown.py': 1400,
     'vwa/ui/quick_support.py': 1250,
-    'vwa/ui/quick_tuning.py': 2150,
+    'vwa/ui/quick_tuning.py': 1200,
     'vwa/ui/quick_tuning_edits.py': 1700,
     'vwa/ui/quick_tuning_review.py': 1600,
     'vwa/ui/quick_tuning_studio.py': 1300,
-    'quick_ui/ChorusPitchLane.qml': 1500,
     'quick_ui/Main.qml': 1250,
     'quick_ui/MixdownEq.qml': 850,
     'quick_ui/TuningArrangement.qml': 950,
     'quick_ui/TuningInspectorPane.qml': 1100,
-    'quick_ui/TuningTimeline.qml': 1950,
+    'quick_ui/TuningTimeline.qml': 1150,
 }
 
 
@@ -382,7 +380,7 @@ CROSS_OBJECT_PRIVATE_ATTR_CEILINGS = {
     'vwa/ui/quick_render_diff.py': 5,
     'vwa/ui/quick_song_workspace.py': 1,
     'vwa/ui/quick_support.py': 4,
-    'vwa/ui/quick_tuning.py': 4,
+    'vwa/ui/quick_tuning.py': 2,
     'vwa/ui/quick_tuning_canvas.py': 5,
     'vwa/ui/quick_tuning_edits.py': 3,
     'vwa/ui/quick_tuning_review.py': 3,
@@ -759,7 +757,7 @@ def test_preset_schema_in_sync():
 def test_wave3c_controller_facade_line_bounds():
     """Enforce UI controller & MCP facade line ceilings (single source of truth)."""
     ceilings = {
-        'quick_tuning.py': 2250,
+        'quick_tuning.py': 1200,
         'quick_bridge.py': 1750,
         'quick_chorus.py': 1500,
         'quick_mixdown.py': 1500,

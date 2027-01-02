@@ -322,8 +322,16 @@
       "source": "src/quick_ui/ChorusPairLane.qml"
     },
     {
+      "file": "src/quick_ui/ChorusPitchInteraction.qml",
+      "source": "src/quick_ui/ChorusPitchInteraction.qml"
+    },
+    {
       "file": "src/quick_ui/ChorusPitchLane.qml",
       "source": "src/quick_ui/ChorusPitchLane.qml"
+    },
+    {
+      "file": "src/quick_ui/ChorusPitchOverlays.qml",
+      "source": "src/quick_ui/ChorusPitchOverlays.qml"
     },
     {
       "file": "src/quick_ui/ChorusTimeline.qml",
@@ -700,6 +708,18 @@
     {
       "file": "src/quick_ui/TuningTimeline.qml",
       "source": "src/quick_ui/TuningTimeline.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningTimelineLanes.qml",
+      "source": "src/quick_ui/TuningTimelineLanes.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningTimelineOverlays.qml",
+      "source": "src/quick_ui/TuningTimelineOverlays.qml"
+    },
+    {
+      "file": "src/quick_ui/TuningTimelineScoreInput.qml",
+      "source": "src/quick_ui/TuningTimelineScoreInput.qml"
     },
     {
       "file": "src/quick_ui/TuningToolbar.qml",
@@ -2118,6 +2138,14 @@
       "source": "src/vwa/tuning/tuning_workflow.py"
     },
     {
+      "file": "src/vwa/tuning/tuning_workflow_expression.py",
+      "source": "src/vwa/tuning/tuning_workflow_expression.py"
+    },
+    {
+      "file": "src/vwa/tuning/tuning_workflow_handoff.py",
+      "source": "src/vwa/tuning/tuning_workflow_handoff.py"
+    },
+    {
       "file": "src/vwa/tuning/vocal_expression.py",
       "source": "src/vwa/tuning/vocal_expression.py"
     },
@@ -2282,6 +2310,10 @@
       "source": "src/vwa/ui/quick_tuning_edits.py"
     },
     {
+      "file": "src/vwa/ui/quick_tuning_loader.py",
+      "source": "src/vwa/ui/quick_tuning_loader.py"
+    },
+    {
       "file": "src/vwa/ui/quick_tuning_phrases.py",
       "source": "src/vwa/ui/quick_tuning_phrases.py"
     },
@@ -2296,6 +2328,10 @@
     {
       "file": "src/vwa/ui/quick_tuning_studio.py",
       "source": "src/vwa/ui/quick_tuning_studio.py"
+    },
+    {
+      "file": "src/vwa/ui/quick_tuning_view.py",
+      "source": "src/vwa/ui/quick_tuning_view.py"
     },
     {
       "file": "src/vwa/ui/quick_undo.py",
