@@ -481,5 +481,68 @@ class IssuePackageTests(unittest.TestCase):
         self.assertIn('只读诊断', prompt)
 
 
+class DiagnosticRulePrecedenceTests(unittest.TestCase):
+    def test_declarative_rule_table_codes_are_valid(self):
+        self.assertGreaterEqual(len(diag._FAILURE_RULES), 20)
+        for rule in diag._FAILURE_RULES:
+            self.assertIsInstance(rule, diag.DiagnosticRule)
+            self.assertIn(rule.code, diag._CODES)
+
+    def test_rule_precedence_and_raw_only_boundaries(self):
+        # InterruptedError beats WinError 10060
+        interrupted = InterruptedError('winerror 10060')
+        self.assertEqual(diag.failure_fields(interrupted)['code'], 'cancelled')
+
+        # URLError(TimeoutError) beats generic URLError -> network
+        self.assertEqual(diag.failure_fields(URLError(TimeoutError('slow')))['code'], 'network_timeout')
+        self.assertEqual(diag.failure_fields(URLError(ConnectionResetError('reset')))['code'], 'network')
+
+        # HTTP status beats disk_full / network text
+        self.assertEqual(diag.failure_fields(raw='HTTP 502 空间不足')['code'], 'http')
+        self.assertEqual(diag.failure_fields(raw='WinError 112')['code'], 'disk_full')
+        self.assertEqual(diag.failure_fields(raw='WinError 32 PermissionError')['code'], 'file_busy')
+        self.assertEqual(diag.failure_fields(raw='WinError 5')['code'], 'permission')
+        self.assertEqual(diag.failure_fields(FileExistsError('exists'))['code'], 'file_exists')
+        self.assertEqual(diag.failure_fields(FileNotFoundError('missing'))['code'], 'file_missing')
+        self.assertEqual(diag.failure_fields(ImportError('x'))['code'], 'dependency')
+
+        # Checksum / range / memory
+        self.assertEqual(diag.failure_fields(raw='SHA-256 mismatch')['code'], 'checksum')
+        self.assertEqual(diag.failure_fields(raw='不支持续传范围')['code'], 'range')
+        self.assertEqual(diag.failure_fields(MemoryError('oom'))['code'], 'memory')
+
+        # audio_output strictly precedes device even when both hints appear
+        self.assertEqual(diag.failure_fields(raw='WASAPI failure 0x887a0004')['code'], 'audio_output')
+
+        # device (DirectML / DXGI 0x887a0004) beats child_exit while still extracting exit_code
+        dml_fields = diag.failure_fields(raw='DirectML 推理中断 0x887a0004\nmidi_lead 失败（退出码 1）')
+        self.assertEqual(dml_fields['code'], 'device')
+        self.assertEqual(dml_fields['exit_code'], 1)
+
+        # asr_timeout beats child_exit
+        asr_fields = diag.failure_fields(raw='ASR worker failed to start within 30s\nmidi 失败（退出码 2）')
+        self.assertEqual(asr_fields['code'], 'asr_timeout')
+        self.assertEqual(asr_fields['exit_code'], 2)
+
+        # child_exit from returncode or raw Chinese exit pattern
+        self.assertEqual(diag.failure_fields(raw='进程退出（-1073741819）')['exit_code'], -1073741819)
+        self.assertEqual(diag.failure_fields(raw='进程退出（-1073741819）')['code'], 'child_exit')
+
+        # raw_only rules apply when error is None, NOT when error is an opaque RuntimeError
+        self.assertEqual(diag.failure_fields(raw='SSL: EOF occurred')['code'], 'network')
+        self.assertEqual(diag.failure_fields(RuntimeError('The read operation timed out'))['code'], 'unexpected')
+        self.assertEqual(diag.failure_fields(RuntimeError('Bad Gateway'))['code'], 'unexpected')
+
+        # runtime / invalid_input / io / unexpected
+        self.assertEqual(diag.failure_fields(TimeoutError('local wait'))['code'], 'runtime')
+        self.assertEqual(diag.failure_fields(ValueError('bad value'))['code'], 'invalid_input')
+        self.assertEqual(diag.failure_fields(OSError('generic io'))['code'], 'io')
+        self.assertEqual(diag.failure_fields(RuntimeError('other'))['code'], 'unexpected')
+
+        # Explicit valid code is preserved; invalid code falls back to rule classification
+        self.assertEqual(diag.failure_fields(ValueError('x'), code='callback')['code'], 'callback')
+        self.assertEqual(diag.failure_fields(ValueError('x'), code='not_a_code')['code'], 'invalid_input')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,6 +1,8 @@
 """Small, local operation journal. Shared reports contain structured fields only."""
 from collections import deque
+from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import builtins
 import errno
@@ -216,6 +218,117 @@ _SAFE_RAW_EXCEPTIONS = frozenset((
 ))
 _RAW_EXCEPTION_RE = re.compile(r'(?m)^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*(?:Error|Exception))\b(?=:|$)')
 _RAW_EXIT_CODE_RE = re.compile(r'(?:失败（退出码|进程退出（)\s*(-?\d+)\s*）')
+_WINERROR_RE = re.compile(r'\bwinerror\s+(\d{1,5})\b')
+_HTTP_STATUS_RE = re.compile(r'\bhttp(?: error)?\s+([45]\d\d)\b')
+
+
+@dataclass(frozen=True, slots=True)
+class _FailureContext:
+    error: BaseException | None
+    cause: BaseException | None
+    error_type: str
+    winerror: int | None
+    os_error: int | None
+    http: int | None
+    exit_code: int | None
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticRule:
+    """Ordered declarative failure classification rule (first match wins)."""
+
+    code: str
+    error_types: tuple[type[BaseException], ...] = ()
+    cause_types: tuple[type[BaseException], ...] = ()
+    error_names: tuple[str, ...] = ()
+    winerrors: tuple[int, ...] = ()
+    os_errors: tuple[int, ...] = ()
+    substrings: tuple[str, ...] = ()
+    raw_only: bool = False
+    predicate: Callable[[_FailureContext], bool] | None = None
+
+    def matches(self, ctx: _FailureContext) -> bool:
+        if self.raw_only and ctx.error is not None:
+            return False
+        return bool(
+            (self.error_types and isinstance(ctx.error, self.error_types))
+            or (self.cause_types and isinstance(ctx.cause, self.cause_types))
+            or (self.error_names and ctx.error_type in self.error_names)
+            or (self.winerrors and ctx.winerror in self.winerrors)
+            or (self.os_errors and ctx.os_error in self.os_errors)
+            or (self.substrings and any(word in ctx.message for word in self.substrings))
+            or (self.predicate is not None and self.predicate(ctx))
+        )
+
+
+# Ordered classification table (first match wins); precedence is part of the diagnostic contract.
+_FAILURE_RULES: tuple[DiagnosticRule, ...] = (
+    DiagnosticRule('cancelled', error_types=(InterruptedError,)),
+    DiagnosticRule('network_timeout', winerrors=(10060, 12002),
+                   predicate=lambda c: c.error_type == 'URLError' and isinstance(c.cause, TimeoutError)),
+    DiagnosticRule('http', predicate=lambda c: type(c.http) is int and 400 <= c.http <= 599),
+    DiagnosticRule('disk_full', os_errors=(errno.ENOSPC,), winerrors=(112,), substrings=('空间不足',)),
+    DiagnosticRule('file_busy', winerrors=(32, 33)),
+    DiagnosticRule('permission', error_types=(PermissionError,), winerrors=(5,)),
+    DiagnosticRule('file_exists', error_types=(FileExistsError,)),
+    DiagnosticRule('file_missing', error_types=(FileNotFoundError,)),
+    DiagnosticRule('dependency', error_types=(ImportError,), substrings=(
+        'dll load failed', '组件未就绪', '同时缺少', '缺少：', '配套文件中恢复',
+        '运行库与模型', '模型缺失', '尚未安装', '模型与组件',
+        '找不到应用配置的 ffmpeg', '无法启动 ffmpeg',
+    )),
+    DiagnosticRule('checksum', error_names=('ChecksumMismatch',), substrings=('sha-256',)),
+    DiagnosticRule('range', error_names=('RangeUnsupported',), substrings=('续传范围',)),
+    DiagnosticRule('memory', error_types=(MemoryError,), substrings=('out of memory',)),
+    DiagnosticRule('audio_output', error_names=('NativeOutputError', 'NativeDeviceError'), substrings=(
+        'wasapi', 'ma_device_init', 'ma_device_start', 'ma_device_stop',
+        'audclnt_e_', 'native output', 'native device', 'callback stopped responding',
+        '连续试听设备不可用',
+    )),
+    DiagnosticRule('device', substrings=(
+        '887a0001', '887a0004', '887a0005', '887a0006', '887a0007', '887a0020',
+        'cuda error', 'directml 推理中断',
+    )),
+    DiagnosticRule('asr_timeout', predicate=lambda c: is_asr_timeout(c.message)),
+    DiagnosticRule('child_exit', error_names=('ServiceStartError', 'ServiceUnavailable'), substrings=(
+        '退出码', '进程提前结束', '常驻试听进程未就绪', '常驻试听服务已退出',
+        '常驻试听进程连接已断开', '常驻试听进程未运行', '常驻试听进程正在关闭', 'returncode=',
+    ), predicate=lambda c: bool(c.exit_code)),
+    DiagnosticRule('network', cause_types=(ConnectionError,), error_names=('URLError',)),
+    DiagnosticRule('network_timeout', raw_only=True, substrings=('timed out',)),
+    DiagnosticRule('http', raw_only=True, substrings=('bad gateway',)),
+    DiagnosticRule('network', raw_only=True, substrings=(
+        'urlopen error', 'connection reset', 'connection refused', 'remote end closed', 'ssl: eof',
+    )),
+    DiagnosticRule('runtime', cause_types=(TimeoutError,), substrings=('连续试听准备超时', '处理超时')),
+    DiagnosticRule('invalid_input', error_types=(ValueError,), substrings=(
+        '混音参数', '音频采样率', '仅支持单声道或双声道', '没有可用音频流',
+        '解码失败', '源文件在解码准备期间发生变化', '没有可解码的采样',
+    )),
+    DiagnosticRule('io', error_types=(OSError,)),
+)
+
+
+def _classify_failure(ctx: _FailureContext) -> str:
+    return next((rule.code for rule in _FAILURE_RULES if rule.matches(ctx)), 'unexpected')
+
+
+def _extract_exit_code(error, raw, exit_code):
+    resolved = getattr(error, 'returncode', None) if exit_code is None else exit_code
+    if resolved is None and raw and (found := _RAW_EXIT_CODE_RE.search(str(raw)[:4096])):
+        return int(found.group(1))
+    return resolved
+
+
+def _local_frames(error) -> list[list]:
+    tb, frames = error.__traceback__, []
+    while tb is not None:
+        name = Path(tb.tb_frame.f_code.co_filename)
+        if name.is_absolute() and (name.is_relative_to(ROOT / 'src') or name.parent == ROOT):
+            frames.append([name.name, tb.tb_lineno])
+        tb = tb.tb_next
+    return frames[-5:]
 
 
 def _safe_raw_exception(raw: str) -> str:
@@ -236,108 +349,27 @@ def _safe_raw_exception(raw: str) -> str:
 def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', stderr_tail=None):
     # Raw text is used only to classify known failure patterns. It is never
     # written to the shareable journal or added to an exported report.
-    exit_code = getattr(error, 'returncode', None) if exit_code is None else exit_code
-    if exit_code is None and raw:
-        found_exit = _RAW_EXIT_CODE_RE.search(str(raw)[:4096])
-        if found_exit:
-            try:
-                exit_code = int(found_exit.group(1))
-            except ValueError:
-                exit_code = None
+    exit_code = _extract_exit_code(error, raw, exit_code)
     reason = getattr(error, 'reason', error)
     cause = reason if isinstance(reason, BaseException) else error
     win = getattr(cause, 'winerror', None)
     os_error = getattr(cause, 'errno', None)
     http = getattr(error, 'code', None)
     message = (raw or str(error or ''))[:4096].casefold()
-    if not win:
-        found = re.search(r'\bwinerror\s+(\d{1,5})\b', message)
-        win = int(found[1]) if found else None
-    if not http:
-        found = re.search(r'\bhttp(?: error)?\s+([45]\d\d)\b', message)
-        http = int(found[1]) if found else None
+    if not win and (found := _WINERROR_RE.search(message)):
+        win = int(found[1])
+    if not http and (found := _HTTP_STATUS_RE.search(message)):
+        http = int(found[1])
     if code not in _CODES:
-        if isinstance(error, InterruptedError):
-            code = 'cancelled'
-        elif (win in (10060, 12002)
-                or (type(error).__name__ == 'URLError' and isinstance(cause, TimeoutError))):
-            code = 'network_timeout'
-        elif type(http) is int and 400 <= http <= 599:
-            code = 'http'
-        elif os_error == errno.ENOSPC or win == 112 or '空间不足' in message:
-            code = 'disk_full'
-        elif win in (32, 33):
-            code = 'file_busy'
-        elif isinstance(error, PermissionError) or win == 5:
-            code = 'permission'
-        elif isinstance(error, FileExistsError):
-            code = 'file_exists'
-        elif isinstance(error, FileNotFoundError):
-            code = 'file_missing'
-        elif isinstance(error, ImportError) or any(word in message for word in (
-                'dll load failed', '组件未就绪', '同时缺少', '缺少：', '配套文件中恢复',
-                '运行库与模型', '模型缺失', '尚未安装', '模型与组件',
-                '找不到应用配置的 ffmpeg', '无法启动 ffmpeg')):
-            code = 'dependency'
-        elif 'sha-256' in message or type(error).__name__ == 'ChecksumMismatch':
-            code = 'checksum'
-        elif type(error).__name__ == 'RangeUnsupported' or '续传范围' in message:
-            code = 'range'
-        elif isinstance(error, MemoryError) or 'out of memory' in message:
-            code = 'memory'
-        elif type(error).__name__ in ('NativeOutputError', 'NativeDeviceError') or any(
-                word in message for word in (
-                    'wasapi', 'ma_device_init', 'ma_device_start', 'ma_device_stop',
-                    'audclnt_e_', 'native output', 'native device', 'callback stopped responding',
-                    '连续试听设备不可用')):
-            code = 'audio_output'
-        elif any(word in message for word in (
-                '887a0001', '887a0004', '887a0005', '887a0006', '887a0007', '887a0020',
-                'cuda error', 'directml 推理中断')):
-            code = 'device'
-        elif is_asr_timeout(message):
-            code = 'asr_timeout'
-        elif (exit_code or type(error).__name__ in ('ServiceStartError', 'ServiceUnavailable')
-                or any(word in message for word in (
-                    '退出码', '进程提前结束', '常驻试听进程未就绪', '常驻试听服务已退出',
-                    '常驻试听进程连接已断开', '常驻试听进程未运行', '常驻试听进程正在关闭', 'returncode='))):
-            code = 'child_exit'
-        elif isinstance(cause, ConnectionError) or type(error).__name__ == 'URLError':
-            code = 'network'
-        elif error is None and 'timed out' in message:
-            code = 'network_timeout'
-        elif error is None and 'bad gateway' in message:
-            code = 'http'
-        elif error is None and any(word in message for word in (
-                'urlopen error', 'connection reset', 'connection refused',
-                'remote end closed', 'ssl: eof')):
-            code = 'network'
-        elif isinstance(cause, TimeoutError) or any(word in message for word in (
-                '连续试听准备超时', '处理超时')):
-            code = 'runtime'
-        elif isinstance(error, ValueError) or any(word in message for word in (
-                '混音参数', '音频采样率', '仅支持单声道或双声道', '没有可用音频流',
-                '解码失败', '源文件在解码准备期间发生变化', '没有可解码的采样')):
-            code = 'invalid_input'
-        elif isinstance(error, OSError):
-            code = 'io'
-        else:
-            code = 'unexpected'
+        err_type = type(error).__name__ if error is not None else ''
+        code = _classify_failure(_FailureContext(error, cause, err_type, win, os_error, http, exit_code, message))
     fields = {'code': code}
     if error is not None:
         fields['exception'] = type(error).__name__
-        tb = error.__traceback__
-        frames = []
-        while tb is not None:
-            name = Path(tb.tb_frame.f_code.co_filename)
-            if name.is_absolute() and (name.is_relative_to(ROOT / 'src') or name.parent == ROOT):
-                frames.append([name.name, tb.tb_lineno])
-            tb = tb.tb_next
-        if frames:
-            fields['frames'] = frames[-5:]
+        if frames := _local_frames(error):
+            fields['frames'] = frames
     elif raw:
-        raw_exc = _safe_raw_exception(raw)
-        if raw_exc:
+        if raw_exc := _safe_raw_exception(raw):
             fields['exception'] = raw_exc
     for key, value, low, high in (('http', http, 400, 599), ('winerror', win, 1, 65535),
                                    ('errno', os_error, 1, 65535)):

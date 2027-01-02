@@ -1,10 +1,13 @@
 """The single-song delivery workflow used by the Quick workspace."""
+from collections.abc import Callable
+from dataclasses import dataclass
 from os.path import normcase, normpath
 from pathlib import Path
 import re
 import stat
 from threading import Event
 from time import monotonic
+from typing import Any
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
@@ -12,22 +15,19 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 
 from vwa.app.common import DATA_ROOT, extract_bv
 from vwa.app.i18n import tr
-from vwa.delivery import publication, pv_sections, pv_templates
+from vwa.delivery import publication, pv_lyrics as _pv_lyrics, pv_sections, pv_templates
 from vwa.delivery.pv_still import probe_audio_clock
 from vwa.delivery.pv_clip_slicer import CLIP_MODES, CLIP_SUSTAINS, ClipSliceConfig, ClipSource
 from vwa.delivery.pv_sprite import SPRITE_PRESETS, SPRITE_STATES, SpriteConfig
-from vwa.delivery.choreography_sources import SCORE_EXTENSIONS, build_song_choreography, score_candidates
+from vwa.delivery.choreography_sources import SCORE_EXTENSIONS, build_song_choreography, cues_for_rendered_mix, score_candidates
 from vwa.delivery.pv_pianoroll import PIANOROLL_LAYOUTS, PianoRollConfig
 from vwa.delivery.pv_midivisualizer import detect_midivisualizer
-from vwa.delivery.choreography_sources import cues_for_rendered_mix
 from vwa.app.vwa_io import cached_file_hash, json_digest, replace_file, resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.project_state import read_project, resolve_paths, song_writes, update_project
 from vwa.state.ui_state import VIDEO_EXTS
 from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, WorkerLane
 
-
-from vwa.delivery import pv_lyrics as _pv_lyrics
 VIDEO_EXTENSIONS = VIDEO_EXTS
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg'}
 IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp'}
@@ -35,10 +35,123 @@ LYRIC_SOURCE_EXTENSIONS = _pv_lyrics.ALL_LYRIC_SOURCE_EXTENSIONS
 
 _CLIP_PATHS = tuple(f'pv_clip_source_{i}' for i in range(1, 5))
 _SPRITE_PATHS = tuple(f'pv_sprite_{state}_path' for state in SPRITE_STATES[:4])
-
-
 _ROLL_PATHS = ('pv_pianoroll_score_path', 'pv_midivisualizer_path')
-_PV_SWITCHES = ('pv_clip_enabled', 'pv_sprite_enabled', 'pv_pianoroll_enabled')
+_MEDIA_ALLOWED_EXTENSIONS = {
+    'video_path': VIDEO_EXTENSIONS, 'last_mp4_path': {'.mp4', '.mkv', '.mov'}, 'mix_audio_path': AUDIO_EXTENSIONS,
+    'cover_path': IMAGE_EXTENSIONS, 'pv_still_image': IMAGE_EXTENSIONS,
+    'pv_pianoroll_score_path': SCORE_EXTENSIONS, 'pv_midivisualizer_path': {'.exe'},
+    **dict.fromkeys(_CLIP_PATHS, VIDEO_EXTENSIONS), **dict.fromkeys(_SPRITE_PATHS, IMAGE_EXTENSIONS),
+    'pv_lyrics_path': LYRIC_SOURCE_EXTENSIONS,
+    'pv_translation_path': {'.lrc', '.srt', '.vtt', '.ass', '.ssa', '.csv', '.yrc'},
+}
+_ENCODER_LABELS = {'h264_nvenc': 'NVIDIA 显卡加速', 'h264_amf': 'AMD 显卡加速',
+                   'h264_qsv': 'Intel 核显加速', 'libx264': 'CPU 渲染'}
+
+
+@dataclass(frozen=True, slots=True)
+class _DeliveryEditSpec:
+    """Declarative field handler for QuickDelivery.edit(key, value)."""
+
+    coerce: Callable[[str, Any], dict[str, Any] | None]
+    side_effect: str = ''
+
+
+def _in_allowed(value: Any, allowed) -> bool:
+    try:
+        return value in allowed
+    except TypeError:
+        return False
+
+
+def _edit_choice(allowed, *, transform=None, derive=None) -> Callable[[str, Any], dict[str, Any] | None]:
+    def _coerce(key: str, value: Any) -> dict[str, Any] | None:
+        if not _in_allowed(value, allowed):
+            return None
+        val = transform(value) if transform is not None else value
+        return derive(val) if derive is not None else {key: val}
+    return _coerce
+
+
+def _edit_bool_exclusive(*disable_keys: str) -> Callable[[str, Any], dict[str, Any]]:
+    def _coerce(key: str, value: Any) -> dict[str, Any]:
+        return {key: True, **dict.fromkeys(disable_keys, False)} if value else {key: False}
+    return _coerce
+
+
+def _edit_clear_only(**extra: Any) -> Callable[[str, Any], dict[str, Any] | None]:
+    return lambda key, value: None if value else {key: '', **extra}
+
+
+def _edit_tags(_key: str, value: Any) -> dict[str, Any] | None:
+    if isinstance(value, str):
+        raw_tags = re.split(r'[,，、;；\s]+', value)
+    elif isinstance(value, (list, tuple)):
+        raw_tags = value
+    else:
+        return None
+    return {'tags': list(dict.fromkeys(filter(None, (str(t).strip().lstrip('#').strip() for t in raw_tags))))}
+
+
+def _edit_offset_ms(_key: str, value: Any) -> dict[str, Any] | None:
+    try:
+        offset = round(float(value))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return {'offset_ms': max(-3600000, min(3600000, offset))}
+
+
+def _pv_template_patch(value: str) -> dict[str, Any]:
+    config = pv_templates.resolve_template_config(value)
+    return {'pv_template': value, 'pv_aspect': config['aspect'], 'pv_lyric_style': config['lyric_style']}
+
+
+_CHOICE_EDIT_FIELDS = {
+    'platform': publication.DELIVERY_TITLE_LIMITS,
+    'delivery_task': ('render', 'handoff'),
+    'pv_lyric_style': pv_templates.LYRIC_STYLES,
+    'pv_sprite_preset': SPRITE_PRESETS,
+    'pv_clip_mode': CLIP_MODES,
+    'pv_clip_sustain': CLIP_SUSTAINS,
+    'pv_pianoroll_layout': PIANOROLL_LAYOUTS,
+    'pv_pianoroll_engine': ('builtin', 'midivisualizer'),
+    'pv_jizura_restore_mode': ('auto', 'resume', 'fresh'),
+    'handoff_alpha_preset': ('none', 'prores_4444', 'png_sequence'),
+    'pv_mode': ('remux', 'jizura', 'still'),
+    'pv_aspect': ('16:9', '9:16'),
+}
+_BOOL_EDIT_FIELDS = (
+    'ai_declaration', 'pv_pianoroll_show_f0', 'handoff_include_pianoroll_overlay',
+    'pv_sprite_flip_on_note', 'pv_sprite_bounce_enabled', 'handoff_include_sprite_overlay',
+    'pv_clip_flip_on_note', 'handoff_include_clip_timeline',
+    'pv_director_enabled', 'pv_flash_enabled', 'handoff_include_cover', 'handoff_include_stems',
+    'handoff_include_ae', 'handoff_include_otio', 'handoff_include_jianying',
+    'pv_still_subtitles', 'pv_still_zoom', 'pv_still_spectrum', 'pv_jizura_use_cover',
+)
+_CLEAR_ONLY_PATH_FIELDS = (*_SPRITE_PATHS, *_CLIP_PATHS, *_ROLL_PATHS, 'pv_translation_path')
+_STR_SPEC = _DeliveryEditSpec(lambda k, v: {k: str(v)})
+_BOOL_SPEC = _DeliveryEditSpec(lambda k, v: {k: bool(v)})
+_CLEAR_PATH_SPEC = _DeliveryEditSpec(_edit_clear_only())
+
+_DELIVERY_EDIT_SPECS: dict[str, _DeliveryEditSpec] = {
+    **{k: _DeliveryEditSpec(_edit_choice(allowed)) for k, allowed in _CHOICE_EDIT_FIELDS.items()},
+    **dict.fromkeys(_BOOL_EDIT_FIELDS, _BOOL_SPEC),
+    **dict.fromkeys(_CLEAR_ONLY_PATH_FIELDS, _CLEAR_PATH_SPEC),
+    'title': _STR_SPEC,
+    'description': _STR_SPEC,
+    'reference_bv': _DeliveryEditSpec(lambda k, v: {k: str(v).strip()}, side_effect='_mark_reference_edited'),
+    'tags': _DeliveryEditSpec(_edit_tags),
+    'offset_ms': _DeliveryEditSpec(_edit_offset_ms),
+    'handoff_alpha_fps': _DeliveryEditSpec(_edit_choice((24, 25, 30, 60), transform=int)),
+    'pv_template': _DeliveryEditSpec(_edit_choice(pv_templates.PV_TEMPLATES, derive=_pv_template_patch)),
+    'pv_audio_visual': _DeliveryEditSpec(_edit_choice(
+        pv_templates.AUDIO_VISUAL_MODES, derive=lambda v: {'pv_audio_visual': v, 'pv_still_spectrum': v != 'none'})),
+    'pv_clip_enabled': _DeliveryEditSpec(_edit_bool_exclusive('pv_sprite_enabled', 'pv_pianoroll_enabled')),
+    'pv_sprite_enabled': _DeliveryEditSpec(_edit_bool_exclusive('pv_clip_enabled')),
+    'pv_pianoroll_enabled': _DeliveryEditSpec(_edit_bool_exclusive('pv_clip_enabled')),
+    'last_mp4_path': _DeliveryEditSpec(_edit_clear_only(export_provenance=None), side_effect='_reset_frame_probe'),
+    'cover_path': _DeliveryEditSpec(_edit_clear_only(), side_effect='_reset_cover_preview'),
+    'video_path': _DeliveryEditSpec(_edit_clear_only(), side_effect='_reset_video_probe'),
+}
 
 
 def _roll_config(view):
@@ -273,39 +386,54 @@ class QuickDelivery(QObject):
         super().__init__(bridge)
         self.bridge, self.worker = bridge, worker
         self._handoff_worker = WorkerLane(self, 'vwa-delivery-handoff')
+        self._probe_worker = WorkerLane(self, 'vwa-delivery-probe')
         self._adapter = {}
-        self._has_score = False
-        self._roll_score = ''
         self._visualizer = False
         self._visualizer_path = ''
         self._mix_clock = ('', None)
-        self._pv_frame = self._pv_clip = ''
-        self._probe_worker = WorkerLane(self, 'vwa-delivery-probe')
-        self.job = ''
-        self.draft, self.pending, self.info = {}, {}, {}
-        self._clips = []
-        self._timing = ""
-        self.audio_options = []
-        self._suggested_offset = self._preview_input = None
-        self.prepared_bv = ""
-        self._reference_edited = False
-        self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
-        self._frame_probed = ''
-        self._frame_info = {}
-        self._probe_error = ''
-        self._frame_error = ''
-        self.lyric_sources = []
         self._jizura_server = None
-        self._jizura_cues = 0
         self._jizura_inputs_by_session = {}
         self._jizura_ready_cache = None
         self._async_flush = None
+        self._reset_song_state(clear_all=True)
         self._save = QTimer(self, singleShot=True, interval=240)
         self._save.timeout.connect(self.flush)
         bridge.songs.changed.connect(self._reload)
         worker.changed.connect(self.changed)
         self._probe_worker.changed.connect(self.changed)
         self._reload()
+
+    def _reset_song_state(self, job='', *, clear_all=False):
+        self.job = job
+        self._has_score = False
+        self._roll_score = ''
+        self._reference_edited = False
+        self._jizura_cues = 0
+        self._pv_frame = self._pv_clip = ''
+        self._clips = []
+        self._timing = ''
+        self.draft, self.info, self._frame_info = {}, {}, {}
+        self.message = self.cover_preview = self._probed = self._frame_probed = self._probe_error = ''
+        self._suggested_offset = self._preview_input = None
+        if clear_all:
+            self.pending = {}
+            self.audio_options = []
+            self.lyric_sources = []
+            self.prepared_bv = self.default_mix = self.prepared_video = self._frame_error = ''
+
+    def _mark_reference_edited(self):
+        self._reference_edited = True
+
+    def _reset_frame_probe(self):
+        self._frame_info = {}
+        self._frame_probed = ''
+
+    def _reset_cover_preview(self):
+        self.cover_preview = ''
+
+    def _reset_video_probe(self):
+        self.info = {}
+        self._probed = self._probe_error = ''
 
     def _probe_handoff(self):
         from vwa.delivery.handoff_jianying import jianying_adapter_status
@@ -432,19 +560,7 @@ class QuickDelivery(QObject):
         job = song.get('id', '')
         if job != self.job:
             self.flush()
-            self.job = job
-            self._has_score = False
-            self._roll_score = ''
-            self._reference_edited = False
-            self._jizura_cues = 0
-            self._pv_frame = self._pv_clip = ''
-            self._clips = []
-            self._timing = ""
-            self.draft, self.info = {}, {}
-            self._frame_info = {}
-            self.message = self.cover_preview = self._probed = self._frame_probed = ''
-            self._probe_error = ''
-            self._suggested_offset = self._preview_input = None
+            self._reset_song_state(job)
         try:
             project = resolve_paths(job, read_project(job)) if job else {}
             self.draft = {**self.draft, **project.get('delivery', {}), **self.pending}
@@ -480,27 +596,11 @@ class QuickDelivery(QObject):
         if self.worker.kind:
             return
         self._save.stop()
-        self._pv_frame = self._pv_clip = ''
         self._probe_worker.cancel()
-        self._roll_score = ''
-        self._has_score = False
         if self._jizura_server is not None:
             self._jizura_server.close()
             self._jizura_server = None
-            self._jizura_cues = 0
-        self.job = ''
-        self.draft, self.pending, self.info = {}, {}, {}
-        self._frame_info = {}
-        self._clips = []
-        self._timing = ""
-        self.audio_options = []
-        self._suggested_offset = self._preview_input = None
-        self.prepared_bv = ''
-        self._reference_edited = False
-        self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = self._frame_probed = ''
-        self._probe_error = ''
-        self._frame_error = ''
-        self.lyric_sources = []
+        self._reset_song_state(clear_all=True)
         self.changed.emit()
 
     @Slot(result=bool)
@@ -618,110 +718,24 @@ class QuickDelivery(QObject):
 
     @Slot(str, 'QVariant')
     def edit(self, key, value):
-        if key == 'platform' and value in publication.DELIVERY_TITLE_LIMITS:
-            self._change(platform=value)
-        elif key == 'reference_bv':
-            self._reference_edited = True
-            self._change(reference_bv=str(value).strip())
-        elif key in ('title', 'description'):
-            self._change(**{key: str(value)})
-        elif key == 'tags':
-            if isinstance(value, str):
-                raw_tags = re.split(r'[,，、;；\s]+', value)
-            elif isinstance(value, (list, tuple)):
-                raw_tags = value
-            else:
-                return
-            tags = [str(tag).strip().lstrip('#').strip() for tag in raw_tags]
-            self._change(tags=list(dict.fromkeys(filter(None, tags))))
-        elif key == 'offset_ms':
-            try:
-                offset = round(float(value))
-            except (ValueError, TypeError, OverflowError):
-                return
-            self._change(offset_ms=max(-3600000, min(3600000, offset)))
-        elif key == 'ai_declaration':
-            self._change(ai_declaration=bool(value))
-        elif key == 'delivery_task' and value in ('render', 'handoff'):
-            self._change(delivery_task=value)
-        elif key == 'pv_template' and value in pv_templates.PV_TEMPLATES:
-            config = pv_templates.resolve_template_config(value)
-            self._change(pv_template=value, pv_aspect=config['aspect'], pv_lyric_style=config['lyric_style'])
-        elif key == 'pv_lyric_style' and value in pv_templates.LYRIC_STYLES:
-            self._change(pv_lyric_style=value)
-        elif key == 'pv_audio_visual' and value in pv_templates.AUDIO_VISUAL_MODES:
-            self._change(pv_audio_visual=value, pv_still_spectrum=value != 'none')
-        elif key == 'pv_sprite_preset' and value in SPRITE_PRESETS:
-            self._change(pv_sprite_preset=value)
-        elif key == 'pv_clip_mode' and value in CLIP_MODES:
-            self._change(pv_clip_mode=value)
-        elif key == 'pv_clip_sustain' and value in CLIP_SUSTAINS:
-            self._change(pv_clip_sustain=value)
-        elif key == 'pv_pianoroll_layout' and value in PIANOROLL_LAYOUTS:
-            self._change(pv_pianoroll_layout=value)
-        elif key == 'pv_pianoroll_engine' and value in ('builtin', 'midivisualizer'):
-            self._change(pv_pianoroll_engine=value)
-        elif key == 'pv_clip_enabled' and value:
-            self._change(pv_clip_enabled=True, pv_sprite_enabled=False, pv_pianoroll_enabled=False)
-        elif key in ('pv_sprite_enabled', 'pv_pianoroll_enabled') and value:
-            self._change(**{key: True, 'pv_clip_enabled': False})
-        elif key == 'last_mp4_path' and not value:
-            self._frame_info = {}
-            self._frame_probed = ''
-            self._change(last_mp4_path='', export_provenance=None)
-        elif key == 'cover_path' and not value:
-            self.cover_preview = ''
-            self._change(cover_path='')
-        elif key == 'video_path' and not value:
-            self.info = {}
-            self._probed = self._probe_error = ''
-            self._change(video_path='')
-        elif key in _SPRITE_PATHS + _CLIP_PATHS + _ROLL_PATHS and not value:
-            self._change(**{key: ''})
-        elif key in ('pv_pianoroll_enabled', 'pv_pianoroll_show_f0', 'handoff_include_pianoroll_overlay',
-                     'pv_sprite_enabled', 'pv_sprite_flip_on_note', 'pv_sprite_bounce_enabled',
-                     'handoff_include_sprite_overlay', 'pv_clip_enabled', 'pv_clip_flip_on_note',
-                     'handoff_include_clip_timeline'):
-            self._change(**{key: bool(value)})
-        elif key == 'pv_translation_path' and not value:
-            self._change(pv_translation_path='')
-        elif key == 'pv_jizura_restore_mode' and value in ('auto', 'resume', 'fresh'):
-            self._change(pv_jizura_restore_mode=value)
-        elif key == 'handoff_alpha_preset' and value in ('none', 'prores_4444', 'png_sequence'):
-            self._change(handoff_alpha_preset=value)
-        elif key == 'handoff_alpha_fps' and value in (24, 25, 30, 60):
-            self._change(handoff_alpha_fps=int(value))
-        elif key in ('pv_director_enabled', 'pv_flash_enabled', 'handoff_include_cover', 'handoff_include_stems',
-                     'handoff_include_ae', 'handoff_include_otio', 'handoff_include_jianying'):
-            self._change(**{key: bool(value)})
-        elif key == 'pv_mode' and value in ('remux', 'jizura', 'still'):
-            self._change(pv_mode=value)
-        elif key == 'pv_aspect' and value in ('16:9', '9:16'):
-            self._change(pv_aspect=value)
-        elif key in ('pv_still_subtitles', 'pv_still_zoom', 'pv_still_spectrum', 'pv_jizura_use_cover'):
-            self._change(**{key: bool(value)})
+        spec = _DELIVERY_EDIT_SPECS.get(key)
+        if spec is None:
+            return
+        updates = spec.coerce(key, value)
+        if updates is None:
+            return
+        if spec.side_effect:
+            getattr(self, spec.side_effect)()
+        self._change(**updates)
 
     @staticmethod
     def _media_path(key, url):
-        allowed = {
-            'video_path': VIDEO_EXTENSIONS,
-            'last_mp4_path': {'.mp4', '.mkv', '.mov'},
-            'mix_audio_path': AUDIO_EXTENSIONS,
-            'cover_path': IMAGE_EXTENSIONS,
-            'pv_still_image': IMAGE_EXTENSIONS,
-            'pv_pianoroll_score_path': SCORE_EXTENSIONS,
-            'pv_midivisualizer_path': {'.exe'},
-            **dict.fromkeys(_CLIP_PATHS, VIDEO_EXTENSIONS),
-            **dict.fromkeys(_SPRITE_PATHS, IMAGE_EXTENSIONS),
-            'pv_lyrics_path': LYRIC_SOURCE_EXTENSIONS,
-            'pv_translation_path': {'.lrc', '.srt', '.vtt', '.ass', '.ssa', '.csv', '.yrc'},
-        }
         if not isinstance(url, QUrl):
             url = QUrl(url) if isinstance(url, str) else QUrl()
         if not url.isLocalFile():
             return None
         path = Path(url.toLocalFile())
-        supported = path.suffix.lower() in allowed.get(key, ())
+        supported = path.suffix.lower() in _MEDIA_ALLOWED_EXTENSIONS.get(key, ())
         if key == 'pv_lyrics_path' and path.name == 'lead.quality.json':
             supported = True
         return path if supported and path.is_file() else None
@@ -742,13 +756,11 @@ class QuickDelivery(QObject):
             if QImage(strip_extended_prefix(path)).isNull():
                 self.bridge.pushToast('无法打开图片，请更换封面。', 'warning')
                 return
-            self.cover_preview = ''
+            self._reset_cover_preview()
         if key == 'video_path':
-            self.info = {}
-            self._probed = self._probe_error = ''
+            self._reset_video_probe()
         if key == 'last_mp4_path':
-            self._frame_info = {}
-            self._frame_probed = ''
+            self._reset_frame_probe()
         if key in _CLIP_PATHS + _ROLL_PATHS and self.draft.get(key) == str(path.resolve()):
             self._pv_frame = self._pv_clip = ''
             self.changed.emit()
@@ -778,8 +790,7 @@ class QuickDelivery(QObject):
             except (OSError, ValueError):
                 return False
         if route == 'video_mixdown':
-            self.info = {}
-            self._probed = self._probe_error = ''
+            self._reset_video_probe()
             self._change(mix_audio_path=rows[0]['path'], **({'video_path': rows[1]['path']} if len(rows) > 1 else {}))
         else:
             self._change(last_mp4_path=rows[0]['path'])
@@ -1242,12 +1253,12 @@ class QuickDelivery(QObject):
                            audio_visual=view.get('pv_audio_visual'), start_frame=start, end_frame=end,
                            sample_rate=rate if start is not None else None, cancel=cancel_cb)
             media = image
+            render_suffix = {'frame': '_preview_frame', 'clip': '_preview_clip'}.get(preview, '_pv')
             if clips:
                 from vwa.delivery import pv_clip_render
                 media = _clip_sources(view)
                 options.update(clip_config=_clip_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None)
-                render = {'frame': pv_clip_render.render_clip_preview_frame,
-                          'clip': pv_clip_render.render_clip_preview_clip}.get(preview, pv_clip_render.render_clip_pv)
+                render = getattr(pv_clip_render, 'render_clip' + render_suffix)
             elif roll and sprite:
                 from vwa.delivery import pv_pianoroll, pv_sprite_render
                 from vwa.delivery.choreography_sources import load_aligned_pitch_curve
@@ -1283,10 +1294,8 @@ class QuickDelivery(QObject):
                                silent_clock=ir.clock if not audio else None)
 
                 def render(img_arg, aud_arg, out_arg, **kw):
-                    if preview == 'frame':
-                        return Path(pv_still.render_still_pv(img_arg, aud_arg, out_arg, preview_kind='frame', **kw)['output'])
-                    if preview == 'clip':
-                        return Path(pv_still.render_still_pv(img_arg, aud_arg, out_arg, preview_kind='clip', **kw)['output'])
+                    if preview in ('frame', 'clip'):
+                        return Path(pv_still.render_still_pv(img_arg, aud_arg, out_arg, preview_kind=preview, **kw)['output'])
                     return pv_still.render_still_pv(img_arg, aud_arg, out_arg, **kw)
             elif roll:
                 from vwa.delivery import pv_midivisualizer, pv_pianoroll
@@ -1295,12 +1304,9 @@ class QuickDelivery(QObject):
                 use_midivis = (roll_engine == 'midivisualizer' and bool(vis_exe) and Path(vis_exe).is_file())
                 roll_options = dict(config=_roll_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None,
                                     score_path=view['pv_pianoroll_score_path'] or None)
-                builtin_render = {'frame': pv_pianoroll.render_pianoroll_preview_frame,
-                                  'clip': pv_pianoroll.render_pianoroll_preview_clip}.get(preview, pv_pianoroll.render_pianoroll_pv)
+                builtin_render = getattr(pv_pianoroll, 'render_pianoroll' + render_suffix)
                 if use_midivis:
-                    vis_render = {'frame': pv_midivisualizer.render_midivisualizer_preview_frame,
-                                  'clip': pv_midivisualizer.render_midivisualizer_preview_clip}.get(
-                                      preview, pv_midivisualizer.render_midivisualizer_pv)
+                    vis_render = getattr(pv_midivisualizer, 'render_midivisualizer' + render_suffix)
 
                     def render(img_arg, aud_arg, out_arg, **kw):
                         vis_kw = {k: v for k, v in kw.items() if k != 'config'}
@@ -1318,11 +1324,9 @@ class QuickDelivery(QObject):
             elif sprite:
                 from vwa.delivery import pv_sprite_render
                 options.update(sprite_config=_sprite_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None)
-                render = {'frame': pv_sprite_render.render_sprite_preview_frame,
-                          'clip': pv_sprite_render.render_sprite_preview_clip}.get(preview, pv_sprite_render.render_sprite_pv)
+                render = getattr(pv_sprite_render, 'render_sprite' + render_suffix)
             else:
-                render = {'frame': pv_still.render_still_preview_frame,
-                          'clip': pv_still.render_still_preview_clip}.get(preview, pv_still.render_still_pv)
+                render = getattr(pv_still, 'render_still' + render_suffix)
             if preview:
                 timestamp = min(cues[0].start + .35, (cues[0].start + cues[0].end) / 2) if cues else 0.
                 rendered_path = render(media, audio or None, output, timestamp_seconds=timestamp, **options)
@@ -1350,18 +1354,17 @@ class QuickDelivery(QObject):
 
         def finish(receipt):
             sub_warn = receipt.get('subtitle_warning', '') if isinstance(receipt, dict) else ''
-            if preview == 'frame':
-                self._pv_frame = str(receipt['preview_path'] if isinstance(receipt, dict) else receipt)
+            if preview in ('frame', 'clip'):
+                preview_path = str(receipt['preview_path'] if isinstance(receipt, dict) else receipt)
+                if preview == 'frame':
+                    self._pv_frame = preview_path
+                else:
+                    self._pv_clip = preview_path
                 if sub_warn:
                     self.message = sub_warn
                     self.bridge.pushToast(sub_warn, 'warning')
-                return
-            if preview == 'clip':
-                self._pv_clip = str(receipt['preview_path'] if isinstance(receipt, dict) else receipt)
-                if sub_warn:
-                    self.message = sub_warn
-                    self.bridge.pushToast(sub_warn, 'warning')
-                self._open(self._pv_clip)
+                if preview == 'clip':
+                    self._open(self._pv_clip)
                 return
             provenance = receipt['provenance']
             if use_subs and not lyrics_src and provenance.get('lyrics_path'):
@@ -1371,42 +1374,30 @@ class QuickDelivery(QObject):
             self.flush()
             if not (roll and job_dir and self.bridge.songs.record_stage_output('delivery', changes, job=job_dir)):
                 self.bridge.songs.refreshFiles()
-            enc_map = {
-                'h264_nvenc': 'NVIDIA 显卡加速',
-                'h264_amf': 'AMD 显卡加速',
-                'h264_qsv': 'Intel 核显加速',
-                'libx264': 'CPU 渲染',
-            }
-            enc_label = enc_map.get(receipt.get('encoder', 'h264'), receipt.get('encoder', 'h264'))
+            enc_label = _ENCODER_LABELS.get(receipt.get('encoder', 'h264'), receipt.get('encoder', 'h264'))
             if sub_warn:
                 self.bridge.pushToast(sub_warn, 'warning')
-            if roll:
-                if receipt.get('fallback_from') == 'midivisualizer':
-                    reason = str(receipt.get('fallback_reason') or '').strip()
-                    self.message = tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘：{0}', reason) if reason else tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘。')
-                    self.bridge.pushToast(self.message, 'warning')
-                else:
-                    self.message = sub_warn or tr('音高卷帘 PV 已导出（{0}）。', enc_label)
-                    if not sub_warn:
-                        self.bridge.pushToast(self.message, 'success')
+            if roll and receipt.get('fallback_from') == 'midivisualizer':
+                reason = str(receipt.get('fallback_reason') or '').strip()
+                self.message = (tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘：{0}', reason)
+                                if reason else tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘。'))
+                self.bridge.pushToast(self.message, 'warning')
                 return
-            if clips:
-                self.message = sub_warn or tr('切片 PV 已导出（{0}）。', enc_label)
-                if not sub_warn:
-                    self.bridge.pushToast(self.message, 'success')
-                return
-            self.message = sub_warn or tr('一图流 PV 已导出（{0}），可直接检查或整理投稿资料包。', enc_label)
+            done_msg, toast_msg = (
+                (tr('音高卷帘 PV 已导出（{0}）。', enc_label), None) if roll else
+                (tr('切片 PV 已导出（{0}）。', enc_label), None) if clips else
+                (tr('一图流 PV 已导出（{0}），可直接检查或整理投稿资料包。', enc_label), '一图流 PV 导出完成。')
+            )
+            self.message = sub_warn or done_msg
             if not sub_warn:
-                self.bridge.pushToast('一图流 PV 导出完成。', 'success')
+                self.bridge.pushToast(toast_msg or self.message, 'success')
 
-        if roll:
-            self._start('still-pv', tr('生成音高卷帘 PV'), work, finish, tr('请检查乐谱、音高数据和导出范围。'))
-            return
-        if clips:
-            self._start('still-pv', tr('生成切片 PV'), work, finish, tr('切片 PV 生成失败，请检查视频片段、混音和磁盘空间。'))
-            return
-        self._start('still-pv', '生成一图流 PV', work, finish,
-                    '未能生成一图流 PV，请检查曲绘图片、音频文件与磁盘空间。')
+        label, failure = (
+            (tr('生成音高卷帘 PV'), tr('请检查乐谱、音高数据和导出范围。')) if roll else
+            (tr('生成切片 PV'), tr('切片 PV 生成失败，请检查视频片段、混音和磁盘空间。')) if clips else
+            ('生成一图流 PV', '未能生成一图流 PV，请检查曲绘图片、音频文件与磁盘空间。')
+        )
+        self._start('still-pv', label, work, finish, failure)
 
     def _on_jizura_saved(self, kind, saved_path, song_id, session_id):
         server = self._jizura_server
@@ -1666,25 +1657,16 @@ class QuickDelivery(QObject):
                     '发布包未能生成，请检查标题、成品视频或封面后再试。')
 
     def _best_folder(self, target=''):
-        pack_dir = self.draft.get('last_pack_dir', '')
-        mp4 = self.draft.get('last_mp4_path', '')
-        cover = self.draft.get('cover_path', '')
-        if target == 'pack':
-            return Path(pack_dir) if pack_dir and Path(pack_dir).is_dir() else None
-        if target == 'mp4':
-            return Path(mp4).parent if mp4 and Path(mp4).is_file() else None
-        if target == 'cover':
-            return Path(cover).parent if cover and Path(cover).is_file() else None
-        for candidate in (
-            Path(pack_dir) if pack_dir else None,
-            Path(mp4).parent if mp4 and Path(mp4).is_file() else None,
-            Path(cover).parent if cover and Path(cover).is_file() else None,
-            Path(self.job) / 'delivery' if self.job and (Path(self.job) / 'delivery').is_dir() else None,
-            Path(self.job) if self.job and Path(self.job).is_dir() else None,
-        ):
-            if candidate is not None and candidate.is_dir():
-                return candidate
-        return None
+        pack_dir, mp4, cover = (self.draft.get(k, '') for k in ('last_pack_dir', 'last_mp4_path', 'cover_path'))
+        by_target = {
+            'pack': Path(pack_dir) if pack_dir and Path(pack_dir).is_dir() else None,
+            'mp4': Path(mp4).parent if mp4 and Path(mp4).is_file() else None,
+            'cover': Path(cover).parent if cover and Path(cover).is_file() else None,
+        }
+        if target in by_target:
+            return by_target[target]
+        extra = (Path(self.job) / 'delivery', Path(self.job)) if self.job else ()
+        return next((c for c in (*by_target.values(), *extra) if c is not None and c.is_dir()), None)
 
     def _open(self, path):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(path))):
