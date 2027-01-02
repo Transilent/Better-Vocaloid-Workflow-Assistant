@@ -22,8 +22,8 @@ MODULES = {
               'score_edit_engine style_catalog style_helpers style_measurement style_patch style_pitch '
               'style_presets tuning_clock tuning_engine tuning_execution tuning_expression_helpers tuning_native '
               'tuning_native_pitch tuning_note_detail tuning_pitch_layer tuning_pitch_math tuning_plan_core '
-              'tuning_project_identity tuning_score_edits tuning_sources tuning_workflow vocal_expression '
-              'vocal_partition vocal_timbre',
+              'tuning_project_identity tuning_score_edits tuning_sources tuning_workflow tuning_workflow_expression '
+              'tuning_workflow_handoff vocal_expression vocal_partition vocal_timbre',
     'app': 'common contracts endpoints i18n multi_file_commit process_control runtime_deps runtime_devices vwa_io vwa_net vwa_paths worker_runner vwa_config',
     'state': 'host_finalizer legacy_reader mcp_runtime_tier preset_sqlite_store preset_store project_state '
              'song_commands song_edit_contract song_edit_service song_ops_service song_whitebox_ops '

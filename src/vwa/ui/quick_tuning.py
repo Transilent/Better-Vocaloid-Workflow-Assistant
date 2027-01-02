@@ -1,92 +1,68 @@
 """Application-owned Quick tuning workflow. QML observes state and sends commands."""
 
-from copy import deepcopy
-from datetime import datetime
 from functools import cached_property
-import json
 import logging
 import math
 from pathlib import Path
-from threading import Event
 from time import monotonic
-from uuid import uuid4
-from typing import Any, Callable
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
-from vwa.app.common import DATA_ROOT, ROOT, atomic_json, native_path, output_directory, validate_job_root, workspace_state
+from vwa.app.common import DATA_ROOT
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
-from vwa.formats import commonnote
-from vwa.formats.project_io import copy_project_data
-from vwa.tuning.tuning_clock import SV_QUARTER
-from vwa.tuning.review_audio_preview import ReviewAudioPreview, resolve_review_audio_sources
 from vwa.state.preset_store import PresetStore
-from vwa.tuning import style_catalog
 from vwa.state.undo_stack import AutoSave
-from vwa.ui.quick_undo import QtUndoHistory
-from vwa.state.project_state import song_directory
-from vwa.tuning.style_patch import recipe_has_pitch
-from vwa.tuning import tuning_engine as engine
-from vwa.tuning.tuning_execution import EDITOR_OPTION_KEYS, editor_options
-from vwa.tuning.tuning_pitch_layer import (EDGE_SECONDS, MAX_CENTS, MIN_STROKE_SECONDS)
-from vwa.tuning.tuning_timeline import (TuningState, draft_options)
+from vwa.tuning import style_catalog
+from vwa.tuning import tuning_engine as engine  # noqa: F401
+from vwa.tuning import tuning_timeline as _session_store  # noqa: F401
+from vwa.tuning import tuning_workflow as workflow  # noqa: F401
+from vwa.tuning.review_audio_preview import ReviewAudioPreview
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS
-from vwa.tuning import tuning_timeline as _session_store
 from vwa.tuning.tuning_timeline import (
     SourceChanged,
-    draft_projection as _draft_projection,
-    load_project as _load_project,
+    TuningState,
+    draft_options,
+    draft_projection as _draft_projection,  # noqa: F401
+    load_project as _load_project,  # noqa: F401
 )
-from vwa.tuning import tuning_workflow as workflow
+from vwa.ui.quick_tuning_edits import QuickTuningEditsMixin
+from vwa.ui.quick_tuning_loader import (
+    QuickTuningLoaderMixin,
+    default_tuning_options,  # noqa: F401
+    resume_project as _resume_project,  # noqa: F401
+    session_intent as _session_intent,  # noqa: F401
+)
+from vwa.ui.quick_tuning_phrases import PhraseDirectory, load_phrase_data  # noqa: F401
+from vwa.ui.quick_tuning_presets import QuickTuningPresetsMixin
+from vwa.ui.quick_tuning_review import QuickTuningReviewMixin
+from vwa.ui.quick_tuning_studio import QuickTuningStudioMixin
+from vwa.ui.quick_tuning_view import (  # noqa: F401
+    _BRUSH_KEYS,
+    _PORTABLE_PREFERENCE_KEYS,
+    _RECIPE_CHANNELS,
+    _REFERENCE_FLAGS,
+    _REGION_BRUSH_FIELDS,
+    _REVIEW_CATEGORIES,
+    _REVIEW_FIXES,
+    _SETTING_KEYS,
+    _SOURCES,
+    _view_brush,
+    build_lyric_batch_view,
+    build_lyric_context,
+    build_region_rows,
+    build_selected_note_view,
+    build_selected_region_info,
+    build_view,
+)
+from vwa.ui.quick_undo import QtUndoHistory
 from vwa.ui.quick_work import SHUTDOWN_TIMEOUT, wait_for_lanes
 
-
-_REFERENCE_FLAGS = tuple('reference_' + name for name in engine.REFERENCE)
-_SOURCES = ('preserve', 'reference', 'retained')
-_PORTABLE_PREFERENCE_KEYS = frozenset(('performance_style', 'style_strength', 'style_pitch', 'style_detail',
-                                       'style_technique', 'technique_strength', 'technique_pitch',
-                                       'dynamics_strength', 'expression_density'))
-_SETTING_KEYS = _REFERENCE_FLAGS + (*REFERENCE_DETAIL_DEFAULTS, 'dynamics_strength', 'expression_density', 'style_technique',
-                                   'technique_strength', 'technique_pitch')
 _LOG = logging.getLogger(__name__)
-_REGION_BRUSH_FIELDS = {
-    'preset': 'performance_style', 'strength': 'style_strength', 'pitch': 'style_pitch',
-    'detail': 'style_detail', 'technique': 'style_technique', 'technique_strength': 'technique_strength',
-    'technique_pitch': 'technique_pitch', 'style_recipe': 'style_recipe',
-}
-_BRUSH_KEYS = tuple(_REGION_BRUSH_FIELDS.values())
-_RECIPE_CHANNELS = {'loudness': '力度', 'tension': '张力', 'breathiness': '气声', 'voicing': '发声强度'}
-_REVIEW_CATEGORIES = {
-    'octave_or_pitch': ('pitch', '音高偏差'), 'mild_pitch_offset': ('pitch', '轻微音高偏差'),
-    'falsetto_flip': ('pitch', '真假声转换'), 'ghost_note': ('split_ghost', '幽灵碎音'),
-    'over_segmented': ('split_ghost', '可能多切'), 'under_segmented': ('split_ghost', '可能少切'),
-    'short_ornament': ('split_ghost', '短装饰音'), 'missed_syllable': ('lyric_gap', '可能漏音'),
-    'lyric_suspect': ('lyric_gap', '歌词待核对'),
-}
-_REVIEW_FIXES = frozenset(('set_pitch', 'delete_note', 'merge_next', 'split_note', 'insert_note'))
 
 
-def _session_intent(session, project):
-    return _session_store.session_intent(session, project, default_options_fn=QuickTuning._defaults)
-
-
-def _resume_project(session, edits, stop):
-    from vwa.ui.quick_results import load_review_report
-
-    return _session_store.resume_project(
-        session, edits, stop, default_options_fn=QuickTuning._defaults,
-        has_review=lambda job: bool(load_review_report(job).get('review_items')))
-
-
-from vwa.ui.quick_tuning_studio import QuickTuningStudioMixin
-from vwa.ui.quick_tuning_phrases import PhraseDirectory, load_phrase_data
-from vwa.ui.quick_tuning_review import QuickTuningReviewMixin
-from vwa.ui.quick_tuning_edits import QuickTuningEditsMixin
-from vwa.ui.quick_tuning_presets import QuickTuningPresetsMixin
-
-class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEditsMixin, QuickTuningPresetsMixin, QObject):
+class QuickTuning(QuickTuningLoaderMixin, QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEditsMixin, QuickTuningPresetsMixin, QObject):
     showNegotiation = Signal()
     changed = Signal()
     notesChanged = Signal()
@@ -279,60 +255,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self.notesChanged.connect(self._bump_gpu_curves)
         self.beatMarksChanged.connect(self._bump_gpu_curves)
 
-    @staticmethod
-    def _defaults():
-        return engine.settings({'performance_style': style_catalog.DEFAULT_STYLE_ID, 'style_pitch': False,
-                                'expression_density': 'original'})
-
-    def _new_project_defaults(self):
-        self._portable_preferences_imported = False
-        try:
-            legacy = workspace_state().get('tuning', {}).get('preferences', {})
-        except (AttributeError, OSError, TypeError, ValueError):
-            legacy = {}
-        portable = {k: deepcopy(legacy[k]) for k in _PORTABLE_PREFERENCE_KEYS if k in legacy} if isinstance(legacy, dict) else {}
-        if 'performance_style' in portable:
-            portable['performance_style'] = style_catalog.merged_style(portable['performance_style'])
-        options = self._defaults()
-        if self.project and self.project.project['format'] in ('acep', 'ufdata'):
-            return {**options, 'style_pitch': True}
-        if not portable:
-            return options
-        try:
-            options = engine.settings({**options, **portable})
-        except (KeyError, TypeError, ValueError):
-            return self._defaults()
-        self._portable_preferences_imported = True
-        return options
-
-    def _load_view_preferences(self):
-        try:
-            values = json.loads(self._view_preferences_file.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            values = {}
-        values = values if isinstance(values, dict) else {}
-        division = values.get('beat_division', 16)
-        return {'snap': values.get('snap', True) is not False,
-                'auto_apply_selection': values.get('auto_apply_selection', True) is not False,
-                'parameter_open': values.get('parameter_open') is True,
-                'beat_division': division if type(division) is int and division in (4, 8, 16) else 0}
-
-    def _set_view_preference(self, key, enabled):
-        if self._view_preferences[key] == enabled:
-            return
-        updated = {**self._view_preferences, key: enabled}
-        try:
-            atomic_json(self._view_preferences_file, updated)
-        except OSError as error:
-            self._error(error)
-            return
-        self._view_preferences = updated
-        if key == 'beat_division':
-            self.beatMarksChanged.emit()
-        elif key == 'parameter_open':
-            self.parameterPlotChanged.emit()
-        self.changed.emit()
-
     @property
     def _origin(self):
         return self.project.project.get('candidate_origin') if self.project else None
@@ -354,315 +276,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         if not self.project or mode == 'preserve':
             return ''
         return self.project.source_reason(mode, indices)
-
-    def _execution(self):
-        if not self.project:
-            raise ValueError('请先载入调音工程。')
-        if self._preset:
-            if self._preset['missing']:
-                raise ValueError(' '.join(self._preset['missing']))
-            self._check_preset_source(self._preset['document'])
-            return deepcopy(self._preset['options']), deepcopy(self._preset)
-        score_changes = self.project.has_score_changes
-        if score_changes:
-            indices = self.project.edit_track_indices()
-            if self._regions:
-                indices.update(self._indices(segments=True))
-            indices = sorted(indices)
-        else:
-            indices = self._indices(segments=True)
-        if not indices:
-            raise ValueError('请选择至少一条可编辑的演唱轨。')
-        options = self._draft_options()
-        self._apply_review_reference_options(options, indices)
-        self.project.validate_source(options, indices)
-        options['track_indices'] = indices
-        options['style_regions'] = self.project.verify_regions(self._regions)
-        if self._regions or score_changes:
-            # Brush changes are just preparation for the next region.
-            for key in _BRUSH_KEYS:
-                options[key] = deepcopy(engine.DEFAULTS[key])
-        options['reference_sources'] = [row for row in options['reference_sources'] if row['track_index'] in indices]
-        options['retained_sources'] = [row for row in options['retained_sources'] if row['track_index'] in indices]
-        return editor_options(options), None
-
-    def _draft_options(self):
-        options = deepcopy(self._options)
-        if self.project.note_edits:
-            options['note_edits'] = list(self.project.note_edits)
-            if getattr(self.project.score_editor, 'allow_curve_edits', False):
-                options['allow_curve_edits'] = True
-        if self.project.pitch_strokes:
-            options['pitch_strokes'] = list(self.project.pitch_strokes)
-        return options
-
-    def _draft(self):
-        options = self._draft_options()
-        options['track_indices'] = self._indices() or None
-        result = {'schema_version': 2, 'input_sha256': self.project.sha256, 'regions': self._regions,
-                  'options': options, 'preset': self._preset, 'confirmed': self._confirmed}
-        if self._studio_active:
-            result['studio'] = {'amounts': dict(self._studio_amounts), 'muted_regions': sorted(self._muted_regions)}
-            if self._expression_gestures:
-                result['studio']['expression_gestures'] = self._expression_gestures
-        return result
-
-    def _flush_draft(self):
-        ok = self._autosave.flush()
-        if ok and self._dirty and self.project:
-            return self._save_current_tuning()
-        return bool(ok)
-
-    def _recovery_marker(self, project, job, source):
-        key = engine.digest([str(Path(source or project.project['path']).resolve()).casefold(),
-                             str(Path(job).resolve()).casefold() if job else '', project.sha256])[:24]
-        return self.root / 'cache/tuning-recovery' / f'{key}.json'
-
-    def _clear_recovery_marker(self, marker):
-        if marker is None:
-            return
-        try:
-            marker.unlink(missing_ok=True)
-        except OSError:
-            _LOG.warning('Could not clear the tuning recovery marker', exc_info=True)
-        if marker == self._owned_recovery_marker:
-            self._owned_recovery_marker = None
-
-    def _save_current_tuning(self):
-        if not self._dirty or not self.project:
-            return True
-        inflight = self._draft_write_done
-        if inflight is not None and not inflight.is_set() and not inflight.wait(3.0):
-            # The off-thread write is still not done; do not race it on the UI thread.
-            return False
-        try:
-            saved = self._drafts.write(self.project, self._draft(), self.job, source=self._display_source)
-        except (OSError, ValueError):
-            _LOG.exception('Could not save tuning edits')
-            return False
-        self._draft_epoch += 1
-        self._draft_revision, self._dirty = saved['revision'], False
-        self._draft_saved_at = datetime.now().strftime('%H:%M')
-        self._draft_conflict = None
-        marker = self._recovery_marker(self.project, self.job, self._display_source)
-        if marker != self._owned_recovery_marker:
-            try:
-                atomic_json(marker, {'source': self.project.sha256})
-                self._owned_recovery_marker = marker
-            except OSError:
-                _LOG.warning('Could not mark tuning changes for recovery', exc_info=True)
-        self.changed.emit()
-        return True
-
-    def _draft_flush_snapshot(self):
-        """Capture the pending tuning draft for an off-thread save."""
-        if not self._autosave.pending or not self._dirty or not self.project:
-            return None
-        self._autosave.timer.stop()
-        self._autosave.pending = False
-        self._draft_epoch += 1
-        started = Event()
-        done = Event()
-        self._draft_write_done = done
-        self._draft_write_started = started
-        return {
-            'epoch': self._draft_epoch,
-            'project': self.project,
-            'sha256': self.project.sha256,
-            'path': str(self.project.project.get('path') or self._display_source),
-            'job': self.job,
-            'source': self._display_source,
-            'data': deepcopy(self._draft()),
-            'revision': self._draft_revision,
-            'started': started,
-            'done': done,
-        }
-
-    def flush_draft_async(self, lane):
-        """Save pending tuning edits on *lane*; commit only while the draft is unchanged.
-
-        A snapshot is taken on the UI thread (the draft is plain data). The worker
-        writes it with a project identity shim, so no live UI object is touched
-        off-thread. If the draft changed, was replaced or the lane was busy, dirty
-        state is preserved for the regular autosave path.
-        """
-        if lane.kind or not self._autosave.pending or not self._dirty or not self.project:
-            return False
-        snapshot = self._draft_flush_snapshot()
-        if snapshot is None:
-            return False
-        done = snapshot['done']
-        started = snapshot['started']
-        self._draft_flush_lane = lane
-        from types import SimpleNamespace
-        identity = SimpleNamespace(sha256=snapshot['sha256'], project={'path': snapshot['path']})
-
-        def work(_stop, _send):
-            started.set()
-            try:
-                return self._drafts.write(identity, snapshot['data'], snapshot['job'], source=snapshot['source'])
-            finally:
-                done.set()
-
-        def finish(saved, error):
-            self._commit_draft_flush(snapshot, saved, error)
-
-        if lane.start('tuning-draft-flush', work, finish):
-            return True
-        done.set()
-        self._draft_write_done = self._draft_write_started = self._draft_flush_lane = None
-        if self.project is snapshot['project'] and self._dirty and not self._autosave.pending:
-            self._autosave.pending = True
-            self._autosave.timer.start()
-        return False
-
-    def _commit_draft_flush(self, snapshot, saved, error):
-        if self._draft_write_done is snapshot['done']:
-            self._draft_write_done = self._draft_write_started = self._draft_flush_lane = None
-        current = (self.project is snapshot['project'] and self.job == snapshot['job']
-                   and self._display_source == snapshot['source']
-                   and self._draft_epoch == snapshot['epoch'] and self._dirty)
-        if error is not None or not isinstance(saved, dict) or 'revision' not in saved:
-            if error is not None:
-                _LOG.warning('Could not save tuning edits off-thread', exc_info=error)
-            if self.project is snapshot['project'] and self._dirty and not self._autosave.pending:
-                self._autosave.pending = True
-                self._autosave.timer.start()
-            return
-        if not current:
-            # A newer edit or another project superseded this snapshot: keep the
-            # dirty flag and let the autosave timer (or the next flush) write it.
-            if (self.project is snapshot['project'] and self._dirty
-                    and not self._autosave.pending and not self._autosave.timer.isActive()):
-                self._autosave.pending = True
-                self._autosave.timer.start()
-            return
-        self._draft_revision = saved['revision']
-        self._dirty = False
-        self._draft_saved_at = datetime.now().strftime('%H:%M')
-        self._draft_conflict = None
-        marker = self._recovery_marker(self.project, self.job, self._display_source)
-        if marker != self._owned_recovery_marker:
-            try:
-                atomic_json(marker, {'source': self.project.sha256})
-                self._owned_recovery_marker = marker
-            except OSError:
-                _LOG.warning('Could not mark tuning changes for recovery', exc_info=True)
-        self.changed.emit()
-
-    def _reclaim_unwritten_draft(self):
-        """Put an unwritten async snapshot back before the synchronous close flush."""
-        done, started, lane = self._draft_write_done, self._draft_write_started, self._draft_flush_lane
-        if done is None or done.is_set():
-            return
-        if lane is not None and lane.is_closed and (started is None or not started.is_set()):
-            # The flush lane was force-closed before the worker ran.
-            self._draft_write_done = self._draft_write_started = self._draft_flush_lane = None
-            self._autosave.pending = True
-            return
-        done.wait(2.0)
-
-    def _dirty_draft(self, *, invalidate=True, keep_style=False, schedule_curves=True, notify=True):
-        if self.project:
-            self._draft_epoch += 1
-            if self._draft_review is not None:
-                self._clear_recovery_marker(self._draft_review.get('marker'))
-                self._draft_review = None
-            self._dirty = True
-            self._autosave.schedule()
-        if invalidate:
-            self._plan, self._summary = None, ''
-            if not keep_style and self._parameter_style:
-                self._parameter_style = {}
-                self.parameterPlotChanged.emit()
-            self._invalidate_lyric_batch()
-            self._candidate_stale = bool(self.candidate)
-            if self.state in ('frozen', 'done', 'partial', 'registered'):
-                self.state, self.message = 'ready', tr('已修改调音设置，请重新预览。原候选文件保留。')
-        if schedule_curves:
-            self._schedule_studio_curves()
-        if notify:
-            self.changed.emit()
-
-    def _clipboard_notice(self, text, kind='warning'):
-        self.message = text
-        self.changed.emit()
-        if hasattr(self.parent(), 'pushToast'):
-            self.parent().pushToast(text, kind)
-
-    @Slot(result=bool)
-    def copyNotesAsCommonNote(self):
-        if not self.project or not self.project.score_editor:
-            return False
-        selected = set(self._selected_notes)
-        notes = [n for n in self.project.notes.values()
-                 if (n['id'] in selected if selected else n['trackId'] == self._active)]
-        try:
-            payload = commonnote.from_tuning_notes(notes, self.project.score_editor.clock)
-            QGuiApplication.clipboard().setText(commonnote.dumps_commonnote(payload))
-        except ValueError:
-            self._clipboard_notice(tr('无法复制音符，请检查选区和音符数量。'))
-            return False
-        self._clipboard_notice(tr('已复制为 commonnote。粘贴到 SynthV、OpenUtau 等软件需要原生支持或配套脚本。'), 'info')
-        return True
-
-    def _paste_commonnote_notes(self, target_sec=None):
-        if self._editing_blocked:
-            return False
-        if reason := self._score_block():
-            self._clipboard_notice(tr(reason))
-            return False
-        track = self.project.tracks[self._active]['index']
-        editor = self.project.score_editor
-        step = next((part[2] for (index, _), part in editor.parts.items() if index == track), None)
-        if not step:
-            self._clipboard_notice(tr('当前轨道没有可写入的片段。'))
-            return False
-        try:
-            notes = commonnote.to_tuning_notes(QGuiApplication.clipboard().text(), resolution=SV_QUARTER // step)
-        except ValueError:
-            self._clipboard_notice(tr('剪贴板中没有有效的 commonnote 音符，请重新复制。'))
-            return False
-        # Preserve gaps within the phrase; paste at target time if non-overlapping, else append at track end.
-        track_notes = [n for n in self.project.notes.values() if n['trackId'] == self._active]
-        min_onset = min(n['onset'] for n in notes)
-        use_target = False
-        if target_sec is not None and math.isfinite(target_sec) and target_sec >= 0.:
-            candidate_shift = round(editor.clock.to_position(float(target_sec)) / step) - min_onset
-            cand_bounds = [
-                (editor.clock.to_seconds((n['onset'] + candidate_shift) * step),
-                 editor.clock.to_seconds((n['onset'] + candidate_shift + n['duration']) * step))
-                for n in notes
-            ]
-            overlaps = any(
-                not (ce <= existing['start'] + 1e-6 or cs >= existing['end'] - 1e-6)
-                for cs, ce in cand_bounds
-                for existing in track_notes
-            )
-            if not overlaps:
-                shift = candidate_shift
-                use_target = True
-        if not use_target:
-            end = max((n['end'] for n in track_notes), default=0.)
-            shift = round(editor.clock.to_position(end) / step) - min_onset
-        inserts = [dict(n, onset=n['onset'] + shift, op='insert', insert_id='ins_' + uuid4().hex[:16],
-                        track_index=track) for n in notes]
-        notice = tr('音符已粘贴到当前位置，可一次撤销。') if use_target else tr('音符已粘贴到轨道末尾，可一次撤销。')
-        try:
-            return self._commit_structural_edits(
-                [*self.project.note_edits, *inserts], notice,
-                selected=[n['insert_id'] for n in inserts])
-        except ValueError as error:
-            self._clipboard_notice(tr(str(error)))
-            return False
-
-    @Slot(result=bool)
-    def pasteNotesFromCommonNote(self):
-        return self._paste_commonnote_notes()
-
-    @Slot(float, result=bool)
-    def pasteNotesFromCommonNoteAt(self, seconds):
-        return self._paste_commonnote_notes(float(seconds))
 
     def _error(self, error):
         if isinstance(error, SourceChanged):
@@ -709,39 +322,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         return tr(source)
 
     def _selected_region_info(self):
-        row = self._region(self._selected_region)
-        if not row or not self.project:
-            return {}
-        recipe = row.get('recipe') or {}
-        custom = recipe.get('style_recipe')
-        if isinstance(custom, dict) and isinstance(custom.get('document'), dict):
-            doc = custom['document']
-            style_id = f"{doc['id']}@{doc['version']}"
-            label = doc.get('metadata', {}).get('name') or style_id
-        else:
-            style_id = str(recipe.get('preset') or style_catalog.DEFAULT_STYLE_ID)
-            label = tr(style_catalog.style_label(style_id))
-        track_meta = self.project.tracks.get(row['track_id'], {})
-        return {
-            'id': row['id'],
-            'trackId': row['track_id'],
-            'trackName': track_meta.get('name', row['track_id']),
-            'start': float(recipe.get('start', 0.0)),
-            'end': float(recipe.get('end', 0.0)),
-            'styleId': style_id,
-            'label': label,
-            'strength': float(recipe.get('strength', engine.DEFAULTS['style_strength'])),
-            'pitch': bool(recipe.get('pitch', True)),
-            'enabled': row['id'] not in self._muted_regions,
-        }
-
-    def _draft_folder(self):
-        key = self._display_source, self.job
-        if self._draft_folder_cache[0] != key:
-            jobs = output_directory() if self.root.resolve() in (ROOT.resolve(), DATA_ROOT.resolve()) else self.root / 'jobs'
-            folder = song_directory(self._display_source, jobs, job=self.job) if self._display_source else jobs
-            self._draft_folder_cache = key, folder
-        return self._draft_folder_cache[1]
+        return build_selected_region_info(self._region(self._selected_region), self.project, self._muted_regions)
 
     @Property('QVariantMap', notify=editStatusChanged)
     def editStatus(self):
@@ -1056,27 +637,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
 
     @Property('QVariantList', notify=regionsChanged)
     def regions(self):
-        if not self.project:
-            return []
-        result = []
-        for row in self._regions:
-            recipe, key = row['recipe'], row['track_id']
-            style, technique = recipe['preset'], recipe.get('technique', 'none')
-            external = recipe.get('style_recipe')
-            if external is not None:
-                metadata = external['document']['metadata']
-                label, color = metadata['name'], metadata.get('color', '')
-            elif style != 'none':
-                label, color = tr(style_catalog.style_region_label(style)), style_catalog.style_color(style)
-            else:
-                label, color = tr(style_catalog.technique_region_label(technique)), style_catalog.technique_color(technique)
-            if (external is not None or style != 'none') and technique != 'none':
-                label += ' · ' + tr(style_catalog.technique_region_label(technique))
-            result.append({'id': row['id'], 'trackId': key, 'trackName': self.project.tracks[key]['name'],
-                           'start': recipe['start'], 'end': recipe['end'], 'style': style,
-                           'label': label, 'color': color, 'strength': recipe['strength'],
-                           'enabled': row['id'] not in self._muted_regions})
-        return result
+        return build_region_rows(self.project, self._regions, self._muted_regions)
 
     @Property('QVariantList', notify=matchesChanged)
     def matches(self):
@@ -1159,43 +720,12 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
             self.parameterPlotChanged.emit()
 
     def _selected_note_view(self):
-        note = self.project.notes.get(self._selected_notes[-1]) if self.project and self._selected_notes else None
-        if not note:
-            return {}
-        editor = self.project.score_editor
-        target = editor.targets.get(note['id']) if editor else None
-        minimum, maximum = note['start'], note['end']
-        if target:
-            minimum = editor.clock.to_seconds(target.offset + target.step * target.minimum)
-            maximum = editor.clock.to_seconds(target.offset + target.step * target.maximum)
-        details, pronunciation = (editor.note_details(note['id'], self.project.note_patches.get(note['id'], {}))
-                                  if editor else ([], ''))
-        return {**note, 'timingReason': tr(note.get('timingReason', '')), 'pitchReason': tr(note.get('pitchReason', '')),
-                'timeMin': minimum, 'timeMax': maximum, 'details': details, 'pronunciation': pronunciation,
-                'pronunciationEditable': bool(target and 'pronunciation' in target.fields)}
+        return build_selected_note_view(self.project, self._selected_notes)
 
     def _lyric_context(self):
-        """Project the current search hit or focused-track lyric from visible notes."""
-        if not self.project or self._active not in self.project.tracks:
-            return {}
-        if 0 <= self._lyric_match_index < len(self._matches):
-            row = self._matches[self._lyric_match_index]
-            if row['trackId'] == self._active:
-                return {key: row[key] for key in ('lyric', 'trackId', 'trackName', 'start', 'end')}
-        if self._end <= self._start + 1e-9:
-            return {}
-        # A view pan may hide selected notes; keep reporting the actual selection.
-        selected = self.project.visible((self._active,), self._start, self._end, limit=80)
-        if not selected:
-            return {}
-        selected.sort(key=lambda row: (row['start'], row['end'], row['id']))
-        return {
-            'lyric': ''.join(row['lyric'] for row in selected),
-            'trackId': self._active,
-            'trackName': self.project.tracks[self._active]['name'],
-            'start': selected[0]['start'],
-            'end': max(row['end'] for row in selected),
-        }
+        return build_lyric_context(
+            self.project, self._active, self._matches, self._lyric_match_index, self._start, self._end,
+        )
 
     def _lyric_match_scope(self):
         if self._mode == 'multi':
@@ -1203,355 +733,9 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         focused = [index for index, row in enumerate(self._matches) if row['trackId'] == self._active]
         return focused or range(len(self._matches))
 
-    def _adopt_draft(self, stored, *, projected=None):
-        payload = stored['data']
-        self.project = projected if projected is not None else _draft_projection(self.project, payload)
-        self._portable_preferences_imported = False
-        self._options = (copy_project_data({key: value for key, value in payload['options'].items()
-                                           if key not in EDITOR_OPTION_KEYS})
-                         if payload else self._new_project_defaults())
-        self._preset = copy_project_data(payload['preset']) if payload else None
-        self._confirmed = bool(payload and payload['confirmed'])
-        self._regions = copy_project_data(payload['regions']) if payload else []
-        studio = payload.get('studio', {}) if payload else {}
-        self._studio_amounts = {**self._studio_amount_defaults(), 'loudness': self._options['dynamics_strength'],
-                                **studio.get('amounts', {})}
-        self._muted_regions = set(studio.get('muted_regions', ()))
-        self._expression_gestures = copy_project_data(studio.get('expression_gestures', []))
-        self._score_audit = {}
-        self._host_readiness = {}
-        self._native_locked_notes = (
-            frozenset(self.project.score_editor.locked_ids)
-            if self.project and self.project.score_editor else frozenset()
-        )
-        self._user_locked_notes = frozenset()
-        self._user_unlocked_notes = frozenset()
-        self.scoreAuditChanged.emit()
-        self.hostReadinessChanged.emit()
-        self._preset_review = self._draft_conflict = self._draft_review = None
-        self._history.clear()
-        self._autosave.cancel()
-        self._draft_revision, self._dirty = stored['revision'], False
-        self._plan, self._summary = None, ''
-        if self._query:
-            self._matches = self.project.matches(self._query)
-            self._lyric_match_index = -1
-            self.matchesChanged.emit()
-
-    def _select_saved_tracks(self):
-        project = self.project
-        indices = self._options['track_indices'] or []
-        self._selected = [key for key in project.editable if project.tracks[key]['index'] in indices]
-        if not self._selected:
-            self._selected = list(project.editable[:1])
-        self._active = next(iter(self._selected), next(iter(project.tracks)))
-        self._mode = 'single' if self._studio_active else ('multi' if len(self._selected) > 1 else 'single')
-        self._score_tool = 'note'
-        self._selected_region, self._selected_notes = '', ()
-
-    @Slot(bool)
-    def resolveDraftRecovery(self, use_local):
-        review = self._draft_review
-        if not review or not self.project:
-            return
-        self._draft_review = None
-        self._clear_recovery_marker(review['marker'])
-        if not use_local:
-            clean = review.get('clean_project') or self.project.with_edits((), ())
-            self._adopt_draft({'data': None, 'revision': self._draft_revision}, projected=clean)
-            self._select_saved_tracks()
-            self._left, self._span = _session_store.initial_viewport(self.project, self._active)
-            self._refresh_studio_reference()
-            self._schedule_studio_curves()
-            self._studio_notice = tr('已还原到磁盘原文件。')
-            self._dirty = True
-            self._flush_draft()
-            self._clear_recovery_marker(self._owned_recovery_marker)
-            self.tracksChanged.emit()
-            self.regionsChanged.emit()
-            self._update_notes()
-            self.viewportChanged.emit()
-            self._settle_viewport()
-            self.editingIssuesChanged.emit()
-            self._refresh_review_from_draft()
-        self.changed.emit()
-
-    @Slot()
-    def reloadLatestDraft(self):
-        if not self.project or self.worker.kind or not self._flush_draft():
-            return
-        try:
-            loaded = self._drafts.read(self.project, self.job, source=self._display_source)
-            if loaded['exists']:
-                self._adopt_draft(loaded)
-                self.regionsChanged.emit()
-                self._update_notes()
-                self.parameterPlotChanged.emit()
-                self.editingIssuesChanged.emit()
-                self._refresh_review_from_draft()
-                self.changed.emit()
-        except (OSError, ValueError) as error:
-            self._error(error)
-
-    @Slot()
-    def saveDraftRevision(self):
-        if self.project and not self.worker.kind:
-            self._dirty = True
-            self._draft_epoch += 1
-            self._autosave.schedule()
-            self._flush_draft()
-
-    @staticmethod
-    def _read_review(job):
-        from vwa.ui.quick_results import load_review_report
-
-        return (load_review_report(job), {voice: resolve_review_audio_sources(job, voice)
-                                          for voice in ('lead', 'backing', 'vocals')}) if job else ({}, {})
-
-    def _load(self, path, job='', artifact=None, workshop=None, open_review=False, after_load=None):
-        from vwa.ui.quick_results import load_prepared_style
-
-        if self.worker.kind:
-            if self.worker.kind in ('tuning-loading', 'tuning-load'):
-                self.stopReviewAudio()
-                self._pending_load = (path, job, artifact, workshop, open_review, after_load)
-                self.worker.cancel()
-                return True
-            return False
-        if not self._flush_draft():
-            return False
-        self.stopReviewAudio()
-        self._pending_load = None
-        sessions = (Path(job) / 'tuning-sessions') if job else self._session_parent
-
-        def work(stop, _send):
-            legacy = None
-            if not job and sessions == self.root / 'cache/tuning-sessions':
-                try:
-                    legacy = validate_job_root(output_directory()) / 'tuning-sessions'
-                except (OSError, ValueError):
-                    pass
-            review = (*self._read_review(job), load_phrase_data(job))
-            value = _load_project(path, job, artifact, self._drafts, sessions, stop,
-                                  legacy_sessions=legacy, review_score=bool(review[0].get('review_items')))
-            from vwa.state.negotiation_summary import load_receipt
-            project = value[0]
-            project.negotiation_receipt = load_receipt(job, value[4])
-            indices = [project.tracks[key]['index'] for key in project.editable]
-            return (value, workflow.prepared_reference_handoff(job, path, indices),
-                    workshop or load_prepared_style(job), review)
-
-        def finish(result):
-            value, handoff, profile, review = result
-            self._install_loaded(value, job=job, artifact=artifact, display_source=path,
-                                 reload_session=None, handoff=handoff, style_profile=profile,
-                                 review_data=review, open_review=open_review and self._pending_load is None)
-            if after_load and self._pending_load is None:
-                after_load()
-            if workshop and getattr(self.parent(), 'route', '') == 'tuning':
-                self._show_prepared_workshop(job, profile)
-
-        return self._command('loading', '正在读取工程、歌词和草稿…', work, finish)
-
-    def _install_loaded(self, value, *, job, artifact, display_source, reload_session, handoff=None,
-                        style_profile=None, review_data=None, open_review=False):
-        from vwa.ui.quick_results import prepared_style_view
-
-        project, stored, old_draft, session, receipt, warning = value
-        clean_project = project
-        marker = self._recovery_marker(project, job, display_source)
-        was_ours = marker == self._owned_recovery_marker
-        if not was_ours:
-            self._clear_recovery_marker(self._owned_recovery_marker)
-        review = None
-        if stored.get('data') and not was_ours and marker.is_file():
-            draft = stored['data']
-            options = draft['options']
-            review = {'marker': marker, 'stored': stored, 'clean_project': clean_project, 'summary': {
-                'notes': len(options.get('note_edits', [])),
-                'curves': len(options.get('pitch_strokes', []))
-                    + len(draft.get('studio', {}).get('expression_gestures', [])),
-                'phrases': len(draft['regions']),
-            }}
-        previous = old_draft['data']
-        payload = stored['data']
-        project = _draft_projection(project, payload)
-        self.project, self.job, self.artifact = project, job, deepcopy(artifact)
-        self.session, self.candidate = session, receipt
-        self._display_source = str(display_source or project.project['path'])
-        self._reload_session = Path(reload_session).resolve() if reload_session else None
-        self._session_warning = warning
-        self._saved_copy = ''
-        self._adopt_draft(stored, projected=project)
-        self._draft_review = review
-        self._prepared_reference = handoff or {}
-        self._parked_studio_references.clear()
-        self._prepared_style = prepared_style_view(job, style_profile)
-        self.preparedStyleProfileChanged.emit()
-        self._unbound_prepared_references.clear()
-        if self._prepared_reference.get('tier') in ('pitch_only', 'full_reference') and not payload:
-            strength = self._prepared_reference['strength']
-            self._studio_amounts['loudness'] = strength
-            self._options = engine.settings({'dynamics_strength': strength, 'expression_density': 'original',
-                                             **self._prepared_reference.get('options', {})})
-            self._portable_preferences_imported = False
-        self._studio_reference, self._studio_notice = '', ''
-        self._reference_points = []
-        self._studio_plot, self._studio_expression = {}, {}
-        self._visual_note_cache.clear()
-        self.clearNoteGhost()
-        self.studioCurvesChanged.emit()
-        self.studioReferencePitchChanged.emit()
-        self._external_changed = False
-        self.externalChangeChanged.emit()
-        self._watch_editor()
-        # Obsolete v1 legacy region drafts no longer lock the editor (Wave T2 A6).
-        self._legacy = None
-        self._legacy_revision = None
-        if previous and not (previous.get('mode') == 'regions' and previous['style_regions']):
-            self._options.update(deepcopy(previous['tool']))
-            self._options['track_indices'] = previous['track_indices'] or None
-        self._select_saved_tracks()
-        self._refresh_studio_reference()
-        self.setStudioPanelMode('reference' if self._studio_reference or self.studioModeKey == 'reference' else 'style')
-        self._left, self._span = _session_store.initial_viewport(project, self._active)
-        self._start = self._end = project.minimum
-        self._query, self._matches = '', []
-        self._lyric_match_index = -1
-        self._plan, self._summary = None, ''
-        self._parameter_style = {}
-        self._plot_cache = (None, {})
-        self._lyric_batch = None
-        self._edit_issue = None
-        self._install_review(*(review_data or ({}, {})))
-        self.state = 'ready'
-        self._candidate_stale = bool(receipt)
-        if receipt:
-            try:
-                options, preset = self._execution()
-                old_preset = receipt.get('preset_binding')
-                self._candidate_stale = (receipt.get('historical') is True
-                                         or editor_options(receipt.get('options', {})) != options
-                                         or old_preset != preset)
-            except (ValueError, TypeError, KeyError):
-                self._candidate_stale = True
-        if warning and receipt and receipt.get('historical'):
-            self.message = tr('历史候选已安全保留，但回执或来源未通过当前核验；可打开核对，不能登记。') + ' ' + tr(warning[:900])
-        elif warning:
-            self.message = tr('已恢复会话；部分编辑意图无法在当前工程中完整表达。') + ' ' + tr(warning[:900])
-        elif receipt and self._candidate_stale:
-            self.message = tr('已恢复会话；当前编辑意图与原候选不同，原候选文件仍保留。')
-        elif self._portable_preferences_imported:
-            self.message = tr('已沿用旧版可移植调音偏好；参考音频、校准、路径和轨道选择不会跨工程带入。')
-        elif reload_session:
-            self.message = tr('已恢复保存的处理记录和可表达的编辑设置，可继续生成工程。')
-        elif project.project.get('format_notice'):
-            self.message = tr(project.project['format_notice'])
-        else:
-            self.message = tr('请先选择乐句。')
-        self.tracksChanged.emit()
-        self.matchesChanged.emit()
-        self.regionsChanged.emit()
-        self._update_notes()
-        self.viewportChanged.emit()
-        self.beatMarksChanged.emit()
-        self.parameterPlotChanged.emit()
-        self.editingIssuesChanged.emit()
-        if open_review and getattr(self.parent(), 'route', 'tuning') == 'tuning':
-            self.setReviewPanelOpen(True)
-
     @property
     def _editing_blocked(self):
         return bool(self.worker.kind or self._draft_conflict)
-
-    def _resume(self, session):
-        from vwa.ui.quick_results import load_prepared_style
-
-        if self.worker.kind or not self._flush_draft():
-            return
-        self.stopReviewAudio()
-
-        def work(stop, _send):
-            from vwa.state.negotiation_summary import load_receipt
-            value = _resume_project(session, self._drafts, stop)
-            project = value[0]
-            project.negotiation_receipt = load_receipt(value[7], value[4])
-            indices = [project.tracks[key]['index'] for key in project.editable]
-            return (value, workflow.prepared_reference_handoff(value[7], value[6], indices),
-                    load_prepared_style(value[7]), (*self._read_review(value[7]), load_phrase_data(value[7])))
-
-        def finish(result):
-            value, handoff, profile, review = result
-            self._install_loaded(value[:6], job=value[7], artifact=None, display_source=value[6],
-                                 reload_session=value[3], handoff=handoff, style_profile=profile, review_data=review)
-
-        self._command('loading-session', '正在核验调音会话、来源、回执和编辑意图…', work, finish)
-
-    @Slot()
-    def reloadProject(self):
-        if not self.project or self.worker.kind or not self._flush_draft():
-            return
-        if self._reload_session:
-            self._resume(self._reload_session)
-        else:
-            self._load(self.project.project['path'], self.job, self.artifact)
-
-    @Slot()
-    def clearProject(self):
-        """Unload the current tuning project and stop any review audio preview."""
-        if self._closed or self.worker.kind:
-            return
-        if hasattr(self, 'stopReviewAudio'):
-            self.stopReviewAudio()
-        if hasattr(self, '_review_preview') and self._review_preview is not None:
-            self._review_preview.stop()
-        if self.project or self.job or self._display_source:
-            self.load_song_project('', '')
-
-    def load_song_project(self, source, song):
-        if source:
-            self._load(source, str(song or ''))
-        elif self._flush_draft():
-            self._clear_recovery_marker(self._owned_recovery_marker)
-            self._draft_review = None
-            self.project, self.job, self.artifact = None, '', None
-            self.session, self.candidate = None, None
-            self._display_source = self._saved_copy = ''
-            self._prepared_reference, self._studio_reference, self._reference_points = {}, '', []
-            self._parked_studio_references.clear()
-            self.setStudioPanelMode('style')
-            self._prepared_style = {'available': False}
-            self.preparedStyleProfileChanged.emit()
-            self._unbound_prepared_references.clear()
-            self.studioReferencePitchChanged.emit()
-            self._reload_session = None
-            self._query = self._selected_region = ''
-            self._selected_notes = ()
-            self._notes, self._regions, self._matches = [], [], []
-            self._history.clear()
-            self._install_review({}, {})
-            self._watch_editor()
-            self.state = 'idle'
-            self.changed.emit()
-
-    @Slot('QVariantList', result=bool)
-    def canDropProject(self, urls):
-        if self.worker.kind or len(urls) != 1:
-            return False
-        url = urls[0] if isinstance(urls[0], QUrl) else QUrl(str(urls[0]))
-        if not url.isLocalFile():
-            return False
-        path = Path(url.toLocalFile())
-        return path.suffix.casefold() in workflow.TUNING_SUFFIXES and path.is_file()
-
-    @Slot(QUrl)
-    def chooseProject(self, url):
-        if url.isLocalFile():
-            self._load(str(Path(url.toLocalFile()).resolve()))
-
-    def accept_task(self, job, artifact, *, openReview=False):
-        if artifact['available'] and Path(artifact['path']).suffix.casefold() in workflow.TUNING_SUFFIXES:
-            return self._load(artifact['path'], str(Path(job).resolve()), artifact, open_review=openReview)
 
     @Slot(str)
     def setMode(self, mode):
@@ -1817,29 +1001,13 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         review = self._lyric_batch
         if review is None:
             return {}
-        rows, extra = review['rows'], review['extra']
-        scoped = review['scope'] == self._batch_scope()
-        reason = review['reason'] or self._score_block()
-        if not scoped:
-            reason = '轨道、选区或草稿已变化，请重新核对贴词。'
-        blocked = sum(bool(row.get('blocked')) for row in rows)
-        changes = sum(row['changed'] for row in rows)
-        preserved = sum(row['preserved'] for row in rows)
-        visible_rows = rows[:200]
-        return {'rows': [{**row, 'reason': tr(row['reason'])} for row in visible_rows],
-                'rowsTruncated': len(rows) > len(visible_rows),
-                'scopeCurrent': scoped, 'scopeMode': review.get('scopeMode', 'selected'),
-                'batchKind': review.get('batchKind', 'replace'),
-                'compareStats': review.get('compareStats') or {},
-                'noteCount': len(rows), 'preservedCount': preserved,
-                'fillableCount': len(rows) - preserved,
-                'original': ' '.join(row['before'] for row in rows[:200] if not row['preserved'] and row['before']),
-                'extra': extra[:32], 'extraCount': len(extra),
-                'reason': tr(reason), 'blocked': blocked, 'changes': changes,
-                'pending': bool(review.get('pending')),
-                'track': review['track'], 'canApply': bool((changes or self._phrases.can_realign(review))
-                                                          and not reason
-                                                          and not self._editing_blocked)}
+        return build_lyric_batch_view(
+            review,
+            scope_current=review['scope'] == self._batch_scope(),
+            score_block=self._score_block(),
+            editing_blocked=self._editing_blocked,
+            can_realign=bool(self._phrases.can_realign(review)),
+        )
 
 
     @Property(bool, notify=reviewChanged)
@@ -1965,180 +1133,3 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._review_preview.cleanup()
         if '_style_board' in self.__dict__:
             self.__dict__['_style_board'].close(timeout=max(0.0, deadline - monotonic()))
-
-
-def _view_brush(brush):
-    brush = dict(brush)
-    recipe = brush.pop('style_recipe')
-    if recipe is not None:
-        brush['recipeName'] = recipe['document']['metadata']['name']
-        brush['recipeHasPitch'] = recipe_has_pitch(recipe)
-    return brush
-
-
-def build_view(
-    *,
-    busy: bool,
-    project_obj,
-    candidate,
-    preset,
-    regions,
-    targets,
-    legacy,
-    draft_conflict,
-    draft_review,
-    session,
-    job: str,
-    session_parent: Path,
-    lyric_match_scope: list,
-    lyric_match_index: int,
-    active_track: str,
-    options: dict[str, Any],
-    indices_fn: Callable,
-    source_mode_reason_fn: Callable,
-    score_block: str,
-    pitch_block: str,
-    selected_region: str,
-    selected_region_info: dict[str, Any],
-    style_brush: dict[str, Any],
-    display_source: str,
-    mode: str,
-    selected_tracks,
-    score_tool: str,
-    selected_note_view,
-    selected_notes,
-    lyric_context,
-    query: str,
-    start: float,
-    end: float,
-    left: float,
-    span: float,
-    state: str,
-    message: str,
-    region_undo,
-    region_redo,
-    view_preferences: dict[str, Any],
-    origin,
-    confirmed: bool,
-    plan,
-    candidate_stale: bool,
-    saved_copy: str,
-    summary: str,
-    drafts_root: Path,
-    preset_review,
-    file_url_fn: Callable,
-    draft_dirty: bool = False,
-    draft_saved_at: str = '',
-) -> dict[str, Any]:
-    project = project_obj.project if project_obj else {}
-    receipt = candidate or {}
-    report = receipt.get('report', {})
-    missing = ' '.join(preset.get('missing', [])) if preset else ''
-    duration = project_obj.maximum - project_obj.minimum if project_obj else 0.
-    note_count = len(project_obj.note_edits) if project_obj else 0
-    pitch_count = len(project_obj.pitch_strokes) if project_obj else 0
-    usable = bool(regions or targets or note_count or pitch_count) and not missing and not draft_conflict
-    session_exists = bool(session and Path(native_path(session)).is_file())
-    session_root = (Path(session).parent if session_exists else
-                    ((Path(job) / 'tuning-sessions') if job else session_parent))
-    match_position = (lyric_match_scope.index(lyric_match_index)
-                      if lyric_match_index in lyric_match_scope else -1)
-    active = project_obj.tracks.get(active_track, {}) if project_obj else {}
-    preset_options = (preset.get('options') or {}) if preset else {}
-    expr_mode = preset_options.get('expression_mode', options['expression_mode'])
-    source_indices = preset_options.get('track_indices') or indices_fn(segments=True)
-    source_reasons = {value: tr(source_mode_reason_fn(value, source_indices)) for value in _SOURCES}
-    reference_controls = project_obj.reference_controls(source_indices) if project_obj else ()
-    usable = usable and not source_reasons.get(expr_mode)
-    fmt = project.get('format', 'svp')
-    return {
-        'source': display_source or project.get('path', ''),
-        'title': Path(display_source or project.get('path', '')).stem if project else '',
-        'sha256': project.get('sha256', ''), 'job': job,
-        'format': fmt if project else '',
-        'projectFormat': (fmt.upper() + ' · ' + str(project['format_version'])) if fmt in workflow.STYLE_ADAPTERS else
-                         ('SV2 · ' + str(project['format_version'])) if project.get('synthesizer_v_2') else
-                         ('SVP · ' + str(project['format_version'])) if project and project.get('format_version') else
-                         ('SVP' if project else ''),
-        'projectSuffix': fmt,
-        'formatNotice': tr(project['format_notice']) if project.get('format_notice') else '',
-        'formatReadOnly': bool(project and fmt in workflow.STYLE_ADAPTERS and not project_obj.editable),
-        'trackReadOnlyReason': tr(active['reason']) if active.get('reason') else '',
-        'expressionSourceReasons': source_reasons,
-        'referenceControls': list(reference_controls),
-        'session': str(session) if session else '',
-        'sessionExists': session_exists,
-        'sessionLocation': str(session_root),
-        'sessionOutput': str(session_root / 'outputs'),
-        'sessionFolder': file_url_fn(str(session_root)),
-        'canChooseSessionLocation': bool(project and not job and not session_exists
-                                          and not receipt and not busy),
-        'canReload': bool(project and not busy),
-        'mode': mode, 'activeTrack': active_track, 'selectedTracks': list(selected_tracks),
-        'noteTool': score_tool == 'note' and not score_block, 'scoreEditReason': tr(score_block),
-        'styleTool': score_tool == 'style',
-        'pitchTool': score_tool if score_tool in ('draw', 'erase') and not pitch_block else '',
-        'pitchEditReason': tr(pitch_block), 'pitchStrokeCount': pitch_count,
-        'pitchMaxCents': MAX_CENTS, 'pitchEdgeSeconds': EDGE_SECONDS,
-        'pitchStrokeMinimum': MIN_STROKE_SECONDS,
-        'noteEditCount': note_count,
-        'selectedRegion': selected_region,
-        'selectedRegionInfo': dict(selected_region_info or {}),
-        'styleBrush': _view_brush(style_brush),
-        'supportsTension': fmt in ('svp', 'vpr', 'vsqx', 'acep'),
-        'supportsBreathiness': fmt in ('svp', 'vpr', 'vsqx', 'acep'),
-        'selectedNote': selected_note_view,
-        'selectedNoteIds': list(selected_notes),
-        'lyricContext': lyric_context,
-        'lyricMatchIndex': match_position,
-        'lyricMatchCount': len(lyric_match_scope),
-        'canPreviousLyricMatch': bool(lyric_match_scope) and match_position != 0,
-        'canNextLyricMatch': bool(lyric_match_scope) and match_position != len(lyric_match_scope) - 1,
-        'query': query, 'start': start, 'end': end,
-        'viewportStart': left, 'viewportSpan': span, 'duration': duration,
-        'timelineStart': project_obj.minimum if project_obj else 0.,
-        'style': options['performance_style'], 'styleStrength': options['style_strength'],
-        'hasStyleRecipe': options.get('style_recipe') is not None,
-        'styleDetail': dict(options['style_detail']),
-        'stylePitch': options['style_pitch'], 'busy': busy, 'state': state, 'message': message,
-        'canUndoRegions': bool(region_undo), 'canRedoRegions': bool(region_redo),
-        'canReloadDraft': bool(project and not busy),
-        'canSaveDraftRevision': bool(project and not busy),
-        'draftDirty': bool(draft_dirty),
-        'draftSavedAt': str(draft_saved_at or ''),
-        'snapEnabled': view_preferences['snap'],
-        'autoApplySelection': view_preferences['auto_apply_selection'],
-        'parameterOpen': view_preferences['parameter_open'],
-        'beatDivision': view_preferences['beat_division'],
-        'canUseBeatGrid': bool(project_obj and project_obj.score_editor.clock),
-        'canFreeze': bool(project and not busy and usable),
-        'canRun': bool(plan and not busy), 'canRegister': bool(job and receipt.get('receipt_verified')
-                   and fmt != 'acep' and not candidate_stale and not busy and state != 'registered'),
-        'candidate': receipt.get('output', ''), 'candidateStale': candidate_stale,
-        'candidateVerified': bool(receipt.get('receipt_verified')),
-        'candidateHistorical': bool(receipt.get('historical')),
-        'candidateReceipt': receipt.get('receipt', ''),
-        'candidateDetails': {
-            'sha256': receipt.get('output_sha256', ''), 'bytes': receipt.get('output_bytes', 0),
-            'tracks': len(report.get('track_indices', [])), 'status': receipt.get('status', ''),
-            'mode': report.get('mode', ''), 'pitchChanged': report.get('pitch_changed') is True,
-            'notesPreserved': report.get('notes_and_timing_unchanged') is True,
-            'noteChanges': len(report.get('note_changes', [])),
-            'pitchSpans': report.get('hand_pitch', {}).get('spans', 0),
-        } if receipt else {},
-        'savedCopy': saved_copy,
-        'previewSummary': summary,
-        'draftConflict': draft_conflict or '',
-        'draftFolder': file_url_fn(str(drafts_root)),
-        'draftReview': draft_review['summary'] if draft_review else {},
-        'legacyDraft': ({
-            'summary': tr('发现 {count} 个旧版全轨片段。转换后会另存逐轨草稿。')
-                .format(count=len(legacy['style_regions'])),
-            'missingTracks': [] if legacy['track_indices'] else ['targets'],
-        } if legacy else None),
-        'candidateNeedsConfirmation': False, 'candidateConfirmed': bool(confirmed or origin),
-        'presetName': preset['preset']['name'] if preset else '', 'presetPending': missing,
-        'presetReview': preset_review['summary'] if preset_review else {},
-        'expressionMode': options['expression_mode'], 'calibration': options['reference_calibration'] or '',
-        **{key: options[key] for key in _SETTING_KEYS},
-    }

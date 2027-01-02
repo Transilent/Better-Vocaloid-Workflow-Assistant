@@ -7,41 +7,49 @@ if __package__ in (None, ""):
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-def canonical_kind(value):
-    return 'vwa.' + value[5:] if isinstance(value, str) and value.startswith('bvwa.') else value
-
-
 import argparse
 from contextlib import contextmanager
 import copy
-from dataclasses import replace
-from datetime import datetime,timezone
+from datetime import datetime, timezone
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
-import re
 import shutil
 import sys
 import tempfile
 import threading
 import uuid
 
-from vwa.app.common import atomic_json,file_hash,native_path,preserve_changed_file,exclusive_sidecar,SidecarBusy
-from vwa.tuning.tuning_engine import REFERENCE,settings,digest,process_project,rebuild_prepared_svp_pitch
-from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, SVP_PHONEME_ATTRIBUTES, reference_detail_options
-from vwa.tuning.tuning_sources import (
-    RETAINED_CHANNELS, apply_native_source, reference_pitch_measure,
-    restore_prepared_curves, restore_prepared_pitch, restore_vsqx_sequence, sources_for,
+from vwa.app.common import atomic_json, file_hash, native_path, preserve_changed_file, exclusive_sidecar, SidecarBusy
+from vwa.tuning.tuning_engine import (
+    REFERENCE,
+    digest,
+    process_project,
+    rebuild_prepared_svp_pitch,  # noqa: F401
+    settings,
 )
-from vwa.formats.svp_adapter import encode as encode_svp
+from vwa.tuning.tuning_expression_helpers import (  # noqa: F401
+    REFERENCE_DETAIL_DEFAULTS,
+    SVP_PHONEME_ATTRIBUTES,
+    reference_detail_options,
+)
+from vwa.tuning.tuning_sources import (
+    RETAINED_CHANNELS,  # noqa: F401
+    apply_native_source,
+    reference_pitch_measure,
+    restore_prepared_curves,  # noqa: F401
+    restore_prepared_pitch,  # noqa: F401
+    restore_vsqx_sequence,  # noqa: F401
+    sources_for,
+)
+from vwa.formats.svp_adapter import encode as encode_svp  # noqa: F401
 from vwa.formats.project_io import (
-    copy_project_data,
     STYLE_ADAPTERS,
-    TUNING_SUFFIXES,
+    TUNING_SUFFIXES,  # noqa: F401
     SourceSnapshot,
     _project,
+    copy_project_data,  # noqa: F401
     inspect_project,
     project_format,
     read_project,
@@ -49,14 +57,70 @@ from vwa.formats.project_io import (
     score_layout,
     style_adapter,
 )
-from vwa.tuning.tuning_execution import (EDITOR_OPTION_KEYS, check_targets, normalize_options as _normalize,dependencies as _execution_dependencies,
-                              preset_context as _preset_context,preset_dependency,receipt_binding_matches,
-                              project_context)
+from vwa.tuning.tuning_execution import (
+    EDITOR_OPTION_KEYS,
+    check_targets,
+    normalize_options as _normalize,
+    dependencies as _execution_dependencies,
+    preset_context as _preset_context,
+    preset_dependency,
+    receipt_binding_matches,
+    project_context,
+)
+from vwa.tuning import tuning_workflow_handoff as _handoff
+from vwa.tuning.tuning_workflow_expression import (  # noqa: F401
+    EXPRESSION_CHANNELS,
+    _ACEP_EXPRESSION,
+    _USTX_EXPRESSION,
+    _USTX_EXPRESSION_META,
+    _VPR_EXPRESSION,
+    _acep_curve_from_segments,
+    _acep_to_norm,
+    _compact_expression_gestures,
+    _curve_sample,
+    _expression_parts,
+    _expression_points,
+    _interp_gesture_points,
+    _norm_to_acep,
+    _paint_acep_curve_segments,
+    _paint_native_curve,
+    _simplify_gesture_points,
+    _ustx_expression,
+    _vpr_controller_entry,
+    _vpr_curve_from_events,
+    blend_studio_expression,
+    normalize_expression_gestures,
+    paint_studio_expression,
+    studio_blend_amounts,
+    studio_expression,
+)
+from vwa.tuning.tuning_workflow_handoff import (  # noqa: F401
+    PREPARED_BASE_UNAVAILABLE,
+    PREPARED_REFERENCE_CONTROLS,
+    _BACKUP_STAMP_RE,
+    _GEOMETRY_EDIT_FIELDS,
+    _GEOMETRY_EDIT_OPS,
+    _backup_project_inplace,
+    _candidate_payload,
+    _clear_requested_native_channels,
+    _geometry_edits,
+    _is_geometry_edit,
+    _prepared_edited_pitch,
+    _prepared_pitch_inputs,
+    _reference_base,
+    _relocate_media,
+    _requested_native_reference_channels,
+    _verify_roundtrip_structure,
+    canonical_kind,
+    job_projects,
+    prepared_reference_handoff,
+)
 
-SCHEMA=1
-COMMIT_SCHEMA=1
+SCHEMA = 1
+COMMIT_SCHEMA = 1
 TUNING_CACHE_SCHEMA_VERSION = 2  # Bump when tuning runtime cache/receipt semantics change.
-_LOCKS={};_LOCK_GUARD=threading.Lock()
+_LOCKS = {}
+_LOCK_GUARD = threading.Lock()
 
 
 def _read(path):
@@ -80,522 +144,41 @@ def _stat(path):
 
 
 def receipt_path_for(path):
-    return path.with_name(path.name+'.tuning.json')
-
-
-def _candidate_payload(output, original, raw, format='svp', *, raw_matches_source=True):
-    if raw_matches_source and raw and output == original:
-        return raw
-    base_raw = raw if raw_matches_source else b''
-    if (adapter:=style_adapter(format)) and hasattr(adapter,'encode'):
-        return adapter.encode(output,base_raw)
-    return encode_svp(output, base_raw)
-
-
-def _verify_roundtrip_structure(path, format, expected_output, *, error_message='导出的工程无法完整读回。'):
-    """Lightweight structural round-trip check tolerant of benign float normalization."""
-    try:
-        parsed = read_project(path, format)
-        if format == 'acep' and parsed.get('container') != expected_output.get('container'):
-            raise ValueError('ACEP container mismatch')
-        _, expected_layout = score_layout(expected_output, format)
-        _, parsed_layout = score_layout(parsed, format)
-        if len(parsed_layout.tracks) != len(expected_layout.tracks):
-            raise ValueError('track count mismatch')
-        for a, b in zip(expected_layout.tracks, parsed_layout.tracks):
-            if a.instrumental != b.instrumental or a.note_count != b.note_count:
-                raise ValueError('track structure mismatch')
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(error_message) from exc
-    return parsed
-
-
-def _relocate_media(data,source,format='svp'):
-    """Keep referenced accompaniment identity when output lives elsewhere."""
-    if format=='vsqx':
-        return style_adapter(format).relocate_media(data,source)
-    changes=[]
-    if format in ('vpr','vprx','ufdata'):
-        return changes
-    source_directory=source.parent
-    if format=='acep':
-        project_doc = data.get('project') if isinstance(data.get('project'), dict) else data
-        for index, track in enumerate(project_doc.get('tracks', [])):
-            if not isinstance(track, dict) or track.get('type') != 'audio':
-                continue
-            for p_idx, pattern in enumerate(track.get('patterns', [])):
-                if not isinstance(pattern, dict):
-                    continue
-                filename = pattern.get('path')
-                if isinstance(filename, str) and filename and not Path(filename).is_absolute():
-                    resolved = os.path.abspath(source_directory / filename)
-                    pattern['path'] = resolved
-                    changes.append({'track_index': index, 'pattern_index': p_idx,
-                                    'original_reference': filename, 'output_reference': resolved,
-                                    'audio_modified': False})
-        return changes
-    if format=='ustx':
-        for index,part in enumerate(data.get('wave_parts',[])):
-            filename=part.get('relative_path')
-            if isinstance(filename,str) and filename and not Path(filename).is_absolute():
-                # Preserve the original base directory without probing media
-                # or opening a path supplied by the project.
-                resolved=os.path.abspath(source_directory/filename)
-                part['relative_path']=resolved
-                changes.append({'track_index':part['track_no'],'wave_part_index':index,
-                                'original_reference':filename,'output_reference':resolved,'audio_modified':False})
-        return changes
-    for index,track in enumerate(data['tracks']):
-        audio=track.get('mainRef',{}).get('audio',{})
-        filename=audio.get('filename') if isinstance(audio,dict) else None
-        if isinstance(filename,str) and filename and not Path(filename).is_absolute():
-            resolved=(source_directory/filename).resolve()
-            audio['filename']=str(resolved)
-            changes.append({'track_index':index,'original_reference':filename,'output_reference':str(resolved),
-                            'exists':_isfile(resolved),'audio_modified':False})
-    return changes
-
-
-# inspect_project re-exported from project_io above.
-
-
-def job_projects(job):
-    job=Path(job).resolve()
-    if not _isfile(job/'request.json'):raise ValueError('请选择已有准备任务目录。')
-    receipt_path=job/'exports/receipts.json'
-    receipts=_read(receipt_path) if _isfile(receipt_path) else {}
-    results=[];seen=set()
-    def add(path,label,kind,expected=None,*,verified_only=False):
-        path=Path(path).resolve()
-        if path in seen or path.suffix.casefold() not in TUNING_SUFFIXES or not _isfile(path):return
-        if verified_only and not expected:return
-        try:info=inspect_project(path)
-        except (OSError,ValueError):
-            if verified_only:return
-            raise
-        verified=expected is not None and expected==info['sha256']
-        if verified_only and not verified:return
-        seen.add(path)
-        results.append({'path':str(path),'label':label,'kind':kind,'sha256':info['sha256'],
-                        'verified':verified})
-    add(job/'exports/voices.svp','原导出工程','baseline',receipts.get('exports/voices.svp',{}).get('sha256'))
-    add(job/'exports/voices.ustx','OpenUtau 导出工程','baseline',receipts.get('exports/voices.ustx',{}).get('sha256'))
-    add(job/'exports/voices.vpr','VOCALOID 导出工程','baseline',receipts.get('exports/voices.vpr',{}).get('sha256'))
-    add(job/'exports/voices.vprx','VOCALOID 7 工程','baseline',receipts.get('exports/voices.vprx',{}).get('sha256'))
-    vsqx='exports/voices.vsqx'
-    receipt=receipts.get(vsqx)
-    if isinstance(receipt,dict) and receipt.get('active',True):
-        add(job/vsqx,'VOCALOID VSQX 导出工程','baseline',receipt.get('sha256'),verified_only=True)
-    if not results and _isfile(job / 'midi/voices.ustx'):
-        midi_report = _read(job / 'midi/report.json') if _isfile(job / 'midi/report.json') else {}
-        add(job / 'midi/voices.ustx', '多轨校对底稿', 'baseline', midi_report.get('merged_ustx_sha256'))
-    from vwa.state.task_contract import selected
-    try:
-        manual=selected(job,'project',verify=True)
-        if manual:add(manual,'已登记的调音工程（独立导入）','registered',file_hash(manual))
-    except ValueError:
-        pass
-    for name,row in receipts.items():
-        if isinstance(row,dict) and row.get('active',True) and canonical_kind(row.get('kind'))=='style_candidate':
-            candidate=(job/name).resolve()
-            if candidate.is_relative_to(job):add(candidate,'已有风格候选（独立导入）','style_candidate',row.get('sha256'))
-    return results
-
-
-PREPARED_REFERENCE_CONTROLS = ('loudness', 'tension', 'breathiness', 'voicing', 'mouthOpening',
-                               'phoneme_timing', 'auto_breath')
-PREPARED_BASE_UNAVAILABLE = '无法核验准备时的纯音符底稿。请保留已写入的唱腔，或重新导出准备工程。'
-
-
-def prepared_reference_handoff(job, source, indices=()):
-    """Read a prepared editor project’s reference bindings using job-owned paths."""
-    from vwa.analysis.transcription_quality import job_phoneme_reports
-
-    if not job:
-        return {}
-    job, source = Path(job).resolve(), Path(source).resolve()
-    clean_source = source.parent == job / 'exports/base' or source == (job / 'midi/voices.ustx').resolve()
-    if (source.parent not in (job / 'exports', job / 'exports/base', job / 'midi')
-            or source.stem != 'voices' or source.suffix not in TUNING_SUFFIXES):
-        return {}
-    report = _object(job / 'exports/report.json') or {}
-    metadata = report.get('reference_handoff')
-    metadata = metadata if isinstance(metadata, dict) else {}
-    receipts = _object(job / 'exports/receipts.json') or {}
-    receipt = receipts.get(source.relative_to(job).as_posix(), {})
-    receipt = receipt if isinstance(receipt, dict) else {}
-    base_outputs = metadata.get('base_outputs', {})
-    name = base_outputs.get(source.suffix[1:]) if isinstance(base_outputs, dict) else None
-    base = None
-    if isinstance(name, str) and name == receipt.get('base_output'):
-        candidate = (job / name).resolve()
-        base_receipt = receipts.get(name)
-        if (candidate.parent == job / 'exports/base' and candidate.suffix == source.suffix
-                and isinstance(base_receipt, dict) and base_receipt.get('kind') == 'clean_base'
-                and _isfile(candidate) and isinstance(base_receipt.get('sha256'), str)):
-            base = (candidate, base_receipt['sha256'])
-
-    fmt = source.suffix[1:]
-    by_format = metadata.get('tracks_by_format')
-    tracks = by_format.get(fmt, metadata.get('tracks')) if isinstance(by_format, dict) else metadata.get('tracks')
-    if not isinstance(tracks, list):
-        tracks = []
-    sources, applied, note_details = {}, {}, {}
-    controls_for_format = PREPARED_REFERENCE_CONTROLS if fmt == 'svp' else RETAINED_CHANNELS.get(fmt, ())
-    from vwa.analysis.voice_roles import EXTRA_VOICE_RE
-    for row in tracks:
-        if not isinstance(row, dict) or type(row.get('track_index')) is not int or row['track_index'] < 0:
-            continue
-        index, voice = row['track_index'], row.get('voice')
-        if not isinstance(voice, str) or (voice not in ('lead', 'backing', 'vocals') and not EXTRA_VOICE_RE.fullmatch(voice)):
-            continue
-        controls = row.get('applied_controls', [])
-        if isinstance(controls, list):
-            applied[index] = tuple(name for name in controls_for_format if name in controls)
-        path = job / 'audio' / (voice + '.wav')
-        if row.get('audio_path') == path.relative_to(job).as_posix() and path.resolve() == path and _isfile(path):
-            sources[index] = {'track_index': index, 'voice': voice, 'path': str(path)}
-            report_path = row.get('phoneme_report')
-            for candidate in job_phoneme_reports(job, voice):
-                if (report_path == candidate.relative_to(job).as_posix()
-                        and candidate.resolve() == candidate and _isfile(candidate)):
-                    sources[index]['phoneme_report'] = str(candidate)
-                    break
-
-    rows = receipt.get('native_reference_changes')
-    native_changes = [row for row in rows if isinstance(row, dict)
-                      and type(row.get('track_index')) is int
-                      and isinstance(row.get('group_placement'), str)
-                      and row.get('parameter') in controls_for_format] if isinstance(rows, list) else []
-    if fmt == 'svp':
-        # Prefer the per-output receipt when it records the actual curve writes.
-        transaction = receipt.get('tuning_transaction')
-        primary = receipt.get('reference_dynamics')
-        if isinstance(transaction, dict) and isinstance(primary, dict):
-            for index, row in zip(transaction.get('track_indices', ()), primary.get('tracks', ())):
-                states = row.get('parameter_status', {})
-                applied[index] = tuple(name for name in PREPARED_REFERENCE_CONTROLS
-                                       if states.get(name, {}).get('status') == 'applied')
-                timing, breaths = row.get('phoneme_timing_notes', []), row.get('inserted_breath_notes', [])
-                note_details[index] = {'timing': timing, 'breaths': breaths}
-                if timing:
-                    applied[index] += ('phoneme_timing',)
-                if breaths:
-                    applied[index] += ('auto_breath',)
-    else:
-        # Older reports only listed SVP controls in the shared track bindings.
-        # Use the native output's receipt to identify exactly what was written.
-        applied = {}
-        for row in native_changes:
-            applied.setdefault(row['track_index'], set()).add(row['parameter'])
-        applied = {index: tuple(sorted(names)) for index, names in applied.items()}
-
-    vocals = job / 'audio/vocals.wav'
-    if len(indices) == 1 and _isfile(vocals):
-        voices = ('vocals',)
-    else:
-        request = _object(job / 'request.json') or {}
-        if isinstance(request, dict) and request.get('imported_stems'):
-            from vwa.formats.project_io import voices_for
-            voices = tuple(voices_for(request))
-        else:
-            voices = ('lead', 'backing', *(f'vocal_{i}' for i in range(3, len(indices) + 1)))
-    for index, voice in zip(indices, voices):
-        path = job / 'audio' / (voice + '.wav')
-        if index not in sources and path.resolve() == path and _isfile(path):
-            sources[index] = {'track_index': index, 'voice': voice, 'path': str(path)}
-
-    cache = (job / 'temp/reference-features').resolve()
-    strength = metadata.get('dynamics_strength', .6)
-    if type(strength) not in (int, float) or not 0 <= strength <= 1:
-        strength = .6
-    details = reference_detail_options({key: metadata[key] for key in REFERENCE_DETAIL_DEFAULTS
-                                        if type(metadata.get(key)) is bool})
-    pitch = {}
-    project_tracks = (report.get('projects') or {}).get('tracks', [])
-    if not clean_source and base and len(tracks) == len(project_tracks):
-        for binding, track in zip(tracks, project_tracks):
-            index = binding.get('track_index')
-            measured = (track.get('pitch_source') or {}).get('source_sha256')
-            if index in sources and isinstance(measured, str):
-                pitch[index] = measured
-    source_sha = file_hash(source) if _isfile(source) else None
-    receipt_sha = receipt.get('sha256')
-    external_modified = bool(
-        not clean_source and isinstance(receipt_sha, str) and source_sha and source_sha != receipt_sha
-    )
-    base_verified = bool(
-        base and isinstance(receipt_sha, str) and source_sha == receipt_sha
-        and _isfile(base[0]) and file_hash(base[0]) == base[1]
-    )
-    return {'sources': sources, 'cache': cache if cache.is_relative_to(job) else None,
-            'strength': strength, 'tier': 'notes_only' if clean_source else metadata.get('expression_tier'),
-            'base': base, 'applied': applied if not clean_source else {}, 'note_details': note_details,
-            'options': details, 'measured_pitch': pitch, 'job': job,
-            'native_changes': native_changes,
-            'source_sha256': receipt_sha,
-            'base_verified': base_verified,
-            'external_modified': external_modified}
-
-
-def _reference_base(handoff, options, sha256):
-    if not handoff or options.get('expression_mode') != 'reference':
-        return None, {}
-    indices = options.get('track_indices')
-    if indices is None:
-        indices = [row['track_index'] for row in options.get('reference_sources', ())]
-    applied = {index: handoff['applied'][index] for index in indices if handoff['applied'].get(index)}
-    if not applied:
-        return None, {}
-    base = handoff['base']
-    if not base or handoff['source_sha256'] != sha256 or not _isfile(base[0]) or file_hash(base[0]) != base[1]:
-        return None, {}
-    return base, applied
+    return path.with_name(path.name + '.tuning.json')
 
 
 def _reference_inputs(snapshot, options, handoff, for_score_edits):
-    base, applied = _reference_base(handoff, options, snapshot.sha256)
-    pitch = {} if for_score_edits else _prepared_pitch_inputs(handoff, options)
-    edited_pitch = _prepared_edited_pitch(handoff, options, for_score_edits=for_score_edits, snapshot=snapshot)
-    if not base and not pitch and not edited_pitch:
-        return None, applied, pitch, edited_pitch
-    baseline = base or handoff.get('base')
-    if not baseline or snapshot.sha256 != handoff.get('source_sha256'):
-        return None, {}, {}, set()
-    try:
-        clean = read_source(baseline[0])
-    except (OSError, ValueError):
-        return None, {}, {}, set()
-    if clean.sha256 != baseline[1]:
-        return None, {}, {}, set()
-    return clean, applied, pitch, edited_pitch
-
-
-def _requested_native_reference_channels(format, options):
-    channels = set()
-    if format == 'ustx':
-        if options.get('reference_dynamics'):
-            channels.update(('dyn', 'ene'))
-        if options.get('reference_tension'):
-            channels.add('tenc')
-        if options.get('reference_breathiness'):
-            channels.add('brec')
-        if options.get('reference_voicing'):
-            channels.add('voic')
-        if options.get('reference_phoneme_timing'):
-            channels.add('velc')
-    elif format in ('vpr', 'vprx'):
-        if options.get('reference_dynamics'):
-            channels.update(('DYN', 'dynamics'))
-        if options.get('reference_breathiness'):
-            channels.update(('BRE', 'breathiness'))
-    elif format == 'vsqx':
-        if options.get('reference_dynamics'):
-            channels.add('dynamics')
-        if options.get('reference_breathiness'):
-            channels.add('breathiness')
-    elif format == 'acep':
-        if options.get('reference_dynamics'):
-            channels.add('energy')
-        if options.get('reference_tension'):
-            channels.add('tension')
-        if options.get('reference_breathiness'):
-            channels.add('breathiness')
-        if options.get('reference_falsetto'):
-            channels.add('falsetto')
-    return channels
-
-
-def _clear_requested_native_channels(snapshot, options):
-    """Clear only the requested reference channels so additive native writers overwrite cleanly."""
-    if options.get('expression_mode') != 'reference' or options.get('dynamics_strength', .6) <= 0:
-        return snapshot
-    fmt = snapshot.format
-    if fmt not in ('ustx', 'vpr', 'vprx', 'vsqx', 'acep'):
-        return snapshot
-    requested = _requested_native_reference_channels(fmt, options)
-    if not requested:
-        return snapshot
-    indices = options.get('track_indices')
-    if indices is None:
-        indices = [row['track_index'] for row in options.get('reference_sources', ())]
-    selected = set(indices)
-    if not selected:
-        return snapshot
-    if fmt == 'vsqx':
-        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
-        _, layout = score_layout(snapshot.data, fmt)
-        original = layout.sequence
-        updated = copy.deepcopy(original)
-        changed = False
-        for index in sorted(selected):
-            if not 0 <= index < len(updated.get('tracks', [])):
-                continue
-            for part in updated['tracks'][index].get('parts', ()):
-                controllers = part.get('controllers') or []
-                kept = [row for row in controllers if row.get('name') not in requested]
-                if len(kept) != len(controllers):
-                    part['controllers'] = kept
-                    changed = True
-        if not changed:
-            return snapshot
-        output = merge_sequence(snapshot.data, original, updated, remove_missing_controls=True)
-        verify_sequence(output, updated)
-        return replace(snapshot, data=output)
-    output = copy.deepcopy(snapshot.data) if fmt == 'ustx' else copy_project_data(snapshot.data)
-    changed = False
-    if fmt == 'ustx':
-        for part in output.get('voice_parts', ()):
-            if part.get('track_no') not in selected:
-                continue
-            curves = part.get('curves')
-            if isinstance(curves, list):
-                kept = [row for row in curves if not (isinstance(row, dict) and row.get('abbr') in requested)]
-                if len(kept) != len(curves):
-                    part['curves'] = kept
-                    changed = True
-    elif fmt in ('vpr', 'vprx'):
-        for index in sorted(selected):
-            if not 0 <= index < len(output.get('tracks', [])):
-                continue
-            for part in output['tracks'][index].get('parts', ()):
-                controllers = part.get('controllers')
-                if isinstance(controllers, list):
-                    kept = [row for row in controllers if not (isinstance(row, dict) and row.get('name') in requested)]
-                    if len(kept) != len(controllers):
-                        part['controllers'] = kept
-                        changed = True
-    elif fmt == 'acep':
-        for index in sorted(selected):
-            if not 0 <= index < len(output.get('tracks', [])):
-                continue
-            for part in output['tracks'][index].get('patterns', ()):
-                params = part.get('parameters')
-                if isinstance(params, dict):
-                    for name in list(requested):
-                        if name in params:
-                            params.pop(name, None)
-                            changed = True
-    return replace(snapshot, data=output) if changed else snapshot
+    return _handoff.reference_inputs(
+        snapshot,
+        options,
+        handoff,
+        for_score_edits,
+        reference_base_fn=_reference_base,
+        read_source_fn=read_source,
+    )
 
 
 def reference_score_geometry(snapshot, options, handoff):
     """Project VSQX edit protections without generating a replacement XML file."""
-    clean, applied, _, edited_pitch = _reference_inputs(snapshot, options, handoff, True)
-    if clean is None:
-        return None
-    score, original = snapshot.score.geometry
-    layout = copy.copy(original)
-    layout.sequence = restore_vsqx_sequence(original, clean.score.geometry[1], applied,
-                                           handoff['native_changes'], edited_pitch)
-    return score, layout
+    return _handoff.reference_score_geometry(
+        snapshot,
+        options,
+        handoff,
+        reference_base_fn=_reference_base,
+        read_source_fn=read_source,
+    )
 
 
 def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
     """Restore the generated expression channels while preserving measured pitch and score identity."""
-    clean, applied, pitch, edited_pitch = _reference_inputs(snapshot, options, handoff, for_score_edits)
-    if clean is None:
-        if not for_score_edits and handoff and handoff.get('applied'):
-            return _clear_requested_native_channels(snapshot, options or {})
-        return snapshot
-    if snapshot.format == 'vsqx':
-        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
-
-        original = snapshot.score.geometry[1]
-        updated = restore_vsqx_sequence(original, clean.score.geometry[1], applied,
-                                       handoff['native_changes'], edited_pitch)
-        output = merge_sequence(snapshot.data, original.sequence, updated, remove_missing_controls=True)
-        verify_sequence(output, updated)
-        return replace(snapshot, data=output)
-    if snapshot.format != 'svp':
-        output = restore_prepared_curves(snapshot.data, clean.data, snapshot.format, applied, handoff['native_changes'])
-        if edited_pitch:
-            output = restore_prepared_pitch(output, clean.data, snapshot.format, edited_pitch)
-        return replace(snapshot, data=output)
-    data = copy_project_data(snapshot.data)
-    for index, names in applied.items():
-        group = data['tracks'][index]['mainGroup']
-        base_group = clean.data['tracks'][index]['mainGroup']
-        parameters = group.setdefault('parameters', {})
-        original = base_group.get('parameters', {})
-        for name in names:
-            if name in ('phoneme_timing', 'auto_breath'):
-                continue
-            if name in original:
-                parameters[name] = copy.deepcopy(original[name])
-            else:
-                parameters.pop(name, None)
-        detail = handoff['note_details'].get(index, {})
-        if detail.get('breaths'):
-            group['notes'] = [note for note in group['notes'] if note not in detail['breaths']]
-        for slot in detail.get('timing', []):
-            note = group['notes'][slot]
-            original_note = base_group['notes'][slot]
-            attributes = note['attributes']
-            for name in (*SVP_PHONEME_ATTRIBUTES, *SVP_PHONEME_ATTRIBUTES.values()):
-                if name in original_note.get('attributes', {}):
-                    attributes[name] = copy.deepcopy(original_note['attributes'][name])
-                else:
-                    attributes.pop(name, None)
-            if not attributes and 'attributes' not in original_note:
-                note.pop('attributes', None)
-    if edited_pitch:
-        data = restore_prepared_pitch(data, clean.data, snapshot.format, edited_pitch)
-    elif pitch:
-        rebuild_prepared_svp_pitch(data, handoff['job'], pitch, options.get('stabilize_pitch_intonation', True))
-    return replace(snapshot, data=data)
-
-
-def _prepared_pitch_inputs(handoff, options):
-    base = handoff.get('base') if handoff else None
-    if (not base or not handoff.get('base_verified') or base[0].suffix != '.svp'
-            or options.get('expression_mode') != 'reference' or options.get('note_edits')):
-        return {}
-    if options.get('stabilize_pitch_intonation', True) == handoff.get('options', {}).get('stabilize_pitch_intonation', True):
-        return {}
-    selected = options.get('track_indices') or [row['track_index'] for row in options.get('reference_sources', ())]
-    return {index: (handoff['sources'][index]['voice'], sha)
-            for index, sha in handoff.get('measured_pitch', {}).items() if index in selected}
-
-
-_GEOMETRY_EDIT_FIELDS = frozenset(('pitch', 'onset', 'duration'))
-_GEOMETRY_EDIT_OPS = frozenset(('insert', 'delete', 'split'))
-
-
-def _is_geometry_edit(row):
-    if not isinstance(row, dict):
-        return False
-    if row.get('op') in _GEOMETRY_EDIT_OPS:
-        return True
-    return any(field in row for field in _GEOMETRY_EDIT_FIELDS)
-
-
-def _geometry_edits(edits):
-    return [row for row in (edits or ()) if _is_geometry_edit(row)]
-
-
-def _prepared_edited_pitch(handoff, options, *, for_score_edits=False, snapshot=None):
-    geo_edits = _geometry_edits(options.get('note_edits'))
-    if not handoff or not (for_score_edits or geo_edits):
-        return set()
-    measured = handoff.get('measured_pitch', {})
-    mode = options.get('expression_mode', 'preserve')
-    if mode == 'reference':
-        selected = options.get('track_indices') or [row['track_index'] for row in options.get('reference_sources', ())]
-        return set(selected) & measured.keys()
-    if mode != 'preserve' or not handoff.get('base'):
-        return set()
-    selected = {index for index in (options.get('track_indices') or measured)
-                if index in measured and not handoff.get('applied', {}).get(index)}
-    if not selected or snapshot is None:
-        return selected
-    identities = {row['note_id'] for row in geo_edits if 'note_id' in row}
-    changed = {row['track_index'] for row in geo_edits if row.get('op') == 'insert'}
-    from vwa.formats.project_io import context_for_snapshot
-
-    if identities:
-        changed.update(row['track_index'] for row in context_for_snapshot(snapshot)['notes'] if row['note_id'] in identities)
-    return selected & changed
+    return _handoff.reference_snapshot(
+        snapshot,
+        options,
+        handoff,
+        for_score_edits=for_score_edits,
+        reference_base_fn=_reference_base,
+        read_source_fn=read_source,
+    )
 
 
 def _owned(root,path):
@@ -1219,699 +802,6 @@ def _publish_file(pending, destination, *, overwrite=False):
         replace_file(pending, destination)
     else:
         _publish_new_file(pending, destination)
-
-
-EXPRESSION_CHANNELS = ('loudness', 'tension', 'breathiness')
-_USTX_EXPRESSION = {
-    'loudness': ('dyn', -240, 120), 'tension': ('tenc', -100, 100),
-    'breathiness': ('brec', -100, 100), 'voicing': ('voic', 0, 100),
-}
-
-
-def _interp_gesture_points(points, t):
-    if t <= points[0][0]:
-        return points[0][1]
-    if t >= points[-1][0]:
-        return points[-1][1]
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        if x0 <= t <= x1:
-            if x1 == x0:
-                return y1
-            return y0 + (y1 - y0) * (t - x0) / (x1 - x0)
-    return points[-1][1]
-
-
-def _simplify_gesture_points(points, tol):
-    if len(points) <= 2:
-        return points
-    keep = {0, len(points) - 1}
-    stack = [(0, len(points) - 1)]
-    while stack:
-        lo, hi = stack.pop()
-        if hi - lo < 2:
-            continue
-        x0, y0 = points[lo]
-        x1, y1 = points[hi]
-        dx = x1 - x0
-        best_idx = -1
-        best_err = tol
-        for i in range(lo + 1, hi):
-            px, py = points[i]
-            est = y0 if dx == 0 else y0 + (y1 - y0) * (px - x0) / dx
-            err = abs(py - est)
-            if err > best_err:
-                best_err = err
-                best_idx = i
-        if best_idx != -1:
-            keep.add(best_idx)
-            stack.append((lo, best_idx))
-            stack.append((best_idx, hi))
-    return [points[i] for i in sorted(keep)]
-
-
-def _compact_expression_gestures(rows):
-    """Compact overlapping/redundant gestures per (track, channel), preserving latest painted values."""
-    by_lane = {}
-    lane_order = []
-    for row in rows:
-        key = (row['track'], row['channel'])
-        if key not in by_lane:
-            by_lane[key] = []
-            lane_order.append(key)
-        by_lane[key].append(row)
-
-    compacted = []
-    for track, channel in lane_order:
-        segments = []  # list of (tool, [[t, y], ...]) sorted by start time
-        for row in by_lane[(track, channel)]:
-            tool = row['tool']
-            dedup = {}
-            for pt in row['points']:
-                dedup[float(pt[0])] = float(pt[1])
-            pts = [[t, y] for t, y in sorted(dedup.items())]
-            lo, hi = pts[0][0], pts[-1][0]
-            if tool == 'erase' and len(pts) > 2:
-                pts = [[lo, 0.0], [hi, 0.0]]
-            next_segments = []
-            for seg_tool, seg_pts in segments:
-                s_lo, s_hi = seg_pts[0][0], seg_pts[-1][0]
-                if s_hi < lo or s_lo > hi:
-                    next_segments.append((seg_tool, seg_pts))
-                    continue
-                if s_lo < lo:
-                    left = [p for p in seg_pts if p[0] < lo]
-                    eps = min(1e-4, (lo - (left[-1][0] if left else s_lo)) * 0.5)
-                    if eps > 0:
-                        left.append([lo - eps, _interp_gesture_points(seg_pts, lo)])
-                    if left:
-                        if seg_tool == 'erase' and len(left) > 2:
-                            left = [[left[0][0], 0.0], [left[-1][0], 0.0]]
-                        next_segments.append((seg_tool, left))
-                if s_hi > hi:
-                    right = [p for p in seg_pts if p[0] > hi]
-                    eps = min(1e-4, ((right[0][0] if right else s_hi) - hi) * 0.5)
-                    if eps > 0:
-                        right.insert(0, [hi + eps, _interp_gesture_points(seg_pts, hi)])
-                    if right:
-                        if seg_tool == 'erase' and len(right) > 2:
-                            right = [[right[0][0], 0.0], [right[-1][0], 0.0]]
-                        next_segments.append((seg_tool, right))
-            next_segments.append((tool, pts))
-            next_segments.sort(key=lambda item: (item[1][0][0], item[1][-1][0]))
-            segments = next_segments
-        for tool, pts in segments:
-            if tool == 'draw' and len(pts) > 512:
-                pts = _simplify_gesture_points(pts, 0.005)
-            if len(pts) <= 512:
-                compacted.append({'track': track, 'channel': channel, 'tool': tool, 'points': pts})
-            else:
-                for start_i in range(0, len(pts), 511):
-                    chunk = pts[start_i:start_i + 512]
-                    if chunk:
-                        compacted.append({'track': track, 'channel': channel, 'tool': tool, 'points': chunk})
-
-    if sum(len(row['points']) for row in compacted) > 12000:
-        for tol in (0.005, 0.015, 0.03):
-            for row in compacted:
-                if row['tool'] == 'draw' and len(row['points']) > 2:
-                    row['points'] = _simplify_gesture_points(row['points'], tol)
-            if sum(len(row['points']) for row in compacted) <= 12000:
-                break
-    return compacted
-
-
-def normalize_expression_gestures(rows):
-    if not isinstance(rows, list):
-        raise ValueError('无法读取手绘曲线。')
-    for row in rows:
-        if (not isinstance(row, dict) or set(row) != {'track', 'channel', 'tool', 'points'}
-                or type(row['track']) is not int or row['track'] < 0
-                or row['channel'] not in EXPRESSION_CHANNELS or row['tool'] not in ('draw', 'erase')
-                or not isinstance(row['points'], list) or not 1 <= len(row['points']) <= 512):
-            raise ValueError('无法读取手绘曲线。')
-        if any(not isinstance(point, list) or len(point) != 2
-               or any(type(v) not in (int, float) or not math.isfinite(v) for v in point)
-               or abs(point[0]) > 86400 or not -1 <= point[1] <= 1 for point in row['points']):
-            raise ValueError('手绘曲线的位置或幅度无效。')
-    if len(rows) > 256 or sum(len(row['points']) for row in rows) > 12000:
-        return _compact_expression_gestures(rows)
-    return copy.deepcopy(rows)
-
-
-_USTX_EXPRESSION_META = {
-    'loudness': ('dynamics (curve)', 'dyn', -240, 120),
-    'tension': ('tension (curve)', 'tenc', -100, 100),
-    'breathiness': ('breathiness (curve)', 'brec', -100, 100),
-    'voicing': ('voicing (curve)', 'voic', 0, 100),
-}
-_VPR_EXPRESSION = {
-    'loudness': (('dynamics', 'DYN'), 'dynamics', 64, 64.0, 0, 127),
-    'breathiness': (('breathiness', 'BRE'), 'breathiness', 0, 127.0, 0, 127),
-}
-_ACEP_EXPRESSION = {
-    'loudness': ('energy', 1.0, 0.0, 2.0),
-    'tension': ('tension', 1.0, 0.7, 1.5),
-    'breathiness': ('breathiness', 1.0, 0.2, 2.5),
-}
-
-
-def _acep_to_norm(value, neutral, low, high):
-    if value >= neutral:
-        return max(-1.0, min(1.0, (value - neutral) / (high - neutral)))
-    return max(-1.0, min(1.0, (value - neutral) / (neutral - low)))
-
-
-def _norm_to_acep(norm, neutral, low, high):
-    if norm >= 0.0:
-        return round(min(high, neutral + norm * (high - neutral)), 6)
-    return round(max(low, neutral + norm * (neutral - low)), 6)
-
-
-def _acep_curve_from_segments(segments, neutral, low, high):
-    pts = []
-    for row in segments or ():
-        if not isinstance(row, dict) or row.get('type', 'data') != 'data':
-            continue
-        offset = int(row.get('offset', 0))
-        values = row.get('values') or ()
-        stride = max(1, len(values) // 512)
-        for i, val in enumerate(values):
-            if val is None:
-                continue
-            if i == 0 or i == len(values) - 1 or i % stride == 0:
-                pts.extend((offset + i, _acep_to_norm(float(val), neutral, low, high)))
-    return {'default': 0.0, 'points': pts}
-
-
-def _paint_acep_curve_segments(original_segments, gestures, channel, clock, part_pos, part_end):
-    import numpy as np
-
-    _, neutral, low, high = _ACEP_EXPRESSION[channel]
-    anchors = [copy.deepcopy(row) for row in (original_segments or ())
-               if isinstance(row, dict) and row.get('type', 'data') != 'data']
-    orig_map = {}
-    for row in original_segments or ():
-        if isinstance(row, dict) and row.get('type', 'data') == 'data':
-            off = int(row.get('offset', 0))
-            for i, val in enumerate(row.get('values') or ()):
-                if val is not None:
-                    orig_map[off + i] = float(val)
-    cur_map = dict(orig_map)
-    for row in gestures:
-        samples = sorted({
-            round((clock.to_position(time) - part_pos * clock.step) / clock.step): float(value)
-            for time, value in row['points']
-        }.items())
-        if not samples:
-            continue
-        left = max(0, samples[0][0])
-        right = min(part_end, samples[-1][0])
-        if left > right:
-            continue
-        if row['tool'] == 'erase':
-            for tick in range(left, right + 1):
-                if tick in orig_map:
-                    cur_map[tick] = orig_map[tick]
-                else:
-                    cur_map.pop(tick, None)
-        else:
-            xs = np.asarray([p[0] for p in samples], dtype=float)
-            ys = np.asarray([p[1] for p in samples], dtype=float)
-            grid = np.arange(left, right + 1, dtype=int)
-            interp = np.interp(grid, xs, ys)
-            for tick, y in zip(grid.tolist(), interp.tolist()):
-                cur_map[tick] = _norm_to_acep(y, neutral, low, high)
-    if cur_map == orig_map:
-        return None
-    data_rows = []
-    sorted_ticks = sorted(cur_map)
-    if sorted_ticks:
-        run_start = sorted_ticks[0]
-        run_vals = [cur_map[run_start]]
-        prev_tick = run_start
-        for tick in sorted_ticks[1:]:
-            if tick == prev_tick + 1:
-                run_vals.append(cur_map[tick])
-            else:
-                data_rows.append({'type': 'data', 'offset': run_start, 'values': run_vals})
-                run_start = tick
-                run_vals = [cur_map[tick]]
-            prev_tick = tick
-        data_rows.append({'type': 'data', 'offset': run_start, 'values': run_vals})
-    return anchors + data_rows
-
-
-def _ustx_expression(data, part, channel, *, ensure=False):
-    from vwa.formats.ustx_adapter import _native_curve
-
-    abbr, low, high = _USTX_EXPRESSION[channel]
-    expressions = data.get('expressions')
-    if channel != 'loudness' and (not isinstance(expressions, dict) or abbr not in expressions):
-        if not ensure:
-            return None, None
-        if not isinstance(expressions, dict):
-            expressions = {}
-            data['expressions'] = expressions
-        name, _, lo, hi = _USTX_EXPRESSION_META[channel]
-        expressions[abbr] = {
-            'name': name, 'abbr': abbr, 'type': 'Curve',
-            'min': lo, 'max': hi, 'default_value': 0, 'is_flag': False, 'flag': '',
-        }
-    index, curve, reason = _native_curve(data, part, abbr, limits=(low, high))
-    return index, curve if not reason else None
-
-
-def _vpr_controller_entry(part, channel):
-    aliases, canonical, default_val, scale, low, high = _VPR_EXPRESSION[channel]
-    controllers = part.get('controllers') or []
-    for idx, entry in enumerate(controllers):
-        if isinstance(entry, dict) and entry.get('name') in aliases:
-            return idx, entry, canonical, default_val, scale, low, high
-    return None, None, canonical, default_val, scale, low, high
-
-
-def _vpr_curve_from_events(events, default_val, scale):
-    return {
-        'default': 0.0,
-        'points': [
-            value
-            for row in (events or ())
-            if isinstance(row, dict) and 'pos' in row and 'value' in row
-            for value in (row['pos'], max(-1.0, min(1.0, (row['value'] - default_val) / scale)))
-        ],
-    }
-
-
-def _expression_parts(data, format):
-    layout = score_layout(data, format)[1]
-    if format == 'svp':
-        for track in layout.tracks:
-            for part in track.placements:
-                if part.protection is None:
-                    yield track.index, part.offset, part.group.get('parameters') or {}, layout.clock
-    elif format == 'ustx':
-        for part in data.get('voice_parts', []):
-            yield part['track_no'], part.get('position', 0) * layout.clock.step, {
-                name: _ustx_expression(data, part, name)[1] for name in _USTX_EXPRESSION
-            }, layout.clock
-    elif format in ('vpr', 'vprx', 'vsqx'):
-        # Native channel protection and archive media stay with the adapter.
-        seq = layout.sequence if format == 'vsqx' else data
-        for track_index, track in enumerate(seq.get('tracks', [])):
-            for part in track.get('parts', ()):
-                curves = {}
-                for channel in _VPR_EXPRESSION:
-                    _, entry, _, default_val, scale, _, _ = _vpr_controller_entry(part, channel)
-                    events = (entry or {}).get('events') or []
-                    if events:
-                        curves[channel] = _vpr_curve_from_events(events, default_val, scale)
-                if curves:
-                    yield track_index, part.get('pos', 0) * layout.clock.step, curves, layout.clock
-    elif format == 'acep':
-        project_doc = data.get('project') if isinstance(data.get('project'), dict) else data
-        for track_index, track in enumerate(project_doc.get('tracks', [])):
-            if not isinstance(track, dict) or track.get('type') == 'audio':
-                continue
-            for part in track.get('patterns', ()):
-                params = part.get('parameters') or {}
-                curves = {}
-                for channel, (ace_name, neutral, low, high) in _ACEP_EXPRESSION.items():
-                    segs = params.get(ace_name)
-                    if segs:
-                        curve = _acep_curve_from_segments(segs, neutral, low, high)
-                        if curve['points']:
-                            curves[channel] = curve
-                if curves:
-                    yield track_index, int(part.get('pos', 0)) * layout.clock.step, curves, layout.clock
-
-
-def _expression_points(curve, format, channel):
-    if format == 'ustx':
-        return zip(curve.get('xs', ()), (value / 100. for value in curve.get('ys', ())))
-    points = curve.get('points', ())
-    scale = 12. if channel == 'loudness' and format == 'svp' else 1.
-    return ((x, y / scale) for x, y in zip(points[::2], points[1::2]))
-
-
-def studio_expression(data, format, track_index):
-    result = {name: [] for name in EXPRESSION_CHANNELS}
-    for index, offset, curves, clock in _expression_parts(data, format):
-        if index != track_index:
-            continue
-        for name, rows in result.items():
-            curve = curves.get(name)
-            if isinstance(curve, dict):
-                rows.append([[clock.to_seconds(offset + clock.step * x), y]
-                             for x, y in _expression_points(curve, format, name)])
-    return result
-
-
-def studio_blend_amounts(options, amounts):
-    if options and options.get('expression_mode') == 'reference':
-        # The reference mapper already uses the loudness slider as its strength.
-        return {**amounts, 'loudness': 1.}
-    return {**amounts, 'voicing': 1.}
-
-
-def blend_studio_expression(original, output, format, amounts):
-    """Scale only generated changes. Untouched native and shared groups remain intact."""
-    if format == 'acep' and original != output:
-        from vwa.formats.acep_adapter import blend_reference_expression
-        return blend_reference_expression(original, output, amounts)
-    if format not in ('svp', 'ustx') or original == output:
-        return output
-    from bisect import bisect_right
-    result = copy.deepcopy(output)
-    for before, after in zip(_expression_parts(original, format), _expression_parts(result, format)):
-        if before[:2] != after[:2]:
-            continue
-        for name in (*EXPRESSION_CHANNELS, 'voicing'):
-            amount = amounts.get(name, 1.)
-            curve = after[2].get(name)
-            base = before[2].get(name) or {}
-            if amount == 1 or not isinstance(curve, dict) or curve == base:
-                continue
-            if format == 'ustx':
-                positions, values = curve.get('xs', []), curve.get('ys', [])
-                bx, by = base.get('xs', []), base.get('ys', [])
-            else:
-                points = curve.get('points', [])
-                positions, values = points[::2], points[1::2]
-                original_points = base.get('points', [])
-                bx, by = original_points[::2], original_points[1::2]
-            mix = []
-            default = base.get('default', 100 if format == 'ustx' and name == 'voicing' else 0)
-            for x, value in zip(positions, values):
-                pos = bisect_right(bx, x)
-                if not bx or (format == 'ustx' and (x < bx[0] or x > bx[-1])):
-                    old = default
-                elif pos == 0 or pos == len(bx):
-                    old = by[0 if pos == 0 else -1]
-                else:
-                    fraction = (x - bx[pos - 1]) / (bx[pos] - bx[pos - 1])
-                    old = by[pos - 1] + (by[pos] - by[pos - 1]) * fraction
-                mix.append(old + (value - old) * amount)
-            if format == 'ustx':
-                curve['ys'] = [round(value) for value in mix]
-            else:
-                curve['points'] = [item for point in zip(positions, mix) for item in point]
-    return result
-
-
-def _curve_sample(knots, x, default, *, flat):
-    from bisect import bisect_left
-
-    i = bisect_left(knots, (x, -math.inf))
-    if i < len(knots) and knots[i][0] == x:
-        return knots[i][1]
-    if not knots or (not flat and i in (0, len(knots))):
-        return default
-    if i == 0 or i == len(knots):
-        return knots[0 if i == 0 else -1][1]
-    left, right = knots[i - 1], knots[i]
-    return left[1] + (right[1] - left[1]) * (x - left[0]) / (right[0] - left[0])
-
-
-def _paint_native_curve(curve, gestures, channel, format, clock, offset, start, end, *, receipts=None):
-    if format == 'svp':
-        from dataclasses import asdict
-        from vwa.tuning.curve_edit_engine import CurveEditEngine
-        from vwa.formats.edit_ir import SplineAnchor
-        from vwa.tuning.curve_evaluator import evaluate_anchors
-
-        lane = copy.deepcopy(curve)
-        raw = curve.get('points', [])
-        original = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(zip(raw[::2], raw[1::2]))]
-        scale = 12 if channel == 'loudness' else 1
-        for row in gestures:
-            samples = sorted({round((clock.to_position(time)-offset)/clock.step): y*scale
-                              for time, y in row['points']}.items())
-            left = max(start, samples[0][0]) if samples else start
-            right = min(end, samples[-1][0]) if samples else start-1
-            if row['tool'] == 'erase':
-                grid = sorted({left, right, *(a.time for a in original if left <= a.time <= right)})
-                values = evaluate_anchors(original, grid, mode=curve.get('mode', 'linear'),
-                                          default=curve.get('default', float(channel == 'voicing')))
-                samples = list(zip(grid, values.tolist())) if lane != curve and left <= right else []
-            elif left <= right:
-                clip = {x: y for x, y in samples if left <= x <= right}
-                for x in (left, right):
-                    clip.setdefault(x, _curve_sample(samples, x, 0, flat=True))
-                samples = sorted(clip.items())
-            receipt = CurveEditEngine.patch_region(lane, left, right+1, channel=channel, samples=samples)
-            if receipts is not None:
-                receipts.append(asdict(receipt))
-            elif receipt.status != 'applied':
-                import logging
-                logging.getLogger(__name__).warning('SVP gesture: %s', receipt)
-        return lane if lane != curve else curve
-    points = sorted(_expression_points(curve, format, channel))
-    original = points
-    flat = format == 'svp'
-    default = curve.get('default', 0) / (12 if channel == 'loudness' and flat else 1)
-    for row in gestures:
-        sample = sorted({round((clock.to_position(time) - offset) / clock.step): value
-                         for time, value in row['points']}.items())
-        left, right = max(start, sample[0][0]), min(end, sample[-1][0])
-        if left > right or (row['tool'] == 'erase' and points == original):
-            continue
-        source = original if row['tool'] == 'erase' else sample
-        clip = {x: y for x, y in source if left <= x <= right}
-        for x in (left, right):
-            clip.setdefault(x, _curve_sample(source, x, default, flat=flat or source is sample))
-        result = {x: y for x, y in points if x < left or x > right}
-        for x in (left - 1, right + 1):
-            result.setdefault(x, _curve_sample(points, x, default, flat=flat))
-        result.update(clip)
-        points = sorted(result.items())
-    if points == original:
-        return curve
-    if format == 'ustx':
-        _, low, high = _USTX_EXPRESSION[channel]
-        return {**curve, 'xs': [x for x, _ in points],
-                'ys': [max(low, min(high, round(y * 100))) for _, y in points]}
-    scale = 12 if channel == 'loudness' else 1
-    return {**curve, 'points': [v for x, y in points for v in (x, y * scale)]}
-
-
-def paint_studio_expression(data, format, gestures, *, receipts=None):
-    """Overlay manual gestures on the finished curve, keeping original data outside the stroke."""
-    if not gestures:
-        return data
-    if format not in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep'):
-        raise ValueError('这种工程格式的参数曲线只能查看。')
-    if format == 'acep' and data.get('container') == 'acep2':
-        from vwa.formats.acep_adapter import ACE_READ_ONLY
-        raise ValueError(ACE_READ_ONLY)
-    result = copy.deepcopy(data)
-    layout = score_layout(result, format)[1]
-    by_track = {}
-    for row in gestures:
-        by_track.setdefault(row['track'], {}).setdefault(row['channel'], []).append(row)
-    if format == 'svp':
-        import logging
-        for index, channels in by_track.items():
-            placements = layout.tracks[index].placements if 0 <= index < len(layout.tracks) else []
-            for part in placements or [None]:
-                for channel, rows in channels.items():
-                    if not part or part.protection or not part.notes:
-                        record = dict(status='skipped', reason='protected_or_missing_placement',
-                                      track=index, channel=channel, gestures=len(rows))
-                        if receipts is None:
-                            logging.getLogger(__name__).warning('SVP gesture: %s', record)
-                        else:
-                            receipts.append(record)
-                        continue
-                    note_max = max(note.end - part.offset for note in part.notes)
-                    abs_begin = part.ref.get('blickAbsoluteBegin', 0)
-                    abs_end = part.ref.get('blickAbsoluteEnd', -1)
-                    local_start = max(0, abs_begin - part.offset) if abs_begin > 0 else 0
-                    local_end = min(note_max, abs_end - part.offset) if abs_end != -1 else note_max
-                    if local_end <= local_start:
-                        record = dict(status='skipped', reason='empty_trimmed_window',
-                                      track=index, channel=channel, gestures=len(rows))
-                        if receipts is not None:
-                            receipts.append(record)
-                        continue
-                    curves = part.group.get('parameters') or {}
-                    curve = curves.get(channel, {'mode': 'linear', 'points': []})
-                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part.offset,
-                                                  local_start, local_end, receipts=receipts)
-                    if painted is not curve:
-                        part.group['parameters'] = {**curves, channel: painted}
-    elif format == 'ustx':
-        for part in result.get('voice_parts', []):
-            for channel, rows in by_track.get(part['track_no'], {}).items():
-                index, curve = _ustx_expression(result, part, channel, ensure=True)
-                if curve is None:
-                    continue
-                end = max((note['position'] + note['duration'] for note in part.get('notes', ())), default=0)
-                if end <= 0:
-                    continue
-                painted = _paint_native_curve(curve, rows, channel, format, layout.clock,
-                                              part.get('position', 0) * layout.clock.step, 0, end)
-                if painted is not curve:
-                    curves = part.setdefault('curves', [])
-                    if index is None:
-                        curves.append(painted)
-                    else:
-                        curves[index] = painted
-    elif format == 'acep':
-        from vwa.formats.acep_adapter import _ace_curve
-        project_doc = result.get('project') if isinstance(result.get('project'), dict) else result
-        for track_index, track in enumerate(project_doc.get('tracks', [])):
-            channel_rows = by_track.get(track_index, {})
-            if not channel_rows or not isinstance(track, dict) or track.get('type') == 'audio':
-                continue
-            for part in track.get('patterns', ()):
-                notes = part.get('notes') or []
-                if not notes:
-                    continue
-                part_pos = int(part.get('pos', 0))
-                part_end = max((int(n.get('pos', 0)) + int(n.get('dur', 0)) for n in notes), default=0)
-                if part_end <= 0:
-                    continue
-                for channel, rows in channel_rows.items():
-                    if channel not in _ACEP_EXPRESSION:
-                        continue
-                    ace_name = _ACEP_EXPRESSION[channel][0]
-                    existing = _ace_curve(part, ace_name)
-                    if existing is None:
-                        continue
-                    updated_segs = _paint_acep_curve_segments(existing, rows, channel, layout.clock, part_pos, part_end)
-                    if updated_segs is not None:
-                        part.setdefault('parameters', {})[ace_name] = updated_segs
-    elif format == 'vsqx':
-        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
-        original_seq = layout.sequence
-        updated_seq = copy.deepcopy(original_seq)
-        changed = False
-        for track_index, track in enumerate(updated_seq.get('tracks', [])):
-            channel_rows = by_track.get(track_index, {})
-            if not channel_rows:
-                continue
-            for part in track.get('parts', ()):
-                notes = part.get('notes') or []
-                if not notes:
-                    continue
-                part_pos = int(part.get('pos', 0))
-                note_end = max((int(n.get('pos', 0)) + int(n.get('duration', 0)) for n in notes), default=0)
-                part_end = min(int(part.get('duration', note_end)), note_end) if part.get('duration') else note_end
-                if part_end <= 0:
-                    continue
-                for channel, rows in channel_rows.items():
-                    if channel not in _VPR_EXPRESSION:
-                        continue
-                    idx, entry, canonical, default_val, scale, low, high = _vpr_controller_entry(part, channel)
-                    curve = _vpr_curve_from_events((entry or {}).get('events') or [], default_val, scale)
-                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock,
-                                                  part_pos * layout.clock.step, 0, part_end)
-                    if painted is not curve:
-                        pts = painted.get('points', ())
-                        new_events = [
-                            {'pos': int(round(x)), 'value': max(low, min(high, int(round(default_val + y * scale))))}
-                            for x, y in zip(pts[::2], pts[1::2])
-                        ]
-                        controllers = part.setdefault('controllers', [])
-                        if idx is None:
-                            controllers.append({'name': canonical, 'events': new_events})
-                        else:
-                            controllers[idx] = {**controllers[idx], 'events': new_events}
-                        changed = True
-        if changed:
-            merged = merge_sequence(result, original_seq, updated_seq, remove_missing_controls=True)
-            verify_sequence(merged, updated_seq)
-            result = merged
-    else:
-        for track_index, track in enumerate(result.get('tracks', [])):
-            channel_rows = by_track.get(track_index, {})
-            if not channel_rows:
-                continue
-            for part in track.get('parts', ()):
-                notes = part.get('notes') or []
-                if not notes:
-                    continue
-                part_pos = int(part.get('pos', 0))
-                part_end = max((int(n.get('pos', 0)) + int(n.get('duration', 0)) for n in notes), default=0)
-                if part_end <= 0:
-                    continue
-                for channel, rows in channel_rows.items():
-                    if channel not in _VPR_EXPRESSION:
-                        continue
-                    idx, entry, canonical, default_val, scale, low, high = _vpr_controller_entry(part, channel)
-                    curve = _vpr_curve_from_events((entry or {}).get('events') or [], default_val, scale)
-                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part_pos * layout.clock.step, 0, part_end)
-                    if painted is not curve:
-                        pts = painted.get('points', ())
-                        new_events = [
-                            {'pos': int(round(x)), 'value': max(low, min(high, int(round(default_val + y * scale))))}
-                            for x, y in zip(pts[::2], pts[1::2])
-                        ]
-                        controllers = part.setdefault('controllers', [])
-                        if idx is None:
-                            controllers.append({'name': canonical, 'events': new_events})
-                        else:
-                            controllers[idx] = {**controllers[idx], 'events': new_events}
-    return result
-
-
-_BACKUP_STAMP_RE = re.compile(r'^\d{8}-\d{6}(?:-\d+)?(?:-\d+)?$')
-
-
-def _backup_project_inplace(source, max_backups=10):
-    """Create a rolling backup under `.vwa-backups/` before an in-place overwrite."""
-    from vwa.app.vwa_io import replace_file
-
-    source = Path(source).resolve()
-    if not _isfile(source):
-        return None
-    backup_dir = source.parent / '.vwa-backups'
-    Path(native_path(backup_dir)).mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    backup = backup_dir / f'{source.stem}-{stamp}{source.suffix}'
-    counter = 1
-    while _exists(backup):
-        backup = backup_dir / f'{source.stem}-{stamp}-{counter}{source.suffix}'
-        counter += 1
-    pending = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=native_path(backup_dir), prefix='.vwa-bak-',
-                                          suffix='.pending', delete=False) as stream:
-            pending = Path(stream.name)
-            with Path(native_path(source)).open('rb') as reader:
-                shutil.copyfileobj(reader, stream, length=1024**2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        replace_file(pending, backup)
-        pending = None
-    finally:
-        if pending is not None:
-            pending.unlink(missing_ok=True)
-    if max_backups is not None and max_backups >= 1:
-        prefix = f'{source.stem}-'
-        suffix = source.suffix
-        matching = []
-        try:
-            for candidate in Path(native_path(backup_dir)).iterdir():
-                name = candidate.name
-                if not candidate.is_file() or not name.startswith(prefix) or not name.endswith(suffix):
-                    continue
-                middle = name[len(prefix):len(name) - len(suffix) if suffix else len(name)]
-                if _BACKUP_STAMP_RE.fullmatch(middle):
-                    try:
-                        mtime_ns = candidate.stat().st_mtime_ns
-                    except OSError:
-                        mtime_ns = 0
-                    matching.append((mtime_ns, name, candidate))
-        except OSError:
-            matching = []
-        matching.sort(key=lambda row: (row[0], row[1]), reverse=True)
-        for _, _, stale in matching[max_backups:]:
-            try:
-                stale.unlink(missing_ok=True)
-            except OSError:
-                pass
-    return str(backup)
 
 
 def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None, receipts=None,
