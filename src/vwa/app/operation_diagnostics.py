@@ -1,4 +1,6 @@
 """Small, local operation journal. Shared reports contain structured fields only."""
+from __future__ import annotations
+
 from collections import deque
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -15,21 +17,16 @@ import re
 import sys
 from threading import Lock, Thread
 from time import monotonic
+from typing import Any
 from unicodedata import category, normalize
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from vwa.app.common import (
-    COMPONENTS_ROOT,
-    DATA_ROOT,
-    DEFAULT_JOBS_ROOT,
-    ROOT,
-    direct_urlopen,
-    exclusive_sidecar,
-    is_device_or_drive_relative,
-    is_unc_path,
-    strip_extended_prefix,
+    COMPONENTS_ROOT, DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, direct_urlopen,
+    exclusive_sidecar, is_device_or_drive_relative, is_unc_path, strip_extended_prefix,
 )
+from vwa.app.contracts import DiagnosticMatch
 from vwa.app import vwa_net
 
 LOG_DIR = Path('cache/diagnostics')
@@ -37,7 +34,7 @@ LOG_NAME = 'operations.jsonl'
 SCHEMA = 1
 LOG_LIMIT = 512 * 1024
 RECENT_LIMIT = 120
-_CONTEXT = ContextVar('vwa_operation', default=None)
+_CONTEXT: ContextVar[tuple[Journal, dict[str, Any]] | None] = ContextVar('vwa_operation', default=None)
 _JOURNALS = {}
 _JOURNALS_LOCK = Lock()
 
@@ -248,6 +245,10 @@ class DiagnosticRule:
     raw_only: bool = False
     predicate: Callable[[_FailureContext], bool] | None = None
 
+    @property
+    def rule_id(self) -> str:
+        return self.code
+
     def matches(self, ctx: _FailureContext) -> bool:
         if self.raw_only and ctx.error is not None:
             return False
@@ -260,6 +261,11 @@ class DiagnosticRule:
             or (self.substrings and any(word in ctx.message for word in self.substrings))
             or (self.predicate is not None and self.predicate(ctx))
         )
+
+    def match(self, error: BaseException | None = None, *, raw: str = '', exit_code: int | None = None, phase: str = '') -> DiagnosticMatch | None:
+        if not self.matches(_build_failure_context(error, raw=raw, exit_code=exit_code)):
+            return None
+        return {'code': self.code, 'phase': phase} if phase in _PHASES else {'code': self.code}
 
 
 # Ordered classification table (first match wins); precedence is part of the diagnostic contract.
@@ -346,10 +352,8 @@ def _safe_raw_exception(raw: str) -> str:
     return ''
 
 
-def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', stderr_tail=None):
-    # Raw text is used only to classify known failure patterns. It is never
-    # written to the shareable journal or added to an exported report.
-    exit_code = _extract_exit_code(error, raw, exit_code)
+def _build_failure_context(error=None, *, raw='', exit_code=None) -> _FailureContext:
+    resolved_exit = _extract_exit_code(error, raw, exit_code)
     reason = getattr(error, 'reason', error)
     cause = reason if isinstance(reason, BaseException) else error
     win = getattr(cause, 'winerror', None)
@@ -360,10 +364,17 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
         win = int(found[1])
     if not http and (found := _HTTP_STATUS_RE.search(message)):
         http = int(found[1])
+    err_type = type(error).__name__ if error is not None else ''
+    return _FailureContext(error, cause, err_type, win, os_error, http, resolved_exit, message)
+
+
+def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', stderr_tail=None):
+    # Raw text is used only to classify known failure patterns. It is never
+    # written to the shareable journal or added to an exported report.
+    ctx = _build_failure_context(error, raw=raw, exit_code=exit_code)
     if code not in _CODES:
-        err_type = type(error).__name__ if error is not None else ''
-        code = _classify_failure(_FailureContext(error, cause, err_type, win, os_error, http, exit_code, message))
-    fields = {'code': code}
+        code = _classify_failure(ctx)
+    fields: dict[str, Any] = {'code': code}
     if error is not None:
         fields['exception'] = type(error).__name__
         if frames := _local_frames(error):
@@ -371,12 +382,12 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
     elif raw:
         if raw_exc := _safe_raw_exception(raw):
             fields['exception'] = raw_exc
-    for key, value, low, high in (('http', http, 400, 599), ('winerror', win, 1, 65535),
-                                   ('errno', os_error, 1, 65535)):
+    for key, value, low, high in (('http', ctx.http, 400, 599), ('winerror', ctx.winerror, 1, 65535),
+                                   ('errno', ctx.os_error, 1, 65535)):
         if type(value) is int and low <= value <= high:
             fields[key] = value
-    if type(exit_code) is int and -(2**31) <= exit_code < 2**32:
-        fields['exit_code'] = exit_code
+    if type(ctx.exit_code) is int and -(2**31) <= ctx.exit_code < 2**32:
+        fields['exit_code'] = ctx.exit_code
     if phase in _PHASES:
         fields['phase'] = phase
     stderr_tail = getattr(error, 'stderr', None) if stderr_tail is None else stderr_tail
@@ -1032,11 +1043,7 @@ def _read_diag_json_dict(path: Path) -> dict:
 
 
 def _recent_failed_job_bundle_entries(
-    root: Path,
-    raw_root: str,
-    *,
-    failed_job_dir=None,
-    extra_job_roots=(),
+    root: Path, raw_root: str, *, failed_job_dir=None, extra_job_roots=(),
 ) -> dict[str, bytes]:
     """Collect strictly redacted status and traceback excerpts from the latest failed job."""
     try:
@@ -1068,7 +1075,8 @@ def _recent_failed_job_bundle_entries(
 
     cfg_data = _read_diag_json_dict(root / 'config.json')
     if cfg_data:
-        net = cfg_data.get('network_storage') if isinstance(cfg_data.get('network_storage'), dict) else {}
+        raw_net = cfg_data.get('network_storage')
+        net = raw_net if isinstance(raw_net, dict) else {}
         add_root(net.get('default_jobs_dir'))
         add_root(cfg_data.get('output_directory'))
         for raw_roots in (net.get('registered_job_roots'), cfg_data.get('registered_job_roots')):
@@ -1228,14 +1236,9 @@ def _recent_failed_job_bundle_entries(
 
 
 def export_diagnostic_bundle(
-    target_zip,
-    summary_text: str,
-    *,
-    root=DATA_ROOT,
-    dependency_check=None,
-    bundle_meta: dict | None = None,
-    failed_job_dir=None,
-    extra_job_roots=(),
+    target_zip, summary_text: str, *, root=DATA_ROOT,
+    dependency_check: Callable[..., Any] | None = None,
+    bundle_meta: dict | None = None, failed_job_dir=None, extra_job_roots=(),
 ) -> dict:
     """Write a strictly redacted diagnostic ZIP bundle without user media, lyrics or tokens."""
     import zipfile

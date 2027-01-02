@@ -10,6 +10,8 @@ from vwa.mixdown import mixdown_handoff_service as _handoff_svc
 from vwa.mixdown.mixdown_nodes import PEAK_CEILING_DBFS
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
+
+_CONTROL_ERRORS = (OSError, ValueError, TypeError, RuntimeError)
 def _local_url(value: Any) -> Path:
     if isinstance(value, QUrl):
         if not value.isLocalFile():
@@ -39,7 +41,7 @@ class QuickMixdownControlsMixin:
             self._invalidate_edited_source()
             self._refresh_alignment()
             self._after_render_change()
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot(str)
@@ -55,7 +57,7 @@ class QuickMixdownControlsMixin:
             self._clear_hotspots()
             self._refresh_alignment()
             self._after_render_change()
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot()
@@ -68,7 +70,7 @@ class QuickMixdownControlsMixin:
                 self._state.message = '已增加一路空歌声轨；选择 WAV 后才参与混音。'
             self._recompute_and_emit()
             return identifier
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
             return ''
 
@@ -88,7 +90,7 @@ class QuickMixdownControlsMixin:
                 self._invalidate_edited_source()
             self._refresh_alignment()
             self._after_render_change()
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot(str, str, 'QVariant')
@@ -106,7 +108,7 @@ class QuickMixdownControlsMixin:
                 if not (live and self._state.loading):
                     self._state.message = '通道参数已更新。'
             self._after_render_change(live_track=track if live else None)
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     def _reduction_index(self, track_id=None):
@@ -249,7 +251,7 @@ class QuickMixdownControlsMixin:
                 self._after_render_change()
             else:
                 self._recompute_and_emit()
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot(int, str, 'QVariant')
@@ -261,7 +263,7 @@ class QuickMixdownControlsMixin:
                 self._state.set_band(index, key, value)
                 self._state.message = 'EQ 参数已更新。'
             self._after_render_change()
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot(int, float, float)
@@ -273,7 +275,7 @@ class QuickMixdownControlsMixin:
                 self._state.move_band(index, frequency_hz, gain_db)
                 self._state.message = 'EQ 控制点已移动。'
             self._after_render_change(during_drag=True)
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot(int)
@@ -285,7 +287,7 @@ class QuickMixdownControlsMixin:
                 self._state.reset_band(index)
                 self._state.message = '此 EQ 频段已恢复默认。'
             self._after_render_change()
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot(str)
@@ -297,7 +299,7 @@ class QuickMixdownControlsMixin:
                 self._publish_spectrum()
             self._refresh_alignment()
             self._recompute_and_emit()
-        except Exception as error:
+        except _CONTROL_ERRORS as error:
             self._notice(error)
 
     @Slot(int)

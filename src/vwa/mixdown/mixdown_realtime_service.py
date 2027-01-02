@@ -40,6 +40,7 @@ MAX_CONTROL_COMMANDS = 64
 BLOCK_FRAMES = 512
 LIVE_TICK_HZ = TICK_HZ
 LIVE_TICK_SECONDS = 1.0 / LIVE_TICK_HZ
+_CLOSE_ERRORS = (OSError, RuntimeError, ValueError, TypeError)
 
 
 class RealtimeServiceError(AuditionServiceError):
@@ -129,6 +130,7 @@ class MixdownRealtimeService(ResidentProcessClient):
             self._generation = identifier
             with self._live_state_lock:
                 self._live_state = None
+            sent = False
             try:
                 self._send({
                     "cmd": "open",
@@ -140,9 +142,10 @@ class MixdownRealtimeService(ResidentProcessClient):
                     "autoplay": autoplay,
                     "volume": volume_value,
                 })
-            except Exception:
-                self._generation = previous
-                raise
+                sent = True
+            finally:
+                if not sent:
+                    self._generation = previous
             return identifier
 
     def parameters(self, request: Mapping[str, Any]) -> str:
@@ -674,7 +677,7 @@ class _RealtimeWorkerServer:
             if failure is not None:
                 try:
                     self._close_resources(session, graph)
-                except Exception as close_error:
+                except _CLOSE_ERRORS as close_error:
                     generation, error_type, message = failure
                     failure = (
                         generation,
@@ -690,7 +693,7 @@ class _RealtimeWorkerServer:
                 self._process_control(pending)
         try:
             self._close_resources(session, graph)
-        except Exception as exc:
+        except _CLOSE_ERRORS as exc:
             _LOG.debug("realtime worker resource cleanup ignored: %s", exc)
 
     def _detach_session_locked(self) -> tuple[Any, Any]:
@@ -712,7 +715,7 @@ class _RealtimeWorkerServer:
         if old_session is not None or old_graph is not None:
             try:
                 self._close_resources(old_session, old_graph)
-            except Exception as error:
+            except _CLOSE_ERRORS as error:
                 self._fail_current(
                     spec.generation,
                     "PreviousSessionCloseError",
@@ -772,7 +775,7 @@ class _RealtimeWorkerServer:
                 try:
                     from vwa.mixdown.audio_device_recovery import resolve_audio_output_profile
                     resolved_block_frames = int(resolve_audio_output_profile()['block_frames'])
-                except Exception:
+                except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
                     resolved_block_frames = BLOCK_FRAMES
             session = factory(
                 graph,
@@ -852,7 +855,7 @@ class _RealtimeWorkerServer:
                 self._accepting_controls = False
             try:
                 self._close_resources(session, graph)
-            except Exception as exc:
+            except _CLOSE_ERRORS as exc:
                 _LOG.debug("realtime worker stop cleanup ignored: %s", exc)
             if owns_generation:
                 self._emit_failure(
@@ -869,7 +872,7 @@ class _RealtimeWorkerServer:
             session, graph = self._detach_session_locked()
         try:
             self._close_resources(session, graph)
-        except Exception as error:
+        except _CLOSE_ERRORS as error:
             if self._desired_generation == pending.generation:
                 self._emit_failure(
                     pending.generation,
@@ -962,7 +965,7 @@ class _RealtimeWorkerServer:
             session, graph = self._detach_session_locked()
         try:
             self._close_resources(session, graph)
-        except Exception as close_error:
+        except _CLOSE_ERRORS as close_error:
             message = message + "; close failed: " + str(close_error)
         self._emit_failure(generation, error_type, message, phase=phase)
 
@@ -988,20 +991,22 @@ class _RealtimeWorkerServer:
             return
         try:
             graph.close()
-        except Exception as exc:
+        except _CLOSE_ERRORS as exc:
             _LOG.debug("realtime graph close ignored: %s", exc)
 
     def _close_resources(self, session: Any, graph: Any) -> None:
         if session is None:
             self._close_graph(graph)
             return
+        closed = False
         try:
             session.close()
-        except Exception:
-            # The session normally closes its renderer. If that failed, make a
-            # best effort to release the graph before surfacing the error.
-            self._close_graph(graph)
-            raise
+            closed = True
+        finally:
+            if not closed:
+                # The session normally closes its renderer. If that failed, make a
+                # best effort to release the graph before surfacing the error.
+                self._close_graph(graph)
 
     def _ticker_loop(self) -> None:
         next_tick = time.perf_counter()

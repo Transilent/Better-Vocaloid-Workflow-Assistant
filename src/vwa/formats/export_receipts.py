@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any, overload
 
 from vwa.preparation.artifact_cache import fingerprint
 from vwa.preparation.workflow import expression_options
@@ -155,7 +156,15 @@ def cached_output(job, path, signature, receipts):
         return None
 
 
-def _compact_receipt_value(value, *, strip_points=False):
+@overload
+def _compact_receipt_value(value: dict[str, Any], *, strip_points: bool = False) -> dict[str, Any]: ...
+
+
+@overload
+def _compact_receipt_value(value: Any, *, strip_points: bool = False) -> Any: ...
+
+
+def _compact_receipt_value(value: Any, *, strip_points: bool = False) -> Any:
     if isinstance(value, dict):
         return {
             key: _compact_receipt_value(

@@ -10,11 +10,21 @@
     "src/vwa/app/contracts.py",
     "src/vwa/app/capability_registry.py",
     "src/vwa/app/capability_inventory.py",
+    "src/vwa/app/endpoints.py",
+    "src/vwa/app/operation_diagnostics.py",
+    "src/vwa/delivery/choreography_sources.py",
     "src/vwa/formats/score_contract.py",
     "src/vwa/formats/host_capabilities.py",
     "src/vwa/formats/conversion_registry.py",
+    "src/vwa/formats/export_receipts.py",
+    "src/vwa/formats/score_model.py",
+    "src/vwa/preparation/separator_registry.py",
     "src/vwa/state/project_state.py",
     "src/vwa/state/task_contract.py",
-    "src/vwa/state/ui_state.py"
+    "src/vwa/state/ui_state.py",
+    "src/vwa/state/workspace_settings.py",
+    "src/vwa/tuning/edit_policy.py",
+    "src/vwa/tuning/note_field_specs.py",
+    "src/vwa/tuning/score_edit_engine.py"
   ]
 }

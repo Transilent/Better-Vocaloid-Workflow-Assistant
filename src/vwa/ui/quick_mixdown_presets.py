@@ -19,6 +19,8 @@ from vwa.mixdown.mixdown_workspace_state import (
     MixdownWorkspaceState,
 )
 from vwa.ui.quick_work import prepared_import_identity
+
+_PRESET_IO_ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError)
 def _local_url(value: Any) -> Path:
     if isinstance(value, QUrl):
         if not value.isLocalFile():
@@ -65,7 +67,7 @@ class QuickMixdownPresetsMixin:
                 vocal_paths = [row['path'] for row in request.get('vocals', ()) if row.get('path')]
             plan = mixdown_export.plan_export(request, source_job=source_job)
             context = plan.receipt_context()
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._notice('无法开始导出：' + str(error))
             return
         with self._lock:
@@ -248,7 +250,7 @@ class QuickMixdownPresetsMixin:
                 raise ValueError('导出结果缺少文件 SHA-256，不能人工登记。')
             expected_token = self._registration_token()
             expected_artifacts = self._artifact_identities(task_artifacts)
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._notice('暂时不能登记：' + str(error))
             return
 
@@ -374,7 +376,7 @@ class QuickMixdownPresetsMixin:
         custom = {'key': 'custom', 'label': '自定义', 'value': 'custom'}
         try:
             self._presets, self._preset_meta = _handoff_svc.load_preset_catalog(self._library)
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._presets = [custom]
             self._preset_meta = {}
             self._notice('预设库读取失败：' + str(error))
@@ -402,7 +404,7 @@ class QuickMixdownPresetsMixin:
                 )
             self._recompute_and_emit()
             return True
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._preset_plan = None
             self._notice('预设预览失败：' + str(error))
             return False
@@ -427,7 +429,7 @@ class QuickMixdownPresetsMixin:
                 self._preset_plan = None
             self._after_render_change(preset_name=label, keep_preset_undo=True)
             return True
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._preset_plan = None
             self._notice('预设应用失败：' + str(error))
             return False
@@ -476,7 +478,7 @@ class QuickMixdownPresetsMixin:
                 self._state.message = '已追加保存预设“{0}”。'.format(result['entry']['name'])
             self._recompute_and_emit()
             return True
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._notice('保存预设失败：' + str(error))
             return False
 
@@ -495,7 +497,7 @@ class QuickMixdownPresetsMixin:
             self.presetsChanged.emit()
             self._notice('本机库中已可使用预设“{0}”。'.format(result['entry']['name']))
             return True
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._notice('导入预设失败：' + str(error))
             return False
 
@@ -714,7 +716,7 @@ class QuickMixdownPresetsMixin:
             self._refresh_alignment()
             self._recompute_and_emit()
             return True
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._notice('载入任务分轨失败：' + str(error))
             return False
 
@@ -754,6 +756,6 @@ class QuickMixdownPresetsMixin:
             self._refresh_alignment()
             self._recompute_and_emit()
             return True
-        except Exception as error:
+        except _PRESET_IO_ERRORS as error:
             self._notice('接收修音分轨失败：' + str(error))
             return False

@@ -126,7 +126,7 @@ def _metadata(lead, warnings, clock, mapping):
             phrases = report.get('phrases', [])
             analysis = report.get('tempo_analysis', {})
             source = report.get('tempo_source', 'unknown')
-            if (type(tempo) not in (float, int) or not math.isfinite(tempo) or tempo <= 0
+            if (isinstance(tempo, bool) or not isinstance(tempo, (float, int)) or not math.isfinite(tempo) or tempo <= 0
                     or not isinstance(source, str) or not isinstance(analysis, dict)
                     or not isinstance(phrases, list) or not all(
                         isinstance(p, dict) and 0 <= p['start'] < p['end'] and math.isfinite(p['end'])

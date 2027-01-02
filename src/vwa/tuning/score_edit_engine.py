@@ -1,7 +1,9 @@
 """Atomically evaluate note and curve operations on a private score snapshot."""
+from __future__ import annotations
 
 from dataclasses import asdict
 from collections.abc import Mapping
+from typing import Any
 from vwa.formats.edit_ir import canonical_sha256, SplineAnchor
 from vwa.formats.host_capabilities import inspect_project_capabilities
 from vwa.formats.svp_curve_codec import DEFAULT_REGISTRY, evaluate_anchors
@@ -16,7 +18,7 @@ from .note_edit_engine import NoteEditEngine
 CURVES = {"set_anchors", "draw_gesture", "nudge_region", "shape_phrase", "clear_region", "refit_sparse", "decimate_curve"}
 
 
-def _curve(work, op, p):
+def _curve(work: Any, op: str, p: Mapping[str, Any]) -> dict[str, Any]:
     if work.fmt not in DEFAULT_REGISTRY.list():
         raise Boundary("UNREPRESENTABLE_CURVE")
     binding = work.score.curves.get(p.get("curve_id"))
@@ -33,7 +35,7 @@ def _curve(work, op, p):
         raise Boundary("UNREPRESENTABLE_CURVE")
     if "curve_id" in p and (not binding or binding.placement_id != pid or binding.parameter != channel):
         raise Boundary("AMBIGUOUS_TARGET")
-    codec = DEFAULT_REGISTRY.get(work.fmt)
+    codec: Any = DEFAULT_REGISTRY.get(work.fmt)
     if op == "clear_region" and p.get("clear_mode", "reveal_underlay") not in (
         "reveal_underlay", "value", "explicit_value", "set_value", "zero", "reset"
     ):
@@ -84,8 +86,8 @@ def _curve(work, op, p):
         limit = p.get("max_points_per_note")
         if limit is not None and (type(limit) is not int or limit < 2):
             raise Boundary("INVALID_GEOMETRY")
-        p = dict(p, fit_options=dict(channel=channel, tolerance=tolerance, note_spans=spans,
-                                     max_points_per_note=limit, enforce_budget="tolerance" not in p or limit is not None))
+        p = {**p, "fit_options": dict(channel=channel, tolerance=tolerance, note_spans=spans,
+                                      max_points_per_note=limit, enforce_budget="tolerance" not in p or limit is not None)}
     if codec.host != "svp":
         return codec.patch(group, channel, op, p, samples, a, b, binding=binding, work=work)
     lane = group.setdefault("parameters", {}).setdefault(channel, dict(mode=p.get("mode", "linear"), points=[]))
@@ -151,7 +153,7 @@ class ScoreEditEngine:
 
     @staticmethod
     def _execute(data, fmt, plan, caps, publish):
-        sha = None
+        sha = ""
         fmt = fmt.lower().lstrip(".")
         work = output = digest = None
         receipts = []
@@ -174,6 +176,8 @@ class ScoreEditEngine:
             if actual.writable_container is False or caps and caps.writable_container is False:
                 raise Boundary("UNSAFE_CONTAINER_WRITE")
             persisted = None
+            original: dict[str, Any] = {}
+            xml_curves: Mapping[str, Any] = {}
             xml = fmt == "vsqx" and "xml" in data
             if xml:
                 from vwa.formats.vsqx_adapter import Layout, merge_sequence, verify_sequence
@@ -182,7 +186,7 @@ class ScoreEditEngine:
                 from vwa.formats.edit_ir import QUARTER
 
                 layout = Layout(data)
-                original = dict(layout.sequence, resolution=QUARTER // layout.step)
+                original = {**layout.sequence, "resolution": QUARTER // layout.step}
                 score = extract_editable_score(data, fmt)
                 xml_curves = score.curves
                 persisted = {
@@ -208,8 +212,8 @@ class ScoreEditEngine:
                 else:
                     work.run(operation.op, operation.payload)
             work.verify()
-            result = work.materialize() if xml or publish or work.inserted else None
-            if xml:
+            result: Any = work.materialize() if xml or publish or work.inserted else None
+            if xml and result is not None:
                 origins = {
                     (i, j): [
                         work.origins.get(id(n)) for n in work.copies[id(original["tracks"][i]["parts"][j])]["notes"]

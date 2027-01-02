@@ -1,4 +1,5 @@
 """Settings and startup choices shared by the Quick application and its views."""
+from __future__ import annotations
 
 import json
 from functools import cached_property
@@ -669,8 +670,8 @@ class SettingsState:
                 heading = f'发现正式版 {version}（升级后自动并轨回正式版）'
             else:
                 heading = f'发现新版本 {version}'
-            if self.release.get('update'):
-                upd = self.release['update']
+            upd = self.release.get('update')
+            if isinstance(upd, dict):
                 kind_label = (
                     '（增量更新）' if upd.get('is_delta')
                     else '（含运行库增量补丁）' if upd.get('kind') == 'runtime_patch'

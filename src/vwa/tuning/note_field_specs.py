@@ -1,9 +1,12 @@
 """Canonical fields and reversible conversions at the native note boundary."""
+from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 import math
 import re
+from typing import Any
 from vwa.formats.host_capabilities import inspect_project_capabilities
 from .edit_plan import number, validate_note_patch
 from .edit_policy import EditPolicy, HardBoundaryError, explicit_lock_violated
@@ -263,7 +266,7 @@ def _convert(host, key, value, note, writing, duration_ms):
     return value / scale if writing else value * scale
 
 
-def _field(note, host, variant, key, caps, *, write=False, value=None, duration_ms=None):
+def _field(note: dict[str, Any], host: str, variant: str, key: str, caps: Any, *, write: bool = False, value: Any = None, duration_ms: float | None = None) -> tuple[str, Any]:
     spec = SPECS.get((host, key))
     if not spec or spec.host_variants and variant not in spec.host_variants:
         return "unsupported", None
@@ -315,10 +318,10 @@ def _field(note, host, variant, key, caps, *, write=False, value=None, duration_
         if name not in caps.declared_expressions and name not in ("vel", "clr"):
             return "unsupported", None
         rows = note.get("phoneme_expressions", [])
-        row = next((r for r in rows if r.get("abbr") == name and not r.get("index")), None)
+        row: dict[str, Any] | None = next((r for r in rows if r.get("abbr") == name and not r.get("index")), None)
         if write:
             if row is None:
-                row = dict(abbr=name, index=0)
+                row = {"abbr": name, "index": 0}
                 note.setdefault("phoneme_expressions", []).append(row)
             row["value"] = choices.index(value) if name == "clr" else value
         old = row.get("value") if row else None
@@ -356,7 +359,7 @@ def read_canonical_note(data, fmt, host_variant, note_dict, *, capabilities=None
     return result
 
 
-def apply_note_patch(note_dict, fmt, host_variant, patch, *, policy=None, capabilities=None, duration_ms=None):
+def apply_note_patch(note_dict: dict[str, Any], fmt: str, host_variant: str, patch: Mapping[str, Any], *, policy: EditPolicy | None = None, capabilities: Any = None, duration_ms: float | None = None):
     if policy is None:
         policy = EditPolicy()
     # A standalone note has no container. ScoreEditEngine validates the

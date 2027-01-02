@@ -13,7 +13,7 @@ SRC = ROOT / 'src' if (ROOT / 'src').is_dir() else ROOT
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vwa.app import capability_inventory, capability_registry, contracts
+from vwa.app import capability_inventory, capability_registry, contracts, operation_diagnostics
 from vwa.formats import (
     acep_adapter,
     conversion_registry,
@@ -23,7 +23,7 @@ from vwa.formats import (
     ustx_adapter,
     vsqx_adapter,
 )
-from vwa.preparation import separation_registry
+from vwa.preparation import separation_registry, separator_registry
 from vwa.state import project_state, task_contract, ui_state
 
 
@@ -101,10 +101,32 @@ class CoreContractsTests(unittest.TestCase):
         self.assertEqual(health.state, 'missing')
         self.assertEqual(health.missing_bytes, 4096)
 
-    def test_live_separation_models_satisfy_protocol(self):
+    def test_live_separation_models_and_separators_satisfy_protocols(self):
+        # Low-level separation model entries satisfy contracts.SeparationEngineSpec;
+        # high-level SeparatorSpec workflow engines satisfy separator_registry.SeparatorEngine.
         self.assertGreater(len(separation_registry.MODELS), 0)
         for model_spec in separation_registry.MODELS.values():
             self.assertIsInstance(model_spec, contracts.SeparationEngineSpec)
+
+        specs = separator_registry.DEFAULT_SEPARATOR_REGISTRY.list()
+        self.assertGreater(len(specs), 0)
+        for spec in specs:
+            self.assertIsInstance(spec, separator_registry.SeparatorSpec)
+            self.assertIsInstance(spec, separator_registry.SeparatorEngine)
+
+    def test_live_diagnostic_rules_satisfy_protocol(self):
+        self.assertGreater(len(operation_diagnostics._FAILURE_RULES), 0)
+        for rule in operation_diagnostics._FAILURE_RULES:
+            self.assertIsInstance(rule, operation_diagnostics.DiagnosticRule)
+            self.assertIsInstance(rule, contracts.DiagnosticRuleProtocol)
+            self.assertEqual(rule.rule_id, rule.code)
+
+        mem_rule = next(r for r in operation_diagnostics._FAILURE_RULES if r.code == 'memory')
+        self.assertEqual(
+            mem_rule.match(MemoryError('oom'), phase='separation'),
+            {'code': 'memory', 'phase': 'separation'},
+        )
+        self.assertIsNone(mem_rule.match(ValueError('unrelated'), phase='separation'))
 
     def test_diagnostic_rule_and_pv_export_protocols(self):
         class SampleDiagnosticRule:
@@ -188,7 +210,7 @@ class CoreContractsTests(unittest.TestCase):
 
         includes = cfg.get('include')
         self.assertIsInstance(includes, list)
-        self.assertGreaterEqual(len(includes), 9)
+        self.assertGreaterEqual(len(includes), 19)
         for rel in includes:
             target = ROOT / rel
             self.assertTrue(target.is_file(), f'Pyright include path does not exist: {rel}')
@@ -197,12 +219,22 @@ class CoreContractsTests(unittest.TestCase):
             'src/vwa/app/contracts.py',
             'src/vwa/app/capability_registry.py',
             'src/vwa/app/capability_inventory.py',
+            'src/vwa/app/endpoints.py',
+            'src/vwa/app/operation_diagnostics.py',
+            'src/vwa/delivery/choreography_sources.py',
             'src/vwa/formats/score_contract.py',
             'src/vwa/formats/host_capabilities.py',
             'src/vwa/formats/conversion_registry.py',
+            'src/vwa/formats/export_receipts.py',
+            'src/vwa/formats/score_model.py',
+            'src/vwa/preparation/separator_registry.py',
             'src/vwa/state/project_state.py',
             'src/vwa/state/task_contract.py',
             'src/vwa/state/ui_state.py',
+            'src/vwa/state/workspace_settings.py',
+            'src/vwa/tuning/edit_policy.py',
+            'src/vwa/tuning/note_field_specs.py',
+            'src/vwa/tuning/score_edit_engine.py',
         }
         self.assertTrue(expected_targets <= set(includes))
 
