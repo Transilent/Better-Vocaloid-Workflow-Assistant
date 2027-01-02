@@ -1086,6 +1086,10 @@
       "source": "src/vwa/app/compute_worker.py"
     },
     {
+      "file": "src/vwa/app/contracts.py",
+      "source": "src/vwa/app/contracts.py"
+    },
+    {
       "file": "src/vwa/app/crash_dump.py",
       "source": "src/vwa/app/crash_dump.py"
     },
@@ -1718,12 +1722,24 @@
       "source": "src/vwa/preparation/mdx.py"
     },
     {
+      "file": "src/vwa/preparation/media_acquisition.py",
+      "source": "src/vwa/preparation/media_acquisition.py"
+    },
+    {
+      "file": "src/vwa/preparation/midi_stage.py",
+      "source": "src/vwa/preparation/midi_stage.py"
+    },
+    {
       "file": "src/vwa/preparation/ort_webgpu_runtime.py",
       "source": "src/vwa/preparation/ort_webgpu_runtime.py"
     },
     {
       "file": "src/vwa/preparation/pipeline.py",
       "source": "src/vwa/preparation/pipeline.py"
+    },
+    {
+      "file": "src/vwa/preparation/pipeline_cli.py",
+      "source": "src/vwa/preparation/pipeline_cli.py"
     },
     {
       "file": "src/vwa/preparation/preparation_capabilities.py",
@@ -1784,6 +1800,14 @@
     {
       "file": "src/vwa/preparation/separation_spectrogram.py",
       "source": "src/vwa/preparation/separation_spectrogram.py"
+    },
+    {
+      "file": "src/vwa/preparation/separation_stages.py",
+      "source": "src/vwa/preparation/separation_stages.py"
+    },
+    {
+      "file": "src/vwa/preparation/separator_registry.py",
+      "source": "src/vwa/preparation/separator_registry.py"
     },
     {
       "file": "src/vwa/preparation/source_contract.py",

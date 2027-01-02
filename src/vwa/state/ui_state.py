@@ -14,11 +14,16 @@ from vwa.app.vwa_io import (
     read_json_with_recovery,
 )
 from vwa.app.vwa_paths import DATA_ROOT
+from vwa.formats.conversion_registry import (
+    EXTENDED_PROJECT_SUFFIXES,
+    MIDI_SUFFIXES,
+    NATIVE_INSPECT_SUFFIXES,
+)
 from vwa.state import legacy_reader
 
-UI_STATE_REL = Path("cache/ui-state.json")
+UI_STATE_REL: Path = Path("cache/ui-state.json")
 _UI_STATE_CACHE = StatCache()
-VALID_RESTORE_ROUTES = frozenset(
+VALID_RESTORE_ROUTES: frozenset[str] = frozenset(
     (
         "processing",
         "results",
@@ -35,16 +40,16 @@ VALID_RESTORE_ROUTES = frozenset(
 )
 
 
-def load_ui_state(root=DATA_ROOT) -> dict[str, Any]:
-    root = Path(os.path.abspath(root))
-    path = root / UI_STATE_REL
-    return _UI_STATE_CACHE.read(root, (path, root / 'cache/workspace.json'),
-                                lambda: _read_ui_state(root, path))
+def load_ui_state(root: str | Path = DATA_ROOT) -> dict[str, Any]:
+    root_path = Path(os.path.abspath(root))
+    path = root_path / UI_STATE_REL
+    return _UI_STATE_CACHE.read(root_path, (path, root_path / 'cache/workspace.json'),
+                                lambda: _read_ui_state(root_path, path))
 
 
-def _read_ui_state(root, path):
-    data = {key: val for key, val in legacy_reader.read_workspace(root).items()
-            if key not in ('appearance', 'output_directory')}
+def _read_ui_state(root: Path, path: Path) -> dict[str, Any]:
+    data: dict[str, Any] = {key: val for key, val in legacy_reader.read_workspace(root).items()
+                            if key not in ('appearance', 'output_directory')}
     recovered, _ = read_json_with_recovery(path, backups=2)
     if isinstance(recovered, dict):
         data.update(recovered)
@@ -53,7 +58,7 @@ def _read_ui_state(root, path):
     return data
 
 
-def save_ui_state(changes: dict[str, Any], root=DATA_ROOT) -> dict[str, Any]:
+def save_ui_state(changes: dict[str, Any], root: str | Path = DATA_ROOT) -> dict[str, Any]:
     root_path = Path(os.path.abspath(root))
     changes = dict(changes)
     if "last_route" in changes:
@@ -73,13 +78,13 @@ def save_ui_state(changes: dict[str, Any], root=DATA_ROOT) -> dict[str, Any]:
         return {**load_ui_state(root_path), **changes}
 
 
-def save_last_route(route: str, root=DATA_ROOT) -> None:
+def save_last_route(route: str, root: str | Path = DATA_ROOT) -> None:
     key = str(route or "").strip()
     if key in VALID_RESTORE_ROUTES:
         save_ui_state({"last_route": key}, root=root)
 
 
-def load_last_route(root=DATA_ROOT, *, default: str = "processing") -> str:
+def load_last_route(root: str | Path = DATA_ROOT, *, default: str = "processing") -> str:
     route = load_ui_state(root).get("last_page")
     return route if isinstance(route, str) and route in VALID_RESTORE_ROUTES else default
 
@@ -130,19 +135,19 @@ def clamp_window_geometry(
     return None
 
 
-RECENT_SCHEMA = 'vwa-recent-items/1'
-MAX_RECENT_ITEMS = 8
+RECENT_SCHEMA: str = 'vwa-recent-items/1'
+MAX_RECENT_ITEMS: int = 8
 
-CHORUS_EXTS = frozenset({'.vwachorus'})
-VOCAL_PROJECT_EXTS = frozenset({'.svp', '.ustx', '.vpr', '.vprx', '.vsqx', '.acep', '.ufdata'})
-EXTENDED_PROJECT_EXTS = frozenset({'.ust', '.svip', '.svip3', '.ccs', '.ds', '.dspx', '.musicxml', '.mxl'})
-MIDI_EXTS = frozenset({'.mid', '.midi'})
-AUDIO_EXTS = frozenset({'.wav', '.flac', '.mp3', '.ogg', '.opus', '.m4a', '.aac', '.aif', '.aiff'})
-VIDEO_EXTS = frozenset({'.mp4', '.mkv', '.mov', '.webm', '.avi'})
+CHORUS_EXTS: frozenset[str] = frozenset({'.vwachorus'})
+VOCAL_PROJECT_EXTS: frozenset[str] = NATIVE_INSPECT_SUFFIXES
+EXTENDED_PROJECT_EXTS: frozenset[str] = EXTENDED_PROJECT_SUFFIXES
+MIDI_EXTS: frozenset[str] = MIDI_SUFFIXES
+AUDIO_EXTS: frozenset[str] = frozenset({'.wav', '.flac', '.mp3', '.ogg', '.opus', '.m4a', '.aac', '.aif', '.aiff'})
+VIDEO_EXTS: frozenset[str] = frozenset({'.mp4', '.mkv', '.mov', '.webm', '.avi'})
 
-VALID_KINDS = frozenset({'chorus', 'tuning', 'project_convert', 'mixdown', 'video', 'preparation'})
+VALID_KINDS: frozenset[str] = frozenset({'chorus', 'tuning', 'project_convert', 'mixdown', 'video', 'preparation'})
 
-KIND_ROUTES = {
+KIND_ROUTES: dict[str, str] = {
     'chorus': 'chorus',
     'tuning': 'tuning',
     'project_convert': 'project_convert',
@@ -151,7 +156,7 @@ KIND_ROUTES = {
     'preparation': 'processing',
 }
 
-KIND_LABELS = {
+KIND_LABELS: dict[str, str] = {
     'chorus': '修音工作台',
     'tuning': '校对与快速调教',
     'project_convert': '工程格式互转',
@@ -161,7 +166,7 @@ KIND_LABELS = {
 }
 
 
-def _read_raw(root: Path = DATA_ROOT) -> list[dict[str, Any]]:
+def _read_raw(root: str | Path = DATA_ROOT) -> list[dict[str, Any]]:
     items = load_ui_state(root).get('recent_songs')
     if items is None:
         legacy = legacy_reader.read_object(Path(root) / 'cache/recent-items.json')
@@ -192,7 +197,7 @@ def _read_raw(root: Path = DATA_ROOT) -> list[dict[str, Any]]:
 def list_recent(
     kind: str | None = None,
     *,
-    root: Path = DATA_ROOT,
+    root: str | Path = DATA_ROOT,
     prune_missing: bool = True,
 ) -> list[dict[str, Any]]:
     items = _read_raw(root)
@@ -212,7 +217,7 @@ def record_recent(
     *,
     title: str = '',
     fmt: str = '',
-    root: Path = DATA_ROOT,
+    root: str | Path = DATA_ROOT,
 ) -> list[dict[str, Any]]:
     norm_kind = str(kind or '').strip()
     if norm_kind not in VALID_KINDS:
@@ -239,7 +244,7 @@ def record_recent(
     return updated
 
 
-def clear_recent(root: Path = DATA_ROOT) -> None:
+def clear_recent(root: str | Path = DATA_ROOT) -> None:
     save_ui_state({'recent_songs': []}, root)
 
 

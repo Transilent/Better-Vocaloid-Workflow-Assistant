@@ -35,9 +35,11 @@ RequirementKind = Literal[
     'optional',
 ]
 
-_BLOCKING_STATES = frozenset({'missing', 'partial', 'damaged', 'incompatible', 'busy', 'error', 'unknown', 'checking'})
-_DAMAGED_STATES = frozenset({'damaged', 'incompatible', 'error'})
-_MISSING_STATES = frozenset({'missing', 'partial'})
+_BLOCKING_STATES: frozenset[str] = frozenset({
+    'missing', 'partial', 'damaged', 'incompatible', 'busy', 'error', 'unknown', 'checking',
+})
+_DAMAGED_STATES: frozenset[str] = frozenset({'damaged', 'incompatible', 'error'})
+_MISSING_STATES: frozenset[str] = frozenset({'missing', 'partial'})
 
 COMPONENT_METADATA: dict[str, dict[str, Any]] = {
     'ffmpeg': {
@@ -234,7 +236,7 @@ class CapabilityPlan:
         return tuple(dict.fromkeys(r.component_id for r in self.optional))
 
     def to_dict(self) -> dict[str, Any]:
-        actions = []
+        actions: list[dict[str, Any]] = []
         if self.install_ids:
             actions.append({'type': 'install', 'component_ids': list(self.install_ids)})
         return {
@@ -259,9 +261,9 @@ class CapabilityPlan:
 class CapabilityError(RuntimeError):
     """Raised when a workflow action cannot proceed due to missing/damaged components."""
 
-    error_code = 'capability_unavailable'
+    error_code: str = 'capability_unavailable'
 
-    def __init__(self, plan: CapabilityPlan, message: str = ''):
+    def __init__(self, plan: CapabilityPlan, message: str = '') -> None:
         self.plan = plan
         self.missing_ids = plan.missing_ids
         self.damaged_ids = plan.damaged_ids
@@ -280,8 +282,8 @@ class CapabilityError(RuntimeError):
 class CapabilityRegistry:
     """Pure capability dependency evaluator."""
 
-    def __init__(self, metadata: Mapping[str, Mapping[str, Any]] | None = None):
-        self._metadata = dict(COMPONENT_METADATA if metadata is None else metadata)
+    def __init__(self, metadata: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+        self._metadata: dict[str, Mapping[str, Any]] = dict(COMPONENT_METADATA if metadata is None else metadata)
 
     def describe(self, component_id: str) -> dict[str, Any]:
         info = self._metadata.get(component_id)
@@ -432,4 +434,4 @@ class CapabilityRegistry:
         return result
 
 
-DEFAULT_CAPABILITY_REGISTRY = CapabilityRegistry()
+DEFAULT_CAPABILITY_REGISTRY: CapabilityRegistry = CapabilityRegistry()

@@ -1,0 +1,20 @@
+{
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "basic",
+  "extraPaths": [
+    "src"
+  ],
+  "reportMissingImports": "none",
+  "reportMissingModuleSource": "none",
+  "include": [
+    "src/vwa/app/contracts.py",
+    "src/vwa/app/capability_registry.py",
+    "src/vwa/app/capability_inventory.py",
+    "src/vwa/formats/score_contract.py",
+    "src/vwa/formats/host_capabilities.py",
+    "src/vwa/formats/conversion_registry.py",
+    "src/vwa/state/project_state.py",
+    "src/vwa/state/task_contract.py",
+    "src/vwa/state/ui_state.py"
+  ]
+}

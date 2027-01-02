@@ -3,6 +3,9 @@
 The index is evidence about files, never permission to delete them. Request and
 producer receipts remain authoritative for inference and export cache reuse.
 """
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 import copy
 import hashlib
@@ -15,23 +18,31 @@ import re
 import stat as _stat
 import threading
 import time
+from typing import Any, TypeAlias
 from vwa.app.common import app_path, atomic_json, file_hash, locked, native_path, saved_path
-from vwa.formats.conversion_registry import EDITOR_PROJECT_SUFFIXES as _EDITOR_PROJECT_SUFFIXES
+from vwa.formats.conversion_registry import (
+    BINDABLE_PROJECT_SUFFIXES as _BINDABLE_PROJECT_SUFFIXES,
+    EDITOR_PROJECT_SUFFIXES as _EDITOR_PROJECT_SUFFIXES,
+    MIDI_SUFFIXES as _MIDI_SUFFIXES,
+    NATIVE_INSPECT_SUFFIXES as _NATIVE_INSPECT_SUFFIXES,
+)
 from vwa.state.project_state import read_preparation_status
 from vwa.app.vwa_io import (
     SidecarBusy, cached_file_hash, file_hash as _RAW_FILE_HASH,
 )
 from vwa.app.vwa_paths import is_link_reparse
 
-SCHEMA = 1
-STYLE_PROFILE_FILE = 'exports/style_profile.json'
-STYLE_PROFILE_SCHEMA = 1
-STYLE_PROFILE_CHANNELS = ('pitch', 'loudness', 'tension', 'breathiness', 'voicing')
+_PathLike: TypeAlias = str | Path
+_NATIVE_INSPECT_NON_SVP_USTX: frozenset[str] = _NATIVE_INSPECT_SUFFIXES - {'.svp', '.ustx'}
+SCHEMA: int = 1
+STYLE_PROFILE_FILE: str = 'exports/style_profile.json'
+STYLE_PROFILE_SCHEMA: int = 1
+STYLE_PROFILE_CHANNELS: tuple[str, ...] = ('pitch', 'loudness', 'tension', 'breathiness', 'voicing')
 _LOG = logging.getLogger(__name__)
-MAX_BYTES = 8 * 1024**2
-MAX_ENTRIES = 4096
-STAGES = ('metadata', 'download', 'audio', 'separation', 'midi', 'subtitles', 'exports')
-REQUIRED = {
+MAX_BYTES: int = 8 * 1024**2
+MAX_ENTRIES: int = 4096
+STAGES: tuple[str, ...] = ('metadata', 'download', 'audio', 'separation', 'midi', 'subtitles', 'exports')
+REQUIRED: dict[str, list[str]] = {
     'metadata': ['source-info.json', 'upstream-info.json', '发布简介草稿.txt'],
     'download': ['video/source.mp4', 'download-report.json'],
     'audio': ['audio/source.wav', 'cover.jpg', 'audio-info.json'],
@@ -42,7 +53,7 @@ REQUIRED = {
 }
 
 
-def requirements(key, request, *, job=None):
+def requirements(key: str, request: Mapping[str, Any], *, job: _PathLike | None = None) -> list[str]:
     if key == 'audio' and job is not None and request.get('source_kind') == 'bilibili':
         if _json(Path(job) / 'audio-info.json').get('cover_kind') == 'deferred':
             return ['audio/source.wav', 'audio-info.json']
@@ -82,7 +93,7 @@ class ContractError(ValueError):
     pass
 
 
-def _json(path, default=None):
+def _json(path: _PathLike, default: dict[str, Any] | None = None) -> dict[str, Any]:
     path = Path(path)
     io_path = Path(native_path(path))
     try:
@@ -102,16 +113,16 @@ def _json(path, default=None):
         raise ContractError('任务记录无法读取：' + path.name + '。请先检查文件。') from exc
 
 
-def _digest(value):
+def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                      separators=(',', ':')).encode('utf-8')).hexdigest()
 
 
-def _sha(value):
+def _sha(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch('[a-f0-9]{64}', value) is not None
 
 
-def _safe(path, boundary=None, *, _verified_dirs=None):
+def _safe(path: _PathLike, boundary: _PathLike | None = None, *, _verified_dirs: set[Path] | None = None) -> Path:
     path = Path(os.path.abspath(path))
     if boundary is not None:
         boundary = Path(os.path.abspath(boundary))
@@ -140,14 +151,15 @@ def _safe(path, boundary=None, *, _verified_dirs=None):
     return path
 
 
-def location(job, path):
+def location(job: _PathLike, path: _PathLike) -> dict[str, str]:
     job, path = Path(job).resolve(), _safe(path)
     if path.is_relative_to(job):
         return {'kind': 'task', 'path': path.relative_to(job).as_posix()}
     return {'kind': 'external', 'path': saved_path(path)}
 
 
-def resolve(job, entry, *, _job_root=None, _verified_dirs=None):
+def resolve(job: _PathLike, entry: Mapping[str, Any], *, _job_root: Path | None = None,
+            _verified_dirs: set[Path] | None = None) -> Path:
     loc = entry['location']
     if not isinstance(loc, dict) or not isinstance(loc.get('path'), str):
         raise ContractError('产物位置无效。')
@@ -164,18 +176,18 @@ def resolve(job, entry, *, _job_root=None, _verified_dirs=None):
     return _safe(app_path(name, resolve_links=False), _verified_dirs=_verified_dirs)
 
 
-def style_profile_path(job, name):
+def style_profile_path(job: _PathLike, name: str) -> Path:
     return resolve(job, {'location': {'kind': 'task', 'path': name}})
 
 
-def record_skipped_style_profile(job, reason):
+def record_skipped_style_profile(job: _PathLike, reason: str) -> None:
     path = style_profile_path(job, 'exports/report.json')
     report = _json(path)
     report['style_profile'] = {'status': 'skipped', 'reason': reason}
     atomic_json(path, report)
 
 
-def read_style_profile(job):
+def read_style_profile(job: _PathLike) -> dict[str, Any]:
     """Read an advertised snapshot and verify its recipe and job-local sources."""
     from vwa.tuning.preset_documents import STYLE_STRUCTURE_CONTRACT, validate_document
     from vwa.tuning.style_patch import MEASUREMENT_COUNTS, REFERENCE_MEASUREMENT, reference_measurement
@@ -192,7 +204,7 @@ def read_style_profile(job):
     audio_name, project_name = profile['audio_path'], profile['project_path']
     if (audio_name not in ('audio/lead.wav', 'audio/vocals.wav')
             or not isinstance(project_name, str) or not project_name.startswith('exports/')
-            or Path(project_name).suffix not in ('.svp', '.ustx', '.vpr', '.vsqx', '.acep', '.vprx', '.ufdata')):
+            or Path(project_name).suffix not in _NATIVE_INSPECT_SUFFIXES):
         return {}
     for key in ('audio', 'project'):
         source = style_profile_path(job, profile[key + '_path'])
@@ -221,7 +233,7 @@ def read_style_profile(job):
     return {**profile, 'recipe': recipe, 'evidence': evidence}
 
 
-def _is_unsafe_task_location(entry):
+def _is_unsafe_task_location(entry: Any) -> bool:
     if not isinstance(entry, dict):
         return False
     loc = entry.get('location')
@@ -235,7 +247,8 @@ def _is_unsafe_task_location(entry):
             or '\\' in name or ':' in name or name in ('.', ''))
 
 
-def read(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None):
+def read(job: _PathLike, *, _resolved_cache: dict[str, Path] | None = None,
+         _job_root: Path | None = None, _verified_dirs: set[Path] | None = None) -> dict[str, Any]:
     data = _json(Path(job) / 'artifacts.json', {'schema': SCHEMA, 'entries': {}, 'stages': {}})
     if data.get('schema') != SCHEMA:
         raise ContractError('产物清单版本不受支持，请升级助手后继续。')
@@ -277,7 +290,8 @@ def read(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None):
     return data
 
 
-def _validate_entry(job, key, entry, *, _job_root=None, _verified_dirs=None):
+def _validate_entry(job: _PathLike, key: Any, entry: Any, *, _job_root: Path | None = None,
+                    _verified_dirs: set[Path] | None = None) -> Path:
     if (not isinstance(entry, dict) or not isinstance(key, str) or not re.fullmatch('[a-f0-9]{32}', key)
             or not _sha(entry.get('sha256')) or not _sha(entry.get('revision')) or type(entry.get('bytes')) is not int
             or entry['bytes'] < 0 or entry.get('retention') not in ('source', 'result', 'reference', 'cache')
@@ -292,7 +306,8 @@ def _validate_entry(job, key, entry, *, _job_root=None, _verified_dirs=None):
     return resolved
 
 
-def _metadata(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None):
+def _metadata(job: _PathLike, *, _resolved_cache: dict[str, Path] | None = None,
+              _job_root: Path | None = None, _verified_dirs: set[Path] | None = None) -> dict[str, Any]:
     value = _json(Path(job) / 'task.json')
     if value.get('schema') not in (None, SCHEMA): raise ContractError('任务登记版本不受支持。')
     bindings = value.get('bindings', {})
@@ -321,7 +336,7 @@ def _metadata(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None)
 
 
 @contextmanager
-def _locked(job):
+def _locked(job: _PathLike) -> Iterator[None]:
     """Unified single job-state lock shared with project_state.py (independent of run.lock)."""
     from vwa.state.project_state import PROJECT_FILE, job_state_lock
 
@@ -335,14 +350,14 @@ def _locked(job):
             raise ContractError('任务文件记录正在使用，请稍后重试。') from error
 
 
-def _write(job, data):
+def _write(job: _PathLike, data: dict[str, Any]) -> None:
     data['updated_at'] = time.time()
     if len(data['entries']) > MAX_ENTRIES:
         raise ContractError('产物条目过多，请另建任务。')
     atomic_json(Path(job) / 'artifacts.json', data)
 
 
-def legacy_voice_vsqx(entry):
+def legacy_voice_vsqx(entry: Mapping[str, Any]) -> bool:
     """Match only the old automatically published, unvoiced backend scratch."""
     location = entry.get('location') or {}
     return (entry.get('producer') == 'midi' and entry.get('role') == 'editor_project'
@@ -350,14 +365,15 @@ def legacy_voice_vsqx(entry):
                 'midi/vocals.vsqx', 'midi/lead/lead.vsqx', 'midi/backing/backing.vsqx'))
 
 
-def _dependencies(data, producers):
+def _dependencies(data: Mapping[str, Any], producers: Iterable[str]) -> list[dict[str, Any]]:
     return [{'id': key, 'revision': entry['revision']} for key, entry in data['entries'].items()
             if entry['producer'] in producers and entry.get('active', True)
             and entry['role'] not in ('report', 'description_draft', 'publication_asset')
             and not legacy_voice_vsqx(entry)]
 
 
-def _entry(job, path, role, producer, *, expected=None, signature=None, retention='result', check=None):
+def _entry(job: _PathLike, path: _PathLike, role: str, producer: str, *, expected: str | None = None,
+           signature: Any = None, retention: str = 'result', check: Callable[[], Any] | None = None) -> tuple[str, dict[str, Any]]:
     path = _safe(path)
     if producer in STAGES and not path.is_relative_to(Path(job).resolve()):
         raise ContractError('自动产物必须位于任务目录内。')
@@ -366,7 +382,7 @@ def _entry(job, path, role, producer, *, expected=None, signature=None, retentio
         raise FileNotFoundError(str(path))
     before = path.stat() if exists else None
     digest = expected or (file_hash(path, check=check) if check is not None else file_hash(path))
-    if expected is None:
+    if expected is None and before is not None:
         after = path.stat()
         if before.st_size != after.st_size:
             # Retry once if the file was still finishing a write; ignore benign mtime touches.
@@ -385,7 +401,9 @@ def _entry(job, path, role, producer, *, expected=None, signature=None, retentio
     return key, row
 
 
-def register(job, specs, producer, *, signature=None, replace=True, parents=None, state=None, links=()):
+def register(job: _PathLike, specs: Iterable[Mapping[str, Any]], producer: str, *, signature: Any = None,
+             replace: bool = True, parents: Iterable[str] | None = None, state: str | None = None,
+             links: Iterable[str] = ()) -> list[str]:
     """Commit producer evidence. Never learn a new hash merely by inspecting a file."""
     job = Path(job).resolve()
     known = read(job)['entries'] if not replace else {}
@@ -413,7 +431,7 @@ def register(job, specs, producer, *, signature=None, replace=True, parents=None
     return keys
 
 
-def begin_stage(job, stage):
+def begin_stage(job: _PathLike, stage: str) -> None:
     if stage not in STAGES:
         raise ContractError('未知处理阶段。')
     affected = {stage}
@@ -429,7 +447,7 @@ def begin_stage(job, stage):
         _write(job, data)
 
 
-def fail_stage(job, stage, state, error):
+def fail_stage(job: _PathLike, stage: str, state: str, error: Any) -> None:
     if stage not in STAGES:
         return
     with _locked(job):
@@ -438,11 +456,11 @@ def fail_stage(job, stage, state, error):
         _write(job, data)
 
 
-def _role(name):
+def _role(name: str) -> str:
     if name in ('source-info.json', 'upstream-info.json'): return 'source_metadata'
     if name == '发布简介草稿.txt': return 'description_draft'
     suffix = Path(name).suffix.lower()
-    if suffix in ('.mid', '.midi'): return 'midi'
+    if suffix in _MIDI_SUFFIXES: return 'midi'
     if suffix in _EDITOR_PROJECT_SUFFIXES: return 'editor_project'
     if name.endswith('.pitch.npz'): return 'absolute_pitch'
     if suffix in ('.wav', '.mp3', '.flac', '.ogg'): return 'audio'
@@ -452,7 +470,8 @@ def _role(name):
     return 'report'
 
 
-def index_stage(job, stage, files=(), *, receipt=None, replace=False):
+def index_stage(job: _PathLike, stage: str, files: Iterable[str] = (), *,
+                receipt: Mapping[str, Any] | None = None, replace: bool = False) -> list[str]:
     expected = dict((receipt or {}).get('sha256', {}))
     if stage == 'midi':
         report = _json(Path(job) / 'midi/report.json')
@@ -480,7 +499,7 @@ def index_stage(job, stage, files=(), *, receipt=None, replace=False):
                     replace=replace, state='ready')
 
 
-def index_voice(job, voice, *, replace=False):
+def index_voice(job: _PathLike, voice: str, *, replace: bool = False) -> list[str]:
     folder = Path(job) / 'midi' / ('' if voice == 'vocals' else voice)
     report = _json(folder / 'report.json')
     hashes = {**report.get('native_sha256', {}), **report.get('output_sha256', {})}
@@ -493,7 +512,7 @@ def index_voice(job, voice, *, replace=False):
     return register(job, specs, 'midi', signature=report.get('input_signature'), replace=replace)
 
 
-def retire_exports(job, files):
+def retire_exports(job: _PathLike, files: Iterable[str]) -> None:
     """Deactivate superseded export records while preserving their files."""
     names = set(files)
     for name in names:
@@ -511,7 +530,7 @@ def retire_exports(job, files):
             _write(job, data)
 
 
-def index_export(job, item, *, replace=False):
+def index_export(job: _PathLike, item: Mapping[str, Any], *, replace: bool = False) -> list[str]:
     if item.get('kind') == 'clean_base':
         return []
     if item.get('active') is False:
@@ -531,7 +550,7 @@ def index_export(job, item, *, replace=False):
                     'exports', signature=item.get('input_signature'), replace=replace, parents=parents, links=links)
 
 
-def _project_audio_paths(path):
+def _project_audio_paths(path: Path) -> list[Path]:
     if path.suffix.lower() == '.vprx':
         return []  # Backing tracks are embedded in the project archive.
     if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
@@ -560,7 +579,7 @@ def _project_audio_paths(path):
     return sorted(result)
 
 
-def _index_project_audio(job, path, *, accept):
+def _index_project_audio(job: _PathLike, path: Path, *, accept: bool) -> list[str]:
     known = read(job)['entries']
     specs = []
     for audio in _project_audio_paths(path):
@@ -572,7 +591,7 @@ def _index_project_audio(job, path, *, accept):
     return register(job, specs, 'project_reference', replace=accept, parents=()) if specs else []
 
 
-def reconcile(job):
+def reconcile(job: _PathLike) -> dict[str, Any]:
     """Migrate known producer receipts, including successfully committed partial outputs."""
     job = Path(job).resolve()
     read(job)  # Refuse an unsupported/corrupt index before writing anything.
@@ -635,7 +654,7 @@ def reconcile(job):
     return read(job)
 
 
-def rebuild(job):
+def rebuild(job: _PathLike) -> Path | None:
     """Explicit recovery: preserve the old index and rebuild from producer evidence."""
     job = Path(job).resolve()
     if locked(job): raise ContractError('任务正在运行，暂不能重建清单。')
@@ -652,7 +671,8 @@ def rebuild(job):
     return backup if backup.exists() else None
 
 
-def inspect(job, *, verify=True, check=None, artifact_ids=None, publication_platform=None):
+def inspect(job: _PathLike, *, verify: bool = True, check: Callable[[], Any] | None = None,
+            artifact_ids: Iterable[str] | None = None, publication_platform: str | None = None) -> list[dict[str, Any]]:
     resolved_cache: dict[str, Path] = {}
     data = read(job, _resolved_cache=resolved_cache)
     entries = data['entries']
@@ -735,7 +755,7 @@ def inspect(job, *, verify=True, check=None, artifact_ids=None, publication_plat
              'path': str(resolved_cache.get(key) or resolve(job, data['entries'][key]))} for key, value in results.items()]
 
 
-def _probe_ffmpeg_audio_readable(path):
+def _probe_ffmpeg_audio_readable(path: Path) -> None:
     """Verify any FFmpeg-readable audio container has a non-empty audio stream."""
     import subprocess
     from vwa.app.common import load_config, resolve_tools
@@ -745,7 +765,7 @@ def _probe_ffmpeg_audio_readable(path):
     if not ffmpeg or not Path(ffmpeg).is_file():
         raise ContractError('Mixdown 音频格式需要 FFmpeg 读取，但未找到可用 FFmpeg。')
     ffprobe = Path(ffmpeg).with_name('ffprobe.exe' if os.name == 'nt' else 'ffprobe')
-    kwargs = {'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE}
+    kwargs: dict[str, Any] = {'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE}
     if os.name == 'nt':
         kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     if ffprobe.is_file():
@@ -767,8 +787,10 @@ def _probe_ffmpeg_audio_readable(path):
         raise ContractError('Mixdown 音频无法读取或不含有效音轨。')
 
 
-def bind(job, kind, path, *, validate=True, dependencies=None, expected_sha256=None,
-         video_source=None, check=None, only_unbound=False):
+def bind(job: _PathLike, kind: str, path: _PathLike, *, validate: bool = True,
+         dependencies: Sequence[Mapping[str, Any]] | None = None, expected_sha256: str | None = None,
+         video_source: Mapping[str, Any] | None = None, check: Callable[[], Any] | None = None,
+         only_unbound: bool = False) -> str:
     """Explicitly accept a user's completed file without changing automatic outputs."""
     if kind not in ('project', 'mixdown', 'video'):
         raise ContractError('未知人工产物类型。')
@@ -800,14 +822,14 @@ def bind(job, kind, path, *, validate=True, dependencies=None, expected_sha256=N
             if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
             from vwa.formats.project_io import project_data
             project_data(path)
-        elif path.suffix.lower() in ('.vpr', '.vprx', '.vsqx', '.acep', '.ufdata'):
+        elif path.suffix.lower() in _NATIVE_INSPECT_NON_SVP_USTX:
             from vwa.formats.project_io import inspect_project
             inspect_project(path)
         elif path.suffix.lower() == '.ustx':
             if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
             from vwa.formats.project_io import read_ustx
             read_ustx(path)
-        elif path.suffix.lower() in _EDITOR_PROJECT_SUFFIXES or path.suffix.lower() in ('.mid', '.midi', '.mxl', '.musicxml'):
+        elif path.suffix.lower() in _BINDABLE_PROJECT_SUFFIXES:
             if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
         else:
             raise ContractError('请选择受支持的虚拟歌手工程文件。')
@@ -869,14 +891,14 @@ def bind(job, kind, path, *, validate=True, dependencies=None, expected_sha256=N
     return key
 
 
-def update_metadata(job, **values):
+def update_metadata(job: _PathLike, **values: Any) -> None:
     with _locked(job):
         meta = _metadata(job)
         meta.update(values)
         atomic_json(Path(job) / 'task.json', meta)
 
 
-def unbind(job, kind):
+def unbind(job: _PathLike, kind: str) -> None:
     if kind not in ('project', 'mixdown', 'video'): raise ContractError('未知人工产物类型。')
     with _locked(job):
         data, meta = read(job), _metadata(job)
@@ -890,7 +912,7 @@ def unbind(job, kind):
         _write(job, data)
 
 
-def register_calibration(job, request):
+def register_calibration(job: _PathLike, request: Mapping[str, Any]) -> None:
     specs = []
     profile = request.get('reference_calibration')
     if profile:
@@ -908,7 +930,7 @@ def register_calibration(job, request):
         register(job, specs, 'calibration', replace=False)
 
 
-def register_session(session):
+def register_session(session: _PathLike) -> None:
     """Link an SV render handoff to its actual source task, when one exists."""
     session = Path(session).resolve()
     spec = _json(session)
@@ -930,7 +952,8 @@ def register_session(session):
         _write(job, data)
 
 
-def selected(job, kind, *, verify=True, rows=None):
+def selected(job: _PathLike, kind: str, *, verify: bool = True,
+             rows: Sequence[Mapping[str, Any]] | None = None) -> Path | None:
     binding = _metadata(job).get('bindings', {}).get(kind)
     if not binding: return None
     entries = inspect(job, verify=verify) if rows is None else rows
@@ -940,7 +963,7 @@ def selected(job, kind, *, verify=True, rows=None):
     return Path(row['path'])
 
 
-def _midi_artifacts_complete(job, request, rows):
+def _midi_artifacts_complete(job: _PathLike, request: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> bool:
     """Check stage requirements instead of accepting any one MIDI file."""
     root = Path(job).resolve()
     expected = {root / name for name in requirements('midi', request)}
@@ -948,7 +971,7 @@ def _midi_artifacts_complete(job, request, rows):
     return bool(expected) and all(states.get(path) in ('verified', 'unchecked') for path in expected)
 
 
-def handoff(job, *, verify=False, rows=None):
+def handoff(job: _PathLike, *, verify: bool = False, rows: Sequence[Mapping[str, Any]] | None = None) -> str:
     status = read_preparation_status(job)
     state = status.get('state', 'ready')
     if state == 'running':
@@ -985,7 +1008,9 @@ def handoff(job, *, verify=False, rows=None):
     return 'ready'
 
 
-def register_publication(job, bundle, *, expected_video=None, new_video_binding=None, check=None):
+def register_publication(job: _PathLike, bundle: _PathLike, *, expected_video: Mapping[str, Any] | None = None,
+                         new_video_binding: tuple[str, str] | None = None,
+                         check: Callable[[], Any] | None = None) -> dict[str, dict[str, Any]]:
     job = Path(job).resolve()
     bundle = _safe(bundle)
     manifest = _json(bundle / 'manifest.json')
@@ -1081,7 +1106,7 @@ def register_publication(job, bundle, *, expected_video=None, new_video_binding=
             'bundle': {'id': key, **entry, 'path': str(bundle / 'manifest.json'), 'state': 'verified'}}
 
 
-def publication_state(bundle, platform, state):
+def publication_state(bundle: _PathLike, platform: str, state: str) -> None:
     """Mirror upload assistance only. A website's final publish remains human controlled."""
     manifest = _json(Path(bundle) / 'manifest.json')
     if not manifest.get('source_job'): return
@@ -1097,7 +1122,8 @@ def publication_state(bundle, platform, state):
         atomic_json(job / 'task.json', meta)
 
 
-def protected_references(jobs, *, check=None):
+def protected_references(jobs: Iterable[_PathLike], *,
+                         check: Callable[[], Any] | None = None) -> list[tuple[Path, Path, str]]:
     """Keep known references and protect the directory of an unreadable job."""
     result = []
     for job in jobs:
@@ -1113,7 +1139,7 @@ def protected_references(jobs, *, check=None):
     return result
 
 
-def _protected_for_job(job, result):
+def _protected_for_job(job: Path, result: list[tuple[Path, Path, str]]) -> None:
     resolved, verified = {}, set()
     context = {'_job_root': job, '_verified_dirs': verified}
     data = read(job, _resolved_cache=resolved, **context)

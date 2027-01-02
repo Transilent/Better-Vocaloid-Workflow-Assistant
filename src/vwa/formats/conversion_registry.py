@@ -1,6 +1,12 @@
 """One format catalog for preflight and the isolated LibreSVIP worker."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from importlib import import_module
+from pathlib import Path
+from typing import Any
+
+from vwa.app.contracts import FormatGroup
 
 
 @dataclass(frozen=True)
@@ -9,7 +15,7 @@ class FormatSpec:
     label: str
     short_label: str
     extensions: tuple[str, ...]
-    group: str  # 'core' | 'extended' | 'lyrics'
+    group: FormatGroup
     can_read: bool
     can_write: bool
     supports_pitch: bool
@@ -163,13 +169,20 @@ SPECS_BY_ID: dict[str, FormatSpec] = {spec.id: spec for spec in FORMAT_SPECS}
 EXTENSION_TO_FORMAT: dict[str, str] = {
     ext: spec.id for spec in FORMAT_SPECS for ext in spec.extensions
 }
-READABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_read)
-WRITABLE_FORMATS = tuple(spec for spec in FORMAT_SPECS if spec.can_write)
-NATIVE_INSPECT_FORMATS = frozenset(('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep', 'ufdata'))
+READABLE_FORMATS: tuple[FormatSpec, ...] = tuple(spec for spec in FORMAT_SPECS if spec.can_read)
+WRITABLE_FORMATS: tuple[FormatSpec, ...] = tuple(spec for spec in FORMAT_SPECS if spec.can_write)
+NATIVE_INSPECT_FORMATS: frozenset[str] = frozenset(('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep', 'ufdata'))
+NATIVE_INSPECT_SUFFIXES: frozenset[str] = frozenset(
+    ext for fmt in NATIVE_INSPECT_FORMATS for ext in SPECS_BY_ID[fmt].extensions
+)
+MIDI_SUFFIXES: frozenset[str] = frozenset(SPECS_BY_ID['mid'].extensions)
+EXTENDED_PROJECT_SUFFIXES: frozenset[str] = frozenset(
+    ext for spec in FORMAT_SPECS if spec.group == 'extended' for ext in spec.extensions if ext != '.xml'
+)
 
 # Single source of truth for exportable singing-synth / score project formats.
 # Downstream modules (project_io, task_contract, project_state, preset_documents,
-# quick_results, quick_history) derive their format/suffix sets from these constants.
+# quick_results, quick_history, ui_state) derive their format/suffix sets from these constants.
 PROJECT_FORMATS: tuple[str, ...] = (
     'ustx', 'vsqx', 'svp', 'vpr', 'vprx', 'acep', 'ufdata', 'mid',
     'ust', 'svip', 'ccs', 'ds', 'dspx', 'tlpx', 'tlp', 'musicxml',
@@ -179,6 +192,9 @@ PROJECT_PRIMARY_SUFFIXES: frozenset[str] = frozenset(
 )
 EDITOR_PROJECT_SUFFIXES: frozenset[str] = frozenset(
     SPECS_BY_ID[fmt].extensions[0] for fmt in PROJECT_FORMATS if fmt != 'mid'
+)
+BINDABLE_PROJECT_SUFFIXES: frozenset[str] = frozenset(
+    ext for fmt in PROJECT_FORMATS for ext in SPECS_BY_ID[fmt].extensions if ext != '.xml'
 )
 
 CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
@@ -199,11 +215,12 @@ CONVERTER_REGISTRY: dict[str, tuple[str, str]] = {
     'musicxml': ('libresvip.plugins.musicxml.musicxml_converter', 'MusicXMLConverter'),
 }
 
-def export_runtime(root):
+
+def export_runtime(root: str | Path) -> Path | None:
     from vwa.app.vwa_paths import export_runtime_dir
     return export_runtime_dir(root, required='libresvip/__init__.py')
 
 
-def converter_class(format_id):
+def converter_class(format_id: str) -> type[Any]:
     module, name = CONVERTER_REGISTRY[format_id]
     return getattr(import_module(module), name)

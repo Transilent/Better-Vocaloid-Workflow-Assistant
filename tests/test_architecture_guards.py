@@ -292,7 +292,7 @@ OVERSIZED_SOURCE_CEILINGS = {
     'vwa/mixdown/mixdown_bus.py': 1900,
     'vwa/mixdown/mixdown_realtime_service.py': 1250,
     'vwa/mixdown/mixdown_workspace_state.py': 1300,
-    'vwa/preparation/pipeline.py': 2250,
+    'vwa/preparation/pipeline.py': 1150,
     'vwa/state/preset_store.py': 1800,
     'vwa/state/song_whitebox_ops.py': 1050,
     'vwa/state/task_contract.py': 1200,
@@ -305,7 +305,7 @@ OVERSIZED_SOURCE_CEILINGS = {
     'vwa/ui/quick_bridge_tasks.py': 1300,
     'vwa/ui/quick_chorus.py': 1400,
     'vwa/ui/quick_chorus_edits.py': 1700,
-    'vwa/ui/quick_delivery.py': 1750,
+    'vwa/ui/quick_delivery.py': 1700,
     'vwa/ui/quick_mixdown.py': 1400,
     'vwa/ui/quick_support.py': 2100,
     'vwa/ui/quick_tuning.py': 2150,
@@ -442,33 +442,11 @@ _QML_NUMERIC_RADIUS_RE = re.compile(
     r'\bradius\s*:\s*(?!0(?:\.0+)?(?:\s*(?:[;\n\r}]|$)))\d+(?:\.\d+)?\s*(?=[;\n\r}]|$)'
 )
 
-# Frozen non-core QML design-token exceptions (excluding core/ and VwaTheme/).
-# Ceilings only move downward; use VwaTheme semantic colors and VwaTheme.radius* tokens.
-QML_HEX_COLOR_CEILINGS = {
-    'ChorusPitchLane.qml': 2,
-    'TuningEmptyLauncher.qml': 7,
-    'TuningPhraseDirectory.qml': 2,
-    'UiCheckBox.qml': 2,
-    'VwaControls/Slider.qml': 2,
-    'YearRecapDialog.qml': 2,
-}
+# Non-core QML design-token exceptions (excluding core/ and VwaTheme/) are locked at 0.
+# Bind VwaTheme semantic colors and VwaTheme.radius* tokens (or 0 / width / 2 expressions).
+QML_HEX_COLOR_CEILINGS: dict[str, int] = {}
 
-QML_NUMERIC_RADIUS_CEILINGS = {
-    'ChorusCanvas.qml': 1,
-    'ChorusPitchLane.qml': 2,
-    'ChorusTimeline.qml': 2,
-    'MixdownInspectorPane.qml': 1,
-    'MixdownMeter.qml': 1,
-    'MixdownTrackDeck.qml': 1,
-    'ShellActivityIsland.qml': 1,
-    'ShellTopBar.qml': 1,
-    'SongHubPopover.qml': 1,
-    'TuningArrangement.qml': 1,
-    'TuningPhraseDirectory.qml': 1,
-    'TuningTimeline.qml': 6,
-    'UiToastStack.qml': 1,
-    'YearRecapDialog.qml': 2,
-}
+QML_NUMERIC_RADIUS_CEILINGS: dict[str, int] = {}
 
 
 def _strip_qml_comments(text: str) -> str:

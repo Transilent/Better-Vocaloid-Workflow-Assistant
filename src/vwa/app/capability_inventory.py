@@ -1,22 +1,22 @@
 """Physical inventory adapters projecting disk/UI component states into ComponentHealth."""
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, cast
 
-from vwa.app.capability_registry import COMPONENT_METADATA, ComponentHealth
+from vwa.app.capability_registry import COMPONENT_METADATA, ComponentHealth, ComponentState
 
-_VALID_STATES = frozenset({
+_VALID_STATES: frozenset[str] = frozenset({
     'unknown', 'checking', 'ready', 'missing', 'partial',
     'damaged', 'incompatible', 'busy', 'error',
 })
 
 
-def _normalize_state(value: Any) -> str:
+def _normalize_state(value: Any) -> ComponentState:
     text = str(value or '').strip().lower()
     if text == 'not_installed':
         return 'missing'
     if text in _VALID_STATES:
-        return text
+        return cast(ComponentState, text)
     return 'unknown'
 
 
@@ -62,7 +62,7 @@ def inventory_from_rows(
         missing_bytes = dl if dl > 0 else max(0, req - inst)
         result[cid] = ComponentHealth(
             component_id=cid,
-            state=state,  # type: ignore[arg-type]
+            state=state,
             verification='metadata',
             installed_bytes=max(0, inst),
             missing_bytes=max(0, missing_bytes),
@@ -81,7 +81,7 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
         ready = bool(st.get('ready'))
         return ComponentHealth(
             component_id=component_id,
-            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
+            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),
             missing_bytes=0 if ready else int(st.get('download_bytes') or 0),
             reserve_bytes=int(st.get('install_bytes') or st.get('download_bytes') or 0),
             can_install=True,
@@ -92,7 +92,7 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
         ready = bool(st.get('ready') or st.get('installed_precisions'))
         return ComponentHealth(
             component_id=component_id,
-            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
+            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),
             missing_bytes=0 if ready else int(st.get('download_bytes') or 0),
             reserve_bytes=int(st.get('install_bytes') or st.get('download_bytes') or 0),
             can_install=True,
@@ -104,10 +104,12 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
         if not installed and st.get('ready_runtime'):
             installed.add(st['ready_runtime'])
         ready = ('cuda' in installed) or (requested_roformer_device != 'cuda' and 'cpu' in installed)
-        state = 'ready' if ready else ('incompatible' if installed else _normalize_state(st.get('state') or 'missing'))
+        state: ComponentState = (
+            'ready' if ready else ('incompatible' if installed else _normalize_state(st.get('state') or 'missing'))
+        )
         return ComponentHealth(
             component_id=component_id,
-            state=state,  # type: ignore[arg-type]
+            state=state,
             missing_bytes=0 if ready else int(st.get('download_bytes') or 0),
             reserve_bytes=int(st.get('required_bytes') or 0),
             can_install=True,
@@ -120,7 +122,7 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
         state = 'ready' if ready else _normalize_state(st.get('state') or 'missing')
         return ComponentHealth(
             component_id=component_id,
-            state=state,  # type: ignore[arg-type]
+            state=state,
             installed_bytes=int(st.get('complete_bytes') or 0),
             missing_bytes=0 if ready else max(0, int(st.get('bytes') or 0) - int(st.get('complete_bytes') or 0)),
             reserve_bytes=int(st.get('bytes') or 0),
@@ -132,7 +134,7 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
         ready = bool(st.get('ready'))
         return ComponentHealth(
             component_id=component_id,
-            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
+            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),
             can_install=True,
         )
     if component_id == 'dereverb_foxjoy':
@@ -141,16 +143,19 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
         ready = bool(st.get('ready'))
         return ComponentHealth(
             component_id=component_id,
-            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
+            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),
             can_install=True,
         )
     if component_id == 'jizura_pv':
         from vwa.delivery import jizura_studio
-        st = jizura_studio.status()
+        st = jizura_studio.jizura_status()
         ready = bool(st.get('ready'))
         return ComponentHealth(
             component_id=component_id,
-            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
+            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),
+            installed_bytes=int(st.get('installed_bytes') or 0),
+            missing_bytes=0 if ready else int(st.get('download_bytes') or 0),
+            reserve_bytes=int(st.get('download_bytes') or 0),
             can_install=True,
         )
     if component_id in ('pv_jianying', 'pv_midivisualizer'):
@@ -159,7 +164,7 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
         ready = bool(st.get('ready'))
         return ComponentHealth(
             component_id=component_id,
-            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
+            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),
             can_install=True,
         )
 

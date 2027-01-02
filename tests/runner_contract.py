@@ -196,6 +196,7 @@ def assert_ci_workflow_guardrails(root):
         'tools\\build_setup.ps1',
         'python -B tools/build_windows_launcher.py',
         'ruff check src tools tests',
+        'pyrightconfig.contracts.json',
         'tests/run_tests.py --ci-l0',
         'cmake -S src/native',
         'ctest --test-dir',

@@ -351,13 +351,24 @@
       "id": "architecture.static_quality_ratchets",
       "area": ["architecture", "ui", "quality"],
       "severity": "must",
-      "rule": "Application code MUST have zero bare excepts or silent except Exception: pass/continue/return <literal> handlers, obey the two-tier file-size ratchet (<=1000 lines new .py, <=800 lines new .qml, downward-only grandfathered ceilings), and hold downward-only ceilings on cross-object private attribute access and non-core QML hardcoded #hex/numeric radius literals.",
+      "rule": "Application code MUST have zero bare excepts or silent except Exception: pass/continue/return <literal> handlers, obey the two-tier file-size ratchet (<=1000 lines new .py, <=800 lines new .qml, downward-only grandfathered ceilings), and hold downward-only ceilings on cross-object private attribute access and zero non-core QML hardcoded #hex/numeric radius literals.",
       "anchor": "tests/test_architecture_guards.py",
       "guard": [
         "tests/test_architecture_guards.py::test_no_silent_except_exception",
         "tests/test_architecture_guards.py::test_file_size_ratchet",
         "tests/test_architecture_guards.py::test_cross_object_private_attr_ratchet",
         "tests/test_architecture_guards.py::test_qml_design_token_ratchet"
+      ]
+    },
+    {
+      "id": "architecture.core_boundary_contracts",
+      "area": ["architecture", "formats", "state"],
+      "severity": "must",
+      "rule": "Core extension seams (capabilities, score formats/adapters, separation engines, diagnostics, PV export targets) MUST preserve typed Protocol/TypedDict contracts in src/vwa/app/contracts.py and pass incremental Pyright checking via pyrightconfig.contracts.json with zero errors.",
+      "anchor": "src/vwa/app/contracts.py",
+      "guard": [
+        "tests/test_core_contracts.py::CoreContractsTests.test_contracts_module_is_pure_leaf_and_concise",
+        "tests/test_core_contracts.py::CoreContractsTests.test_live_format_specs_and_adapters_satisfy_protocols"
       ]
     }
   ]

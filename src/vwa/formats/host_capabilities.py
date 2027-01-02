@@ -1,19 +1,35 @@
 """Reference expression capabilities of VWA's native writers."""
+from __future__ import annotations
+
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
-FEATURES = ('loudness', 'tension', 'breathiness', 'voicing', 'mouthOpening', 'falsetto',
-            'phoneme_timing', 'auto_breath', 'vocal_modes')
-_OPTIONS = {'loudness': 'dynamics', 'mouthOpening': 'mouth_opening'}
-NATIVE_DYNAMICS = {'vpr': 'dynamics', 'vprx': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy'}
-NATIVE_TIMBRE = {'vpr': ('breathiness',), 'vsqx': ('breathiness',),
-                 'ustx': ('tension', 'breathiness', 'voicing'),
-                 'acep': ('tension', 'breathiness', 'falsetto')}
-USTX_REFERENCE_CHANNELS = {'dynamics': 'dyn', 'tension': 'tenc', 'breathiness': 'brec',
-                           'voicing': 'voic', 'energy': 'ene', 'phoneme_timing': 'velc'}
-_SVP_DIRECT = {'loudness': 'loudness', 'tension': 'tension', 'breathiness': 'breathiness',
-               'voicing': 'voicing', 'phoneme_timing': 'dur/strength', 'auto_breath': 'br'}
-_SCORE_ONLY = {'tlpx', 'tlp', 'ufdata', 'midi', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml'}
+FEATURES: tuple[str, ...] = (
+    'loudness', 'tension', 'breathiness', 'voicing', 'mouthOpening', 'falsetto',
+    'phoneme_timing', 'auto_breath', 'vocal_modes',
+)
+_OPTIONS: dict[str, str] = {'loudness': 'dynamics', 'mouthOpening': 'mouth_opening'}
+NATIVE_DYNAMICS: dict[str, str] = {
+    'vpr': 'dynamics', 'vprx': 'dynamics', 'vsqx': 'dynamics', 'ustx': 'dyn', 'acep': 'energy',
+}
+NATIVE_TIMBRE: dict[str, tuple[str, ...]] = {
+    'vpr': ('breathiness',),
+    'vsqx': ('breathiness',),
+    'ustx': ('tension', 'breathiness', 'voicing'),
+    'acep': ('tension', 'breathiness', 'falsetto'),
+}
+USTX_REFERENCE_CHANNELS: dict[str, str] = {
+    'dynamics': 'dyn', 'tension': 'tenc', 'breathiness': 'brec',
+    'voicing': 'voic', 'energy': 'ene', 'phoneme_timing': 'velc',
+}
+_SVP_DIRECT: dict[str, str] = {
+    'loudness': 'loudness', 'tension': 'tension', 'breathiness': 'breathiness',
+    'voicing': 'voicing', 'phoneme_timing': 'dur/strength', 'auto_breath': 'br',
+}
+_SCORE_ONLY: frozenset[str] = frozenset({
+    'tlpx', 'tlp', 'ufdata', 'midi', 'mid', 'ust', 'svip', 'ccs', 'ds', 'dspx', 'musicxml',
+})
 
 
 @dataclass(frozen=True)
@@ -38,27 +54,32 @@ class HostCapabilities:
     acep_container: str | None = None
     writable_container: bool | None = None
     min_native_tick: int = 1
-    available_takes: tuple = ()
+    available_takes: tuple[Any, ...] = ()
 
-    def note_field_status(self, key, status):
+    def note_field_status(self, key: str, status: str) -> str:
         if self.writable_container is False:
             return 'unsupported'
         feature = self.features.get(key)
         return feature.status if feature else status
 
 
-def requested_expression(options):
+def requested_expression(options: Mapping[str, Any]) -> dict[str, bool]:
     return {name: bool(options.get('reference_' + _OPTIONS.get(name, name))) for name in FEATURES}
 
 
-def _mapping(value):
+def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _svp_declarations(data, tracks):
-    modes = set()
-    library = {group['uuid']: group for group in data.get('library') or []
-               if isinstance(group, dict) and group.get('uuid')}
+def _svp_declarations(
+    data: Mapping[str, Any],
+    tracks: list[dict[str, Any]],
+) -> tuple[bool, tuple[str, ...]]:
+    modes: set[str] = set()
+    library: dict[str, dict[str, Any]] = {
+        group['uuid']: group for group in data.get('library') or []
+        if isinstance(group, dict) and group.get('uuid')
+    }
     has_pitch = 'pitchControls' in data
     for track in tracks:
         main = _mapping(track.get('mainRef'))
@@ -74,35 +95,46 @@ def _svp_declarations(data, tracks):
                     name = key.get('name') if isinstance(key, dict) else key
                     if isinstance(name, str) and name.strip():
                         modes.add(name)
-            if group := library.get(ref.get('groupID')):
+            group_id = ref.get('groupID')
+            if isinstance(group_id, str) and (group := library.get(group_id)):
                 groups.append(group)
         for group in groups:
             has_pitch |= 'pitchControls' in group
-            modes.update(_mapping(group.get('vocalModes')))
+            modes.update(k for k in _mapping(group.get('vocalModes')) if isinstance(k, str))
             modes.update(key.removeprefix('vocalMode_') for key in _mapping(group.get('parameters'))
                          if isinstance(key, str) and key.startswith('vocalMode_'))
     return has_pitch, tuple(sorted(mode for mode in modes if isinstance(mode, str) and mode.strip()))
 
 
-def inspect_project_capabilities(data, fmt, *, track_index=None, sv2_native=None):
+def inspect_project_capabilities(
+    data: Any,
+    fmt: str,
+    *,
+    track_index: int | None = None,
+    sv2_native: bool | None = None,
+) -> HostCapabilities:
     fmt = fmt.lower().lstrip('.')
-    data = _mapping(data)
-    tracks = [row for i, row in enumerate(data.get('tracks') or []) if isinstance(row, dict)
+    doc = _mapping(data)
+    tracks = [row for i, row in enumerate(doc.get('tracks') or []) if isinstance(row, dict)
               and (track_index is None or i == track_index)]
     variant = fmt
-    version = None
-    modes = expressions = colors = ()
+    version: Any = None
+    modes: tuple[str, ...] = ()
+    expressions: tuple[str, ...] = ()
+    colors: tuple[str, ...] = ()
     reason = 'pitch_or_notes_only' if fmt in _SCORE_ONLY else 'no_native_mapping'
-    features = dict.fromkeys(FEATURES, FeatureCapability('unsupported', reason=reason))
+    features: dict[str, FeatureCapability] = {
+        name: FeatureCapability('unsupported', reason=reason) for name in FEATURES
+    }
     if fmt in NATIVE_DYNAMICS:
         features['loudness'] = FeatureCapability('direct', NATIVE_DYNAMICS[fmt])
         for key in NATIVE_TIMBRE.get(fmt, ()):
             features[key] = FeatureCapability('direct', USTX_REFERENCE_CHANNELS[key] if fmt == 'ustx' else key)
     if fmt == 'svp':
         features.update({key: FeatureCapability('direct', value) for key, value in _SVP_DIRECT.items()})
-        pitch, modes = _svp_declarations(data, tracks)
-        version = data.get('version')
-        sv2 = sv2_native or pitch or (isinstance(version, (int, float)) and version >= 200)
+        pitch, modes = _svp_declarations(doc, tracks)
+        version = doc.get('version')
+        sv2 = bool(sv2_native) or pitch or (isinstance(version, (int, float)) and version >= 200)
         variant = 'sv2' if sv2 else 'sv1'
         features['mouthOpening'] = (FeatureCapability('direct', 'mouthOpening') if sv2 else
                                     FeatureCapability('unsupported', reason='requires_sv2'))
@@ -111,7 +143,7 @@ def inspect_project_capabilities(data, fmt, *, track_index=None, sv2_native=None
         features['falsetto'] = FeatureCapability(
             'approximated', 'tension/breathiness', 'falsetto_synergy', 'Modulates selected timbre curves')
     elif fmt == 'ustx':
-        declared = _mapping(data.get('expressions'))
+        declared = _mapping(doc.get('expressions'))
         expressions = tuple(sorted(key for key in declared if isinstance(key, str)))
         options = _mapping(declared.get('clr')).get('options')
         if isinstance(options, list):
@@ -126,11 +158,12 @@ def inspect_project_capabilities(data, fmt, *, track_index=None, sv2_native=None
         variant = 'standard' if types == {0} else 'ai' if types == {2} else 'mixed' if types else 'unknown'
         features['breathiness'] = (FeatureCapability('direct', 'breathiness') if variant == 'standard' else
                                    FeatureCapability('unsupported', reason='requires_standard_vpr'))
-    container = writable = None
-    curve_modes = ()
+    container: str | None = None
+    writable: bool | None = None
+    curve_modes: tuple[str, ...] = ()
     if fmt in ('acep', 'acep2'):
         from vwa.formats.edit_bindings import ace_container
-        container, writable = ace_container(data, fmt)
+        container, writable = ace_container(doc, fmt)
         curve_modes = ('linear', 'pchip', 'step')
     elif fmt == 'svp':
         curve_modes = ('linear', 'cosine', 'cubic')
@@ -144,9 +177,9 @@ def inspect_project_capabilities(data, fmt, *, track_index=None, sv2_native=None
                             container is not None, container, writable)
 
 
-def _feature_set(value):
+def _feature_set(value: Any) -> set[str]:
     if isinstance(value, Mapping):
-        return {key for key, enabled in value.items() if enabled}
+        return {str(key) for key, enabled in value.items() if enabled}
     if hasattr(value, 'tracks'):
         return set().union(*(_feature_set(track) for track in value.tracks))
     if hasattr(value, 'curves'):
@@ -154,12 +187,18 @@ def _feature_set(value):
     return {value} if isinstance(value, str) else set(value or ())
 
 
-def negotiate_expression(proposal_or_features, capabilities, *, requested=None, written=None):
+def negotiate_expression(
+    proposal_or_features: Any,
+    capabilities: HostCapabilities,
+    *,
+    requested: Any = None,
+    written: Any = None,
+) -> dict[str, Any]:
     """Without write evidence describe potential mappings. With it report actual delivery."""
     wanted = _feature_set(proposal_or_features if requested is None else requested)
     delivered = _feature_set(written) if written is not None else None
-    summary = {key: [] for key in ('direct', 'approximated', 'unsupported', 'disabled', 'skipped')}
-    rows = {}
+    summary: dict[str, Any] = {key: [] for key in ('direct', 'approximated', 'unsupported', 'disabled', 'skipped')}
+    rows: dict[str, dict[str, Any]] = {}
     for name, capability in capabilities.features.items():
         status, reason = capability.status, capability.reason
         if name not in wanted:
