@@ -318,7 +318,15 @@ class DesktopTests(unittest.TestCase):
             self.assertNotIn('PYTHONDONTWRITEBYTECODE', source)
         self.assertIn('diagnostic ? "-B -u " : "-u "', launcher)
         self.assertIn('JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE', launcher)
-        self.assertNotIn(' -B ', batch)
+        launch_lines = [line.strip() for line in batch.splitlines()
+                        if '%VWA_PYTHON%' in line and 'launch.py' in line]
+        self.assertEqual(len(launch_lines), 1)
+        self.assertNotIn(' -B ', launch_lines[0])
+        self.assertIn('-X "pycache_prefix=%PYTHONPYCACHEPREFIX%"', launch_lines[0])
+        for line in batch.splitlines():
+            if ' -B ' in line:
+                self.assertIn(' -c ', line)
+                self.assertNotIn('launch.py', line)
         self.assertNotIn('sys.dont_write_bytecode', shim)
 
     def test_catalog_indexes_once_and_auto_selects_runtime(self):

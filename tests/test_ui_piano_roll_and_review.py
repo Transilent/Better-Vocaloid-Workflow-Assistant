@@ -477,7 +477,10 @@ class PianoTonePreviewTests(unittest.TestCase):
         QuickChorus.playPianoNote(chorus, 60, True)
         chorus._piano_tone.play.assert_called_once_with(60, soft=True)
 
-    @unittest.skipUnless(sys.platform == 'win32', 'Windows native output DLL')
+    @unittest.skipUnless(
+        sys.platform == 'win32' and (ROOT / 'components/native-audio/vwa_native_output.dll').is_file(),
+        'Requires built Windows native output DLL (vwa_native_output.dll)',
+    )
     def test_settings_audio_probe_submits_entire_tone(self):
         from vwa.mixdown.mixdown_native_output import NativeOutput
         from vwa.ui.quick_support import QuickSupport
@@ -923,11 +926,16 @@ Window {
             src = root / 'curved.svp'
             src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
 
-            # Default strict load still reports curve protection for headless safety checks.
-            strict = ProjectNotes.load(src)
+            # Explicit strict load (allow_curve_edits=False) still reports curve protection,
+            # while Wave T2 default load (allow_curve_edits=True) unlocks curve-bearing notes.
+            strict = ProjectNotes.load(src, allow_curve_edits=False)
             strict_first = sorted(strict.notes.values(), key=lambda r: r['start'])[0]
             self.assertTrue(strict_first['timingReason'])
             self.assertTrue(strict_first['pitchReason'])
+            default_loaded = ProjectNotes.load(src)
+            default_first = sorted(default_loaded.notes.values(), key=lambda r: r['start'])[0]
+            self.assertEqual(default_first['timingReason'], '')
+            self.assertEqual(default_first['pitchReason'], '')
 
             # Interactive Tuning UI loads with allow_curve_edits=True so notes drag & resize freely.
             parent = QObject()
@@ -1270,10 +1278,20 @@ class EditingIntegrationTests(unittest.TestCase):
         first, second, third, _ = self.ids
         p = self.gesture([first], 'resize', 1.1)
         self.assertEqual(p.notes[first]['end'], p.notes[second]['start'])
+        self.assertGreaterEqual(p.notes[second]['end'] - p.notes[second]['start'], .025 - 1e-9)
         p = self.gesture([second], 'resize_left', .1, 62)
         self.assertEqual(p.notes[second]['start'], p.notes[first]['end'])
+        self.assertGreaterEqual(p.notes[first]['end'] - p.notes[first]['start'], .025 - 1e-9)
+        # Wave T2 open editing allows free multi-move past adjacent notes while preserving spacing & pitch.
         p = self.gesture([first, second], 'move', 5, 63)
-        self.assertEqual(p.notes[second]['end'], p.notes[third]['start'])
+        self.assertAlmostEqual(p.notes[first]['start'], 5.0, places=6)
+        self.assertAlmostEqual(p.notes[second]['start'], 5.5, places=6)
+        self.assertAlmostEqual(p.notes[second]['end'], 5.8, places=6)
+        self.assertEqual(p.notes[first]['pitch'], 63)
+        self.assertEqual(p.notes[second]['pitch'], 65)
+        # Overlapping move into an adjacent note auto-trims the neighbor cleanly without overlap.
+        p = self.gesture([first, second], 'move', .65, 63)
+        self.assertAlmostEqual(p.notes[second]['end'], p.notes[third]['start'], places=6)
         self.assertEqual(p.notes[first]['pitch'], 63)
         self.assertEqual(p.notes[second]['pitch'], 65)
         p = self.gesture([first], 'move', -3, 61)

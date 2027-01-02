@@ -213,13 +213,36 @@ class WorkflowHandoffWiringTests(unittest.TestCase):
         dummy_worker = _FakeWorker(parent)
         mix = QuickMixdown(parent, dummy_worker)
         try:
-            mix._view = {'canRegister': True, 'canComposeVideo': False}
-            called = []
-            with mock.patch.object(mix, 'registerMix', side_effect=lambda: called.append('register')), \
-                 mock.patch.object(mix, 'composeVideo', side_effect=lambda: called.append('compose')):
-                mix.openStudioDelivery()
-            self.assertEqual(called, ['register'])
-            self.assertTrue(mix._compose_after_register)
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                # Job-backed unregistered mix chains registerMix -> composeVideo.
+                mix._state.job = Path(tmp) / 'song-handoff'
+                mix._registered_mix_id = ''
+                mix._view = {'canRegister': True, 'canComposeVideo': False}
+                called = []
+                with mock.patch.object(mix, 'registerMix', side_effect=lambda: called.append('register')), \
+                     mock.patch.object(mix, 'composeVideo', side_effect=lambda: called.append('compose')):
+                    mix.openStudioDelivery()
+                self.assertEqual(called, ['register'])
+                self.assertTrue(mix._compose_after_register)
+
+                # Standalone (no song job) skips registration and opens delivery directly.
+                mix._state.job = None
+                called.clear()
+                with mock.patch.object(mix, 'registerMix', side_effect=lambda: called.append('register')), \
+                     mock.patch.object(mix, 'composeVideo', side_effect=lambda: called.append('compose')):
+                    mix.openStudioDelivery()
+                self.assertEqual(called, ['compose'])
+                self.assertFalse(mix._compose_after_register)
+
+                # Already-registered job mix also opens delivery directly without re-registering.
+                mix._state.job = Path(tmp) / 'song-handoff'
+                mix._registered_mix_id = 'mix-001'
+                called.clear()
+                with mock.patch.object(mix, 'registerMix', side_effect=lambda: called.append('register')), \
+                     mock.patch.object(mix, 'composeVideo', side_effect=lambda: called.append('compose')):
+                    mix.openStudioDelivery()
+                self.assertEqual(called, ['compose'])
+                self.assertFalse(mix._compose_after_register)
         finally:
             mix.close()
 

@@ -52,6 +52,16 @@ def _find_golden_wav() -> Path | None:
     return None
 
 
+def _find_ffmpeg() -> Path | None:
+    for path in (
+        APP / 'dependencies/ffmpeg/ffmpeg.exe',
+        Path(r'C:\vwa\workspace\preview\vwa\dependencies\ffmpeg\ffmpeg.exe'),
+    ):
+        if path.is_file():
+            return path
+    return None
+
+
 class Beta1PureBackendTests(unittest.TestCase):
     def setUp(self):
         self._tmp = Path(tempfile.mkdtemp(prefix='vwa-beta1-')).resolve()
@@ -117,16 +127,14 @@ class Beta1PureBackendTests(unittest.TestCase):
         self.assertTrue((bundle / 'cover.png').is_file())
         self.assertIn('测试翻唱成品', (bundle / '发布文案.txt').read_text(encoding='utf-8-sig'))
 
+    @unittest.skipUnless(
+        _find_golden_wav() is not None and _find_ffmpeg() is not None,
+        'Requires golden WAV fixture and ffmpeg binary',
+    )
     def test_mixdown_bus_emits_live_before_after_eq_spectrum_on_real_audio(self):
         golden = _find_golden_wav()
-        if golden is None:
-            self.skipTest('Golden WAV fixture unavailable')
-        ffmpeg = next(
-            (p for p in (APP / 'dependencies/ffmpeg/ffmpeg.exe', Path(r'C:\vwa\workspace\preview\vwa\dependencies\ffmpeg\ffmpeg.exe')) if p.is_file()),
-            None,
-        )
-        if ffmpeg is None:
-            self.skipTest('FFmpeg unavailable')
+        ffmpeg = _find_ffmpeg()
+        assert golden is not None and ffmpeg is not None
         from vwa.mixdown.mixdown_bus import VocalBus
         from vwa.mixdown.mixdown_workspace_state import MixdownWorkspaceState, spectrum_from_telemetry
 
@@ -784,14 +792,23 @@ class Beta1QuickUiInteractionTests(unittest.TestCase):
             self.assertTrue(bool(eq_item.property('hasSpectrum')), 'MixdownEq did not receive live controller.spectrum')
             self.assertTrue(bool(eq_item.property('showPlotHeader')), 'MixdownEq header/legend should be visible')
 
-            # 3. Delivery page: useless tags / AI declaration removed; quick folder shortcut present
+            # 3. Delivery (PV Studio) & Publishing split (Wave P3.0): quick folder shortcuts present on each page
             owner.navigate('video_mixdown')
             self._wait_page(window, 'video_mixdown')
             for _ in range(6):
                 self._app.processEvents()
                 sleep(0.02)
+            self.assertIsNotNone(self._find(window, 'deliveryTaskSwitch'))
+            self.assertIsNotNone(self._find(window, 'deliveryOpenVideoFolder'))
+
+            owner.navigate('publishing')
+            self._wait_page(window, 'publishing')
+            for _ in range(6):
+                self._app.processEvents()
+                sleep(0.02)
             self.assertIsNotNone(self._find(window, 'deliveryOpenAssetsFolder'))
             self.assertIsNotNone(self._find(window, 'deliveryOpenVideoFolder'))
+            self.assertIsNotNone(self._find(window, 'deliveryBuildPack'))
 
             # 4 & 5. Style Workshop: batch import multiple full-song projects + baseline/features + continuous weight drag
             owner.navigate('tuning')

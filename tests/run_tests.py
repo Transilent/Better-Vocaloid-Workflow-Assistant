@@ -29,6 +29,7 @@ SHARED_TEST_MODULES = ('factories.py', 'qt_harness.py')
 # Hybrid Qt6 tests retain pure-Python coverage in L0 and exercise Qt in full runs.
 CI_L0_HYBRID_TESTS: frozenset[str] = frozenset({
     'test_amd_gpu_foundation.py',
+    'test_chorus_convert_support_dispatch.py',
     'test_delivery_field_dispatch.py',
     'test_delivery_handoff.py',
     'test_delivery_wave_p1.py',
@@ -41,6 +42,7 @@ CI_L0_HYBRID_TESTS: frozenset[str] = frozenset({
     'test_feedback_v2_client.py',
     'test_perf_p0p1_startup_and_nav.py',
     'test_qml_zero_warning_gate.py',
+    'test_ui_dispatch_and_facades.py',
     'test_ui_navigation_and_controls.py',
     'test_ui_tuning_phrases_preparation_sources.py',
     'test_ux_contradictions_p0_p2.py',
@@ -74,6 +76,7 @@ QT6_TESTS: frozenset[str] = frozenset({
 
 CI_QT6_TESTS = frozenset({
     'test_amd_gpu_foundation.py',
+    'test_chorus_convert_support_dispatch.py',
     'test_core_timeline_canvas.py',
     'test_delivery_field_dispatch.py',
     'test_delivery_handoff.py',
@@ -88,20 +91,25 @@ CI_QT6_TESTS = frozenset({
     'test_feedback_v2_client.py',
     'test_perf_p0p1_startup_and_nav.py',
     'test_prepared_style_integration.py',
+    'test_process_recovery.py',
     'test_qml_loader_and_dialog_matrix.py',
     'test_qml_zero_warning_gate.py',
     'test_setup_import_component_presentation.py',
+    'test_startup_storage_perf_regressions.py',
     'test_tuning_harmony_dialog.py',
     'test_tuning_lyric_panel.py',
     'test_tuning_tone_review.py',
+    'test_ui_dispatch_and_facades.py',
     'test_ui_gpu_and_workers.py',
     'test_ui_modal_and_atom_guards.py',
     'test_ui_navigation_and_controls.py',
+    'test_ui_piano_roll_and_review.py',
     'test_ui_shell_and_lifecycle.py',
     'test_ui_slider_numeric_input.py',
     'test_ui_tuning_phrases_preparation_sources.py',
     'test_ui_user_journeys.py',
     'test_ux_contradictions_p0_p2.py',
+    'test_workflow_handoff_wiring.py',
 })
 
 # L1 integration tests that depend on external multi-GB runtime packages/binaries

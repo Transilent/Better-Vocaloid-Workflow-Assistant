@@ -1205,7 +1205,8 @@ class ScoreEdits:
                             and peer['note_id'] not in self.locked_ids and peer['note_id'] not in self.field_locks):
                         a = peer['project_onset_tick']
                         b = a + peer['duration_tick']
-                        reserve = min(self.minimum_seconds, self.clock.to_seconds(b) - self.clock.to_seconds(a))
+                        # A pushed neighbor keeps its existing length if already shorter than the gesture floor.
+                        reserve = min(MIN_STRUCTURAL_SECONDS, self.clock.to_seconds(b) - self.clock.to_seconds(a))
                         if action == 'resize':
                             floor = math.floor((self.clock.to_position(self.clock.to_seconds(b) - reserve)
                                                - peer_target.offset) / peer_target.step)

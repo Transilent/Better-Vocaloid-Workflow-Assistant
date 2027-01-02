@@ -29,6 +29,7 @@ def alive(pid):
 
 class ProcessRecoveryTests(unittest.TestCase):
     def test_cancellation_and_output_recovery(self):
+        (APP / 'work').mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=APP/'work',prefix='process-cancel-', ignore_cleanup_errors=True) as temp:
             job=Path(temp)
             owner = application_lock(job)
@@ -130,7 +131,12 @@ class ProcessRecoveryTests(unittest.TestCase):
             (job/'midi_voices.log').write_text('ModuleNotFoundError: No module named cuda_utils\n',encoding='utf-8')
             assert failure(job)['action']=='components'
             (job/'midi_voices.log').write_text("UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb2\n",encoding='utf-8')
-            assert failure(job)['action']=='resume', 'An encoding failure alone does not establish a GPU error'
+            midi_gbk = failure(job)
+            assert midi_gbk['title']=='显卡推理被中断' and midi_gbk['action']=='cpu', 'Localized GBK failure in midi stage must fall back to CPU'
+            atomic_json(job/'status.json',{'state':'failed','current_step':'exports',
+                'error':'exports 失败（退出码 1）；详情见 exports.log。'})
+            (job/'exports.log').write_text("UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb2\n",encoding='utf-8')
+            assert failure(job)['action']=='resume', 'An encoding failure outside midi stage does not establish a GPU error'
             # Windows native access violation (0xC0000005 / 3221225477) leaves no Python traceback.
             atomic_json(job/'status.json',{'state':'failed','current_step':'midi',
                 'error':'midi_voices 失败（退出码 3221225477）；详情见 midi_voices.log。'})
@@ -151,6 +157,7 @@ class ProcessRecoveryTests(unittest.TestCase):
             except ValueError:pass
 
     def test_exited_wrapper(self):
+        (APP / 'work').mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=APP/'work',prefix='exited-wrapper-', ignore_cleanup_errors=True) as temp:
             root=Path(temp);flag=root/'owned-child.pid';script=root/'wrapper.py'
             script.write_text('import subprocess,sys\nfrom pathlib import Path\n'
