@@ -109,8 +109,6 @@ class ChoreographyTests(unittest.TestCase):
             (('assets', 'mix'), 'path', '../mix.wav'), (('assets', 'mix'), 'sha256', 'x'),
             (('maps', 0), 'scale_den', 0), (('maps', 0), 'confidence', float('nan')),
             (('lyrics', 0), 'timing', 'bogus'), (('lyrics', 0), 'map_id', 'missing'),
-            (('lyrics', 0, 'tokens', 0), 'end', 999999),
-            (('beats', 0), 'frame', 96000), (('sections', 0), 'end', 0),
         ]:
             with self.subTest(target=target, key=key):
                 doc = ir.to_dict()
@@ -120,6 +118,20 @@ class ChoreographyTests(unittest.TestCase):
                 node[key] = bad
                 with self.assertRaises(ValueError):
                     SongChoreographyIR.from_dict(doc)
+        # Wave U4 (DP-5): out-of-bounds spans and beats are clamped/normalized with warnings instead of crashing.
+        for target, key, oob in [
+            (('lyrics', 0, 'tokens', 0), 'end', 999999),
+            (('beats', 0), 'frame', 96000),
+            (('sections', 0), 'end', 0),
+        ]:
+            with self.subTest(clamped_target=target, key=key):
+                doc = ir.to_dict()
+                node = doc
+                for index in target:
+                    node = node[index]
+                node[key] = oob
+                normalized = SongChoreographyIR.from_dict(doc)
+                self.assertTrue(normalized.warnings)
 
     def test_video_offset_is_not_applied_to_still_twice(self):
         from vwa.delivery.choreography import apply_video_offset_to_mix_frame

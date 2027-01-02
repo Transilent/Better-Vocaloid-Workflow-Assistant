@@ -46,15 +46,25 @@ class NoteTests(unittest.TestCase):
         del doc['notes'], doc['vocal_activity']
         self.assertEqual(SongChoreographyIR.from_dict(doc), replace(self.ir, notes=[], vocal_activity=[]))
         for key, bad in [('pitch', 128), ('channel', -1), ('velocity', 128), ('note_id', 'low'),
-                         ('track_index', -1), ('map_id', 'bad'), ('carried_over', 1), ('start', -1)]:
+                         ('track_index', -1), ('map_id', 'bad'), ('carried_over', 1)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 doc = self.ir.to_dict()
                 doc['notes'][0][key] = bad
                 SongChoreographyIR.from_dict(doc)
-        for bad in [dict(peak_db=float('inf')), dict(source=' '), dict(end=999999)]:
+        # Wave U4 (DP-5): out-of-bounds note start and vocal_activity end are clamped with warnings.
+        doc = self.ir.to_dict()
+        doc['notes'][0]['start'] = -1
+        clamped_note = SongChoreographyIR.from_dict(doc)
+        self.assertEqual(clamped_note.notes[0].start, 0)
+        self.assertTrue(clamped_note.warnings)
+        for bad in [dict(peak_db=float('inf')), dict(source=' ')]:
             with self.assertRaises(ValueError):
                 span = replace(self.ir.vocal_activity[0], **bad)
                 replace(self.ir, vocal_activity=[span]).validate()
+        clamped_act = replace(self.ir, vocal_activity=[replace(self.ir.vocal_activity[0], end=999999)], warnings=[])
+        clamped_act.validate()
+        self.assertEqual(clamped_act.vocal_activity[0].end, self.ir.clock.duration_frames)
+        self.assertTrue(clamped_act.warnings)
 
     def test_tempo_and_selection(self):
         path = self.root / 'exports' / 'song.midi'

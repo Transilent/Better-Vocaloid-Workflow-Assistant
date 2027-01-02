@@ -66,21 +66,14 @@ class CoreTests(unittest.TestCase):
         assert file_hash(bundle / 'cover.jpg') == file_hash(Path(data['cover']['source']))
         assert data['platform_covers']['bilibili']['4:3']['width'] == 1440
         assert data['platform_covers']['bilibili']['4:3']['height'] == 1080
-        try:
-            validate_content({'title': '字' * 21, 'description': 'STAFF'}, 'xiaohongshu')
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('Oversized title accepted')
+        # Wave U4 (DP-1): title length limits and user-edited media return non-blocking warnings instead of raising.
+        title_warnings = validate_content({'title': '字' * 21, 'description': 'STAFF'}, 'xiaohongshu')
+        assert title_warnings, 'Expected non-blocking length warning for oversized title'
         video = Path(data['video']['path'])
         with video.open('ab') as stream:
             stream.write(b'integrity-test')
-        try:
-            load_bundle(bundle, 'bilibili')
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('Changed finished video accepted')
+        modified_data = load_bundle(bundle, 'bilibili')
+        assert modified_data.get('warnings'), 'Expected non-blocking warning for modified finished video'
         with video.open('r+b') as stream:
             stream.truncate(data['video']['bytes'])
         load_bundle(bundle, 'bilibili')

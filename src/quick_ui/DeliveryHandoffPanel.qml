@@ -121,12 +121,13 @@ UiCard {
                         onActivated: idx => page.controller.edit("handoff_alpha_preset", panel.presets[idx])
                     }
                     UiSegmentedControl {
+                        readonly property var fpsChoices: [24, 25, 30, 60]
                         theme: page.theme
                         visible: panel.overlay
                         enabled: !page.busy
-                        labels: ["30 fps", "60 fps"]
-                        currentIndex: page.draft.handoff_alpha_fps === 60 ? 1 : 0
-                        onActivated: idx => page.controller.edit("handoff_alpha_fps", idx ? 60 : 30)
+                        labels: ["24 fps", "25 fps", "30 fps", "60 fps"]
+                        currentIndex: Math.max(0, fpsChoices.indexOf(page.draft.handoff_alpha_fps))
+                        onActivated: idx => page.controller.edit("handoff_alpha_fps", fpsChoices[idx])
                     }
                     DeliveryControls.Caption {
                         Layout.fillWidth: true

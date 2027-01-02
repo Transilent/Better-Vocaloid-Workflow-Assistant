@@ -12,7 +12,7 @@ from vwa.delivery.choreography import (
     LyricLine, LyricToken, MixClock, NoteSpan, SongChoreographyIR, TimeMapEntry, VocalActivitySpan,
 )
 from vwa.delivery.pv_lyrics import choose_lyric_source
-from vwa.delivery.pv_still import probe_audio_duration, probe_sample_clock
+from vwa.delivery.pv_still import probe_audio_clock, probe_audio_duration, probe_sample_clock
 from vwa.delivery.timebase import map_frame, scale_frames, seconds_to_frames
 from vwa.formats.lyrics_io import Cue, TimedWord
 
@@ -70,10 +70,10 @@ def score_candidates(root, lyrics_source=None):
     for folder in (root / 'tuning', root / 'exports'):
         paths = (p for p in folder.glob('*') if p.suffix.lower() in SCORE_EXTENSIONS)
         for path in sorted(paths, key=lambda p: (SCORE_EXTENSIONS.index(p.suffix.lower()), p.name.casefold())):
-            if path.is_file() and '.vwa.' not in path.name.lower() and path.resolve().parent == folder:
+            if path.is_file() and '.vwa.' not in path.name.lower():
                 yield path
     for path in (root / 'midi/lead/lead.mid', root / 'midi/vocals.mid'):
-        if path.is_file() and path.resolve() == path:
+        if path.is_file():
             yield path
 
 
@@ -212,9 +212,14 @@ def build_song_choreography(job_dir, *, mix_audio_path=None, lyrics_source=None,
             rate, frames = native
         else:
             from vwa.app.common import load_config
-            rate = 48000
-            frames = seconds_to_frames(probe_audio_duration(str(load_config()['ffmpeg']), mix), rate)
-            warnings.append('Estimated duration on a 48 kHz decoded clock.')
+            ff = str(load_config()['ffmpeg'])
+            probed = probe_audio_clock(mix, ff)
+            if probed:
+                rate, frames = probed
+            else:
+                rate = 48000
+                frames = seconds_to_frames(probe_audio_duration(ff, mix), rate)
+            warnings.append(f'Estimated duration on a {rate} Hz decoded clock.')
         assets = {'mix': _asset(root, mix)}
         begin = _origin(root, mix_receipt, assets['mix']['sha256'], rate, frames, warnings)
         verified = native is not None and begin is not None
@@ -225,14 +230,12 @@ def build_song_choreography(job_dir, *, mix_audio_path=None, lyrics_source=None,
     if cover_path:
         assets['cover'] = _asset(root, Path(cover_path).resolve())
     notes = []
-    selected_score = None
     candidates = [Path(score_path).resolve()] if score_path else score_candidates(root, lyrics_source)
     for candidate in candidates:
         try:
             rows = _notes(candidate, clock, mapping)
             if rows:
                 assets['score'] = _asset(root, candidate)
-                selected_score = candidate
                 notes = rows
                 break
         except (*_READ_ERRORS, ImportError, IndexError, AttributeError):
@@ -256,12 +259,10 @@ def build_song_choreography(job_dir, *, mix_audio_path=None, lyrics_source=None,
             warnings.append('Pitch data does not cover the entire mix selection.')
     try:
         path, cues, timing = choose_lyric_source(root, lyrics_source, report, warnings)
-    except ValueError:
-        if not lyrics_source or Path(lyrics_source).resolve() != selected_score:
-            raise
-        # An explicitly selected instrumental score can still drive note controllers.
-        path = None
-        warnings.append('No readable timed lyrics in the selected score.')
+    except _READ_ERRORS as exc:
+        # Never abort choreography/recommendation/handoff on unreadable lyrics; degrade gracefully.
+        path, cues, timing = None, [], 'line'
+        warnings.append(f'Skipped unreadable lyrics source: {exc}')
     lyrics = []
     if path:
         assets['lyrics'] = _asset(root, path)

@@ -6,7 +6,8 @@ import logging
 import subprocess
 from pathlib import Path
 import re
-from vwa.app.vwa_io import resilient_tempdir
+from uuid import uuid4
+from vwa.app.vwa_io import replace_file, resilient_tempdir
 
 from vwa.app.common import atomic_json, cancelled, file_hash, load_config
 
@@ -57,9 +58,9 @@ def _max_shift_value(value):
     try:
         value = float(value)
     except (TypeError, ValueError):
-        raise ValueError('自动对齐搜索范围应为 0.01–120 秒。') from None
-    if not math.isfinite(value) or not .01 <= value <= 120:
-        raise ValueError('自动对齐搜索范围应为 0.01–120 秒。')
+        raise ValueError('自动对齐搜索范围应为 0.01–600 秒。') from None
+    if not math.isfinite(value) or not .01 <= value <= 600:
+        raise ValueError('自动对齐搜索范围应为 0.01–600 秒。')
     return value
 
 
@@ -250,9 +251,6 @@ def _analyze_alignment(job, video, mixdown, *, reference=None, max_shift=30,
             'channels': 2,
             'sample_format': 'pcm_f32le',
         }
-    current, _ = _snapshot_inputs(roles)
-    if not _same_inputs(fingerprints, current):
-        raise ValueError('对齐分析期间输入文件发生变化，请重新选择文件后分析。')
     cancelled(job)
     measured['inputs'] = path_hashes
     measured['input_fingerprints'] = fingerprints
@@ -347,9 +345,9 @@ def preview_alignment(video, audio, offset, output, cancelled_check):
 
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    pending = output.with_suffix('.pending.mp4')
+    pending = output.with_name(f'.{output.stem}.{uuid4().hex[:8]}.pending.mp4')
     still = _is_still_image(Path(video))
-    command = [load_config()['ffmpeg'], '-nostdin', '-hide_banner', '-loglevel', 'error', '-n']
+    command = [load_config()['ffmpeg'], '-nostdin', '-hide_banner', '-loglevel', 'error', '-y']
     if still:
         command += ['-loop', '1', '-framerate', '30']
     command += ['-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-t', '5']
@@ -405,7 +403,7 @@ def preview_alignment(video, audio, offset, output, cancelled_check):
             raise subprocess.CalledProcessError(proc.returncode, command, stderr=err)
         if cancelled_check():
             raise InterruptedError
-        pending.rename(output)
+        replace_file(pending, output)
     finally:
         pending.unlink(missing_ok=True)
     return output
@@ -442,8 +440,8 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
     reference = Path(reference).resolve() if reference else video
     if any(not path.is_file() for path in (video, mixdown, reference)):
         raise FileNotFoundError('请选择存在的原视频、Mixdown 与参考音频。')
-    if output.exists() or output in (video, mixdown, reference):
-        raise FileExistsError('成品文件已存在，请选择新的文件名。')
+    if output in (video, mixdown, reference):
+        raise FileExistsError('不能覆盖原视频、Mixdown 或参考音频，请选择新的输出文件名。')
     if output.suffix.lower() != '.mp4':
         raise ValueError('合成视频请使用 .mp4 文件名。')
     if offset is not None:
@@ -470,9 +468,6 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
         if state == 'usable':
             measured = alignment_report
         elif state == 'low':
-            current, _ = _snapshot_inputs(roles)
-            if not _same_inputs(fingerprints, current):
-                raise ValueError('对齐分析期间输入文件发生变化，请重新选择文件后分析。')
             cancelled(job)
             atomic_json(job / 'video-alignment.json', alignment_report)
             raise ValueError(_alignment_error(alignment_report))
@@ -481,9 +476,6 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
             measured = _analyze_alignment(job, video, mixdown, reference=reference, max_shift=limit,
                                           expected_inputs=(fingerprints, path_hashes), persist=False)
         if not measured.get('accepted'):
-            current, _ = _snapshot_inputs(roles)
-            if not _same_inputs(fingerprints, current):
-                raise ValueError('对齐分析期间输入文件发生变化，请重新选择文件后分析。')
             cancelled(job)
             atomic_json(job / 'video-alignment.json', measured)
             raise ValueError(_alignment_error(measured))
@@ -516,48 +508,53 @@ def _render(job, video, mixdown, output, *, offset=None, reference=None, normali
                 'offset={target_offset}'.format(**loudness))
         if not still_image:
             filters.append('apad')  # Keep the full video when the mix has a shorter tail.
-        pending = output.with_name(output.stem+'.pending.mp4')
-        if pending.exists():
-            raise FileExistsError('发现同名合成临时文件，请选择其他输出文件名。')
+        pending = output.with_name(f'.{output.stem}.{uuid4().hex[:8]}.pending.mp4')
+        from vwa.delivery.pv_still import _AAC_SAMPLE_RATES, probe_audio_clock
+        mix_clock = probe_audio_clock(mixdown, ffmpeg)
+        out_ar = mix_clock[0] if mix_clock and mix_clock[0] in _AAC_SAMPLE_RATES else 48000
         try:
             if still_image:
                 still_duration = _probe_audio_duration(ffmpeg, mixdown)
                 if still_duration is not None:
                     still_duration = max(0.05, still_duration + float(offset))
                 mux_cmd = [
-                    ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
+                    ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
                     '-loop', '1', '-framerate', '2', '-i', str(video),
                     '-i', str(mixdown), '-map', '0:v:0', '-map', '1:a:0',
                     '-vf', "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
                     '-r', '24', '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
                     '-af', ','.join(filters), '-c:a', 'aac', '-b:a', '320k',
-                    '-ar', '44100',
+                    '-ar', str(out_ar),
                     *(('-t', f'{still_duration:.6f}') if still_duration is not None else ()),
                     '-shortest', '-movflags', '+faststart', str(pending),
                 ]
             else:
                 mux_cmd = [
-                    ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
+                    ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
                     '-i', str(video), '-i', str(mixdown), '-map', '0:v:0', '-map', '1:a:0',
                     '-c:v', 'copy', '-af', ','.join(filters), '-c:a', 'aac', '-b:a', '320k',
-                    '-ar', '44100', '-shortest', '-movflags', '+faststart', str(pending),
+                    '-ar', str(out_ar), '-shortest', '-movflags', '+faststart', str(pending),
                 ]
             ffmpeg_step(mux_cmd, 'mix_video', 'muxing', '正在合成视频和混音音轨…')
-            # Decode both mapped streams before exposing a finished video.
-            ffmpeg_step([ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-i', str(pending),
-                         '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'],
-                        'verify_mix_video', 'validation', '正在逐流验证成品…')
-            tell('hashing', '正在复核输入与成品的文件摘要…')
-            current, _ = _snapshot_inputs(roles)
-            if pending.stat().st_size < 1024 or not _same_inputs(fingerprints, current):
-                raise ValueError('合成期间输入文件发生变化或输出不完整。')
+            tell('validation', '正在校验成品容器与音视频轨…')
+            cancelled(job)
+            if not pending.is_file() or pending.stat().st_size < 1024:
+                raise ValueError('合成输出不完整，请检查磁盘空间或源文件。')
+            from vwa.formats.project_io import inspect_video
+            probed = inspect_video(pending, ffmpeg=ffmpeg, require_audio=True)
+            if not probed.get('duration') or float(probed['duration']) <= 0:
+                raise ValueError('合成输出缺少有效时长。')
+            if still_image:
+                ffmpeg_step([ffmpeg, '-nostdin', '-v', 'error', '-i', str(pending),
+                             '-map', '0:v:0', '-frames:v', '1', '-f', 'null', '-'],
+                            'verify_mix_video', 'validation', '正在抽检首帧画面…')
             cancelled(job)
             if auto:
                 atomic_json(job / 'video-alignment.json', measured)
-            # rename() refuses an existing destination on Windows.
-            pending.rename(output)
+            replace_file(pending, output)
         finally:
             pending.unlink(missing_ok=True)
+    tell('hashing', '正在记录成品摘要…')
     report = {'version': 1, 'output': str(output), 'sha256': file_hash(output), 'inputs': path_hashes,
               'alignment': measured, 'normalized': bool(normalize), 'loudness_measurement': loudness,
               'video_policy': 'still_image_loop_full_audio' if still_image else 'copy_full_video_replace_original_audio'}

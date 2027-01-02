@@ -99,6 +99,7 @@ def render_midivisualizer_overlay(stage_dir, midi_path, *, exe_path, width=1920,
                                   transparent=True, config_path=None, preset='png_sequence',
                                   ffmpeg_path=None, cancel=None) -> dict:
     from vwa.app.common import load_config
+    from vwa.app.vwa_io import replace_file
     from vwa.delivery.handoff_alpha import _encode_command, _verify
 
     if preset not in ('png_sequence', 'prores_4444'):
@@ -108,8 +109,6 @@ def render_midivisualizer_overlay(stage_dir, midi_path, *, exe_path, width=1920,
     stage = Path(stage_dir).resolve()
     stage.mkdir(parents=True, exist_ok=True)
     target = stage / 'overlays/png'
-    if preset == 'png_sequence' and any(target.glob('MidiVis_*.png')):
-        raise FileExistsError('Use an empty MIDIVisualizer staging directory')
 
     def check():
         if cancel and cancel():
@@ -185,8 +184,10 @@ def render_midivisualizer_overlay(stage_dir, midi_path, *, exe_path, width=1920,
         result = _verify(ffmpeg, temp / name, name, 'png_sequence', fps, count / fps, count, cancel)
         check()
         target.mkdir(parents=True, exist_ok=True)
+        for stale in target.glob('MidiVis_*.png'):
+            stale.unlink(missing_ok=True)
         for i in range(count):
-            (temp / (name % i)).rename(stage / (name % i))
+            replace_file(temp / (name % i), stage / (name % i))
         return dict(result, role='midivisualizer_overlay', engine='midivisualizer')
 
 

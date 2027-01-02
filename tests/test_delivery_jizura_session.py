@@ -35,8 +35,9 @@ class SessionTests(unittest.TestCase):
         plan = dict(version=2, width=1920, height=1080, cuts=[], fontTable={})
         self.request('save', plan)
         self.assertEqual(json.loads((self.root / 'A/jizura-ae.json').read_bytes()), plan)
+        # Wave U4 (DP-2): non-object JSON is still rejected (400), while valid JSON objects fall back to project.
         with self.assertRaises(HTTPError) as caught:
-            self.request('save', {'unrelated': True})
+            self.request('save', ['not', 'an', 'object'])
         self.assertEqual(caught.exception.code, 400)
         self.assertEqual(len(self.saved), 1)
         self.assertEqual(json.loads(self.saved[0].read_bytes()), project)
@@ -66,11 +67,15 @@ class SessionTests(unittest.TestCase):
         old = self.server.token
         self.server.update_session(dict(song_id='B', output_dir=str(self.root / 'B')))
         self.assertNotEqual(old, self.server.token)
-        with self.assertRaises(HTTPError) as caught:
-            self.request('save', dict(version=1, lyrics='wrong'), old)
-        self.assertEqual(caught.exception.code, 409)
+        # Wave U4 (DP-2): multi-tab safety keeps Song A's session alive bound to Song A, never writing Song B.
+        resp = self.request('save', dict(version=1, lyrics='song-a-save'), old)
+        self.assertTrue(resp['ok'])
+        self.assertTrue((self.root / 'A/pv.jizura.json').is_file())
         self.assertFalse((self.root / 'B/pv.jizura.json').exists())
-        self.assertFalse(self.saved)
+        # Bucket C: unknown/forged token is still rejected with 403.
+        with self.assertRaises(HTTPError) as caught:
+            self.request('save', dict(version=1, lyrics='forged'), 'invalid-token')
+        self.assertEqual(caught.exception.code, 403)
 
     def test_stale_queued_ui_callback_is_discarded(self):
         from types import SimpleNamespace
@@ -99,8 +104,15 @@ class SessionTests(unittest.TestCase):
     def test_restore_requires_matching_inputs_or_explicit_resume(self):
         self.request('save', dict(version=1, lyrics='hello'))
         self.server.update_session(self.a)
-        self.assertTrue(self.request('manifest')['has_project'])
+        m1 = self.request('manifest')
+        self.assertTrue(m1['has_project'])
+        self.assertFalse(m1['inputs_changed'])
+        # Wave U4 (DP-2): auto mode always resumes valid pv.jizura.json with inputs_changed banner; only explicit fresh resets.
         self.server.update_session(dict(self.a, lrc_text='new'))
+        m2 = self.request('manifest')
+        self.assertTrue(m2['has_project'])
+        self.assertTrue(m2['inputs_changed'])
+        self.server.update_session(dict(self.a, lrc_text='new', restore_mode='fresh'))
         self.assertFalse(self.request('manifest')['has_project'])
         self.server.update_session(dict(self.a, lrc_text='new', restore_mode='resume'))
         self.assertTrue(self.request('manifest')['has_project'])

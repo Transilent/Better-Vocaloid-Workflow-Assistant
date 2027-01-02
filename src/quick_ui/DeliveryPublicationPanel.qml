@@ -34,14 +34,13 @@ UiCard {
                         leadingGlyph: "link"
                         placeholderText: qsTr("粘贴本家 BV 号或链接")
                         text: page.draft.reference_bv || ""
-                        enabled: !page.busy
                         onTextEdited: page.controller.edit("reference_bv", text)
                         onAccepted: readReference.clicked()
                     }
                     DeliveryControls.Action {
                         objectName: "deliveryPasteLink"
                         glyph: "clipboard"; text: qsTr("粘贴")
-                        enabled: !page.busy && reference.canPaste
+                        enabled: reference.canPaste
                         onClicked: reference.paste()
                     }
                     DeliveryControls.Action {
@@ -150,13 +149,11 @@ UiCard {
                     Layout.fillWidth: true
                     placeholderText: qsTr("翻唱, 术力口, SynthV（逗号或空格分隔）")
                     text: (page.draft.tags || []).join(" ")
-                    enabled: !page.busy
                     onEditingFinished: page.controller.edit("tags", text)
                 }
                 UiCheckBox {
                     objectName: "deliveryAiDeclaration"
                     theme: page.theme
-                    enabled: !page.busy
                     text: qsTr("包含 AI 合成歌声声明")
                     checked: !!page.draft.ai_declaration
                     onToggled: page.controller.edit("ai_declaration", checked)
@@ -172,6 +169,13 @@ UiCard {
                     text: qsTr("生成发布包后会自动整理成品视频、适配封面与发布文案到同一文件夹，方便直接上传。")
                 }
             }
+        }
+        DeliveryControls.Caption {
+            objectName: "deliveryPackWarnings"
+            Layout.fillWidth: true; wrapMode: Text.Wrap
+            visible: !!page.draft.pack_warning_text
+            color: page.theme.warning
+            text: page.draft.pack_warning_text || ""
         }
         DeliveryControls.Caption {
             objectName: "deliveryPackBlocker"
@@ -191,8 +195,9 @@ UiCard {
             Layout.preferredHeight: implicitHeight
             spacing: 6
             DeliveryControls.Action {
+                objectName: "deliveryCopyText"
                 leadingGlyph: "copy"; text: qsTr("一键复制全部文案")
-                enabled: !!title.text.trim()
+                enabled: !!title.text.trim() || !!staff.text.trim() || !!tagsField.text.trim() || (page.draft.tags || []).length > 0
                 onClicked: page.controller.copy()
             }
             DeliveryControls.Action {

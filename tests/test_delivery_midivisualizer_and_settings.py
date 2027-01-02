@@ -370,6 +370,8 @@ class Wave1OffscreenUiTests(unittest.TestCase):
 
         # Verify QuickDelivery.exportStillPv invokes render_midivisualizer_pv & falls back cleanly on error
         panel.edit('delivery_task', 'render')
+        # Wave U4 (DP-6): sprite + pianoroll can now stay enabled together; disable sprite to isolate MIDIVisualizer path.
+        panel.edit('pv_sprite_enabled', False)
         panel.edit('pv_pianoroll_enabled', True)
         panel.edit('pv_pianoroll_engine', 'midivisualizer')
         out_ok = self.root / 'mv_ok.mp4'

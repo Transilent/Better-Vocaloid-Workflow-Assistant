@@ -134,7 +134,8 @@ class VideoMixdownTests(unittest.TestCase):
             assert alignment['method'] == 'normalized_stereo_energy_correlation'
             assert alignment['inputs'][str(video.resolve())] == file_hash(video)
             assert alignment['input_fingerprints']['video']['sha256'] == alignment['input_fingerprints']['reference']['sha256']
-            assert hash_calls.count(str(video.resolve())) == 2, hash_calls  # one preflight and one final verification
+            # Wave U4 (DP-4): single preflight input hash (no redundant post-decode re-hashing of multi-GB video).
+            assert hash_calls.count(str(video.resolve())) == 1, hash_calls
             saved = json.loads((analysis_job/'video-alignment.json').read_text(encoding='utf-8'))
             assert saved == alignment and not (analysis_job/'analysis.mp4').exists()
 

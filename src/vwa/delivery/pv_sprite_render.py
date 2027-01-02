@@ -9,7 +9,7 @@ from vwa.delivery.choreography_sources import build_song_choreography
 from vwa.delivery.handoff_alpha import render_rgba_stream_overlay
 from vwa.delivery.pv_sections import slice_choreography_range
 from vwa.delivery.pv_sprite import build_sprite_plan
-from vwa.delivery.pv_still import probe_sample_clock, render_still_pv
+from vwa.delivery.pv_still import probe_audio_clock, probe_sample_clock, render_still_pv
 
 
 def _decode(path, ffmpeg, width, height):
@@ -79,9 +79,20 @@ def render_sprite_overlay(stage_dir, clip, sprite_config, *, preset, fps=30, wid
 
 
 def aligned_vocal(stems, clock):
-    """Only a stem on the complete mix clock may drive a selected range."""
+    """Accept a vocal stem whose duration aligns with the mix clock, even across 44.1k/48k rates."""
+    if not stems or clock.sample_rate <= 0 or clock.duration_frames <= 0:
+        return None
     source = stems.get('vocals') or stems.get('lead')
-    if source and probe_sample_clock(Path(source)) == (clock.sample_rate, clock.duration_frames):
+    if not source:
+        return None
+    stem_path = Path(source)
+    probed = probe_sample_clock(stem_path) or probe_audio_clock(stem_path)
+    if not probed or probed[0] <= 0 or probed[1] <= 0:
+        return None
+    mix_dur = clock.duration_frames / clock.sample_rate
+    stem_dur = probed[1] / probed[0]
+    tolerance = min(0.5, max(0.02, 0.05 * mix_dur))
+    if abs(stem_dur - mix_dur) <= tolerance:
         return source
     return None
 

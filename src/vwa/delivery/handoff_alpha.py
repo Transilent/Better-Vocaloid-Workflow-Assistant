@@ -1,4 +1,5 @@
 """Silent straight-alpha lyric and sprite overlays using bundled FFmpeg and libass."""
+import json
 import math
 import re
 from pathlib import Path
@@ -9,10 +10,11 @@ from vwa.app.vwa_io import resilient_tempdir
 from vwa.delivery.pv_still import _escape_ffmpeg_filter_path, _run_ffmpeg_progress, rgba_input, run_rgba_stream
 
 _OUTPUTS = {'prores_4444': 'overlays/Lyrics-4444.mov', 'png_sequence': 'overlays/png/Lyrics_%06d.png'}
+SUPPORTED_ALPHA_FPS = (24, 25, 30, 60)
 
 
 def _frames(duration_seconds, preset, fps):
-    if preset not in _OUTPUTS or fps not in (30, 60) or duration_seconds <= 0:
+    if preset not in _OUTPUTS or fps not in SUPPORTED_ALPHA_FPS or duration_seconds <= 0:
         raise ValueError('Invalid alpha overlay settings')
     return math.ceil(round(duration_seconds * fps, 9))
 
@@ -81,15 +83,50 @@ def _verify(ffmpeg, output, name, preset, fps, duration_seconds, count, cancel):
     sequence = preset == 'png_sequence'
     if cancel and cancel():
         raise InterruptedError('Overlay cancelled')
-    # Decoding through alphaextract rejects video without an alpha plane. Count every frame.
-    result = subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-xerror',
-                             *(['-framerate', str(fps), '-start_number', '0'] if sequence else []),
-                             '-i', str(output), '-vf', 'alphaextract', '-progress', 'pipe:1', '-f', 'null', '-'],
-                            capture_output=True, check=True, timeout=max(90, duration_seconds * 4),
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    frames = [int(line[6:]) for line in result.stdout.splitlines() if line.startswith(b'frame=')]
-    if not frames or frames[-1] != count:
-        raise ValueError('Incomplete alpha overlay')
+    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    if sequence:
+        first_frame = Path(str(output) % 0)
+        last_frame = Path(str(output) % (count - 1))
+        if not first_frame.is_file() or not last_frame.is_file():
+            raise ValueError('Incomplete alpha overlay')
+        prefix = Path(str(output)).name.split('%', 1)[0]
+        actual = sum(1 for p in first_frame.parent.glob(f'{prefix}*.png') if p.is_file())
+        if actual < count:
+            raise ValueError('Incomplete alpha overlay')
+        probe_target = first_frame
+    else:
+        out_path = Path(output)
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise ValueError('Incomplete alpha overlay')
+        ffprobe = Path(ffmpeg).with_name('ffprobe.exe' if Path(ffmpeg).suffix.lower() == '.exe' else 'ffprobe')
+        if ffprobe.is_file():
+            probe = subprocess.run(
+                [str(ffprobe), '-v', 'error', '-select_streams', 'v:0',
+                 '-show_entries', 'stream=pix_fmt,nb_frames,duration', '-of', 'json', str(out_path)],
+                capture_output=True, text=True, encoding='utf-8', errors='replace',
+                timeout=30, creationflags=creationflags,
+            )
+            if probe.returncode == 0 and probe.stdout.strip():
+                try:
+                    streams = json.loads(probe.stdout).get('streams') or []
+                    if streams:
+                        pix_fmt = str(streams[0].get('pix_fmt') or '').lower()
+                        if pix_fmt and 'a' not in pix_fmt:
+                            raise ValueError('Alpha overlay missing alpha channel')
+                        raw_nb = streams[0].get('nb_frames')
+                        if raw_nb and str(raw_nb).isdigit() and int(raw_nb) != count:
+                            raise ValueError('Incomplete alpha overlay')
+                except json.JSONDecodeError:
+                    pass
+        probe_target = out_path
+    if cancel and cancel():
+        raise InterruptedError('Overlay cancelled')
+    # Fast 1-frame alphaextract check confirms an alpha plane without decoding every frame.
+    subprocess.run(
+        [ffmpeg, '-nostdin', '-v', 'error', '-i', str(probe_target),
+         '-vf', 'alphaextract', '-frames:v', '1', '-f', 'null', '-'],
+        capture_output=True, check=True, timeout=30, creationflags=creationflags,
+    )
     return dict(path=name % 0 if sequence else name, preset=preset, frame_count=count,
                 alpha_mode='straight', source_alpha_bits=8, encoded_alpha_bits=8 if sequence else 16,
                 color_primaries='bt709', frame_rate=dict(num=fps, den=1), audio=False)

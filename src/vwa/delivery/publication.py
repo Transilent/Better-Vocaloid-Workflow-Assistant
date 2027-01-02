@@ -8,6 +8,8 @@ if __package__ in (None, ""):
 import argparse
 import datetime as dt
 import json
+import math
+import os
 import re
 import shutil
 import subprocess
@@ -16,7 +18,7 @@ from pathlib import Path
 
 from uuid import uuid4
 
-from vwa.app.vwa_io import resilient_tempdir
+from vwa.app.vwa_io import replace_file, resilient_tempdir
 from vwa.app.common import DATA_ROOT, atomic_json, file_hash, load_config, app_path
 
 XIAOHONGSHU = 'xiaohongshu'
@@ -55,24 +57,27 @@ def read_source_info(job):
 from vwa.formats.project_io import inspect_video
 
 
-def extract_cover(video, destination, seconds, ffmpeg=None, *, require_audio=True):
+def extract_cover(video, destination, seconds, ffmpeg=None, *, require_audio=False):
     video = clean_path(video)
     info = inspect_video(video, ffmpeg, require_audio=require_audio)
-    if not 0 <= float(seconds) < info["duration"]:
-        raise ValueError(f"封面时间须在 0 到 {info['duration']:.2f} 秒之间。")
+    duration = float(info["duration"])
+    raw_seconds = float(seconds)
+    if not math.isfinite(raw_seconds):
+        raw_seconds = 0.0
+    clamped = min(max(0.0, raw_seconds), max(0.0, duration - 0.05))
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    pending = destination.with_name(destination.stem + ".pending.jpg")
+    pending = destination.with_name(f".{destination.stem}.{uuid4().hex[:8]}.pending.jpg")
     result = subprocess.run([ffmpeg or load_config()["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y",
-                             "-ss", str(float(seconds)), "-i", str(video), "-map", "0:v:0",
+                             "-ss", str(clamped), "-i", str(video), "-map", "0:v:0",
                              "-frames:v", "1", "-q:v", "2", str(pending)],
                             capture_output=True, encoding="utf-8", errors="replace",
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=90)
     if result.returncode or not pending.is_file() or pending.stat().st_size < 100:
         pending.unlink(missing_ok=True)
         raise RuntimeError("封面截取失败：" + result.stderr[-800:])
-    pending.replace(destination)
-    return {"source": str(video), "seconds": float(seconds), "sha256": file_hash(destination)}
+    replace_file(pending, destination)
+    return {"source": str(video), "seconds": clamped, "sha256": file_hash(destination)}
 
 
 def source_draft(job):
@@ -124,38 +129,61 @@ DELIVERY_TITLE_LIMITS = {'bilibili': 80, 'xiaohongshu': 20, 'general': 120}
 
 
 def publication_text(draft):
-    title = draft['title'].strip()
-    description = draft['description'].strip()
-    if draft['ai_declaration']:
+    title = str(draft.get('title') or '').strip()
+    description = str(draft.get('description') or '').strip()
+    if draft.get('ai_declaration'):
         description = '\n\n'.join(filter(None, (description, '本作品包含 AI 合成歌声。')))
-    tags = draft['tags']
-    tag_line = (' '.join(f'#{tag}' for tag in tags) if draft['platform'] == 'xiaohongshu'
+    tags = [str(tag).strip() for tag in (draft.get('tags') or ()) if str(tag).strip()]
+    tag_line = (' '.join(f'#{tag}' for tag in tags) if draft.get('platform') == 'xiaohongshu'
                 else '、'.join(tags))
     return '\n\n'.join(filter(None, (title, description, tag_line)))
 
 
-def pack_blocker(draft):
+def pack_warnings(draft):
+    """Return non-blocking inline warnings for publishing metadata and missing stale paths."""
+    warnings = []
     title = str(draft.get('title') or '').strip()
     platform = draft.get('platform') or 'bilibili'
-    if not title:
-        return '请先填写作品标题。'
-    if len(title) > DELIVERY_TITLE_LIMITS.get(platform, 80):
-        return '作品标题超过当前平台的字数限制。'
-    video, cover = (str(draft.get(key) or '').strip() for key in ('last_mp4_path', 'cover_path'))
+    limit = DELIVERY_TITLE_LIMITS.get(platform, 80)
+    if title and len(title) > limit:
+        warnings.append(f'作品标题超过当前平台建议的 {limit} 字上限，仍可打包并在平台页微调。')
+    video = str(draft.get('last_mp4_path') or '').strip()
+    cover = str(draft.get('cover_path') or '').strip()
     if video and not Path(video).is_file():
-        return '成品 MP4 已移动，请重新封装导出 MP4。'
+        warnings.append('原记录的成品视频已移动或删除，打包时将跳过该视频。')
     if cover and not Path(cover).is_file():
-        return '封面已移动，请重新选择图片。'
-    if not (video or cover or str(draft.get('description') or '').strip()):
-        return '请先封装导出 MP4、获取封面或填写简介后再生成发布包。'
+        warnings.append('原记录的封面已移动或删除，打包时将跳过该封面。')
+    return warnings
+
+
+def pack_blocker(draft):
+    title = str(draft.get('title') or '').strip()
+    description = str(draft.get('description') or '').strip()
+    tags = [str(tag).strip() for tag in (draft.get('tags') or ()) if str(tag).strip()]
+    video = str(draft.get('last_mp4_path') or '').strip()
+    cover = str(draft.get('cover_path') or '').strip()
+    has_video = bool(video and Path(video).is_file())
+    has_cover = bool(cover and Path(cover).is_file())
+    if not (has_video or has_cover or title or description or tags):
+        return '请先导出成品视频、选择封面或填写任意文案后再生成发布包。'
     return ''
+
+
+def _stage_video_file(source: Path, destination: Path) -> None:
+    """Prefer same-volume hardlink to avoid duplicating multi-GB MP4s; fall back to copy2."""
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copy2(source, destination)
 
 
 def build_pack(job, draft, stop):
     if reason := pack_blocker(draft):
         raise ValueError(reason)
-    video, cover = (Path(raw) if (raw := str(draft.get(key) or '').strip()) else None
-                    for key in ('last_mp4_path', 'cover_path'))
+    raw_video = str(draft.get('last_mp4_path') or '').strip()
+    raw_cover = str(draft.get('cover_path') or '').strip()
+    video = Path(raw_video) if raw_video and Path(raw_video).is_file() else None
+    cover = Path(raw_cover) if raw_cover and Path(raw_cover).is_file() else None
     platform = draft.get('platform') or 'bilibili'
     if stop.is_set():
         raise InterruptedError
@@ -175,7 +203,7 @@ def build_pack(job, draft, stop):
         contents = staging / 'pack'
         contents.mkdir()
         if video is not None:
-            shutil.copy2(video, contents / video.name)
+            _stage_video_file(video, contents / video.name)
         image = None
         if cover is not None:
             image = contents / ('cover' + cover.suffix.lower())
@@ -195,19 +223,24 @@ def build_pack(job, draft, stop):
 def validate_content(content, platform, *, require_ai=False):
     if platform not in PUBLICATION_LIMITS:
         raise ValueError("未知发布平台。")
-    if not content.get("title", "").strip():
-        raise ValueError("请先填写发布标题。")
-    if not content.get("description", "").strip():
-        raise ValueError("请填写简介并保留本家与 STAFF 信息。")
-    # Conservative local limits; never truncate title, description or credits.
+    if not isinstance(content, dict):
+        raise ValueError("发布内容格式无效。")
+    warnings = []
+    title = str(content.get("title") or "")
+    description = str(content.get("description") or "")
+    if not title.strip():
+        warnings.append("发布标题为空，建议在平台发布前补充标题。")
+    if not description.strip():
+        warnings.append("发布简介为空，建议保留本家与 STAFF 信息。")
+    # Advisory platform length hints; never truncate or block packaging.
     limits = PUBLICATION_LIMITS[platform]
-    for key, limit in zip(("title", "description"), limits):
-        if len(content[key]) > limit:
-            label = "标题" if key == "title" else "简介"
-            raise ValueError(f"{platform} {label}超过助手的 {limit} 字检查限制，请在发布准备页编辑。")
+    for label, text, limit in (("标题", title, limits[0]), ("简介", description, limits[1])):
+        if len(text) > limit:
+            warnings.append(f"{platform} {label}超过平台建议的 {limit} 字上限，请在平台发布页确认。")
     if platform == XIAOHONGSHU and (require_ai or 'ai_generated' in content):
         if type(content.get('ai_generated')) is not bool:
             raise ValueError(AI_REQUIRED)
+    return warnings
 
 
 def prepare_bilibili_covers(bundle, *, image=None, named_variants=False):
@@ -245,16 +278,22 @@ def prepare_bilibili_covers(bundle, *, image=None, named_variants=False):
 def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None, cover_mode="original",
             *, expected_video=None, check=None, register=True):
     """Snapshot only deliberate inputs; finished video stays in its location."""
-    if expected_video is None:
-        source_draft(job)
+    warnings = []
     job = clean_path(job)
-    request = json.loads((job / "request.json").read_text(encoding="utf-8"))
+    request_path = job / "request.json"
+    if request_path.is_file():
+        request = json.loads(request_path.read_text(encoding="utf-8"))
+    else:
+        request = {}
     raw_bv = request.get('bv')
     # A local source has no BV. Keep that absence explicit in the manifest
     # instead of turning it into an empty string that looks like a blank ID.
     bv = raw_bv if isinstance(raw_bv, str) and raw_bv.strip() else None
-    if expected_video is not None and bv:
-        source_draft(job)
+    try:
+        if expected_video is None or bv:
+            source_draft(job)
+    except SourceInfoError as exc:
+        warnings.append(str(exc))
 
     def cancelled():
         if check and check():
@@ -264,8 +303,8 @@ def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None,
     if not content:
         raise ValueError("至少选择一个发布平台。")
     for platform, fields in content.items():
-        validate_content(fields, platform, require_ai=True)
-    info = inspect_video(video)
+        warnings.extend(validate_content(fields, platform, require_ai=True))
+    info = inspect_video(video, require_audio=False)
     stamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y%m%d-%H%M%S-%f")
     prefix = bv if isinstance(bv, str) and re.fullmatch(r'BV[0-9a-zA-Z]{10}', bv) else 'Local'
     bundle = Path(parent or DATA_ROOT / "publish-packages") / f"{prefix}_{stamp}"
@@ -286,8 +325,8 @@ def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None,
                 image, art = job_cover(job)
             if not image.is_file():
                 raise ValueError("找不到选择的封面图片。")
-            if image.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp"):
-                raise ValueError("请选择 JPG、PNG 或 WebP 封面。")
+            if image.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+                raise ValueError("请选择 JPG、PNG、WebP 或 BMP 封面。")
             destination = bundle / "cover.jpg"
             raw_jpeg = image.read_bytes().startswith(b"\xff\xd8\xff")
             argv = [load_config()["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y", "-i", str(image), "-frames:v", "1"]
@@ -306,10 +345,7 @@ def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None,
             original = job / "video/source.mp4" if use_source else Path(info['path'])
             if not original.is_file():
                 raise ValueError("任务中没有原视频；请先完成下载，或选择封面图片。")
-            source_stamp = publication_file_stamp(original)
-            cover = extract_cover(original, bundle / "cover.jpg", cover_seconds)
-            if publication_file_stamp(original) != source_stamp:
-                raise ValueError('原画面在截图期间已变化，请重试。')
+            cover = extract_cover(original, bundle / "cover.jpg", cover_seconds, require_audio=False)
             cover["kind"] = "frame"
             cover["frame_source"] = 'original' if use_source else 'finished'
         else:
@@ -324,10 +360,12 @@ def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None,
                     "video": {**info, "sha256": file_hash(info["path"], check=check)}, "cover": cover,
                     "platform_covers": platform_covers,
                     "content": content, "created_at": stamp, "final_publish": "human_only"}
+        if warnings:
+            manifest["warnings"] = warnings
         atomic_json(bundle / "manifest.json", manifest)
         for platform, fields in content.items():
-            (bundle / (platform + "_标题.txt")).write_text(fields["title"], encoding="utf-8")
-            (bundle / (platform + "_简介.txt")).write_text(fields["description"], encoding="utf-8")
+            (bundle / (platform + "_标题.txt")).write_text(str(fields.get("title") or ""), encoding="utf-8")
+            (bundle / (platform + "_简介.txt")).write_text(str(fields.get("description") or ""), encoding="utf-8")
         checklist = (
             f"成品：{info['path']}\n本家：{request.get('bv') or '待填写（本地音乐）'}\n时长：{info['duration']:.2f} 秒\n"
             f"封面来源：{ {'original':'本家原始封面','frame':'视频画面截图','custom':'手选图片'}[cover['kind']] }。\n"
@@ -371,13 +409,17 @@ def prepare(job, video, content, cover_seconds=20, cover_file=None, parent=None,
 def load_bundle(bundle, platform, verify_hash=True, *, require_ai=False):
     bundle = clean_path(bundle)
     data = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
-    validate_content(data["content"].get(platform, {}), platform, require_ai=require_ai)
+    warnings = list(data.get("warnings") or [])
+    warnings.extend(validate_content(data["content"].get(platform, {}), platform, require_ai=require_ai))
     video = clean_path(data["video"]["path"])
     cover = bundle / "cover.jpg"
     if not video.is_file() or not cover.is_file():
         raise ValueError("视频或封面已经移动，请重新准备发布包。")
-    if verify_hash and (file_hash(video) != data["video"]["sha256"] or file_hash(cover) != data["cover"]["sha256"]):
-        raise ValueError("成品或封面已修改，请重新准备发布包。")
+    if verify_hash:
+        if file_hash(video) != data["video"].get("sha256"):
+            warnings.append("成品视频已在磁盘修改，请发布前确认最新成片。")
+        if file_hash(cover) != data["cover"].get("sha256"):
+            warnings.append("封面已在磁盘修改，将使用当前编辑后的封面。")
     variants = data.get("platform_covers", {}).get(platform, {})
     for ratio in ("4:3", "16:9"):
         if ratio not in variants:
@@ -386,8 +428,12 @@ def load_bundle(bundle, platform, verify_hash=True, *, require_ai=False):
         if Path(asset["file"]).name != asset["file"]:
             raise ValueError("发布包封面文件路径无效。")
         path = bundle / asset["file"]
-        if not path.is_file() or (verify_hash and file_hash(path) != asset["sha256"]):
-            raise ValueError("平台封面已修改或移动，请重新准备发布包。")
+        if not path.is_file():
+            raise ValueError("平台封面已移动，请重新准备发布包。")
+        if verify_hash and file_hash(path) != asset.get("sha256"):
+            warnings.append(f"平台封面 {asset['file']} 已在磁盘修改，将使用当前版本。")
+    if warnings:
+        data["warnings"] = warnings
     return data
 
 

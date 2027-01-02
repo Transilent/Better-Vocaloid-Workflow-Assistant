@@ -42,17 +42,28 @@ class PvTimingTests(unittest.TestCase):
         audio.touch()
         view = dict(pv_effective_still_image=str(image), mix_audio_path=str(audio),
                     pv_still_subtitles=True, pv_effective_lyrics='broken-auto.lrc')
+        results = []
         panel = SimpleNamespace(job=str(self.root), view=view,
-                                _start=lambda action, label, work, *args: work(None, None))
+                                _start=lambda action, label, work, *args: results.append(work(None, None)))
         with patch.object(pv_lyrics, 'extract_song_cues', side_effect=[
             RuntimeError('bad'), ([], ''), ([Cue(0, 1, 'a')], 'x'),
         ]) as extract, patch.object(pv_lyrics, 'render_ass', side_effect=RuntimeError('bad')), \
-                patch.object(pv_still, 'render_still_pv') as render:
-            for _ in range(3):
-                with self.assertRaises(ValueError):
-                    QuickDelivery.exportStillPv(panel, None)
-                extract.assert_called_with(str(self.root), None)
+                patch.object(pv_still, 'render_still_pv', return_value={'output': str(self.root / 'out.mp4')}) as render:
+            # Real subtitle extraction error still raises _SubtitleError.
+            with self.assertRaises(ValueError):
+                QuickDelivery.exportStillPv(panel, None)
+            extract.assert_called_with(str(self.root), None)
             render.assert_not_called()
+            # Wave U4 (DP-3): empty cues skips burning subtitles with a non-blocking warning and renders cleanly.
+            QuickDelivery.exportStillPv(panel, None)
+            receipt = results[-1]
+            self.assertEqual(render.call_count, 1)
+            self.assertIsNone(render.call_args.kwargs['ass_text'])
+            self.assertIn('当前范围无歌词', receipt.get('subtitle_warning', ''))
+            # Real ASS renderer crash still raises _SubtitleError.
+            with self.assertRaises(ValueError):
+                QuickDelivery.exportStillPv(panel, None)
+            self.assertEqual(render.call_count, 1)
 
     def test_sample_duration_uses_native_frame_count(self):
         import wave

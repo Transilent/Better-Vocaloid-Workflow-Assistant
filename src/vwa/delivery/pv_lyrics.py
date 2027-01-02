@@ -11,7 +11,7 @@ from vwa.app.vwa_io import cached_file_hash
 from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, NATIVE_INSPECT_FORMATS, READABLE_FORMATS
 from vwa.formats.lyrics_io import Cue, TimedWord, is_display_lyric, load as load_lyrics, validate as validate_cues
 
-_SUBTITLE_SUFFIXES = ('.lrc', '.srt', '.vtt', '.csv', '.yrc')
+_SUBTITLE_SUFFIXES = ('.lrc', '.srt', '.vtt', '.ass', '.ssa', '.csv', '.yrc')
 _MIDI_SUFFIXES = ('.mid', '.midi')
 _SCORE_SUFFIXES = tuple(
     ext for spec in READABLE_FORMATS for ext in spec.extensions
@@ -21,6 +21,33 @@ ALL_LYRIC_SOURCE_EXTENSIONS = frozenset((*_SUBTITLE_SUFFIXES, *_MIDI_SUFFIXES, *
 _SRT_TIME = re.compile(
     r'(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})'
 )
+_ASS_TIME = re.compile(r'(\d+):(\d{2}):(\d{2})[.](\d{1,3})')
+_ASS_OVERRIDE = re.compile(r'\{[^}]*\}')
+
+
+def parse_ass_ssa(text: str) -> list[Cue]:
+    """Parse ASS/SSA Dialogue events into validated Cue objects."""
+    cues: list[Cue] = []
+    for raw in text.lstrip('\ufeff').splitlines():
+        line = raw.strip()
+        if not line.lower().startswith('dialogue:'):
+            continue
+        fields = line.split(':', 1)[1].split(',', 9)
+        if len(fields) < 10:
+            continue
+        m1 = _ASS_TIME.search(fields[1].strip())
+        m2 = _ASS_TIME.search(fields[2].strip())
+        if not m1 or not m2:
+            continue
+        h1, mn1, s1, cs1 = m1.groups()
+        h2, mn2, s2, cs2 = m2.groups()
+        start = int(h1) * 3600 + int(mn1) * 60 + int(s1) + int(cs1) / (10 ** len(cs1))
+        end = int(h2) * 3600 + int(mn2) * 60 + int(s2) + int(cs2) / (10 ** len(cs2))
+        body = _ASS_OVERRIDE.sub('', fields[9]).replace(r'\N', ' ').replace(r'\n', ' ').replace(r'\h', ' ').strip()
+        if body and end > start:
+            cues.append(Cue(start, end, body))
+    cues.sort(key=lambda c: c.start)
+    return validate_cues(cues)
 
 
 def parse_srt_vtt(text: str) -> list[Cue]:
@@ -164,9 +191,14 @@ def discover_song_lyric_sources(job_dir: str | Path | None) -> list[dict[str, st
         if not path.is_file():
             return
         resolved = path.resolve()
-        if not resolved.is_relative_to(root) or resolved in generated:
+        if resolved in generated:
             return
-        relative = resolved.relative_to(root).as_posix().casefold()
+        try:
+            relative = path.relative_to(root).as_posix().casefold()
+        except ValueError:
+            if not resolved.is_relative_to(root):
+                return
+            relative = resolved.relative_to(root).as_posix().casefold()
         if ('.vwa.' in path.name.casefold() or relative.startswith(('delivery/handoff/', 'delivery/previews/',
                 'delivery/outputs/', 'delivery/choreography')) or relative == 'delivery/pv.jizura.json'):
             return
@@ -220,6 +252,8 @@ def load_timed_cues(source_path: str | Path) -> list[Cue]:
         return validate_cues(parse_yrc(p.read_text(encoding='utf-8-sig')))
     if ext in ('.srt', '.vtt'):
         return parse_srt_vtt(p.read_text(encoding='utf-8-sig', errors='replace'))
+    if ext in ('.ass', '.ssa'):
+        return parse_ass_ssa(p.read_text(encoding='utf-8-sig', errors='replace'))
     if ext in ('.lrc', '.csv', *_MIDI_SUFFIXES):
         cues, _ = load_lyrics(p)
         return cues
@@ -239,10 +273,17 @@ def _lead_report(lead):
     return report if isinstance(report, dict) else {}
 
 
-def _quality_cues(path, report):
+def _quality_cues(path, report, warnings=None):
     midi = path.with_name('lead.mid')
-    if report.get('midi_sha256') and cached_file_hash(midi) != report['midi_sha256']:
-        raise ValueError('MIDI hash mismatch')
+    if report.get('midi_sha256') and midi.is_file() and cached_file_hash(midi) != report['midi_sha256']:
+        if warnings is not None:
+            warnings.append('lead.mid changed since lead.quality.json; falling back to lead.mid.')
+        try:
+            midi_cues, _ = load_lyrics(midi)
+            if midi_cues:
+                return midi_cues
+        except _CANDIDATE_ERRORS:
+            pass
     rows = json.loads(path.read_bytes())['syllables']
     cues = []
     for row in rows:
@@ -260,9 +301,9 @@ def choose_lyric_source(root, explicit, report, warnings):
     if explicit:
         path = Path(explicit).resolve()
         if path == quality:
-            return path, _quality_cues(path, report), 'syllable'
+            return path, _quality_cues(path, report, warnings), 'syllable'
         cues = load_timed_cues(path)
-        return path, cues, 'word' if path.suffix.lower() in ('.lrc', '.srt', '.vtt', '.yrc') else 'syllable'
+        return path, cues, 'word' if path.suffix.lower() in ('.lrc', '.srt', '.vtt', '.ass', '.ssa', '.yrc') else 'syllable'
 
     candidates = discover_song_lyric_sources(root)
     lines = []
@@ -282,7 +323,7 @@ def choose_lyric_source(root, explicit, report, warnings):
         paths = [Path(row['path']) for row in candidates if row['kind'] == kind]
         for path in paths:
             try:
-                cues = _quality_cues(path, report) if kind == 'quality' else load_timed_cues(path)
+                cues = _quality_cues(path, report, warnings) if kind == 'quality' else load_timed_cues(path)
                 if cues:
                     if kind == 'quality' and not report.get('midi_sha256'):
                         warnings.append('Syllable timings validated without a MIDI hash.')

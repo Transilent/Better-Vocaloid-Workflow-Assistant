@@ -82,7 +82,7 @@ DeliveryWorkspace {
     VwaFileDialog {
         id: finishedFile
         title: qsTr("选择本地成品视频…")
-        nameFilters: ["MP4 (*.mp4)"]
+        nameFilters: [qsTr("视频文件 (*.mp4 *.mkv *.mov)")]
         onChosen: f => page.controller.pickFinishedVideo(f)
     }
 }

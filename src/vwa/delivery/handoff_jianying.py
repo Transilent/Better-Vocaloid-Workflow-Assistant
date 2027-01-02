@@ -41,7 +41,10 @@ def _portable(value, paths):
     if isinstance(value, list):
         return [_portable(item, paths) for item in value]
     if isinstance(value, str) and PureWindowsPath(value).root:
-        return paths[Path(value).resolve()]
+        try:
+            return paths.get(Path(value).resolve(), value)
+        except OSError:
+            return value
     return value
 
 
@@ -111,7 +114,12 @@ def build_jianying_draft(stage_dir, *, master_audio, srt_path, cover_path, durat
             if 'audio' not in kinds or (srt_path and 'text' not in kinds) or ((cover_path or clip_events) and 'video' not in kinds):
                 raise ValueError('Incomplete draft')
             fresh.rename(target)
-    except Exception:
-        warnings.append('Experimental Jianying draft skipped. Import the staged media and SRT manually.')
+    except Exception as exc:
+        detail = re.sub(
+            r'(?i)(?:[a-z]:[\\/][^\s,;\"\')]+|/(?:Users|home|private|var|tmp|etc|opt|mnt|Volumes)/[^\s,;\"\')]+)',
+            '<path>', str(exc),
+        ).strip()[:160]
+        summary = f'{type(exc).__name__}: {detail}' if detail else type(exc).__name__
+        warnings.append(f'Experimental Jianying draft skipped ({summary}). Import the staged media and SRT manually.')
         return None
     return dict(status, path='jianying/' + name, caveat='Experimental one-way draft. Relink media if required.')

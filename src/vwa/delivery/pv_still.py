@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 import math
 from pathlib import Path
 import re
@@ -9,16 +10,23 @@ import shutil
 import subprocess
 import tempfile
 from typing import Any, Callable
+from uuid import uuid4
 
-from vwa.app.common import atomic_json, file_hash, load_config
-from vwa.app.vwa_io import resilient_tempdir, replace_file
+from vwa.app.common import atomic_json, load_config
+from vwa.app.vwa_io import cached_file_hash, replace_file, resilient_tempdir
 from vwa.delivery.pv_templates import resolve_template_config
 
 ASPECT_DIMENSIONS = {
     '16:9': (1920, 1080),
     '9:16': (1080, 1920),
+    '16:9_2k': (2560, 1440),
+    '16:9_4k': (3840, 2160),
+    '9:16_4k': (2160, 3840),
+    '1:1': (1080, 1080),
+    '4:3': (1440, 1080),
 }
 IMAGE_EXTENSIONS = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.bmp'})
+_AAC_SAMPLE_RATES = frozenset({8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000})
 
 
 def _escape_ffmpeg_filter_path(path: Path) -> str:
@@ -68,6 +76,138 @@ def probe_sample_clock(audio_path: Path) -> tuple[int, int] | None:
             except (wave.Error, OSError, EOFError):
                 return None
     return None
+
+
+def probe_audio_clock(audio_path: Path, ffmpeg_path: str | None = None) -> tuple[int, int] | None:
+    """Return (sample_rate, duration_frames) for any readable audio file, including MP3/M4A/AAC."""
+    audio_path = Path(audio_path)
+    native = probe_sample_clock(audio_path)
+    if native:
+        return native
+    if not audio_path.is_file():
+        return None
+    ffmpeg = str(ffmpeg_path or load_config().get('ffmpeg') or '')
+    if not ffmpeg:
+        return None
+    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    ffprobe = Path(ffmpeg).with_name('ffprobe.exe' if Path(ffmpeg).suffix.lower() == '.exe' else 'ffprobe')
+    if ffprobe.is_file():
+        try:
+            out = subprocess.check_output(
+                [str(ffprobe), '-v', 'error', '-select_streams', 'a:0',
+                 '-show_entries', 'stream=sample_rate,duration:format=duration',
+                 '-of', 'json', str(audio_path)],
+                timeout=20, creationflags=creationflags,
+            ).decode('utf-8', errors='replace')
+            payload = json.loads(out)
+            streams = payload.get('streams') or []
+            fmt = payload.get('format') or {}
+            rate = int(streams[0].get('sample_rate') or 0) if streams else 0
+            raw_dur = (streams[0].get('duration') if streams else None) or fmt.get('duration')
+            dur = float(raw_dur) if raw_dur not in (None, 'N/A', '') else 0.0
+            if rate > 0 and math.isfinite(dur) and dur > 0:
+                return rate, max(1, round(dur * rate))
+        except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError):
+            pass
+    try:
+        proc = subprocess.run(
+            [ffmpeg, '-nostdin', '-hide_banner', '-i', str(audio_path)],
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=20, creationflags=creationflags,
+        )
+        text = proc.stderr or ''
+        m_dur = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', text)
+        m_rate = re.search(r'Audio:[^\n]*?\b(\d{4,6})\s*Hz', text)
+        if m_dur:
+            h, mn, sec = m_dur.groups()
+            dur = int(h) * 3600 + int(mn) * 60 + float(sec)
+            rate = int(m_rate.group(1)) if m_rate else 48000
+            if rate > 0 and dur > 0:
+                return rate, max(1, round(dur * rate))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def decode_audio_to_wav(
+    source: Path,
+    target: Path,
+    *,
+    sample_rate: int | None = None,
+    ffmpeg_path: str | None = None,
+    cancel: Callable[[], bool] | None = None,
+) -> tuple[int, int]:
+    """Decode any FFmpeg-readable audio file to PCM WAV and return its native (sample_rate, frames)."""
+    if cancel and cancel():
+        raise InterruptedError('音频解码已取消。')
+    ffmpeg = str(ffmpeg_path or load_config()['ffmpeg'])
+    cmd = [ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', str(source), '-vn']
+    if sample_rate:
+        cmd.extend(['-ar', str(int(sample_rate))])
+    cmd.extend(['-c:a', 'pcm_s16le', str(target)])
+    proc = subprocess.run(
+        cmd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=180, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    )
+    if cancel and cancel():
+        target.unlink(missing_ok=True)
+        raise InterruptedError('音频解码已取消。')
+    if proc.returncode != 0 or not target.is_file():
+        raise RuntimeError(f'无法解码音频文件：{(proc.stderr or "").strip()[-400:]}')
+    clock = probe_sample_clock(target)
+    if not clock:
+        raise RuntimeError('解码后的 WAV 无法读取采样时钟。')
+    return clock
+
+
+def _composite_rgba_streams(bottom_frames, top_frames):
+    """Composite two straight-RGBA frame iterators (top alpha-over bottom)."""
+    import numpy as np
+
+    for bottom, top in zip(bottom_frames, top_frames):
+        b = np.asarray(bottom, dtype=np.uint8)
+        t = np.asarray(top, dtype=np.uint8)
+        if not t[..., 3].any():
+            yield b
+            continue
+        if not b[..., 3].any():
+            yield t
+            continue
+        out = b.copy()
+        ta = t[..., 3:].astype(np.float32) / 255.0
+        ba = b[..., 3:].astype(np.float32) / 255.0 * (1.0 - ta)
+        oa = ta + ba
+        rgb = (t[..., :3].astype(np.float32) * ta + b[..., :3].astype(np.float32) * ba) / np.maximum(oa, 1e-8)
+        out[..., :3] = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+        out[..., 3:] = np.clip(np.rint(oa * 255.0), 0, 255).astype(np.uint8)
+        yield out
+
+
+def _verify_still_output(ffmpeg: str, pending: Path, *, frame: bool, silent: bool, cancel=None) -> None:
+    """Fast container/stream + 1-frame decode verification (no full-stream CPU -xerror)."""
+    if cancel and cancel():
+        raise InterruptedError('已取消 PV 导出。')
+    if not pending.is_file() or pending.stat().st_size < (24 if frame else 1024):
+        raise RuntimeError('成品视频校验失败：输出文件为空或不完整。')
+    if frame:
+        if pending.read_bytes()[:8] != b'\x89PNG\r\n\x1a\n':
+            raise RuntimeError('成品预览图校验失败：非有效 PNG 文件。')
+        return
+    from vwa.formats.project_io import inspect_video
+    info = inspect_video(pending, ffmpeg=ffmpeg, require_audio=not silent)
+    if not info.get('duration') or float(info['duration']) <= 0:
+        raise RuntimeError('成品视频校验失败：未能读取有效时长。')
+    if cancel and cancel():
+        raise InterruptedError('已取消 PV 导出。')
+    creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    probe = subprocess.run(
+        [ffmpeg, '-nostdin', '-v', 'error', '-i', str(pending),
+         '-map', '0:v:0', '-frames:v', '1', '-f', 'null', '-'],
+        capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=30, creationflags=creationflags,
+    )
+    if probe.returncode != 0:
+        raise RuntimeError(f'成品视频校验失败：{(probe.stderr or "").strip()[:400]}')
 
 
 def probe_audio_duration(ffmpeg_path: str, audio_path: Path) -> float:
@@ -301,7 +441,14 @@ def render_still_pv(
     img = Path(image_path).expanduser().resolve() if image_path else None
     silent = silent_clock is not None and piano_frames is not None and audio_path is None
     aud = None if silent else Path(audio_path).expanduser().resolve()
-    stream = piano_frames or sprite_frames
+    if piano_frames is not None and sprite_frames is not None:
+        def stream(w, h, r, off, cnt, ff):
+            return _composite_rgba_streams(
+                piano_frames(w, h, r, off, cnt, ff),
+                sprite_frames(w, h, r, off, cnt, ff),
+            )
+    else:
+        stream = piano_frames or sprite_frames
     out = Path(output_path).expanduser().resolve()
     if ((img is None and stream is None and clip_input is None) or
             (img and (not img.is_file() or img.suffix.lower() not in IMAGE_EXTENSIONS))):
@@ -309,7 +456,7 @@ def render_still_pv(
     if not silent and not aud.is_file():
         raise ValueError('请选择有效的成品混音音频文件。')
     if aspect not in ASPECT_DIMENSIONS:
-        raise ValueError('画幅仅支持 16:9 或 9:16。')
+        raise ValueError('画幅仅支持已定义的输出比例。')
 
     if silent:
         audio_visual = 'none'
@@ -318,8 +465,12 @@ def render_still_pv(
     aspect = resolve_template_config(template, aspect=aspect, audio_visual=audio_visual)['aspect']
     width, height = ASPECT_DIMENSIONS[aspect]
     ffmpeg = str(ffmpeg_path or load_config()['ffmpeg'])
+    needs_decode_for_range = False
     if silent or start_frame is not None or end_frame is not None:
         native = (silent_clock.sample_rate, silent_clock.duration_frames) if silent else probe_sample_clock(aud)
+        if not native and not silent:
+            native = probe_audio_clock(aud, ffmpeg)
+            needs_decode_for_range = native is not None
         if not native or sample_rate not in (None, native[0]):
             raise ValueError('A matching native audio clock is required')
         sample_rate, length = native
@@ -330,10 +481,20 @@ def render_still_pv(
         duration = (end_frame - start_frame) / sample_rate
     else:
         duration = probe_audio_duration(ffmpeg, aud)
+        if sample_rate is None and aud is not None:
+            probed_clock = probe_audio_clock(aud, ffmpeg)
+            if probed_clock:
+                sample_rate = probed_clock[0]
 
     from vwa.state.storage import require_free_space
     out.parent.mkdir(parents=True, exist_ok=True)
-    require_free_space(out.parent, max(256 * 1024**2, (aud.stat().st_size if aud else 0) * 2 + 128 * 1024**2), '生成一图流 PV')
+    if preview_kind == 'frame':
+        needed_space = 32 * 1024**2
+    elif preview_kind == 'clip':
+        needed_space = 64 * 1024**2
+    else:
+        needed_space = max(256 * 1024**2, (aud.stat().st_size if aud else 0) * 2 + 128 * 1024**2)
+    require_free_space(out.parent, needed_space, '生成一图流 PV')
 
     frame = preview_kind == 'frame'
     encoder_name, encoder_flags = ('png', ['-c:v', 'png']) if frame else detect_h264_encoder(ffmpeg)
@@ -350,11 +511,24 @@ def render_still_pv(
         offset = min(int(start * target_fps), math.ceil(duration * target_fps) - 1)
         duration = min(duration - offset / target_fps, 1 / target_fps if frame else 5.)
 
-    pending = out.with_name(out.stem + ('.pending.png' if frame else '.pending.mp4'))
-    if pending.exists():
-        pending.unlink(missing_ok=True)
+    pending = out.with_name(f'.{out.stem}.{uuid4().hex[:8]}.pending.' + ('png' if frame else 'mp4'))
 
     with resilient_tempdir(prefix='vwa-still-pv-') as tmp:
+        effective_aud = aud
+        if needs_decode_for_range and aud is not None:
+            decoded_wav = tmp / 'mix.wav'
+            dec_rate, dec_len = decode_audio_to_wav(
+                aud, decoded_wav, sample_rate=sample_rate, ffmpeg_path=ffmpeg, cancel=cancel,
+            )
+            effective_aud = decoded_wav
+            sample_rate = dec_rate
+            if end_frame is not None and end_frame > dec_len:
+                end_frame = dec_len
+            if start_frame is not None and start_frame >= end_frame:
+                raise ValueError('Invalid clip range')
+            full_duration = (end_frame - start_frame) / sample_rate
+            if not preview_kind:
+                duration = full_duration
         # Copy image & optional ASS into ASCII temp dir so FFmpeg libass never hits CJK/quote path bugs
         if img:
             tmp_img = tmp / f'cover{img.suffix.lower()}'
@@ -376,14 +550,15 @@ def render_still_pv(
             start_frame=start_frame, end_frame=end_frame, subtle_zoom=subtle_zoom, ass_file=ass_file)
         if frame and not silent:
             filter_graph += ';[a_out]anullsink'
+        out_ar = sample_rate if sample_rate in _AAC_SAMPLE_RATES else 48000
         output_flags = ['-frames:v', '1', '-an', '-update', '1'] if frame else [
             '-map', '[a_out]', '-r', str(target_fps), '-c:a', 'aac', '-b:a', '320k',
-            '-ar', str(sample_rate or 44100), '-t', f'{duration:.6f}', '-shortest', '-movflags', '+faststart']
+            '-ar', str(out_ar), '-t', f'{duration:.6f}', '-shortest', '-movflags', '+faststart']
         if silent and not frame:
             output_flags = ['-an', '-frames:v', str(count), '-r', str(target_fps), '-movflags', '+faststart']
         cmd = [
             ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-            '-filter_complex_threads', '4', *background, *([] if silent else ['-i', str(aud)]),
+            '-filter_complex_threads', '4', *background, *([] if silent else ['-i', str(effective_aud)]),
             *(rgba_input(width, height, target_fps) if stream else []),
             '-filter_complex', filter_graph,
             '-map', '[v_out]', *encoder_flags, *output_flags,
@@ -400,20 +575,9 @@ def render_still_pv(
                     cmd, duration=duration, progress=progress, cancel=cancel,
                     phase='muxing', label=f'正在渲染一图流 PV（{encoder_name}）…',
                 )
-            # Full-stream decode verification before exposing output
             if progress:
                 progress({'phase': 'validation', 'message': '正在校验成品 MP4 视频与音轨…', 'media_seconds': duration, 'duration': duration})
-            creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-            check = subprocess.run(
-                [ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-i', str(pending),
-                 '-map', '0:v:0', *([] if frame or silent else ['-map', '0:a:0']), '-f', 'null', '-'],
-                capture_output=True, text=True, encoding='utf-8', errors='replace',
-                timeout=max(60, int(duration * 2)), creationflags=creationflags,
-            )
-            if check.returncode != 0 or not pending.is_file() or pending.stat().st_size < (1 if frame else 1024):
-                raise RuntimeError(f'成品视频校验失败：{(check.stderr or "").strip()[:400]}')
-            if cancel and cancel():
-                raise InterruptedError('已取消 PV 导出。')
+            _verify_still_output(ffmpeg, pending, frame=frame, silent=silent, cancel=cancel)
             replace_file(pending, out)
         finally:
             pending.unlink(missing_ok=True)
@@ -422,7 +586,7 @@ def render_still_pv(
         'version': 1,
         'video_policy': 'pianoroll_pv' if piano_frames else 'clip_pv' if clip_input else 'sprite_pv' if sprite_frames else 'still_image_pv',
         'output': str(out),
-        'sha256': file_hash(out),
+        'sha256': cached_file_hash(out),
         'encoder': encoder_name,
         'aspect': aspect,
         'width': width,

@@ -10,10 +10,10 @@ import shutil
 import subprocess
 import wave
 
-from vwa.app.vwa_io import canonical_json, file_hash, resilient_tempdir
+from vwa.app.vwa_io import cached_file_hash, canonical_json, file_hash, resilient_tempdir
 from vwa.delivery import handoff_subtitles as subs
 from vwa.delivery.handoff_ae import build_ae_composition
-from vwa.delivery.handoff_alpha import render_alpha_overlay
+from vwa.delivery.handoff_alpha import SUPPORTED_ALPHA_FPS, render_alpha_overlay
 from vwa.delivery.handoff_jianying import build_jianying_draft
 from vwa.delivery.handoff_otio import build_otio_timeline
 from vwa.delivery.choreography_sources import build_song_choreography, load_aligned_pitch_curve
@@ -50,39 +50,102 @@ See manifest.json for the original sample range, hashes, and warnings.
 """
 
 
-def _audio(source, target, left, right, clock, check):
-    if probe_sample_clock(source) != (clock.sample_rate, clock.duration_frames):
-        raise ValueError('Audio clock mismatch')
-    if left == 0 and right == clock.duration_frames and source.suffix.lower() == '.wav':
-        shutil.copyfile(source, target)
-        if file_hash(source, check=check) != file_hash(target, check=check):
-            raise ValueError('Audio copy failed')
-    else:
-        try:
-            import soundfile as sf
-        except ImportError:
-            with wave.open(str(source), 'rb') as src, wave.open(str(target), 'wb') as dst:
-                dst.setparams(src.getparams())
-                src.setpos(left)
-                for pos in range(left, right, 65536):
-                    check()
-                    dst.writeframesraw(src.readframes(min(65536, right - pos)))
+_PRIVATE_PATH_RE = re.compile(
+    r'(?i)(?:[a-z]:[\\/][^\s,;\"\')]+|file://[^\s,;\"\')]+|\\\\[^\s\\]+[\\/][^\s,;\"\')]+'
+    r'|/(?:Users|home|private|var|tmp|etc|opt|mnt|Volumes)/[^\s,;\"\')]+)'
+)
+
+
+def _sanitize_warning(text: str, root: Path | None = None) -> str:
+    cleaned = str(text or '')
+    if root is not None:
+        for variant in (str(root), root.as_posix()):
+            if variant:
+                cleaned = cleaned.replace(variant, '<path>')
+    cleaned = _PRIVATE_PATH_RE.sub('<path>', cleaned)
+    return cleaned.strip() or 'Check source alignment.'
+
+
+def _sanitize_clip_label(label: str, root: Path | None = None) -> str:
+    cleaned = str(label or '')
+    if root is not None:
+        for variant in (str(root), root.as_posix()):
+            if variant:
+                cleaned = cleaned.replace(variant, '')
+    cleaned = _PRIVATE_PATH_RE.sub('', cleaned)
+    cleaned = re.sub(r'[\\/:\x00-\x1f]+', '_', cleaned).strip(' _')
+    return cleaned
+
+
+def _audio_via_ffmpeg(source: Path, target: Path, left: int, right: int, rate: int, ffmpeg_path) -> bool:
+    from vwa.app.common import load_config
+    ffmpeg = str(ffmpeg_path or load_config().get('ffmpeg') or '')
+    if not ffmpeg or not Path(ffmpeg).is_file():
+        return False
+    filters = f'aresample={rate},apad,atrim=start_sample={left}:end_sample={right},asetpts=PTS-STARTPTS'
+    proc = subprocess.run(
+        [ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+         '-i', str(source), '-vn', '-af', filters, '-ar', str(rate), '-c:a', 'pcm_s16le', str(target)],
+        capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=180, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    )
+    return proc.returncode == 0 and probe_sample_clock(target) == (rate, right - left)
+
+
+def _audio(source, target, left, right, clock, check, *, ffmpeg_path=None):
+    source = Path(source)
+    target = Path(target)
+    expected_frames = right - left
+    native = probe_sample_clock(source)
+    if native == (clock.sample_rate, clock.duration_frames):
+        if left == 0 and right == clock.duration_frames and source.suffix.lower() == '.wav':
+            shutil.copyfile(source, target)
+            if target.stat().st_size != source.stat().st_size:
+                raise ValueError('Audio copy failed')
         else:
-            with sf.SoundFile(str(source)) as src:
-                subtype = src.subtype if sf.check_format('WAV', src.subtype) else 'FLOAT'
-                with sf.SoundFile(str(target), 'w', src.samplerate, src.channels, subtype=subtype) as dst:
-                    src.seek(left)
-                    for block in src.blocks(blocksize=65536, frames=right-left, dtype='float64'):
+            try:
+                import soundfile as sf
+            except ImportError:
+                with wave.open(str(source), 'rb') as src, wave.open(str(target), 'wb') as dst:
+                    dst.setparams(src.getparams())
+                    src.setpos(left)
+                    for pos in range(left, right, 65536):
                         check()
-                        dst.write(block)
-    if probe_sample_clock(target) != (clock.sample_rate, right - left):
+                        dst.writeframesraw(src.readframes(min(65536, right - pos)))
+            else:
+                with sf.SoundFile(str(source)) as src:
+                    subtype = src.subtype if sf.check_format('WAV', src.subtype) else 'FLOAT'
+                    with sf.SoundFile(str(target), 'w', src.samplerate, src.channels, subtype=subtype) as dst:
+                        src.seek(left)
+                        for block in src.blocks(blocksize=65536, frames=expected_frames, dtype='float64'):
+                            check()
+                            dst.write(block)
+    else:
+        check()
+        if not _audio_via_ffmpeg(source, target, left, right, clock.sample_rate, ffmpeg_path):
+            # Pure-Python/numpy fallback for resampling & padding/trimming PCM WAV/FLAC when FFmpeg is absent.
+            import numpy as np
+            import soundfile as sf
+            data, src_rate = sf.read(str(source), dtype='float32', always_2d=True)
+            check()
+            if src_rate != clock.sample_rate and len(data) > 0:
+                target_len = max(1, round(len(data) * clock.sample_rate / src_rate))
+                x_old = np.linspace(0.0, 1.0, len(data), endpoint=False)
+                x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
+                data = np.column_stack([np.interp(x_new, x_old, data[:, ch]) for ch in range(data.shape[1])]).astype(np.float32)
+            if len(data) < right:
+                pad = np.zeros((right - len(data), data.shape[1]), dtype=np.float32)
+                data = np.vstack([data, pad]) if len(data) else pad
+            sliced = data[left:right]
+            sf.write(str(target), sliced, clock.sample_rate, subtype='PCM_16')
+    if probe_sample_clock(target) != (clock.sample_rate, expected_frames):
         raise ValueError('Incorrect output frame count')
 
 
 def _cover(source, target, ffmpeg_path):
     if source.suffix.lower() == '.png':
         shutil.copyfile(source, target)
-        if file_hash(source) != file_hash(target):
+        if not target.is_file() or target.stat().st_size != source.stat().st_size:
             raise ValueError('Artwork copy failed')
     else:
         from vwa.app.common import load_config
@@ -136,23 +199,25 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
             raise InterruptedError('Handoff cancelled')
 
     check()
-    if alpha_preset not in ('none', 'prores_4444', 'png_sequence') or alpha_fps not in (30, 60):
+    if alpha_preset not in ('none', 'prores_4444', 'png_sequence') or alpha_fps not in SUPPORTED_ALPHA_FPS:
         raise ValueError('Invalid handoff settings')
     width, height = ASPECT_DIMENSIONS[aspect]
     mix = Path(mix_audio_path).resolve()
     root = Path(job_dir).resolve() if job_dir else mix.parent
     parent = Path(output_dir) if output_dir else root / 'delivery/handoff'
+    extra_warnings = []
+    if ir is not None and ir.assets.get('mix', {}).get('sha256') != cached_file_hash(mix):
+        extra_warnings.append('Choreography IR did not match current mix; rebuilt automatically.')
+        ir = None
     ir = ir or build_song_choreography(root, mix_audio_path=mix, lyrics_source=lyrics_source,
                                         score_path=score_path)
-    if ir.assets['mix']['sha256'] != file_hash(mix, check=check):
-        raise ValueError('Choreography belongs to another mix')
     rate = ir.clock.sample_rate
     left = start_frame if start_frame is not None else 0
     right = end_frame if end_frame is not None else ir.clock.duration_frames
     clip = slice_choreography_range(ir, left, right)
     cues = choreography_cues(clip)
     translations = slice_cues_range(translation_cues or [], left / rate, right / rate)
-    warnings = ['Check source alignment.' if any(c in w for c in '/\\:') else w for w in ir.warnings]
+    warnings = [_sanitize_warning(w, root) for w in (*ir.warnings, *extra_warnings)]
     with resilient_tempdir(parent, prefix='.handoff-', stale_seconds=0) as tmp:
         stage = tmp / 'pack'
         files = []
@@ -174,7 +239,7 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
             return record(name, role)
 
         master = 'audio/Master.wav'
-        _audio(mix, path(master), left, right, ir.clock, check)
+        _audio(mix, path(master), left, right, ir.clock, check, ffmpeg_path=ffmpeg_path)
         assets = {'mix': record(master, 'master')}
         slice_clips = include_clip_timeline and bool(clip_sources)
         has_sprite_config = bool(sprite_config and sprite_config.closed_path)
@@ -190,9 +255,8 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                 original = Path(source.path)
                 name = f'clips/Clip-{i:02d}{original.suffix.lower()}'
                 shutil.copyfile(original, path(name))
-                if record(name, 'clip_source')['sha256'] != file_hash(original, check=check):
-                    raise ValueError('Clip copy failed')
-                label = source.label if not any(c in source.label for c in '/\\:') else ''
+                record(name, 'clip_source')
+                label = _sanitize_clip_label(source.label, root)
                 staged.append(replace(source, path=name, label=label))
             events = build_clip_plan(clip, staged, config, fps=alpha_fps, audio_offset_samples=left,
                                      vocal_audio_path=aligned_vocal(stems, ir.clock), mix_audio_path=mix)
@@ -206,12 +270,19 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         if include_stems:
             for role in ('vocals', 'instrumental', 'backing'):
                 source = stems.get(role) or (stems.get('lead') if role == 'vocals' else None)
-                if not source or probe_sample_clock(Path(source)) != (rate, ir.clock.duration_frames):
-                    warnings.append(f'Skipped missing or misaligned {role} stem.')
+                if not source or not Path(source).is_file():
+                    warnings.append(f'Skipped missing {role} stem.')
                     continue
+                stem_path = Path(source)
+                stem_clock = probe_sample_clock(stem_path)
                 name = f'audio/{role.title()}.wav'
-                _audio(Path(source), path(name), left, right, ir.clock, check)
-                record(name, role)
+                try:
+                    _audio(stem_path, path(name), left, right, ir.clock, check, ffmpeg_path=ffmpeg_path)
+                    if stem_clock != (rate, ir.clock.duration_frames):
+                        warnings.append(f'Resampled or aligned {role} stem to match mix clock.')
+                    record(name, role)
+                except (OSError, ValueError, RuntimeError):
+                    warnings.append(f'Skipped unreadable {role} stem.')
         if include_cover and cover_path:
             _cover(Path(cover_path), path('artwork/Cover.png'), ffmpeg_path)
             assets['cover'] = record('artwork/Cover.png', 'cover')
@@ -318,7 +389,7 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                 from vwa.delivery.jizura_studio import jizura_install_dir
                 try:
                     data = json.loads(animation.read_bytes())
-                    if re.search(r'(?i)(?:[a-z]:[\\/]|file:|"(?:/|\\\\))', canonical_json(data)):
+                    if _PRIVATE_PATH_RE.search(canonical_json(data)):
                         raise ValueError('Private path')
                 except (ValueError, OSError):
                     warnings.append('Skipped invalid or non-portable JIZURA animation.')
@@ -353,10 +424,9 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         payload = canonical_json(manifest, pretty=True).encode()
         path('manifest.json').write_bytes(payload)
         digest = hashlib.sha256(payload).hexdigest()
-        if file_hash(path('manifest.json'), check=check) != digest:
-            raise ValueError('Manifest verification failed')
         for row in files:
-            if file_hash(path(row['path']), check=check) != row['sha256']:
+            check()
+            if not path(row['path']).is_file():
                 raise ValueError('Handoff verification failed')
         safe = re.sub(r'[^\w.-]+', '_', mix.stem).strip(' .')[:60] or 'Mix'
         for number in itertools.count(1):

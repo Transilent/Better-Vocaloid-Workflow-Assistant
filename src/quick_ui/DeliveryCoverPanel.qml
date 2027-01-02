@@ -65,9 +65,10 @@ ColumnLayout {
                 onClicked: page.controller.fetchOriginalCover(page.draft.reference_bv)
             }
             DeliveryControls.Action {
+                objectName: "deliveryPickVideoFrame"
                 leadingGlyph: "image_frame"
-                text: qsTr("从原视频取帧")
-                enabled: page.hasVideo && !page.busy
+                text: qsTr("从视频取帧")
+                enabled: (!!page.draft.frame_source_video || page.hasVideo) && !page.busy
                 onClicked: {
                     frameTime.value = 0
                     framePicker.open()
@@ -92,13 +93,21 @@ ColumnLayout {
                     enabled: !!page.draft.cover_path
                     onClicked: page.controller.openFolder("cover")
                 }
+                DeliveryControls.Action {
+                    objectName: "deliveryClearCover"
+                    quiet: true
+                    text: qsTr("清除")
+                    visible: !!page.draft.cover_path
+                    enabled: !!page.draft.cover_path && !page.busy
+                    onClicked: page.controller.edit("cover_path", "")
+                }
             }
         }
     }
     UiInspectorDrawer {
         id: framePicker
         theme: page.theme
-        title: qsTr("从原视频取帧")
+        title: qsTr("从视频取帧")
         preferredWidth: 440
         contentItem: ColumnLayout {
             spacing: 12
@@ -130,7 +139,7 @@ ColumnLayout {
                         ToolTip.delay: 500
                         ToolTip.text: qsTr("拖动选择要用作封面的视频画面。")
                         from: 0
-                        to: Math.max(0.01, ((page.draft.video_info || {}).duration || 1) - 0.05)
+                        to: Math.max(0.01, ((page.draft.frame_video_info || page.draft.video_info || {}).duration || 1) - 0.05)
                         stepSize: 0.01
                         valueText: value.toFixed(2) + " s"
                         onMoved: if (!pressed && framePicker.visible && !page.busy)
@@ -163,7 +172,7 @@ ColumnLayout {
     VwaFileDialog {
         id: coverFile
         title: qsTr("选择封面图片")
-        nameFilters: [qsTr("图片 (*.png *.jpg *.jpeg *.webp)")]
+        nameFilters: [qsTr("图片 (*.png *.jpg *.jpeg *.webp *.bmp)")]
         onChosen: f => page.controller.pick("cover_path", f)
     }
 }

@@ -44,22 +44,40 @@ class AlphaTests(unittest.TestCase):
             alpha.build_alpha_overlay_command('ffmpeg', 'x', 'y', duration_seconds=1, preset='h264')
 
     def test_receipt_and_short_decode(self):
+        # Wave U4 (DP-4): _verify validates output frame files / fast 1-frame alphaextract without full-stream -xerror.
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
                 patch.object(alpha, '_run_ffmpeg_progress'), patch.object(alpha.subprocess, 'run') as verify:
+            root = Path(tmp)
             for preset, bits in [('png_sequence', 8), ('prores_4444', 16)]:
-                verify.return_value.stdout = b'frame=60\nprogress=end\n'
+                if preset == 'png_sequence':
+                    png_dir = root / 'overlays/png'
+                    png_dir.mkdir(parents=True, exist_ok=True)
+                    for i in range(60):
+                        (png_dir / f'Lyrics_{i:06d}.png').write_bytes(b'\x89PNG\r\n\x1a\nfake')
+                else:
+                    mov = root / 'overlays/Lyrics-4444.mov'
+                    mov.parent.mkdir(parents=True, exist_ok=True)
+                    mov.write_bytes(b'MOV-STUB')
+                verify.return_value = subprocess.CompletedProcess(['ffmpeg'], 0, stdout=b'', stderr=b'')
                 receipt = alpha.render_alpha_overlay(tmp, _ASS, duration_seconds=1, preset=preset,
                                                      fps=60, ffmpeg_path='unused')
                 self.assertIn('alphaextract', verify.call_args.args[0])
+                self.assertNotIn('-xerror', verify.call_args.args[0])
                 self.assertEqual(receipt['frame_rate'], {'num': 60, 'den': 1})
                 self.assertEqual(receipt['source_alpha_bits'], 8)
                 self.assertEqual(receipt['encoded_alpha_bits'], bits)
                 self.assertEqual(receipt['color_primaries'], 'bt709')
                 self.assertFalse(receipt['audio'])
-                verify.return_value.stdout = b'frame=59\nprogress=end\n'
-                with self.assertRaises(ValueError):
-                    alpha.render_alpha_overlay(tmp, _ASS, duration_seconds=1, preset=preset,
-                                               fps=60, ffmpeg_path='unused')
+                if preset == 'png_sequence':
+                    (root / 'overlays/png/Lyrics_000059.png').unlink()
+                    with self.assertRaises(ValueError):
+                        alpha.render_alpha_overlay(tmp, _ASS, duration_seconds=1, preset=preset,
+                                                   fps=60, ffmpeg_path='unused')
+                else:
+                    (root / 'overlays/Lyrics-4444.mov').write_bytes(b'')
+                    with self.assertRaises(ValueError):
+                        alpha.render_alpha_overlay(tmp, _ASS, duration_seconds=1, preset=preset,
+                                                   fps=60, ffmpeg_path='unused')
 
     @unittest.skipUnless(_FFMPEG, 'FFmpeg unavailable')
     def test_mattes(self):

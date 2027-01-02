@@ -121,7 +121,7 @@ def ustx_playback(project):
     return project.model_copy(update={'song_tempo_list': skip_tempo_list(project.song_tempo_list, 1920)})
 
 
-def inspect_video(path, ffmpeg=None, *, require_audio=True):
+def inspect_video(path, ffmpeg=None, *, require_audio=False):
     from vwa.analysis.audio_primitives import probe_media_json
 
     path = app_path(path)

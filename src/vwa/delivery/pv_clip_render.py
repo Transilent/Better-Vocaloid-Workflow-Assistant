@@ -79,8 +79,8 @@ def _concat(tmp, events, sources, width, height, fps, offset, count, ffmpeg, can
 def render_clip_pv(clip_sources, audio_path, output_path, *, clip_config=None, ir=None, job_dir=None,
                    lyrics_source=None, vocal_audio_path=None, **options):
     config = clip_config or ClipSliceConfig()
-    if not 1 <= len(clip_sources) <= 4 or config.polyphony_policy == 'split_tracks':
-        raise ValueError('Direct preview requires one cut track and one to four sources')
+    if len(clip_sources) < 1 or config.polyphony_policy == 'split_tracks':
+        raise ValueError('Direct preview requires one cut track and at least one source')
     ffmpeg = str(options.get('ffmpeg_path') or load_config()['ffmpeg'])
     sources = probed_sources(clip_sources, ffmpeg)
     root = job_dir or Path(audio_path).parent

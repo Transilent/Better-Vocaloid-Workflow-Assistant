@@ -31,7 +31,7 @@ def _duration(video, ffmpeg, ffprobe):
 def build_contact_sheet(video_path, output_path, *, cols=3, rows=2, tile_width=480,
                         timestamps_s=None, ffmpeg=None, ffprobe=None):
     video, output = Path(video_path).resolve(), Path(output_path).absolute()
-    if output.exists() or output.is_symlink():
+    if output.is_symlink() or output.resolve() == video:
         raise FileExistsError(output)
     if output.suffix.lower() != '.png' or not video.is_file():
         raise ValueError('请选择视频文件和新的 PNG 文件名。')
@@ -72,11 +72,6 @@ def build_contact_sheet(video_path, output_path, *, cols=3, rows=2, tile_width=4
         run('-i', str(root / '%03d.png'), '-vf', f'tile={cols}x{rows}:nb_frames={len(times)}',
             '-frames:v', '1', str(pending))
         size = pending.stat().st_size
-        output.touch(exist_ok=False)
-        try:
-            replace_file(pending, output)
-        except OSError:
-            output.unlink(missing_ok=True)
-            raise
+        replace_file(pending, output)
     return dict(image_path=str(output), video_path=str(video), cols=cols, rows=rows,
                 frame_count=len(times), timestamps_s=times, duration_s=duration, bytes=size)

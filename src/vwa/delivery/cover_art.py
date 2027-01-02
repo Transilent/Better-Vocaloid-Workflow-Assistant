@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 from vwa.app.common import atomic_json, file_hash, extract_bv, direct_urlopen
 
-MAX_COVER_BYTES = 12 * 1024 * 1024
+MAX_COVER_BYTES = 50 * 1024 * 1024
 
 
 def _cover_url(info):
@@ -28,21 +28,19 @@ def cached_cover(info, folder):
     if not isinstance(info, dict):
         return None
     folder = Path(folder).resolve()
-    from vwa.app.vwa_paths import is_link_reparse
 
     record = folder / 'original-cover.json'
     try:
-        if (is_link_reparse(record.lstat(), record)
-                or record.stat().st_size > 65536):
+        if not record.is_file() or record.stat().st_size > 65536:
             return None
         saved = json.loads(record.read_text(encoding='utf-8'))
         if (not isinstance(saved, dict) or saved.get('file') not in
-                ('original-cover.jpg', 'original-cover.png', 'original-cover.webp')
+                ('original-cover.jpg', 'original-cover.png', 'original-cover.webp', 'original-cover.bmp')
                 or saved.get('url') != _cover_url(info) or saved.get('bvid') != info['bvid']
                 or saved.get('kind') != 'original'):
             return None
         image = folder / saved['file']
-        if (is_link_reparse(image.lstat(), image) or image.resolve().parent != folder
+        if (not image.is_file()
                 or not 0 < image.stat().st_size <= MAX_COVER_BYTES
                 or file_hash(image) != saved.get('sha256')):
             return None
@@ -106,6 +104,8 @@ def original_cover(info, folder, refresh=False, *, retries=1, sleeper=None):
         suffix = ".png"
     elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
         suffix = ".webp"
+    elif data.startswith(b"BM"):
+        suffix = ".bmp"
     else:
         raise ValueError("封面地址未返回可读取的图片，不会自动改用视频截图。")
     image = folder / ("original-cover" + suffix)

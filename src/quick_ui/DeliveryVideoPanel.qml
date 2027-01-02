@@ -179,28 +179,48 @@ UiCard {
                     DeliveryControls.Caption {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
                         text: typeof page.draft.suggested_offset_ms === "number"
-                            ? qsTr("建议偏移 %1 ms · 当前采用 %2 ms").arg(page.draft.suggested_offset_ms).arg(page.offset)
+                            ? (page.draft.suggested_offset_low_confidence
+                                ? qsTr("参考偏移 %1 ms（置信度较低） · 当前采用 %2 ms").arg(page.draft.suggested_offset_ms).arg(page.offset)
+                                : qsTr("建议偏移 %1 ms · 当前采用 %2 ms").arg(page.draft.suggested_offset_ms).arg(page.offset))
                             : qsTr("暂无待采用的偏移建议 · 当前采用 %1 ms").arg(page.offset)
+                    }
+                    UiBadge {
+                        objectName: "deliveryOffsetLowConfidenceBadge"
+                        visible: !!page.draft.suggested_offset_low_confidence
+                        text: qsTr("低置信度")
                     }
                     DeliveryControls.Action {
                         objectName: "deliveryAdoptOffset"
                         visible: typeof page.draft.suggested_offset_ms === "number"
                         enabled: !page.busy
-                        primary: true
+                        primary: !page.draft.suggested_offset_low_confidence
                         leadingGlyph: "check"
                         text: qsTr("应用建议偏移")
                         onClicked: page.controller.adoptOffset()
                     }
                 }
-                DeliveryControls.Caption {
-                    objectName: "deliveryAlignmentStatus"
-                    Layout.fillWidth: true; wrapMode: Text.Wrap
-                    text: !page.hasVideo ? qsTr("请选择原视频。")
-                        : page.draft.probing ? qsTr("正在读取原视频…")
-                        : page.draft.video_probe_error ? page.draft.video_probe_error
-                        : !page.draft.mix_audio_path ? qsTr("请选择成品混音音频。")
-                        : page.draft.preview_ready ? qsTr("已生成当前偏移 %1 ms 的试看。可封装导出 MP4。").arg(page.offset)
-                        : qsTr("当前采用 %1 ms。可先试看，再封装导出。").arg(page.offset)
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    DeliveryControls.Caption {
+                        objectName: "deliveryAlignmentStatus"
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: !page.hasVideo ? qsTr("请选择原视频。")
+                            : page.draft.probing ? qsTr("正在读取原视频…")
+                            : page.draft.video_probe_error ? page.draft.video_probe_error
+                            : !page.draft.mix_audio_path ? qsTr("请选择成品混音音频。")
+                            : page.draft.preview_ready ? qsTr("已生成当前偏移 %1 ms 的试看。可封装导出 MP4。").arg(page.offset)
+                            : qsTr("当前采用 %1 ms。可先试看，再封装导出。").arg(page.offset)
+                    }
+                    DeliveryControls.Action {
+                        objectName: "deliveryRetryProbe"
+                        quiet: true
+                        leadingGlyph: "refresh"
+                        visible: !!page.draft.video_probe_error && !page.draft.probing
+                        enabled: !page.busy && !page.draft.probing
+                        text: qsTr("重试读取")
+                        onClicked: page.controller.retryInspect()
+                    }
                 }
                 DeliveryControls.Caption {
                     objectName: "deliveryExportInputs"
@@ -306,7 +326,7 @@ UiCard {
                         wrapMode: Text.Wrap
                         text: page.draft.jizura_ready
                             ? (page.draft.pv_jizura_has_project
-                                ? qsTr("检测到已保存工程。自动模式仅在素材匹配时恢复。")
+                                ? qsTr("检测到已保存工程，自动模式将默认恢复；如需重新载入最新歌词可选「用最新歌词新建」。")
                                 : qsTr("离线工作台已就绪（JIZURA v%1 · 纯本地离线运行）。").arg(page.draft.jizura_version || "0.14.0"))
                             : qsTr("首次点击将自动从国内魔搭镜像补齐 JIZURA 离线引擎（约 3.2 MB），之后可纯离线秒开。")
                     }

@@ -13,14 +13,14 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 from vwa.app.common import DATA_ROOT, extract_bv
 from vwa.app.i18n import tr
 from vwa.delivery import publication, pv_sections, pv_templates
-from vwa.delivery.pv_still import probe_sample_clock
+from vwa.delivery.pv_still import probe_audio_clock
 from vwa.delivery.pv_clip_slicer import CLIP_MODES, CLIP_SUSTAINS, ClipSliceConfig, ClipSource
 from vwa.delivery.pv_sprite import SPRITE_PRESETS, SPRITE_STATES, SpriteConfig
 from vwa.delivery.choreography_sources import SCORE_EXTENSIONS, build_song_choreography, score_candidates
 from vwa.delivery.pv_pianoroll import PIANOROLL_LAYOUTS, PianoRollConfig
 from vwa.delivery.pv_midivisualizer import detect_midivisualizer
 from vwa.delivery.choreography_sources import cues_for_rendered_mix
-from vwa.app.vwa_io import cached_file_hash, json_digest, resilient_tempdir
+from vwa.app.vwa_io import cached_file_hash, json_digest, replace_file, resilient_tempdir
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.state.project_state import read_project, resolve_paths, song_writes, update_project
 from vwa.state.ui_state import VIDEO_EXTS
@@ -96,10 +96,18 @@ def _digest(path):
     return cached_file_hash(path) if path and Path(path).is_file() else ''
 
 
-def _pv_inputs(mode, draft):
+def _stamp_token(path):
+    if not path:
+        return ''
+    stamp = _file_stamp(path)
+    return f'{_path_key(path)}:{stamp[0]}:{stamp[1]}' if stamp is not None else ''
+
+
+def _pv_inputs(mode, draft, *, use_hash=True):
     from vwa.delivery.jizura_studio import JIZURA_SPEC
     from vwa.state.project_state import STAGES
 
+    token = _digest if use_hash else _stamp_token
     values = {**STAGES['delivery'], **draft}
     options = ['pv_aspect']
     if mode == 'still':
@@ -115,23 +123,25 @@ def _pv_inputs(mode, draft):
     if mode == 'still' and values['pv_clip_enabled']:
         preset.update(clip_mode=values['pv_clip_mode'], sustain=values['pv_clip_sustain'],
                       flip_on_note=values['pv_clip_flip_on_note'],
-                      clip_files={key: _digest(values[key]) for key in _CLIP_PATHS})
-    elif mode == 'still' and values['pv_pianoroll_enabled']:
-        roll_engine = values.get('pv_pianoroll_engine') or 'builtin'
-        preset.update(pianoroll_engine=roll_engine,
-                      pianoroll_layout=values['pv_pianoroll_layout'], show_f0=values['pv_pianoroll_show_f0'],
-                      score_sha256=_digest(values['pv_pianoroll_score_path'] or values.get('pianoroll_score')),
-                      pitch_sha256=_digest(values.get('pianoroll_pitch')) if values['pv_pianoroll_show_f0'] else '')
-        if roll_engine == 'midivisualizer':
-            preset['midivisualizer_path'] = values.get('pv_midivisualizer_path', '')
-    elif mode == 'still' and values['pv_sprite_enabled']:
-        preset.update(sprite_preset=values['pv_sprite_preset'], flip_on_note=values['pv_sprite_flip_on_note'],
-                      bounce_enabled=values['pv_sprite_bounce_enabled'],
-                      sprite_images={key: _digest(values[key]) for key in _SPRITE_PATHS})
+                      clip_files={key: token(values[key]) for key in _CLIP_PATHS})
+    else:
+        if mode == 'still' and values['pv_pianoroll_enabled']:
+            roll_engine = values.get('pv_pianoroll_engine') or 'builtin'
+            preset.update(pianoroll_engine=roll_engine,
+                          pianoroll_layout=values['pv_pianoroll_layout'], show_f0=values['pv_pianoroll_show_f0'],
+                          score_sha256=token(values['pv_pianoroll_score_path'] or values.get('pianoroll_score')),
+                          pitch_sha256=token(values.get('pianoroll_pitch')) if values['pv_pianoroll_show_f0'] else '')
+            if roll_engine == 'midivisualizer':
+                preset['midivisualizer_path'] = values.get('pv_midivisualizer_path', '')
+        if mode == 'still' and values['pv_sprite_enabled']:
+            preset.update(sprite_preset=values['pv_sprite_preset'], flip_on_note=values['pv_sprite_flip_on_note'],
+                          bounce_enabled=values['pv_sprite_bounce_enabled'],
+                          sprite_images={key: token(values[key]) for key in _SPRITE_PATHS})
     if mode != 'remux':
-        preset['translation_sha256'] = _digest(values['pv_translation_path'])
+        preset['translation_sha256'] = token(values['pv_translation_path'])
     lyrics = values['pv_lyrics_path'] or values['pv_auto_lyrics_path']
-    image = values['pv_still_image'] or values['cover_path']
+    # Decouple publishing cover_path from Still PV provenance so changing cover never marks Still PV stale.
+    image = values['pv_still_image'] if mode == 'still' else (values['pv_still_image'] or values['cover_path'])
     if mode == 'still' and values['pv_clip_enabled']:
         image = ''
     if mode == 'still' and not values['pv_still_subtitles']:
@@ -141,21 +151,26 @@ def _pv_inputs(mode, draft):
     if mode == 'remux':
         lyrics = image = ''
     choreography = values.get('choreography_path', '') if mode != 'remux' else ''
-    return dict(mode=mode, mix_sha256=_digest(values['mix_audio_path']),
-                lyrics_sha256=_digest(lyrics), image_sha256=_digest(image),
-                choreography_sha256=_digest(choreography),
+    return dict(mode=mode, mix_sha256=token(values['mix_audio_path']),
+                lyrics_sha256=token(lyrics), image_sha256=token(image),
+                choreography_sha256=token(choreography),
                 preset_sha256=json_digest(preset),
                 renderer_version=values.get('jizura_version') or JIZURA_SPEC['version'] if mode == 'jizura' else '1',
                 lyrics_path=lyrics, choreography_path=choreography)
 
 
 def _pv_provenance(path, mode, draft=None, *, inputs=None):
-    return {**(inputs or _pv_inputs(mode, draft or {})), 'format': 3,
-            'output_path': path, 'output_sha256': _digest(path), 'output_stamp': _file_stamp(path)}
+    stamps = _pv_inputs(mode, draft, use_hash=False) if draft is not None else None
+    receipt = {**(inputs or _pv_inputs(mode, draft or {})), 'format': 3,
+               'output_path': path, 'output_sha256': _digest(path), 'output_stamp': _file_stamp(path)}
+    if stamps is not None:
+        receipt['input_stamps'] = stamps
+    return receipt
 
 
 def _export_provenance(path, video, audio, offset_ms, inputs):
-    receipt = _pv_provenance(path, 'remux', dict(mix_audio_path=audio, offset_ms=offset_ms))
+    draft = dict(mix_audio_path=audio, offset_ms=offset_ms)
+    receipt = _pv_provenance(path, 'remux', draft)
     return dict(receipt, video_path=video, video_sha256=_digest(video), mix_audio_path=audio,
                 offset_ms=offset_ms, video_stamp=inputs[0], mix_stamp=inputs[1])
 
@@ -164,7 +179,7 @@ class _SubtitleError(ValueError):
     """Surface a localized subtitle failure through the delivery worker."""
 
 
-def _export_status(draft):
+def _export_status(draft, *, use_hash=True):
     output = draft['last_mp4_path']
     if not output:
         return 'none'
@@ -176,9 +191,31 @@ def _export_status(draft):
         if mode not in ('remux', 'still', 'jizura') or _path_key(receipt.get('output_path')) != _path_key(output):
             return 'unknown'
         try:
+            old_out, now_out = receipt.get('output_stamp'), _file_stamp(output)
+            if now_out is None:
+                return 'stale'
+            if isinstance(old_out, list) and len(old_out) == 2 and old_out != now_out:
+                return 'stale'
+            if not use_hash:
+                # UI-thread fast path: rely exclusively on (size, mtime_ns) stamps and paths, never full file_hash.
+                saved_stamps = receipt.get('input_stamps')
+                if isinstance(saved_stamps, dict):
+                    current_stamps = _pv_inputs(mode, draft, use_hash=False)
+                    if any(saved_stamps.get(k) != v for k, v in current_stamps.items() if not k.endswith('_path')):
+                        return 'stale'
+                if mode == 'remux':
+                    if (any(_path_key(receipt.get(key)) != _path_key(draft.get(key))
+                            for key in ('video_path', 'mix_audio_path'))
+                            or receipt.get('offset_ms') != draft.get('offset_ms')):
+                        return 'stale'
+                    for field, stamp_key in (('video_path', 'video_stamp'), ('mix_audio_path', 'mix_stamp')):
+                        old, now = receipt.get(stamp_key), _file_stamp(draft.get(field))
+                        if isinstance(old, list) and len(old) == 2 and old != now:
+                            return 'stale'
+                return 'current'
             if not receipt.get('output_sha256') or _digest(output) != receipt['output_sha256']:
                 return 'stale'
-            current = _pv_inputs(mode, draft)
+            current = _pv_inputs(mode, draft, use_hash=True)
             if any(receipt.get(k) != v for k, v in current.items() if not k.endswith('_path')):
                 return 'stale'
             if mode == 'remux' and _digest(draft.get('video_path')) != receipt.get('video_sha256'):
@@ -253,11 +290,14 @@ class QuickDelivery(QObject):
         self.prepared_bv = ""
         self._reference_edited = False
         self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
+        self._frame_probed = ''
+        self._frame_info = {}
         self._probe_error = ''
         self._frame_error = ''
         self.lyric_sources = []
         self._jizura_server = None
         self._jizura_cues = 0
+        self._jizura_inputs_by_session = {}
         self._jizura_ready_cache = None
         self._async_flush = None
         self._save = QTimer(self, singleShot=True, interval=240)
@@ -281,7 +321,7 @@ class QuickDelivery(QObject):
         def work(stop, send):
             score = Path(chosen) if chosen else next(score_candidates(root.resolve() if root else None, source), None)
             vis = detect_midivisualizer()
-            return (jianying_adapter_status() if handoff else {}, probe_sample_clock(Path(audio)) if audio else None,
+            return (jianying_adapter_status() if handoff else {}, probe_audio_clock(Path(audio)) if audio else None,
                     str(score) if score and score.is_file() else '',
                     bool(vis.get('available')), str(vis.get('path') or ''))
 
@@ -341,26 +381,31 @@ class QuickDelivery(QObject):
                              + int(draft['pianoroll_ready'] and draft['handoff_include_pianoroll_overlay']))
         media = (draft['video_path'], draft['mix_audio_path'], draft['offset_ms'])
         suggestion = self._suggested_offset
-        draft['jizura_version'] = (self._jizura_ready_cache or jizura_studio.jizura_status()).get('version')
-        export_status = _export_status(draft)
-        stale = export_status == 'stale'
-        blocker = publication.pack_blocker(draft)
-        if stale and not blocker:
-            blocker = '请重新导出成品 MP4，再生成发布包。'
         if self._jizura_ready_cache is None:
             self._jizura_ready_cache = jizura_studio.jizura_status()
         j_stat = self._jizura_ready_cache
+        draft['jizura_version'] = j_stat.get('version')
+        export_status = _export_status(draft, use_hash=False)
+        stale = export_status == 'stale'
+        blocker = publication.pack_blocker(draft)
+        pack_warnings = [tr(w) for w in publication.pack_warnings(draft)]
+        frame_source = self._frame_source(draft)
+        frame_info = self._frame_info if (frame_source and _path_key(frame_source) == _path_key(self._frame_probed)) else self.info
         pv_proj = Path(self.job) / 'delivery' / 'pv.jizura.json' if self.job else None
         effective_still_img = draft['pv_still_image'] or draft.get('cover_path', '')
         effective_lyrics = draft['pv_lyrics_path'] or draft['pv_auto_lyrics_path']
         return {**draft, 'audio_options': self.audio_options, 'prepared_video': self.prepared_video,
-                'video_info': self.info, 'cover_preview': self.cover_preview, 'message': self.message,
+                'video_info': self.info, 'frame_video_info': frame_info, 'frame_source_video': frame_source,
+                'cover_preview': self.cover_preview, 'message': self.message,
                 'busy': bool(self.worker.kind), 'job': self.job,
                 'probing': bool(self._probe_worker.kind),
                 'video_probe_error': self._probe_error,
                 'frame_error': self._frame_error,
                 'pack_blocker': tr(blocker) if blocker else '',
+                'pack_warnings': pack_warnings,
+                'pack_warning_text': '\n'.join(pack_warnings),
                 'suggested_offset_ms': suggestion[1] if suggestion and suggestion[0] == media[:2] else None,
+                'suggested_offset_low_confidence': bool(suggestion and suggestion[0] == media[:2] and len(suggestion) > 2 and not suggestion[2]),
                 'preview_ready': self._preview_input == media,
                 'export_stale': stale, 'export_status': export_status,
                 'reference_bv': draft['reference_bv'] if self._reference_edited else draft['reference_bv'] or self.prepared_bv,
@@ -396,7 +441,8 @@ class QuickDelivery(QObject):
             self._clips = []
             self._timing = ""
             self.draft, self.info = {}, {}
-            self.message = self.cover_preview = self._probed = ''
+            self._frame_info = {}
+            self.message = self.cover_preview = self._probed = self._frame_probed = ''
             self._probe_error = ''
             self._suggested_offset = self._preview_input = None
         try:
@@ -444,13 +490,14 @@ class QuickDelivery(QObject):
             self._jizura_cues = 0
         self.job = ''
         self.draft, self.pending, self.info = {}, {}, {}
+        self._frame_info = {}
         self._clips = []
         self._timing = ""
         self.audio_options = []
         self._suggested_offset = self._preview_input = None
         self.prepared_bv = ''
         self._reference_edited = False
-        self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = ''
+        self.default_mix = self.prepared_video = self.message = self.cover_preview = self._probed = self._frame_probed = ''
         self._probe_error = ''
         self._frame_error = ''
         self.lyric_sources = []
@@ -614,8 +661,21 @@ class QuickDelivery(QObject):
             self._change(pv_pianoroll_layout=value)
         elif key == 'pv_pianoroll_engine' and value in ('builtin', 'midivisualizer'):
             self._change(pv_pianoroll_engine=value)
-        elif key in _PV_SWITCHES and value:
-            self._change(**{name: name == key for name in _PV_SWITCHES})
+        elif key == 'pv_clip_enabled' and value:
+            self._change(pv_clip_enabled=True, pv_sprite_enabled=False, pv_pianoroll_enabled=False)
+        elif key in ('pv_sprite_enabled', 'pv_pianoroll_enabled') and value:
+            self._change(**{key: True, 'pv_clip_enabled': False})
+        elif key == 'last_mp4_path' and not value:
+            self._frame_info = {}
+            self._frame_probed = ''
+            self._change(last_mp4_path='', export_provenance=None)
+        elif key == 'cover_path' and not value:
+            self.cover_preview = ''
+            self._change(cover_path='')
+        elif key == 'video_path' and not value:
+            self.info = {}
+            self._probed = self._probe_error = ''
+            self._change(video_path='')
         elif key in _SPRITE_PATHS + _CLIP_PATHS + _ROLL_PATHS and not value:
             self._change(**{key: ''})
         elif key in ('pv_pianoroll_enabled', 'pv_pianoroll_show_f0', 'handoff_include_pianoroll_overlay',
@@ -629,7 +689,7 @@ class QuickDelivery(QObject):
             self._change(pv_jizura_restore_mode=value)
         elif key == 'handoff_alpha_preset' and value in ('none', 'prores_4444', 'png_sequence'):
             self._change(handoff_alpha_preset=value)
-        elif key == 'handoff_alpha_fps' and value in (30, 60):
+        elif key == 'handoff_alpha_fps' and value in (24, 25, 30, 60):
             self._change(handoff_alpha_fps=int(value))
         elif key in ('pv_director_enabled', 'pv_flash_enabled', 'handoff_include_cover', 'handoff_include_stems',
                      'handoff_include_ae', 'handoff_include_otio', 'handoff_include_jianying'):
@@ -645,16 +705,16 @@ class QuickDelivery(QObject):
     def _media_path(key, url):
         allowed = {
             'video_path': VIDEO_EXTENSIONS,
-            'last_mp4_path': {'.mp4'},
+            'last_mp4_path': {'.mp4', '.mkv', '.mov'},
             'mix_audio_path': AUDIO_EXTENSIONS,
-            'cover_path': {'.png', '.jpg', '.jpeg', '.webp'},
+            'cover_path': IMAGE_EXTENSIONS,
             'pv_still_image': IMAGE_EXTENSIONS,
             'pv_pianoroll_score_path': SCORE_EXTENSIONS,
             'pv_midivisualizer_path': {'.exe'},
             **dict.fromkeys(_CLIP_PATHS, VIDEO_EXTENSIONS),
-            **dict.fromkeys(_SPRITE_PATHS, {'.png', '.jpg', '.jpeg', '.webp'}),
+            **dict.fromkeys(_SPRITE_PATHS, IMAGE_EXTENSIONS),
             'pv_lyrics_path': LYRIC_SOURCE_EXTENSIONS,
-            'pv_translation_path': {'.lrc', '.srt', '.vtt', '.csv', '.yrc'},
+            'pv_translation_path': {'.lrc', '.srt', '.vtt', '.ass', '.ssa', '.csv', '.yrc'},
         }
         if not isinstance(url, QUrl):
             url = QUrl(url) if isinstance(url, str) else QUrl()
@@ -686,12 +746,15 @@ class QuickDelivery(QObject):
         if key == 'video_path':
             self.info = {}
             self._probed = self._probe_error = ''
+        if key == 'last_mp4_path':
+            self._frame_info = {}
+            self._frame_probed = ''
         if key in _CLIP_PATHS + _ROLL_PATHS and self.draft.get(key) == str(path.resolve()):
             self._pv_frame = self._pv_clip = ''
             self.changed.emit()
             return
         self._change(**{key: str(path.resolve())})
-        if key == 'video_path':
+        if key in ('video_path', 'last_mp4_path'):
             self.inspect()
 
     @Slot()
@@ -722,11 +785,30 @@ class QuickDelivery(QObject):
             self._change(last_mp4_path=rows[0]['path'])
         return True
 
+    def _frame_source(self, draft=None):
+        d = self.draft if draft is None else draft
+        mp4 = str(d.get('last_mp4_path') or '').strip()
+        if mp4 and Path(mp4).is_file():
+            return mp4
+        vid = str(d.get('video_path') or '').strip()
+        if vid and Path(vid).is_file():
+            return vid
+        return mp4 or vid
+
+    @Slot()
+    def retryInspect(self):
+        self._probed = ''
+        self._frame_probed = ''
+        self._probe_error = ''
+        self.inspect()
+
     @Slot()
     def inspect(self):
         from vwa.formats.project_io import inspect_video
+        if self._probe_worker.kind:
+            return
         path = self.draft.get('video_path')
-        if path and path != self._probed and not self._probe_worker.kind:
+        if path and path != self._probed:
             self._probed = path
             self.info = {}
             self._probe_error = ''
@@ -737,7 +819,7 @@ class QuickDelivery(QObject):
                     if error is None:
                         self._set_info(path, value)
                     elif not isinstance(error, InterruptedError):
-                        self._probe_error = tr('无法读取原视频。请重新选择可播放的视频。')
+                        self._probe_error = tr('无法读取原视频。请点击重试或重新选择可播放的视频。')
                 self.changed.emit()
                 latest = self.draft.get('video_path')
                 if latest and latest != self._probed and not self._probe_worker.kind:
@@ -748,6 +830,25 @@ class QuickDelivery(QObject):
                 lambda *_: inspect_video(path, require_audio=False),
                 done,
                 route='video_mixdown',
+                label=tr('读取视频资料'),
+            )
+            return
+        frame_src = self._frame_source()
+        if frame_src and frame_src != self._frame_probed and _path_key(frame_src) != _path_key(path):
+            self._frame_probed = frame_src
+            self._frame_info = {}
+            job = self.job
+
+            def done_frame(value, error):
+                if job == self.job and frame_src == self._frame_source() and error is None:
+                    self._frame_info = value
+                self.changed.emit()
+
+            self._probe_worker.start(
+                'delivery-frame-probe',
+                lambda *_: inspect_video(frame_src, require_audio=False),
+                done_frame,
+                route='publishing',
                 label=tr('读取视频资料'),
             )
 
@@ -800,9 +901,9 @@ class QuickDelivery(QObject):
 
     def _reference(self, source):
         try:
-            from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
-            reject_unsupported_bilibili_subpage(source)
-            return extract_bv(source)
+            # Strip ?p=... and query parameters cleanly when looking up Bilibili BV credits/covers.
+            cleaned = str(source or '').strip().split('?', 1)[0].split('#', 1)[0]
+            return extract_bv(cleaned)
         except ValueError:
             self.bridge.pushToast(tr('请输入有效的本家 BV 号或 B 站视频链接。'), 'warning')
             return ''
@@ -878,7 +979,10 @@ class QuickDelivery(QObject):
                 return report
         def finish(report):
             if report.get('accepted'):
-                self._suggested_offset = (video, audio), round(report['offset_seconds'] * 1000)
+                self._suggested_offset = ((video, audio), round(report['offset_seconds'] * 1000), True)
+            elif (report.get('diagnostics') or {}).get('valid_candidates', 0) > 0:
+                self._suggested_offset = ((video, audio), round(report['offset_seconds'] * 1000), False)
+                self.message = tr('对齐置信度较低，已保留参考偏移供试看，请确认或手动微调。')
             else:
                 self._suggested_offset = None
                 self.message = tr('没找到可靠的对齐位置，请手动微调偏移。')
@@ -996,7 +1100,7 @@ class QuickDelivery(QObject):
                 ir = build_song_choreography(view['job'] or Path(score).parent, score_path=score)
                 rate, frames = ir.clock.sample_rate, ir.clock.duration_frames
             else:
-                rate, frames = probe_sample_clock(Path(audio)) or (0, 0)
+                rate, frames = probe_audio_clock(Path(audio)) or (0, 0)
             if not 0 <= round(start * rate) < round(end * rate) <= frames:
                 raise ValueError('Invalid range')
             return start * rate, end * rate
@@ -1107,35 +1211,36 @@ class QuickDelivery(QObject):
         job_dir = self.job
 
         def work(stop, send):
-            clock = probe_sample_clock(Path(audio)) if audio else (48000, None)
+            clock = probe_audio_clock(Path(audio)) if audio else (48000, None)
             rate = clock[0] if clock else None
             ass_text = None
             source = ''
             cues = []
+            subtitle_warning = ''
             if use_subs:
                 try:
                     cues, source = pv_lyrics.extract_song_cues(job_dir, lyrics_src or None)
                     cues = cues_for_rendered_mix(job_dir, audio, cues)
-                    if not cues and not (roll and not lyrics_src):
-                        raise ValueError('No timed lyrics')
                     w, h = pv_still.ASPECT_DIMENSIONS[aspect]
                     translations = _translations(view, job_dir)
-                    if start is not None:
+                    if start is not None and rate:
                         cues = pv_sections.slice_cues_range(cues, start / rate, end / rate)
                         translations = pv_sections.slice_cues_range(translations, start / rate, end / rate)
-                    if cues or not roll:
+                    if not cues:
+                        subtitle_warning = tr('当前范围无歌词，已导出无字幕画面')
+                    else:
                         ass_text = pv_lyrics.render_ass(
                             cues, width=w, height=h, style_mode=view.get('pv_lyric_style', 'karaoke'),
                             translation_cues=translations, sample_rate=rate or 48000)
                         if not ass_text or not ass_text.strip():
-                            raise ValueError('No ASS events')
-                    else:
-                        source = view['pv_effective_lyrics']
+                            subtitle_warning = tr('当前范围无歌词，已导出无字幕画面')
+                            ass_text = None
                 except Exception as exc:
                     raise _SubtitleError(tr('无法生成歌词字幕，请检查歌词文件和时间轴。')) from exc
+            cancel_cb = stop.is_set if stop is not None else (lambda: False)
             options = dict(aspect=aspect, ass_text=ass_text, subtle_zoom=use_zoom, template=template,
                            audio_visual=view.get('pv_audio_visual'), start_frame=start, end_frame=end,
-                           sample_rate=rate if start is not None else None, cancel=stop.is_set)
+                           sample_rate=rate if start is not None else None, cancel=cancel_cb)
             media = image
             if clips:
                 from vwa.delivery import pv_clip_render
@@ -1143,6 +1248,46 @@ class QuickDelivery(QObject):
                 options.update(clip_config=_clip_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None)
                 render = {'frame': pv_clip_render.render_clip_preview_frame,
                           'clip': pv_clip_render.render_clip_preview_clip}.get(preview, pv_clip_render.render_clip_pv)
+            elif roll and sprite:
+                from vwa.delivery import pv_pianoroll, pv_sprite_render
+                from vwa.delivery.choreography_sources import load_aligned_pitch_curve
+                from vwa.delivery.pv_sections import slice_choreography_range
+
+                root_dir = job_dir or Path(audio or view['pv_pianoroll_score_path'] or output).parent
+                ir = build_song_choreography(root_dir, mix_audio_path=audio or None,
+                                             lyrics_source=lyrics_src or None,
+                                             score_path=view['pv_pianoroll_score_path'] or None)
+                clip_ir = slice_choreography_range(ir, start or 0, ir.clock.duration_frames if end is None else end)
+                roll_cfg = _roll_config(view)
+                curve = load_aligned_pitch_curve(root_dir, clip_ir) if roll_cfg.show_f0 else None
+                spr_cfg = _sprite_config(view)
+                vocal_path = None
+                if job_dir and not (clip_ir.notes or clip_ir.vocal_activity):
+                    stems = resolve_paths(job_dir, read_project(job_dir)).get('preparation', {}).get('stems', {})
+                    vocal_path = pv_sprite_render.aligned_vocal(stems, ir.clock)
+
+                def _roll_frames(w, h, r, off, cnt, _ff):
+                    return pv_pianoroll.pianoroll_frames(
+                        clip_ir, roll_cfg, width=w, height=h, fps=r, pitch_curve=curve,
+                        start_frame=off, end_frame=off + cnt, cancel=stop.is_set,
+                    )
+
+                def _spr_frames(w, h, r, off, cnt, ff):
+                    return pv_sprite_render.sprite_frames(
+                        clip_ir, spr_cfg, width=w, height=h, fps=r, ffmpeg_path=ff,
+                        start_frame=off, end_frame=off + cnt, audio_offset_samples=start or 0,
+                        vocal_audio_path=vocal_path, mix_audio_path=audio or None, cancel=stop.is_set,
+                    )
+
+                options.update(piano_frames=_roll_frames, sprite_frames=_spr_frames,
+                               silent_clock=ir.clock if not audio else None)
+
+                def render(img_arg, aud_arg, out_arg, **kw):
+                    if preview == 'frame':
+                        return Path(pv_still.render_still_pv(img_arg, aud_arg, out_arg, preview_kind='frame', **kw)['output'])
+                    if preview == 'clip':
+                        return Path(pv_still.render_still_pv(img_arg, aud_arg, out_arg, preview_kind='clip', **kw)['output'])
+                    return pv_still.render_still_pv(img_arg, aud_arg, out_arg, **kw)
             elif roll:
                 from vwa.delivery import pv_midivisualizer, pv_pianoroll
                 roll_engine = view.get('pv_pianoroll_engine', 'builtin')
@@ -1180,8 +1325,10 @@ class QuickDelivery(QObject):
                           'clip': pv_still.render_still_preview_clip}.get(preview, pv_still.render_still_pv)
             if preview:
                 timestamp = min(cues[0].start + .35, (cues[0].start + cues[0].end) / 2) if cues else 0.
-                return render(media, audio or None, output, timestamp_seconds=timestamp, **options)
-            inputs = _pv_inputs('still', dict(view, pv_auto_lyrics_path=source))
+                rendered_path = render(media, audio or None, output, timestamp_seconds=timestamp, **options)
+                return {'preview_path': str(rendered_path), 'subtitle_warning': subtitle_warning}
+            still_draft = dict(view, pv_auto_lyrics_path=source)
+            inputs = _pv_inputs('still', still_draft)
 
             def progress(row):
                 if stop.is_set():
@@ -1196,19 +1343,28 @@ class QuickDelivery(QObject):
             with song_writes.writing(output):
                 receipt = render(media, audio or None, output, progress=progress, **options)
 
-            receipt['provenance'] = _pv_provenance(receipt['output'], 'still', inputs=inputs)
+            receipt['provenance'] = _pv_provenance(receipt['output'], 'still', still_draft, inputs=inputs)
+            if subtitle_warning:
+                receipt['subtitle_warning'] = subtitle_warning
             return receipt
 
         def finish(receipt):
+            sub_warn = receipt.get('subtitle_warning', '') if isinstance(receipt, dict) else ''
             if preview == 'frame':
-                self._pv_frame = str(receipt)
+                self._pv_frame = str(receipt['preview_path'] if isinstance(receipt, dict) else receipt)
+                if sub_warn:
+                    self.message = sub_warn
+                    self.bridge.pushToast(sub_warn, 'warning')
                 return
             if preview == 'clip':
-                self._pv_clip = str(receipt)
+                self._pv_clip = str(receipt['preview_path'] if isinstance(receipt, dict) else receipt)
+                if sub_warn:
+                    self.message = sub_warn
+                    self.bridge.pushToast(sub_warn, 'warning')
                 self._open(self._pv_clip)
                 return
             provenance = receipt['provenance']
-            if use_subs and not lyrics_src:
+            if use_subs and not lyrics_src and provenance.get('lyrics_path'):
                 self._change(pv_auto_lyrics_path=provenance['lyrics_path'])
             changes = dict(last_mp4_path=receipt['output'], export_provenance=provenance)
             self._change(**changes)
@@ -1222,21 +1378,26 @@ class QuickDelivery(QObject):
                 'libx264': 'CPU 渲染',
             }
             enc_label = enc_map.get(receipt.get('encoder', 'h264'), receipt.get('encoder', 'h264'))
+            if sub_warn:
+                self.bridge.pushToast(sub_warn, 'warning')
             if roll:
                 if receipt.get('fallback_from') == 'midivisualizer':
                     reason = str(receipt.get('fallback_reason') or '').strip()
                     self.message = tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘：{0}', reason) if reason else tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘。')
                     self.bridge.pushToast(self.message, 'warning')
                 else:
-                    self.message = tr('音高卷帘 PV 已导出（{0}）。', enc_label)
-                    self.bridge.pushToast(self.message, 'success')
+                    self.message = sub_warn or tr('音高卷帘 PV 已导出（{0}）。', enc_label)
+                    if not sub_warn:
+                        self.bridge.pushToast(self.message, 'success')
                 return
             if clips:
-                self.message = tr('切片 PV 已导出（{0}）。', enc_label)
-                self.bridge.pushToast(self.message, 'success')
+                self.message = sub_warn or tr('切片 PV 已导出（{0}）。', enc_label)
+                if not sub_warn:
+                    self.bridge.pushToast(self.message, 'success')
                 return
-            self.message = tr('一图流 PV 已导出（{0}），可直接检查或整理投稿资料包。', enc_label)
-            self.bridge.pushToast('一图流 PV 导出完成。', 'success')
+            self.message = sub_warn or tr('一图流 PV 已导出（{0}），可直接检查或整理投稿资料包。', enc_label)
+            if not sub_warn:
+                self.bridge.pushToast('一图流 PV 导出完成。', 'success')
 
         if roll:
             self._start('still-pv', tr('生成音高卷帘 PV'), work, finish, tr('请检查乐谱、音高数据和导出范围。'))
@@ -1249,14 +1410,32 @@ class QuickDelivery(QObject):
 
     def _on_jizura_saved(self, kind, saved_path, song_id, session_id):
         server = self._jizura_server
-        if not server or server.session['session_id'] != session_id:
+        has_session = (server.has_session(session_id) if hasattr(server, 'has_session')
+                       else server.session['session_id'] == session_id) if server else False
+        if not server or not has_session:
             return
-        inputs = self._jizura_inputs
-        receipt = _pv_provenance(str(saved_path.resolve()), 'jizura', inputs=inputs) if kind == 'mp4' else None
+        by_sess = getattr(self, '_jizura_inputs_by_session', None) or {}
+        inputs_entry = by_sess.get(session_id)
+        if isinstance(inputs_entry, tuple):
+            inputs, jizura_draft = inputs_entry
+        else:
+            inputs, jizura_draft = getattr(self, '_jizura_inputs', None), None
+        receipt = _pv_provenance(str(saved_path.resolve()), 'jizura', jizura_draft, inputs=inputs) if kind == 'mp4' else None
 
         def _apply():
-            if (song_id != self.job or server is not self._jizura_server
-                    or session_id != server.session['session_id']):
+            if server is not self._jizura_server:
+                return
+            if song_id != self.job:
+                # Even if the user switched to another song in VWA UI, persist the exported MP4 to its target song.
+                if kind == 'mp4' and song_id and Path(song_id).is_dir() and receipt is not None:
+                    try:
+                        update_project(song_id, {'delivery': {
+                            'last_mp4_path': receipt['output_path'],
+                            'export_provenance': receipt,
+                        }})
+                        self.bridge.pushToast(tr('动态歌词 PV 已保存到原歌曲：{0}', saved_path.name), 'success')
+                    except (OSError, ValueError):
+                        pass
                 return
             if kind == 'mp4':
                 self._on_jizura_mp4_saved(saved_path, receipt)
@@ -1369,11 +1548,13 @@ class QuickDelivery(QObject):
             except (OSError, ValueError, RuntimeError) as exc:
                 import logging
                 logging.getLogger(__name__).debug('JIZURA auto lyric preload skipped: %s', exc)
-            inputs = _pv_inputs('jizura', dict(view, pv_auto_lyrics_path=source, pv_jizura_restore_mode=restore_mode,
-                                                jizura_version=stat_info.get('version')))
+            jizura_draft = dict(view, pv_auto_lyrics_path=source, pv_jizura_restore_mode=restore_mode,
+                                jizura_version=stat_info.get('version'))
+            inputs = _pv_inputs('jizura', jizura_draft)
             return {
                 'status': stat_info,
                 'inputs': inputs,
+                'draft': jizura_draft,
                 'session': {
                     'song_id': job_dir, 'job_dir': job_dir, 'restore_mode': restore_mode,
                     'mix_sha256': inputs['mix_sha256'], 'lyrics_sha256': inputs['lyrics_sha256'],
@@ -1415,6 +1596,10 @@ class QuickDelivery(QObject):
                 self._jizura_server.install_dir = install_dir
                 self._jizura_server.update_session(sess)
                 url = self._jizura_server.url(sess.get('lang'))
+            sess_id = self._jizura_server.session['session_id']
+            self._jizura_inputs_by_session[sess_id] = (payload['inputs'], payload.get('draft'))
+            while len(self._jizura_inputs_by_session) > 16:
+                del self._jizura_inputs_by_session[next(iter(self._jizura_inputs_by_session))]
             jizura_studio.launch_studio_window(url)
             if sess['cue_count']:
                 self.message = tr('已打开动态文字 PV 工作台（已自动载入 {0} 句精准歌词轴），导出 MP4 将自动回流交付页。', str(sess['cue_count']))
@@ -1427,7 +1612,9 @@ class QuickDelivery(QObject):
     @Slot(float, bool)
     def frame(self, seconds, save):
         from vwa.delivery.publication import extract_cover
-        video = self.draft.get('video_path', '')
+        video = self._frame_source()
+        if not video:
+            return
         def work(stop, _send):
             folder = self._preview_directory()
             image = folder / (uuid4().hex + '.jpg')
@@ -1444,7 +1631,7 @@ class QuickDelivery(QObject):
                 if not QImage(strip_extended_prefix(image)).save(strip_extended_prefix(pending)):
                     raise ValueError('无法保存封面。')
                 with song_writes.writing(output):
-                    pending.replace(output)
+                    replace_file(pending, output)
             finally:
                 pending.unlink(missing_ok=True)
                 image.unlink(missing_ok=True)

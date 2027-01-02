@@ -61,7 +61,7 @@ ColumnLayout {
     VwaFileDialog {
         id: translation
         title: qsTr("选择译文字幕")
-        nameFilters: ["LRC / SRT / VTT / CSV / YRC (*.lrc *.srt *.vtt *.csv *.yrc)"]
+        nameFilters: ["LRC / SRT / VTT / ASS / CSV / YRC (*.lrc *.srt *.vtt *.ass *.ssa *.csv *.yrc)"]
         onChosen: f => page.controller.pick("pv_translation_path", f)
     }
 }

@@ -277,10 +277,14 @@ class SongTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0)
         with patch('subprocess.run', side_effect=fake):
             result = build_contact_sheet(video, output, ffmpeg='ffmpeg', ffprobe='ffprobe')
-        self.assertEqual(result['timestamps_s'][0], .5)
-        self.assertAlmostEqual(result['timestamps_s'][-1], 9.5)
+            self.assertEqual(result['timestamps_s'][0], .5)
+            self.assertAlmostEqual(result['timestamps_s'][-1], 9.5)
+            # Wave U4 (DP-4): overwriting a distinct existing PNG succeeds atomically.
+            overwritten = build_contact_sheet(video, output, ffmpeg='ffmpeg', ffprobe='ffprobe')
+            self.assertEqual(overwritten['image_path'], str(output))
+        # Bucket C: never overwrite the input video file itself.
         with self.assertRaises(FileExistsError):
-            build_contact_sheet(video, output)
+            build_contact_sheet(video, video, ffmpeg='ffmpeg', ffprobe='ffprobe')
 
     def test_real_contact(self):
         ffmpeg = self.ffmpeg()

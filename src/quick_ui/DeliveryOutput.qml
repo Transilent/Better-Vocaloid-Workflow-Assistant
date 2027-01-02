@@ -41,5 +41,13 @@ ColumnLayout {
             enabled: !!page.draft.last_mp4_path
             onClicked: page.controller.openResult(true)
         }
+        DeliveryControls.Action {
+            objectName: "deliveryClearVideo"
+            quiet: true
+            text: qsTr("清除")
+            visible: !!page.draft.last_mp4_path
+            enabled: !!page.draft.last_mp4_path && !page.busy
+            onClicked: page.controller.edit("last_mp4_path", "")
+        }
     }
 }

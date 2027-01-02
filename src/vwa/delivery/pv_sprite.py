@@ -51,18 +51,48 @@ class SpriteConfig:
 
 
 def _rms_activity(path, config, fps, count, offset, clock):
+    import subprocess
     import soundfile as sf
 
     active = np.zeros(count, dtype=bool)
     opened, hold_until = False, 0
-    with sf.SoundFile(str(path)) as stream:
-        rate = stream.samplerate
-        start = round(offset * rate / clock.sample_rate)
-        end = start + round(clock.duration_frames * rate / clock.sample_rate)
-        stream.seek(start)
+    try:
+        with sf.SoundFile(str(path)) as stream:
+            rate = stream.samplerate
+            start = round(offset * rate / clock.sample_rate)
+            end = start + round(clock.duration_frames * rate / clock.sample_rate)
+            stream.seek(min(start, len(stream)))
+            for f in range(count):
+                right = min(end, start + (f + 1) * rate // fps)
+                samples = stream.read(max(0, right - stream.tell()), dtype='float32')
+                if f >= hold_until:
+                    power = float(np.mean(samples ** 2)) if samples.size else 0.
+                    threshold = config.rms_close_db if opened else config.rms_open_db
+                    if (power >= 10 ** (threshold / 10)) != opened:
+                        opened = not opened
+                        hold = config.min_open_ms if opened else config.min_close_ms
+                        hold_until = f + math.ceil(hold * fps / 1000)
+                active[f] = opened
+        return active
+    except (OSError, RuntimeError):
+        from vwa.app.common import load_config
+        ffmpeg = str(load_config().get('ffmpeg') or '')
+        if not ffmpeg or not Path(ffmpeg).is_file():
+            raise
+        rate = clock.sample_rate
+        start_sec = offset / rate
+        dur_sec = clock.duration_frames / rate
+        raw = subprocess.check_output(
+            [ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error',
+             '-ss', f'{start_sec:.6f}', '-t', f'{dur_sec:.6f}', '-i', str(path),
+             '-vn', '-ac', '1', '-ar', str(rate), '-f', 'f32le', 'pipe:1'],
+            timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        pcm = np.frombuffer(raw[:len(raw) - (len(raw) % 4)], dtype='<f4')
         for f in range(count):
-            right = min(end, start + (f + 1) * rate // fps)
-            samples = stream.read(max(0, right - stream.tell()), dtype='float32')
+            lo = f * rate // fps
+            hi = min(len(pcm), (f + 1) * rate // fps)
+            samples = pcm[lo:hi]
             if f >= hold_until:
                 power = float(np.mean(samples ** 2)) if samples.size else 0.
                 threshold = config.rms_close_db if opened else config.rms_open_db
@@ -71,7 +101,7 @@ def _rms_activity(path, config, fps, count, offset, clock):
                     hold = config.min_open_ms if opened else config.min_close_ms
                     hold_until = f + math.ceil(hold * fps / 1000)
             active[f] = opened
-    return active
+        return active
 
 
 def build_sprite_plan(clip: SongChoreographyIR, config: SpriteConfig, *, fps: int = 30,

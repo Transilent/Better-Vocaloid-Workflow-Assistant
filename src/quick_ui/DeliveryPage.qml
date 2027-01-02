@@ -16,9 +16,12 @@ DeliveryWorkspace {
     readonly property var lyricOptions: (draft.pv_lyric_options || []).concat(
         draft.pv_lyrics_path && !(draft.pv_lyric_options || []).some(row => row.value === draft.pv_lyrics_path)
         ? [{value: draft.pv_lyrics_path, label: fileName(draft.pv_lyrics_path)}] : [])
-    readonly property bool canStillPv: !busy && (draft.pv_pianoroll_enabled ? !!draft.pianoroll_ready
-        : (draft.pv_clip_enabled ? !!draft.clip_ready
-        : draft.pv_sprite_enabled ? !!draft.sprite_ready : !!draft.pv_effective_still_image) && !!draft.mix_audio_path)
+    readonly property bool canStillPv: !busy && (draft.pv_clip_enabled
+        ? (!!draft.clip_ready && !!draft.mix_audio_path)
+        : (draft.pv_pianoroll_enabled && draft.pv_sprite_enabled
+            ? (!!draft.pianoroll_ready && !!draft.sprite_ready)
+            : draft.pv_pianoroll_enabled ? !!draft.pianoroll_ready
+            : (draft.pv_sprite_enabled ? !!draft.sprite_ready : !!draft.pv_effective_still_image) && !!draft.mix_audio_path))
     readonly property var audio: (draft.audio_options || []).concat(
         draft.mix_audio_path && !(draft.audio_options || []).some(row => row.value === draft.mix_audio_path)
         ? [{value: draft.mix_audio_path, label: fileName(draft.mix_audio_path)}] : [])
@@ -50,7 +53,6 @@ DeliveryWorkspace {
                 UiSegmentedControl {
                     objectName: "deliveryTaskSwitch"
                     theme: page.theme
-                    enabled: !page.busy
                     labels: [qsTr("快速成片"), qsTr("专业交接")]
                     currentIndex: page.handoff ? 1 : 0
                     onActivated: idx => page.controller.edit("delivery_task", idx ? "handoff" : "render")

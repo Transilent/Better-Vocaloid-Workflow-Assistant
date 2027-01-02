@@ -106,14 +106,32 @@ def _unit(value):
     return type(value) in (int, float) and 0 <= value <= 1
 
 
-def _spans(rows, cls, start, end):
+def _normalize_spans(rows, cls, start, end, warnings, label):
     _require(isinstance(rows, list), cls.__name__)
+    clamped = []
+    modified = False
     previous = start
     for row in rows:
-        _require(isinstance(row, cls) and type(row.start) is int and type(row.end) is int
-                 and previous <= row.start < row.end <= end, cls.__name__)
-        previous = row.start
-        yield row
+        _require(isinstance(row, cls) and type(row.start) is int and type(row.end) is int, cls.__name__)
+        s, e = max(start, row.start), min(end, row.end)
+        if s != row.start or e != row.end:
+            modified = True
+        if s >= e:
+            modified = True
+            continue
+        if s < previous:
+            modified = True
+        previous = s
+        if s != row.start or e != row.end:
+            row.start, row.end = s, e
+        clamped.append(row)
+    if modified:
+        clamped.sort(key=lambda r: (r.start, r.end))
+        rows[:] = clamped
+        msg = f'Normalized out-of-bounds or unsorted {label} spans.'
+        if msg not in warnings:
+            warnings.append(msg)
+    return rows
 
 
 @dataclass
@@ -162,16 +180,22 @@ class SongChoreographyIR:
             _require(score and score.method == 'score_clock' and score.status == 'verified'
                      and score.from_domain == 'score' and score.to_domain == c.domain
                      and score.source_rate == c.sample_rate == 48000, 'score clock')
-        for line in _spans(self.lyrics, LyricLine, 0, c.duration_frames):
+        _require(isinstance(self.warnings, list) and all(_text(w) for w in self.warnings), 'metadata')
+        for line in _normalize_spans(self.lyrics, LyricLine, 0, c.duration_frames, self.warnings, 'lyric'):
             _require(all(_text(v) for v in (line.text, line.map_id, line.source, line.language))
                      and line.map_id in maps and maps[line.map_id].to_domain == c.domain
                      and line.timing in ('line', 'word', 'syllable', 'estimated')
-                     and all(v is None or isinstance(v, str) for v in (line.translation, line.reading))
-                     and (line.timing not in ('syllable', 'word') or line.tokens), 'lyric line')
-            for token in _spans(line.tokens, LyricToken, line.start, line.end):
+                     and all(v is None or isinstance(v, str) for v in (line.translation, line.reading)), 'lyric line')
+            tokens = _normalize_spans(line.tokens, LyricToken, line.start, line.end, self.warnings, 'lyric token')
+            for token in tokens:
                 _require(_text(token.text) and (token.reading is None or isinstance(token.reading, str)), 'token')
+            if line.timing in ('syllable', 'word') and not tokens:
+                line.timing = 'line'
+                msg = 'Downgraded lyric timing to line after clamping tokens.'
+                if msg not in self.warnings:
+                    self.warnings.append(msg)
         ids = set()
-        for note in _spans(self.notes, NoteSpan, 0, c.duration_frames):
+        for note in _normalize_spans(self.notes, NoteSpan, 0, c.duration_frames, self.warnings, 'note'):
             _require(_text(note.note_id) and note.note_id not in ids
                      and _text(note.map_id) and note.map_id in maps and maps[note.map_id].to_domain == c.domain
                      and type(note.track_index) is int and note.track_index >= 0
@@ -181,16 +205,29 @@ class SongChoreographyIR:
                      and (note.lyric is None or isinstance(note.lyric, str))
                      and type(note.carried_over) is bool, 'note')
             ids.add(note.note_id)
-        for span in _spans(self.vocal_activity, VocalActivitySpan, 0, c.duration_frames):
+        for span in _normalize_spans(self.vocal_activity, VocalActivitySpan, 0, c.duration_frames, self.warnings, 'vocal activity'):
             _require(_text(span.source) and (span.peak_db is None or
                      type(span.peak_db) in (float, int) and math.isfinite(span.peak_db)), 'vocal activity')
         _require(isinstance(self.beats, list), 'beats')
+        beat_by_frame = {}
+        beat_modified = False
         previous = -1
         for beat in self.beats:
-            _require(isinstance(beat, BeatPoint) and type(beat.frame) is int
-                     and previous < beat.frame < c.duration_frames and _unit(beat.strength), 'beat')
+            _require(isinstance(beat, BeatPoint) and type(beat.frame) is int and _unit(beat.strength), 'beat')
+            if not 0 <= beat.frame < c.duration_frames:
+                beat_modified = True
+                continue
+            if beat.frame <= previous or beat.frame in beat_by_frame:
+                beat_modified = True
             previous = beat.frame
-        for section in _spans(self.sections, SectionSpan, 0, c.duration_frames):
+            if beat.frame not in beat_by_frame or beat.strength > beat_by_frame[beat.frame].strength:
+                beat_by_frame[beat.frame] = beat
+        if beat_modified:
+            self.beats[:] = [beat_by_frame[frame] for frame in sorted(beat_by_frame)]
+            msg = 'Normalized or deduplicated out-of-bounds beat points.'
+            if msg not in self.warnings:
+                self.warnings.append(msg)
+        for section in _normalize_spans(self.sections, SectionSpan, 0, c.duration_frames, self.warnings, 'section'):
             _require(_text(section.label), 'section')
         _require(isinstance(self.features, dict) and isinstance(self.warnings, list)
                  and all(_text(w) for w in self.warnings), 'metadata')

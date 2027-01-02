@@ -69,24 +69,74 @@ def choreography_cues(ir):
             for line in ir.lyrics]
 
 
+def _ffmpeg_mono_blocks(path, rate):
+    import subprocess
+    import numpy as np
+    from vwa.app.common import load_config
+
+    ffmpeg = str(load_config()['ffmpeg'])
+    cmd = [ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error',
+           '-i', str(path), '-vn', '-ac', '1', '-ar', str(int(rate)),
+           '-f', 'f32le', 'pipe:1']
+    chunk_bytes = int(rate) * 4
+    with subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    ) as proc:
+        assert proc.stdout is not None
+        try:
+            while True:
+                buf = bytearray()
+                while len(buf) < chunk_bytes:
+                    part = proc.stdout.read(chunk_bytes - len(buf))
+                    if not part:
+                        break
+                    buf.extend(part)
+                if not buf:
+                    break
+                usable = len(buf) - (len(buf) % 4)
+                if usable:
+                    yield np.frombuffer(buf[:usable], dtype='<f4')
+                if len(buf) < chunk_bytes:
+                    break
+            proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        if proc.returncode:
+            err = (proc.stderr.read() if proc.stderr else b'').decode('utf-8', 'replace')
+            raise RuntimeError(f'无法解码混音音频：{err.strip()[-300:]}')
+
+
 def _blocks(path, rate):
     import numpy as np
     try:
         import soundfile as sf
     except ImportError:
         import wave
-        with wave.open(str(path), 'rb') as stream:
-            width = stream.getsampwidth()
-            while data := stream.readframes(rate):
-                raw = np.frombuffer(data, dtype='uint8').reshape(-1, width)
-                samples = raw[:, -1].astype(float) - 128 if width == 1 else raw[:, -1].view('int8').astype(float)
-                yield samples.reshape(-1, stream.getnchannels()).mean(axis=1) / 128
+        try:
+            with wave.open(str(path), 'rb') as stream:
+                if stream.getframerate() == rate:
+                    width = stream.getsampwidth()
+                    while data := stream.readframes(rate):
+                        raw = np.frombuffer(data, dtype='uint8').reshape(-1, width)
+                        samples = raw[:, -1].astype(float) - 128 if width == 1 else raw[:, -1].view('int8').astype(float)
+                        yield samples.reshape(-1, stream.getnchannels()).mean(axis=1) / 128
+                    return
+        except (wave.Error, OSError, EOFError):
+            pass
+        yield from _ffmpeg_mono_blocks(path, rate)
     else:
-        with sf.SoundFile(str(path)) as stream:
-            if stream.samplerate != rate:
-                raise ValueError('Mix clock mismatch')
-            for block in stream.blocks(blocksize=rate, dtype='float32', always_2d=True):
-                yield block.mean(axis=1)
+        try:
+            with sf.SoundFile(str(path)) as stream:
+                if stream.samplerate == rate:
+                    for block in stream.blocks(blocksize=rate, dtype='float32', always_2d=True):
+                        yield block.mean(axis=1)
+                    return
+        except (OSError, RuntimeError, ValueError):
+            pass
+        yield from _ffmpeg_mono_blocks(path, rate)
 
 
 def _features(path, rate):

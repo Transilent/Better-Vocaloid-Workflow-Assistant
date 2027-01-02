@@ -252,9 +252,11 @@ import vwa.delivery.pv_pianoroll, vwa.delivery.pv_midivisualizer
                         ui.find('deliveryPianoRollToggle').isVisible(), 'toggle')
                 panel.edit('pv_sprite_enabled', True)
                 panel.edit('pv_pianoroll_enabled', True)
-                self.assertFalse(panel.view['pv_sprite_enabled'])
+                # Wave U4 (DP-6): sprite + piano roll can be composited together; clip mode remains mutually exclusive.
+                self.assertTrue(panel.view['pv_sprite_enabled'])
                 panel.edit('pv_clip_enabled', True)
                 self.assertFalse(panel.view['pv_pianoroll_enabled'])
+                self.assertFalse(panel.view['pv_sprite_enabled'])
                 panel.edit('pv_pianoroll_enabled', True)
                 self.assertFalse(panel.view['pv_clip_enabled'])
                 panel.pick('pv_pianoroll_score_path', QUrl.fromLocalFile(str(self.mid)))
