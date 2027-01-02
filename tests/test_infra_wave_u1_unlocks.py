@@ -198,11 +198,15 @@ class TestI3ReparseAppdataUnc(unittest.TestCase):
                                check=True, capture_output=True)
             else:
                 link.symlink_to(target, target_is_directory=True)
-            self.assertEqual(common.validate_job_root(link), link)
+            unrelated = Path(r'Z:\VWA-Install-Dummy')
+            with patch.object(common, 'ROOT', unrelated), \
+                 patch.object(common, 'effective_data_root', return_value=unrelated / 'data'), \
+                 patch.object(common, 'effective_components_root', return_value=unrelated / 'components'):
+                self.assertEqual(common.validate_job_root(link), link)
 
-            with patch.object(common.os.path, 'realpath', return_value=r'C:\Windows\System32'):
-                with self.assertRaises(ValueError):
-                    common.validate_job_root(link)
+                with patch.object(common.os.path, 'realpath', return_value=r'C:\Windows\System32'):
+                    with self.assertRaises(ValueError):
+                        common.validate_job_root(link)
 
 
 class TestI4LocksMcpUpdateExit(unittest.TestCase):
@@ -397,7 +401,6 @@ class TestI6ScopedCleanCertifiHeadroom(unittest.TestCase):
                 self.assertFalse((job_b / 'temp').exists())
 
     def test_pooled_urlopen_certifi_fallback_and_redirect_double_slash(self):
-        import requests
         from vwa.app import http_transfer, vwa_net
 
         # Benign '//' in redirect path is normalized while traversal/private hosts stay rejected.
@@ -407,6 +410,12 @@ class TestI6ScopedCleanCertifiHeadroom(unittest.TestCase):
             vwa_net.validate_public_redirect('/../secret', 'https://cdn.example.com/../secret')
         with self.assertRaises(OSError):
             vwa_net.validate_public_redirect('/ok', 'https://127.0.0.1/ok')
+
+        try:
+            import requests
+        except ImportError:
+            # Bare CI L0 runner may not install optional requests dependency.
+            return
 
         # pooled_urlopen falls back to certifi cafile on SSLError.
         fake_resp = MagicMock()
@@ -502,6 +511,10 @@ class TestI7DiagnosticsSettingsMcp(unittest.TestCase):
                 vwa_net._open_with_options('https://example.com', 5, mode='custom', url='', public_download=False, on_redirect=None),
                 'ok',
             )
+        try:
+            import requests  # noqa: F401
+        except ImportError:
+            return
         http_transfer.close_sessions()
         sess = http_transfer._get_session('custom', '')
         self.assertEqual(sess.proxies, {})

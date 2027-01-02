@@ -150,21 +150,34 @@ class VocalPartitionTests(unittest.TestCase):
                     sf.write(folder / file_name, np.repeat(wave, 2, axis=1), sr, subtype='FLOAT')
                 return folder
 
+            # Wave U1 (I-5): when live targets are intact, stale .previous backups auto-clean instead of bricking commits.
             stale_case = partition_case('stale')
             stale_backup = stale_case / 'lead.partition.previous.wav'
             stale_backup.write_bytes(b'unique-old-lead')
-            stale_hashes = {name: file_hash(stale_case / name) for name in ('lead.wav', 'backing.wav')}
-            try:
-                repair(stale_case)
-            except VocalPartitionError as exc:
-                assert exc.code == 'stale_partition_backup'
-                assert exc.details['files'] == [str(stale_backup)]
-                assert exc.details['repair_hint']
-            else:
-                raise AssertionError('stale partition backup was overwritten')
-            assert stale_backup.read_bytes() == b'unique-old-lead'
-            assert stale_hashes == {name: file_hash(stale_case / name) for name in stale_hashes}
+            repair(stale_case)
+            assert not stale_backup.exists()
             assert not list(stale_case.glob('*.pending.wav'))
+
+            # Bucket C: when a live target is MISSING alongside a .previous backup, commit still blocks to preserve recovery.
+            missing_target_case = partition_case('stale-missing-target')
+            missing_backup = missing_target_case / 'lead.partition.previous.wav'
+            missing_backup.write_bytes(b'unique-old-lead')
+            (missing_target_case / 'lead.wav').unlink()
+            from vwa.app.multi_file_commit import FileTransactionError, commit_file_pair
+            try:
+                p1, p2 = missing_target_case / 'lead.pending.wav', missing_target_case / 'backing.pending.wav'
+                p1.write_bytes(b'new1')
+                p2.write_bytes(b'new2')
+                commit_file_pair(
+                    [p1, p2],
+                    [missing_target_case / 'lead.wav', missing_target_case / 'backing.wav'],
+                    backup_paths=[missing_backup, missing_target_case / 'backing.partition.previous.wav'],
+                )
+            except FileTransactionError as exc:
+                assert exc.code == 'stale_output_backup'
+            else:
+                raise AssertionError('stale backup with missing target was overwritten')
+            assert missing_backup.read_bytes() == b'unique-old-lead'
 
             input_gate = partition_case('input-complementarity-gate')
             input_backing, _ = sf.read(input_gate / 'backing.wav', dtype='float32', always_2d=True)

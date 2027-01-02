@@ -70,9 +70,10 @@ class UxContradictionGuardsTests(unittest.TestCase):
         self.assertIn('objectName: "recoveryDiscardDialog"', recovery_qml)
         self.assertIn('objectName: "recoveryDiscardConfirmButton"', recovery_qml)
 
-        # P2-1 / P2-3: PreparationPage preserves redo through missingComponentDialog; SettingsPage guards workBusy
+        # P2-1 / Wave U1 (I-6): PreparationPage preserves redo through missingComponentDialog;
+        # SettingsStorageTab gates storage actions on !page.storage.busy (not global workBusy).
         self.assertIn('_pendingRedo', prep_qml)
-        self.assertIn('!page.workspace.workBusy', settings_qml)
+        self.assertIn('!page.storage.busy', settings_qml)
 
     def test_start_task_mutation_clears_notice_and_safe_save_checks_ok(self):
         bridge_src = (ROOT / 'src/vwa/ui/quick_bridge.py').read_text(encoding='utf-8')
