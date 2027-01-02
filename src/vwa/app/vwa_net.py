@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import ssl
+import sys
 import urllib.request
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
@@ -159,10 +161,51 @@ class _PublicDownloadRedirects(urllib.request.HTTPRedirectHandler):
         return redirected
 
 
-def direct_urlopen(request, timeout=30, *, allow_system_proxy=True, public_download=False, on_redirect=None):
-    """Open a request with the selected proxy and optional public redirect validation."""
-    mode, url = _proxy_preferences() if allow_system_proxy else ('direct', '')
-    if mode == 'system' and not public_download and on_redirect is None:
+def _certifi_cafile() -> str | None:
+    """Locate a bundled Mozilla CA bundle (certifi) when Windows root stores lag behind."""
+    try:
+        import certifi
+        candidate = Path(certifi.where())
+        if candidate.is_file():
+            return str(candidate)
+    except (ImportError, OSError, AttributeError, TypeError):
+        pass
+    data_root = effective_data_root(ROOT)
+    exec_dir = Path(sys.executable).resolve().parent
+    rel = Path('Lib/site-packages/certifi/cacert.pem')
+    for base in (
+        exec_dir,
+        ROOT / 'dependencies/vocal2midi/python',
+        data_root / 'dependencies/vocal2midi/python',
+        ROOT / 'runtime/python',
+    ):
+        candidate = base / rel
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _certifi_ssl_context() -> ssl.SSLContext | None:
+    cafile = _certifi_cafile()
+    if not cafile:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile)
+    except (OSError, ssl.SSLError, ValueError):
+        return None
+
+
+def _is_ssl_cert_error(exc: BaseException) -> bool:
+    reason = getattr(exc, 'reason', exc)
+    if isinstance(reason, ssl.SSLCertVerificationError) or isinstance(exc, ssl.SSLCertVerificationError):
+        return True
+    if isinstance(reason, ssl.SSLError) or isinstance(exc, ssl.SSLError):
+        return 'certificate_verify_failed' in str(reason).casefold()
+    return False
+
+
+def _open_with_options(request, timeout, *, mode, url, public_download, on_redirect, ssl_context=None):
+    if mode == 'system' and not public_download and on_redirect is None and ssl_context is None:
         return urllib.request.urlopen(request, timeout=timeout)
     proxies = None if mode == 'system' else {}
     if mode == 'custom':
@@ -170,6 +213,41 @@ def direct_urlopen(request, timeout=30, *, allow_system_proxy=True, public_downl
             raise ValueError('请在设置中填写代理地址。')
         proxies = dict.fromkeys(('http', 'https'), url)
     handlers = [urllib.request.ProxyHandler(proxies)]
+    if ssl_context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=ssl_context))
     if public_download or on_redirect is not None:
         handlers.append(_PublicDownloadRedirects(on_redirect, public_download=public_download))
     return urllib.request.build_opener(*handlers).open(request, timeout=timeout)
+
+
+def direct_urlopen(request, timeout=30, *, allow_system_proxy=True, public_download=False, on_redirect=None):
+    """Open a request with the selected proxy, optional redirect validation, and verified CA fallback."""
+    mode, url = _proxy_preferences() if allow_system_proxy else ('direct', '')
+    try:
+        return _open_with_options(
+            request, timeout, mode=mode, url=url,
+            public_download=public_download, on_redirect=on_redirect,
+        )
+    except OSError as exc:
+        if not _is_ssl_cert_error(exc):
+            raise
+        ctx = _certifi_ssl_context()
+        if ctx is not None:
+            try:
+                return _open_with_options(
+                    request, timeout, mode=mode, url=url,
+                    public_download=public_download, on_redirect=on_redirect, ssl_context=ctx,
+                )
+            except OSError as certifi_exc:
+                if mode == 'system' and _is_ssl_cert_error(certifi_exc):
+                    return _open_with_options(
+                        request, timeout, mode='direct', url='',
+                        public_download=public_download, on_redirect=on_redirect, ssl_context=ctx,
+                    )
+                raise
+        if mode == 'system':
+            return _open_with_options(
+                request, timeout, mode='direct', url='',
+                public_download=public_download, on_redirect=on_redirect,
+            )
+        raise

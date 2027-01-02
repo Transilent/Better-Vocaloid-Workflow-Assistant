@@ -10,7 +10,7 @@ import threading
 from time import monotonic
 from datetime import datetime, timezone
 
-from PySide6.QtCore import QIODevice, QObject, Property, QSaveFile, QTimer, QUrl, Signal, Slot, qVersion
+from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot, qVersion
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from vwa.app import vwa_config as startup_preferences
@@ -21,8 +21,8 @@ from vwa import INSTALL_ROOT
 from vwa.app.common import DATA_ROOT, DEFAULT_JOBS_ROOT, ROOT, environment_value, output_directory, registered_job_roots, resolve_component_path
 from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import (
-    LOG_DIR, clock_text, export_diagnostic_bundle, issue_diagnostics, issue_note_problem,
-    issue_package_bytes, journal_for, support_lines,
+    LOG_DIR, clock_text, export_diagnostic_bundle, issue_diagnostics,
+    journal_for, support_lines,
 )
 from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, WorkerLane, wait_for_lanes
 from vwa.app.support_info import (
@@ -38,7 +38,7 @@ from vwa.app.support_info import (
 )
 from vwa.state.task_store import format_size
 from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
-from vwa.state.workspace_settings import SettingsState, load_update_recovery
+from vwa.state.workspace_settings import SettingsState, enumerate_gpu_adapters, load_update_recovery
 
 MAX_PRESET_INSPECT_CHARS = 256 * 1024
 _LOG = logging.getLogger(__name__)
@@ -164,11 +164,11 @@ def _view_busy(controller):
 
 class QuickSupport(QObject):
     settingsChanged = Signal()
+    gpuAdaptersChanged = Signal()
     registeredJobRootsChanged = Signal()
     startupChanged = Signal()
     workChanged = Signal()
     diagnosticsChanged = Signal()
-    issueChanged = Signal()
     storageChanged = Signal()
     presetLibraryChanged = Signal()
 
@@ -197,6 +197,7 @@ class QuickSupport(QObject):
             self, startup_preferences.save_config_changes, self._error)
         self.state.restore_update_recovery(load_update_recovery(effective_data_root(ROOT)))
         self._registered_job_roots = None
+        self._gpu_adapters = None
         self.sources = sources
         self.version = updater.current_version()
         self._can_apply_updates = self.state.installed_quick_frontend()
@@ -228,8 +229,6 @@ class QuickSupport(QObject):
         from vwa.ui.quick_feedback import QuickFeedbackBridge
         self._feedback = QuickFeedbackBridge(self)
         self._issue_snapshot = None
-        self._issue_bytes = b''
-        self._issue_message = ''
         self._storage_view = {
             'busy': False,
             'scanned': False,
@@ -509,6 +508,21 @@ class QuickSupport(QObject):
     @Property('QVariantList', constant=True)
     def downloadSources(self):
         return [{'label': tr(label), 'value': value} for label, value in self.sources]
+
+    @Property('QVariantList', notify=gpuAdaptersChanged)
+    def gpuAdapters(self):
+        if self._gpu_adapters is None:
+            self._gpu_adapters = enumerate_gpu_adapters(translate=tr)
+        rows = [dict(row) for row in self._gpu_adapters]
+        saved = self.state.values.get('dml_adapter', 'auto')
+        if type(saved) is int and saved >= 0 and not any(row.get('value') == saved for row in rows):
+            rows.append({'label': tr('{0} · 显卡适配器 {0}', saved), 'value': saved})
+        return rows
+
+    @Slot()
+    def refreshGpuAdapters(self):
+        self._gpu_adapters = enumerate_gpu_adapters(translate=tr)
+        self.gpuAdaptersChanged.emit()
 
     @Slot(str, result=str)
     def text(self, source):
@@ -1114,28 +1128,42 @@ class QuickSupport(QObject):
                 winsound.PlaySound('SystemAsterisk', winsound.SND_ALIAS | winsound.SND_NODEFAULT)
                 return
             import numpy as np
-            time = np.arange(24000, dtype=np.float32) / 48000
-            tone = (np.sin(880 * np.pi * time) * np.sin(2 * np.pi * time) ** 2 * .12).astype('float32')
-            samples = np.column_stack((tone, tone))
+            from vwa.mixdown.mixdown_native_output import NativeOutputError
             if stop.is_set():
                 raise InterruptedError('Audio probe cancelled')
-            with make_wasapi_output(dll, 48000, buffer_frames=32768) as output:
-                output.seek(0, epoch=1)
-                written = output.write(samples, epoch=1, start_frame=0)
-                if written != len(samples):
-                    raise RuntimeError(f'Audio probe accepted {written} of {len(samples)} frames')
-                output.mark_end(len(samples), epoch=1)
-                output.set_playing()
-                if stop.wait(.55):
-                    raise InterruptedError('Audio probe cancelled')
-                output.raise_if_device_failed()
+            last_error = None
+            for rate in (48000, 44100):
+                frames = int(rate // 2)
+                time = np.arange(frames, dtype=np.float32) / float(rate)
+                tone = (np.sin(880 * np.pi * time) * np.sin(2 * np.pi * time) ** 2 * .12).astype('float32')
+                samples = np.column_stack((tone, tone))
+                try:
+                    with make_wasapi_output(dll, rate, buffer_frames=32768) as output:
+                        output.seek(0, epoch=1)
+                        written = output.write(samples, epoch=1, start_frame=0)
+                        if written != len(samples):
+                            raise RuntimeError(f'Audio probe accepted {written} of {len(samples)} frames')
+                        output.mark_end(len(samples), epoch=1)
+                        output.set_playing()
+                        if stop.wait(.55):
+                            raise InterruptedError('Audio probe cancelled')
+                        output.raise_if_device_failed()
+                    return
+                except NativeOutputError as exc:
+                    last_error = exc
+            assert last_error is not None
+            raise last_error
         def finish(_result, error):
             if self._audio_focus is not None:
                 self._audio_focus.release('settings_probe')
             if isinstance(error, InterruptedError):
                 return
-            self.owner.pushToast('测试音已播放。' if error is None else '测试音播放失败，请检查输出设备。',
-                                 'success' if error is None else 'warning')
+            if error is None:
+                self.owner.pushToast('测试音已播放。', 'success')
+            else:
+                _LOG.warning('Audio output test failed: %s', error)
+                from vwa.mixdown.audio_device_recovery import classify_wasapi_error_hint
+                self.owner.pushToast(f'测试音播放失败：{classify_wasapi_error_hint(error)}', 'warning')
         def start():
             if not self.audio_probe_lane.start('test-audio-output', work, finish) and self._audio_focus is not None:
                 self._audio_focus.release('settings_probe')
@@ -1488,15 +1516,6 @@ class QuickSupport(QObject):
         self.deferUpdate(0)
 
     @Slot()
-    def resetUpdateReminder(self):
-        try:
-            self.state.preferences = startup_preferences.reset_reminder(effective_data_root(ROOT))
-            self.state.update.update(message='已恢复版本提醒。')
-            self.startupChanged.emit()
-        except (OSError, ValueError) as exc:
-            self._error(exc)
-
-    @Slot()
     def downloadUpdate(self):
         if not self.state.can_download_update():
             return
@@ -1767,7 +1786,6 @@ class QuickSupport(QObject):
         if not self._diagnostics['open'] or self._diagnostic_lane.kind: return
         self._diagnostics.update(busy=True, message=''); self.diagnosticsChanged.emit()
         self._issue_snapshot = None
-        self.clearIssuePreview()
         active = getattr(self.owner, 'activeOperations', ())
         task_state = self.owner.preparationTask['state']
         windows = sys.getwindowsversion() if sys.platform == 'win32' else None
@@ -1870,13 +1888,7 @@ class QuickSupport(QObject):
     @Slot()
     def closeDiagnostics(self):
         self._diagnostics['open'] = False
-        self.clearIssuePreview()
         self.diagnosticsChanged.emit()
-
-    @Property('QVariantMap', notify=issueChanged)
-    def issue(self):
-        return {'preview': self._issue_bytes.decode('utf-8'), 'size': len(self._issue_bytes),
-                'message': self._issue_message}
 
     @Slot()
     def copyAgentPrompt(self):
@@ -1910,51 +1922,6 @@ class QuickSupport(QObject):
         terms.extend(name for name in names if name)
         terms.extend(Path(name).stem for name in names if name)
         return terms
-
-    @Slot()
-    def clearIssuePreview(self):
-        self._issue_bytes = b''
-        self._issue_message = ''
-        self.issueChanged.emit()
-
-    @Slot(str, str, str, result=bool)
-    def previewIssue(self, reproduction, change, rollback):
-        self.clearIssuePreview()
-        if not self._diagnostics['open'] or self._diagnostics['busy'] or self._issue_snapshot is None:
-            return False
-        notes = (reproduction, change, rollback)
-        private_terms = self._issue_private_terms()
-        for label, value in zip(('复现步骤', '修改建议', '回滚方式'), notes, strict=True):
-            problem = issue_note_problem(value, private_terms)
-            if problem:
-                self._issue_message = tr('请检查「{0}」中的{1}。', tr(label), tr(problem))
-                self.issueChanged.emit()
-                return False
-        try:
-            self._issue_bytes = issue_package_bytes(self._issue_snapshot, notes)
-        except ValueError as error:
-            self._issue_message = tr(str(error))
-        self.issueChanged.emit()
-        return bool(self._issue_bytes)
-
-    @Slot(QUrl, result=bool)
-    def exportIssue(self, url):
-        if not self._diagnostics['open'] or not self._issue_bytes:
-            return False
-        path = url.toLocalFile()
-        if not url.isLocalFile() or url.host() or Path(path).suffix.casefold() != '.json':
-            self._issue_message = tr('请选择本机 JSON 保存路径。')
-            self.issueChanged.emit()
-            return False
-        target = QSaveFile(path)
-        saved = (target.open(QIODevice.OpenModeFlag.WriteOnly)
-                 and target.write(self._issue_bytes) == len(self._issue_bytes)
-                 and target.commit())
-        if not saved:
-            target.cancelWriting()
-        self._issue_message = tr('已保存本地 Issue 包。' if saved else '无法保存 Issue 包。')
-        self.issueChanged.emit()
-        return saved
 
     @Slot()
     def copyDiagnostics(self):

@@ -294,8 +294,16 @@ def _request_json(req, timeout, message, cancel_check, progress, *, fallback=FEE
             ) from None
         except (OSError, IncompleteRead) as exc:
             # URLError, TLS failures and socket timeouts are OSError subclasses.
+            reason = getattr(exc, 'reason', exc)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise FeedbackSubmitError(
+                    f'{message}：SSL 证书验证失败（可能是系统时间偏差、Windows 根证书陈旧，或代理/安全软件拦截了 HTTPS）。'
+                    f'请检查系统时间与网络代理，或点击「在浏览器提交」。',
+                    error_code='tls_error',
+                    fallback_url=fallback,
+                ) from None
             error = FeedbackSubmitError(f'{message}：{exc}', error_code='network_error', fallback_url=fallback)
-            if isinstance(getattr(exc, 'reason', exc), (ValueError, ssl.SSLCertVerificationError)):
+            if isinstance(reason, ValueError):
                 raise error from None
     raise error
 

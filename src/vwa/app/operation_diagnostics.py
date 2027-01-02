@@ -87,7 +87,7 @@ _EVENTS = frozenset(('started', 'progress', 'cancel_requested', 'finished', 'dow
 _STATES = frozenset(('succeeded', 'partial', 'failed', 'cancelled', 'interrupted'))
 _CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'asr_timeout', 'network_timeout', 'network',
                     'http', 'checksum', 'range', 'disk_full', 'file_busy', 'permission',
-                    'file_missing', 'file_exists', 'dependency', 'device', 'memory', 'child_exit',
+                    'file_missing', 'file_exists', 'dependency', 'audio_output', 'device', 'memory', 'child_exit',
                     'io', 'runtime', 'callback', 'qt', 'log_unavailable'))
 _COMPONENTS = (
     'roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy',
@@ -110,6 +110,7 @@ _EVENT_TEXT = {
     'file_missing': ('找不到所需文件', '检查文件是否移动、模型是否已安装。'),
     'file_exists': ('目标文件已存在', '选用另一个文件名。'),
     'dependency': ('组件或运行库未就绪', '到“模型与组件”检查状态。'),
+    'audio_output': ('音频输出设备不可用', '请检查系统默认播放设备、关闭独占音频的软件（如 OpenUtau/DAW），或在硬件设置中切换输出设备或缓冲档位。'),
     'device': ('设备处理未完成', '检查设备状态；准备任务可在支持时尝试 CPU。'),
     'memory': ('可用内存不足', '关闭其他占用内存的程序后重试。'),
     'child_exit': ('处理进程提前结束', '查看任务日志或复制本机诊断。'),
@@ -176,7 +177,9 @@ def meter(done, total, unit):
 
 
 _STDERR_SIGNALS = re.compile(
-    r'\b(?:HTTP(?: error)? [45]\d\d|WinError \d{1,5}|[A-Za-z]{0,24}(?:Error|Exception)|'
+    r'ma_device_(?:init|start|stop)\([a-z ]{1,24}\) failed: [A-Za-z0-9 _.-]{1,64}\(-?\d{1,5}\)|'
+    r'\b(?:HTTP(?: error)? [45]\d\d|WinError \d{1,5}|0x887[aA]00[0-9a-fA-F]{2}|'
+    r'AUDCLNT_E_[A-Z0-9_]{1,40}|[A-Za-z]{0,24}(?:Error|Exception)|'
     r'out of memory|access (?:is )?denied|permission denied|file not found|DLL load failed|'
     r'connection (?:reset|refused|timed out)|no space left on device)\b', re.I)
 
@@ -284,10 +287,13 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
             code = 'memory'
         elif type(error).__name__ in ('NativeOutputError', 'NativeDeviceError') or any(
                 word in message for word in (
-                    '887a0005', '887a0006', '887a0007', '887a0020', 'cuda error', 'directml 推理中断',
                     'wasapi', 'ma_device_init', 'ma_device_start', 'ma_device_stop',
                     'audclnt_e_', 'native output', 'native device', 'callback stopped responding',
                     '连续试听设备不可用')):
+            code = 'audio_output'
+        elif any(word in message for word in (
+                '887a0001', '887a0004', '887a0005', '887a0006', '887a0007', '887a0020',
+                'cuda error', 'directml 推理中断')):
             code = 'device'
         elif is_asr_timeout(message):
             code = 'asr_timeout'
@@ -342,6 +348,8 @@ def failure_fields(error=None, *, code='', raw='', exit_code=None, phase='', std
     if phase in _PHASES:
         fields['phase'] = phase
     stderr_tail = getattr(error, 'stderr', None) if stderr_tail is None else stderr_tail
+    if stderr_tail is None and error is not None and code in ('audio_output', 'device'):
+        stderr_tail = str(error)
     if tail := _safe_stderr_tail(stderr_tail):
         fields['stderr_tail'] = tail
     return fields

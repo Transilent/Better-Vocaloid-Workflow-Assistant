@@ -239,7 +239,10 @@ class LocalJournal(unittest.TestCase):
             self.assertEqual(explained['title'], '所需组件未就绪', sample)
             self.assertEqual(diag.failure_fields(raw=sample)['code'], 'dependency', sample)
 
-        self.assertEqual(diag.failure_fields(NativeOutputError('WASAPI start failed'))['code'], 'device')
+        audio_fields = diag.failure_fields(NativeOutputError('ma_device_init(shared WASAPI) failed: Device busy (-302)'))
+        self.assertEqual(audio_fields['code'], 'audio_output')
+        self.assertIn('ma_device_init(shared WASAPI) failed', audio_fields.get('stderr_tail', ''))
+        self.assertNotIn('CPU', diag.error_text('audio_output')[1])
 
         self.journal.event('started', id='aa11bb22cc33', kind='component', component='rmvpe', action='install')
         self.journal.event('started', id='aa11bb22cc44', kind='component', component='game', action='install')
@@ -276,11 +279,11 @@ class LocalJournal(unittest.TestCase):
 
         self.assertEqual(
             diag.failure_fields(RuntimeError('ma_device_init(shared WASAPI) failed: (-200)'))['code'],
-            'device',
+            'audio_output',
         )
         self.assertEqual(
             diag.failure_fields(RuntimeError('WASAPI output callback stopped responding'))['code'],
-            'device',
+            'audio_output',
         )
         self.assertEqual(
             diag.failure_fields(ServiceStartError('常驻试听进程未就绪（returncode=None）'))['code'],

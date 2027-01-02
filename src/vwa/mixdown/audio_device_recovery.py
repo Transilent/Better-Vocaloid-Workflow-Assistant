@@ -175,15 +175,25 @@ def open_wasapi_output(
 
     safe_period = min(max(resolved_period, 2048), max(resolved_period, resolved_capacity // 4))
     attempts: list[tuple[int, int, str]] = []
+
+    def _add_attempt(idx: int, period: int, mode: str) -> None:
+        item = (idx, period, mode)
+        if period > 0 and period <= resolved_capacity and item not in attempts:
+            attempts.append(item)
+
     if resolved_share == 'exclusive':
-        attempts.append((device_index, resolved_period, 'exclusive'))
-        attempts.append((device_index, resolved_period, 'shared'))
+        _add_attempt(device_index, resolved_period, 'exclusive')
+        _add_attempt(device_index, resolved_period, 'shared')
     else:
-        attempts.append((device_index, resolved_period, 'shared'))
+        _add_attempt(device_index, resolved_period, 'shared')
     if device_index >= 0:
-        attempts.append((-1, resolved_period, 'shared'))
+        _add_attempt(-1, resolved_period, 'shared')
     if safe_period > resolved_period:
-        attempts.append((-1, safe_period, 'shared'))
+        _add_attempt(-1, safe_period, 'shared')
+    # If larger user buffer profiles (e.g. safe=1024/2048) fail on a strict WASAPI driver,
+    # also fall back through the standard 512-frame balanced period and 256-frame period.
+    _add_attempt(-1, 512, 'shared')
+    _add_attempt(-1, 256, 'shared')
 
     first_error: Exception | None = None
     for idx, period, mode in attempts:
@@ -214,6 +224,18 @@ def open_wasapi_output(
             continue
     assert first_error is not None
     raise first_error
+
+
+def classify_wasapi_error_hint(error: Any) -> str:
+    """Return a concise, privacy-safe user hint for a WASAPI NativeOutputError."""
+    text = str(error or '').casefold()
+    if any(token in text for token in ('in use', 'busy', 'device_in_use', '(-302)', '(-11)')):
+        return '输出设备可能正被 OpenUtau 或其他独占音频软件占用，请关闭后重试。'
+    if any(token in text for token in ('no_device', 'not found', 'unavailable', '(-301)', '(-10)')):
+        return '未检测到可用的系统默认播放设备，请在 Windows 声音设置或硬件设置中重新选择输出设备。'
+    if any(token in text for token in ('format', 'sample', 'period', '(-304)', '(-303)', 'invalid')):
+        return '当前缓冲档位或采样率与声卡不兼容，请将缓冲档位切回“标准均衡”或切换输出设备后重试。'
+    return '请检查输出设备是否可用、关闭独占音频软件，或将缓冲档位切回“标准均衡”。'
 
 
 def make_wasapi_output(

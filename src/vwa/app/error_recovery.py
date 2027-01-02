@@ -32,7 +32,8 @@ def explain(error, stage='', cancelled=False, paused=False):
          'MIDI 音符已经保留。可以打开字幕工具，导入歌词后编辑时间再导出。', 'subtitles'),
         (('out of memory', '显存', '0x8007000e', 'bad allocation'), '内存或显存不足',
          '关闭占用显存的软件后重试，或改用 CPU。已完成的音频会保留。', 'cpu'),
-        (('887a0005', '887a0006', '887a0007', '887a0020', 'vk_error_device_lost', 'device lost',
+        (('887a0001', '887a0004', '887a0005', '887a0006', '887a0007', '887a0020',
+          'dxgi_error_unsupported', 'directml 推理中断', 'vk_error_device_lost', 'device lost',
           '3221225477', '0xc0000005', '-1073741819', 'c0000005', 'access violation',
           '3221226505', '0xc0000409', '-1073740791'), '显卡推理被中断',
          '已完成的阶段已保留。可以重试当前阶段；若仍失败，改用 CPU 继续，并查看日志中的设备错误。', 'cpu'),
@@ -70,6 +71,12 @@ def explain(error, stage='', cancelled=False, paused=False):
                         'message': 'B站资料和媒体使用直连。请检查网络是否能访问 B站，再继续／重试；视频访问限制可在日志中查看。',
                         'action': 'resume'}
             return {'title': title, 'message': message, 'action': action}
+    if stage == 'midi' and "'utf-8' codec can't decode byte" in text:
+        return {
+            'title': '显卡推理被中断',
+            'message': '显卡驱动返回了非 UTF-8 本地错误，已识别为 DirectML 兼容异常。建议改用 CPU 继续，已完成的阶段会保留。',
+            'action': 'cpu',
+        }
     return {'title': '处理未完成', 'message': '已完成的阶段已保留。可重试，或查看日志了解失败原因。', 'action': 'resume'}
 
 
@@ -84,15 +91,27 @@ def _log_cause(text):
     if not exceptions:
         return ''
     cause = exceptions[-1].strip()
-    device = re.search(r'(?i)\b(?:0x)?(887a000[567]|887a0020)\b', text)
+    device = re.search(r'(?i)\b(?:0x)?(887a000[14567]|887a0020)\b', text)
+    is_utf8_masked = "'utf-8' codec can't decode byte" in cause
     # ONNX Runtime sometimes masks the actual device error with a decoding
     # exception when the driver emits a localized message. Recover that code
     # only for the failing exception, not for unrelated earlier log messages.
-    if device and ("'utf-8' codec can't decode byte" in cause or device[1].casefold() in cause.casefold()):
+    if device and (is_utf8_masked or device[1].casefold() in cause.casefold()):
         code = '0x' + device[1].upper()
-        reason = {'887a0005': '显卡设备连接中断', '887a0006': '显卡执行停止响应',
-                  '887a0007': '显卡设备被重置', '887a0020': '显卡驱动内部错误'}[device[1].casefold()]
+        reason = {
+            '887a0001': '显卡调用参数无效',
+            '887a0004': '显卡接口或功能级别不受支持',
+            '887a0005': '显卡设备连接中断',
+            '887a0006': '显卡执行停止响应',
+            '887a0007': '显卡设备被重置',
+            '887a0020': '显卡驱动内部错误',
+        }[device[1].casefold()]
         return f'DirectML 推理中断：{reason}（{code}）。'
+    lowered = text.casefold()
+    if is_utf8_masked and any(token in lowered for token in (
+        'onnxruntime', 'dmlexecutionprovider', 'on dml', 'provider: dml', 'directml',
+    )):
+        return 'DirectML 推理中断：显卡驱动返回了非 UTF-8 本地错误（已识别为 GPU 兼容异常）。'
     return cause
 
 
