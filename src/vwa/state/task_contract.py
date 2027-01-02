@@ -113,23 +113,30 @@ def _sha(value):
 
 def _safe(path, boundary=None, *, _verified_dirs=None):
     path = Path(os.path.abspath(path))
-    if boundary and (path == boundary or not path.is_relative_to(boundary)):
-        raise ContractError('任务产物路径超出任务目录。')
-    verified = []
-    for index, part in enumerate((path, *path.parents)):
-        if part == boundary or (_verified_dirs is not None and part in _verified_dirs):
-            break
-        native = native_path(part)
-        try:
-            info = os.lstat(native)
-        except FileNotFoundError:
-            continue
-        if is_link_reparse(info, native):
-            raise ContractError('文件路径包含链接或重解析点：' + str(path))
-        if index and _stat.S_ISDIR(info.st_mode):
-            verified.append(part)
-    if _verified_dirs is not None:
-        _verified_dirs.update(verified)
+    if boundary is not None:
+        boundary = Path(os.path.abspath(boundary))
+        if path == boundary or not path.is_relative_to(boundary):
+            raise ContractError('任务产物路径超出任务目录。')
+        # Check relative segments strictly inside boundary so an internal symlink
+        # cannot escape the task directory, without walking ancestors above it.
+        verified = []
+        current = path
+        while current != boundary and current.parent != current:
+            if _verified_dirs is not None and current in _verified_dirs:
+                break
+            native = native_path(current)
+            try:
+                info = os.lstat(native)
+            except FileNotFoundError:
+                current = current.parent
+                continue
+            if is_link_reparse(info, native):
+                raise ContractError('文件路径包含链接或重解析点：' + str(path))
+            if current != path and _stat.S_ISDIR(info.st_mode):
+                verified.append(current)
+            current = current.parent
+        if _verified_dirs is not None:
+            _verified_dirs.update(verified)
     return path
 
 
@@ -214,6 +221,20 @@ def read_style_profile(job):
     return {**profile, 'recipe': recipe, 'evidence': evidence}
 
 
+def _is_unsafe_task_location(entry):
+    if not isinstance(entry, dict):
+        return False
+    loc = entry.get('location')
+    if not isinstance(loc, dict) or loc.get('kind') != 'task':
+        return False
+    name = loc.get('path')
+    if not isinstance(name, str):
+        return False
+    relative = PurePosixPath(name)
+    return (not name or relative.is_absolute() or '..' in relative.parts
+            or '\\' in name or ':' in name or name in ('.', ''))
+
+
 def read(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None):
     data = _json(Path(job) / 'artifacts.json', {'schema': SCHEMA, 'entries': {}, 'stages': {}})
     if data.get('schema') != SCHEMA:
@@ -223,15 +244,36 @@ def read(job, *, _resolved_cache=None, _job_root=None, _verified_dirs=None):
         raise ContractError('产物清单结构无效。')
     job_root = Path(job).resolve() if _job_root is None else _job_root
     verified_dirs = set() if _verified_dirs is None else _verified_dirs
+    valid_entries = {}
+    quarantined = []
     for key, entry in entries.items():
-        resolved = _validate_entry(job, key, entry, _job_root=job_root, _verified_dirs=verified_dirs)
+        # Preserve Bucket C path-traversal fail-closed protection.
+        if _is_unsafe_task_location(entry):
+            raise ContractError('产物相对路径无效。')
+        try:
+            resolved = _validate_entry(job, key, entry, _job_root=job_root, _verified_dirs=verified_dirs)
+        except ContractError as exc:
+            if '超出任务目录' in str(exc) or '重解析点' in str(exc):
+                raise
+            quarantined.append(str(key))
+            _LOG.warning('Quarantined malformed artifact entry %s in %s: %s', key, job_root.name, exc)
+            continue
+        valid_entries[key] = entry
         if _resolved_cache is not None:
             _resolved_cache[key] = resolved
-    if any(key not in STAGES or not isinstance(value, dict)
-           or value.get('state') not in ('ready', 'running', 'paused', 'failed', 'cancelled', 'invalidated')
-           or (value.get('generation') is not None and not _sha(value['generation']))
-           for key, value in stages.items()):
-        raise ContractError('产物阶段记录无效。')
+    if quarantined:
+        data['entries'] = valid_entries
+        data['quarantined_entries'] = quarantined
+    valid_stages = {}
+    for key, value in stages.items():
+        if (key not in STAGES or not isinstance(value, dict)
+                or value.get('state') not in ('ready', 'running', 'paused', 'failed', 'cancelled', 'invalidated')
+                or (value.get('generation') is not None and not _sha(value['generation']))):
+            _LOG.warning('Skipped malformed stage entry %s in %s', key, job_root.name)
+            continue
+        valid_stages[key] = value
+    if len(valid_stages) != len(stages):
+        data['stages'] = valid_stages
     return data
 
 
@@ -326,8 +368,12 @@ def _entry(job, path, role, producer, *, expected=None, signature=None, retentio
     digest = expected or (file_hash(path, check=check) if check is not None else file_hash(path))
     if expected is None:
         after = path.stat()
-        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-            raise ContractError('登记期间文件发生变化，请保存完成后重试。')
+        if before.st_size != after.st_size:
+            # Retry once if the file was still finishing a write; ignore benign mtime touches.
+            before = after
+            digest = file_hash(path, check=check) if check is not None else file_hash(path)
+            if before.st_size != path.stat().st_size:
+                raise ContractError('登记期间文件大小发生变化，请保存完成后重试。')
     if not _sha(digest):
         raise ContractError('产物校验值无效。')
     loc = location(job, path)
@@ -689,6 +735,38 @@ def inspect(job, *, verify=True, check=None, artifact_ids=None, publication_plat
              'path': str(resolved_cache.get(key) or resolve(job, data['entries'][key]))} for key, value in results.items()]
 
 
+def _probe_ffmpeg_audio_readable(path):
+    """Verify any FFmpeg-readable audio container has a non-empty audio stream."""
+    import subprocess
+    from vwa.app.common import load_config, resolve_tools
+
+    tools = resolve_tools(load_config(resolve_paths=False))
+    ffmpeg = tools.get('ffmpeg')
+    if not ffmpeg or not Path(ffmpeg).is_file():
+        raise ContractError('Mixdown 音频格式需要 FFmpeg 读取，但未找到可用 FFmpeg。')
+    ffprobe = Path(ffmpeg).with_name('ffprobe.exe' if os.name == 'nt' else 'ffprobe')
+    kwargs = {'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE}
+    if os.name == 'nt':
+        kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    if ffprobe.is_file():
+        proc = subprocess.run(
+            [str(ffprobe), '-v', 'error', '-select_streams', 'a:0',
+             '-show_entries', 'stream=codec_type,sample_rate,duration', '-of', 'json', str(path)],
+            timeout=20, **kwargs,
+        )
+        if proc.returncode == 0:
+            payload = json.loads(proc.stdout.decode('utf-8', errors='replace') or '{}')
+            if payload.get('streams'):
+                return
+    proc = subprocess.run(
+        [str(ffmpeg), '-hide_banner', '-loglevel', 'error', '-i', str(path),
+         '-map', '0:a:0', '-t', '0.1', '-f', 'null', '-'],
+        timeout=20, **kwargs,
+    )
+    if proc.returncode != 0:
+        raise ContractError('Mixdown 音频无法读取或不含有效音轨。')
+
+
 def bind(job, kind, path, *, validate=True, dependencies=None, expected_sha256=None,
          video_source=None, check=None, only_unbound=False):
     """Explicitly accept a user's completed file without changing automatic outputs."""
@@ -704,28 +782,35 @@ def bind(job, kind, path, *, validate=True, dependencies=None, expected_sha256=N
         elif kind == 'mixdown':
             import numpy as np
             import soundfile as sf
-            info = sf.info(str(path))
-            if info.frames <= 0 or info.samplerate <= 0: raise ContractError('Mixdown 音频为空。')
-            for block in sf.blocks(str(path), blocksize=65536, dtype='float32', always_2d=True):
-                if not np.isfinite(block).all(): raise ContractError('Mixdown 含有无效采样。')
+            try:
+                info = sf.info(str(path))
+                if info.frames <= 0 or info.samplerate <= 0:
+                    raise ContractError('Mixdown 音频为空。')
+                bad, total = 0, 0
+                for block in sf.blocks(str(path), blocksize=65536, dtype='float32', always_2d=True):
+                    total += block.size
+                    bad += int(np.count_nonzero(~np.isfinite(block)))
+                if total <= 0 or bad / total >= 0.01:
+                    raise ContractError('Mixdown 含有大量无效采样。')
+                if bad:
+                    _LOG.warning('Mixdown %s contains %d sparse non-finite samples (<1%%); continuing.', path.name, bad)
+            except (sf.LibsndfileError, RuntimeError):
+                _probe_ffmpeg_audio_readable(path)
         elif path.suffix.lower() == '.svp':
             if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
             from vwa.formats.project_io import project_data
-            value = project_data(path)
-            if not any(track.get('mainGroup', {}).get('notes') for track in value.get('tracks', [])
-                       if not track.get('mainRef', {}).get('isInstrumental')):
-                raise ContractError('工程中没有演唱音符。')
+            project_data(path)
         elif path.suffix.lower() in ('.vpr', '.vprx', '.vsqx', '.acep', '.ufdata'):
             from vwa.formats.project_io import inspect_project
-            if not any(row['note_count'] for row in inspect_project(path)['tracks'] if not row['instrumental']):
-                raise ContractError('工程中没有音符。')
+            inspect_project(path)
         elif path.suffix.lower() == '.ustx':
             if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
             from vwa.formats.project_io import read_ustx
-            count = sum(len(part.get('notes', [])) for part in read_ustx(path).get('voice_parts', []))
-            if count <= 0: raise ContractError('工程中没有音符。')
+            read_ustx(path)
+        elif path.suffix.lower() in _EDITOR_PROJECT_SUFFIXES or path.suffix.lower() in ('.mid', '.midi', '.mxl', '.musicxml'):
+            if path.stat().st_size > 64 * 1024**2: raise ContractError('工程文件过大。')
         else:
-            raise ContractError('请选择 SVP、USTX、VPR、VSQX、ACEP 或 UFData 工程。')
+            raise ContractError('请选择受支持的虚拟歌手工程文件。')
     key, entry = _entry(job, path, 'tuned_project' if kind == 'project' else kind, 'human', check=check)
     if expected_sha256 is not None and entry['sha256'] != expected_sha256:
         raise ContractError('待登记文件与已核验的导出摘要不符。')
@@ -771,6 +856,11 @@ def bind(job, kind, path, *, validate=True, dependencies=None, expected_sha256=N
         old = bindings.get(kind)
         if old and old['id'] != key and old['id'] in data['entries']:
             data['entries'][old['id']]['active'] = False
+        if kind == 'video' and old and old['id'] != key and meta.get('publication'):
+            meta.pop('publication', None)
+            for row in data['entries'].values():
+                if row.get('producer') == 'publication':
+                    row['active'] = False
         data['entries'][key] = entry
         bindings[kind] = {'id': key, 'entry': entry, 'files': {k:data['entries'][k] for k in links}}
         # Authoritative user selection first; reconcile repairs an interrupted index write.

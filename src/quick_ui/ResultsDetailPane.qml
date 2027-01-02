@@ -235,7 +235,7 @@ Item {
                                         objectName: "historyFileRow"
                                         text: fileLine.modelData.name
                                         fullPath: fileLine.modelData.path
-                                        playExternally: /\.(mp4|wav)$/i.test(fileLine.modelData.name)
+                                        playExternally: /\.(wav|flac|mp3|ogg|m4a|aac|opus|aif|aiff|mp4|mkv|mov|webm)$/i.test(fileLine.modelData.name)
                                         url: fileLine.modelData.url
                                         onPlayRequested: page.history.fileAction("play", fileLine.modelData.path)
                                         fileIcon: fileLine.modelData.glyph
@@ -325,7 +325,7 @@ Item {
                     text: qsTr("删除整个目录")
                     leadingGlyph: "trash"
                     destructive: true
-                    enabled: !page.busy && !!page.detail.canDelete && page.measured.bytes !== undefined
+                    enabled: !page.busy && !!page.detail.canDelete
                     helpText: page.detail.taskBlockReason || qsTr("永久删除此工程目录")
                     onClicked: page.confirmCleanup([page.selected], false)
                 }

@@ -31,7 +31,7 @@ from vwa.preparation.check_dependencies import validate as validate_dependencies
 from vwa.preparation.preparation_languages import (
     LANGUAGES, DEFAULT_ALIGNMENT_ENGINE, DEFAULT_MIDI_BACKEND, load_preparation_request,
 )
-from vwa.preparation.source_contract import reject_unsupported_bilibili_subpage
+from vwa.preparation.source_contract import extract_bilibili_page, reject_unsupported_bilibili_subpage
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "vendor"))
@@ -209,6 +209,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     if local is None:
         reject_unsupported_bilibili_subpage(source)
     bv = None if local is not None else extract_bv(source)
+    bilibili_page = 1 if local is not None else extract_bilibili_page(source)
     if voice_mode not in ("single", "dual", "import", "roformer", "roformer_onnx", "duality", "duality_karaoke"):
         raise ValueError("未知的分轨模式。")
     if zh_lyric_mode not in ('hanzi', 'pinyin'):
@@ -267,7 +268,10 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     atomic_json(job / "request.json", {
         **({'injection': injection} if injection else {}),
         'lyrics_raw': lyrics_raw, 'backing_lyrics_raw': backing_raw,
-        "version": 3, "bv": bv, "url": f"https://www.bilibili.com/video/{bv}/" if bv else None,
+        "version": 3, "bv": bv,
+        "url": (f"https://www.bilibili.com/video/{bv}/?p={bilibili_page}" if (bv and bilibili_page > 1)
+                else (f"https://www.bilibili.com/video/{bv}/" if bv else None)),
+        **({"bilibili_page": bilibili_page} if (bv and bilibili_page > 1) else {}),
         "source_kind": "local" if local is not None else "bilibili",
         **({'source_provenance': source_provenance, 'local_audio_sha256': local_audio_sha256}
            if source_provenance is not None else {}),
@@ -363,10 +367,19 @@ def _reuse_download_locked(previous, **options):
         saved_sha = saved.get('sha256')
         original = app_path(old['source_audio'])
         expected = old.get('local_audio_sha256') or saved_sha
-        if expected and snapshot.is_file() and file_hash(snapshot) == expected:
-            copied_input_sha = expected if saved_sha == expected else None
+        source_wav = previous / 'audio/source.wav'
+        if snapshot.is_file() and snapshot.stat().st_size > 0:
+            snap_sha = file_hash(snapshot)
+            copied_input_sha = snap_sha if (not expected or snap_sha == expected or not old.get('source_provenance')) else None
+            if old.get('source_provenance') and expected and snap_sha != expected:
+                if not original.is_file() or file_hash(original) != expected:
+                    raise ValueError('原音乐副本已改变，无法复用。请重新选择要处理的音乐文件。')
+                snapshot = original
+        elif source_wav.is_file() and source_wav.stat().st_size > 0 and not old.get('source_provenance'):
+            snapshot = source_wav
+            copied_input_sha = file_hash(source_wav)
         else:
-            if expected and (not original.is_file() or file_hash(original) != expected):
+            if not original.is_file() or (old.get('source_provenance') and expected and file_hash(original) != expected):
                 raise ValueError('原音乐副本已改变，无法复用。请重新选择要处理的音乐文件。')
             snapshot = original
         options["local_music"] = snapshot
@@ -443,7 +456,7 @@ def _reuse_download_locked(previous, **options):
 def get_view(bv, tools=None):
     from vwa.preparation.bilibili_session import fetch_view
     return fetch_view(bv, tools, headers=HEADERS, urlopen=direct_urlopen,
-                      allow_system_proxy=False, sleeper=time.sleep)
+                      allow_system_proxy=None, sleeper=time.sleep)
 
 
 from vwa.app.process_control import job_lock, run_process
@@ -577,7 +590,9 @@ def _bilibili_cid(job, request):
         raise RuntimeError('B站媒体元数据缺少视频分P信息。') from error
     page_number = 1
     try:
-        page_number = int(urllib.parse.parse_qs(urllib.parse.urlsplit(request.get('url') or '').query).get('p', ['1'])[-1])
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.get('url') or '').query)
+        raw_page = (query.get('p') or query.get('page') or [str(request.get('bilibili_page') or 1)])[-1]
+        page_number = max(1, int(raw_page))
     except (TypeError, ValueError):
         page_number = 1
     pages = info.get('pages') if isinstance(info, dict) else None
@@ -808,14 +823,21 @@ def download(job, request):
         before = source.stat()
         digest = hashlib.sha256()
         try:
-            with source.open("rb") as reader, temporary.open("wb") as writer:
-                for block in iter(lambda: reader.read(4 * 1024**2), b""):
-                    cancelled(job)
-                    digest.update(block)
-                    writer.write(block)
-            after = source.stat()
-            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns) or temporary.stat().st_size != before.st_size:
-                raise ValueError("音乐文件在导入时发生变化，请重新导入。")
+            for copy_attempt in range(2):
+                digest = hashlib.sha256()
+                with source.open("rb") as reader, temporary.open("wb") as writer:
+                    for block in iter(lambda: reader.read(4 * 1024**2), b""):
+                        cancelled(job)
+                        digest.update(block)
+                        writer.write(block)
+                after = source.stat()
+                if before.st_size == after.st_size and temporary.stat().st_size == before.st_size:
+                    break
+                if copy_attempt == 0:
+                    before = after
+                    time.sleep(0.1)
+                    continue
+                raise ValueError("音乐文件在导入时大小发生变化，请等待文件写入完成后重试。")
             if request.get('local_audio_sha256') and digest.hexdigest() != request['local_audio_sha256']:
                 raise ValueError('本地音乐与计划摘要不一致，请重新生成准备计划。')
             temporary.replace(target)
@@ -827,11 +849,20 @@ def download(job, request):
         print("已保存本地音乐副本；原文件保持不变。", flush=True)
         return
     import yt_dlp
-    from vwa.preparation.bilibili_session import task_options as download_options, download_cookies, configure_downloader, verify_login
+    from vwa.preparation.bilibili_session import (
+        bilibili_proxy_policy,
+        configure_downloader,
+        download_cookies,
+        task_options as download_options,
+        verify_login,
+    )
     settings = download_options(request.get('tools', {}))
     cookies = download_cookies(settings)
     if cookies:
-        verify_login(cookies, settings['timeout'])
+        try:
+            verify_login(cookies, settings['timeout'])
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+            print(f"提示：B站登录状态校验遇到临时网络波动（{type(exc).__name__}），将继续使用已保存的登录信息尝试下载。", flush=True)
     source = job / 'video/source.mp4'
     report_path = job / 'download-report.json'
     if source.is_file():
@@ -862,6 +893,7 @@ def download(job, request):
                     downloaded=current, bytes_total=total, eta=info.get('eta'))
             print(f"下载进度：{current / 1048576:.1f} MB" + (f" / {total / 1048576:.1f} MB" if total else ""), flush=True)
 
+    _allow_proxy, ytdlp_proxy = bilibili_proxy_policy(request.get('tools', {}))
     options = {
         "noplaylist": True, "cachedir": False, "quiet": True, "noprogress": True,
         "format": "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio/best[ext=mp4]/best",
@@ -869,9 +901,9 @@ def download(job, request):
         "merge_output_format": "mp4", "ffmpeg_location": resolve_tools(request["tools"])["ffmpeg"],
         "progress_hooks": [progress], "socket_timeout": settings['timeout'], "retries": settings['retries'],
         "fragment_retries": settings['retries'], "overwrites": False,
-        # Bilibili metadata, covers and media share the direct connection policy.
-        "proxy": "",
     }
+    if ytdlp_proxy is not None:
+        options["proxy"] = ytdlp_proxy
     (job / "video").mkdir(exist_ok=True)
     attempts = []
     used_fallback = False
@@ -987,38 +1019,92 @@ def separate(job, request, *, audition=False, raw_stage=None, plan=None):
         from scipy.signal import resample_poly
         from math import gcd
         original = check_audio(job / "audio/source.wav")
+        stem_warnings = []
+        ffmpeg = None
+        try:
+            ffmpeg = resolve_tools(request.get("tools", {})).get("ffmpeg")
+        except (OSError, ValueError, KeyError, TypeError):
+            ffmpeg = None
         for name, source in request["imported_stems"].items():
             path = app_path(source)
-            info = sf.info(str(path))
-            if info.frames <= 0 or info.channels not in (1, 2):
-                raise ValueError(f'导入音频格式无效：{path.name}')
-            frames = round(info.frames * 44100 / info.samplerate)
-            if abs(frames - original.frames) > 88:
-                raise ValueError(f"{name} 与输入音乐长度不一致。请从 0 秒导出完整图层，保留开头静音。")
-            if info.samplerate == 44100:
-                blocks = sf.blocks(str(path), blocksize=65536, dtype='float32', always_2d=True)
-            else:
-                audio, sr = sf.read(str(path), dtype='float32', always_2d=True)
-                if not np.isfinite(audio).all(): raise ValueError('导入音频含有无效采样：'+path.name)
-                divisor = gcd(sr, 44100)
-                audio = resample_poly(audio, 44100 // divisor, sr // divisor, axis=0)
-                blocks = iter((audio,))
+            decoded_tmp = None
             target = job / 'audio' / (name + '.wav')
             pending = target.with_name(name + '.pending.wav')
             try:
+                sf_info = None
+                try:
+                    sf_info = sf.info(str(path))
+                except (sf.LibsndfileError, RuntimeError):
+                    sf_info = None
+                needs_ffmpeg = (sf_info is None or sf_info.channels > 2)
+                read_path = path
+                if needs_ffmpeg and ffmpeg and Path(ffmpeg).is_file():
+                    decoded_tmp = target.with_name(name + '.decoded.wav')
+                    run_process(
+                        [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
+                         "-map", "0:a:0", "-vn", "-ar", "44100", "-ac", "2", "-c:a", "pcm_f32le", str(decoded_tmp)],
+                        job, f"decode_stem_{name}",
+                    )
+                    read_path = decoded_tmp
+                    sf_info = sf.info(str(read_path))
+                if sf_info is None or sf_info.frames <= 0 or sf_info.channels < 1 or sf_info.samplerate <= 0:
+                    raise ValueError(f'导入音频格式无效：{path.name}')
+                frames = round(sf_info.frames * 44100 / sf_info.samplerate)
+                delta_sec = abs(frames - original.frames) / 44100.0
+                if delta_sec > 2.0:
+                    msg = (f"{name}（{path.name}）与原曲时长相差 {delta_sec:.2f} 秒，已自动裁剪/补零对齐到原曲长度。")
+                    stem_warnings.append(msg)
+                    print("提示：" + msg, flush=True)
+                bad_samples = 0
+                total_samples = 0
+                if sf_info.samplerate == 44100 and sf_info.channels in (1, 2):
+                    blocks = sf.blocks(str(read_path), blocksize=65536, dtype='float32', always_2d=True)
+                else:
+                    audio, sr = sf.read(str(read_path), dtype='float32', always_2d=True)
+                    total_samples += audio.size
+                    bad = int(np.count_nonzero(~np.isfinite(audio)))
+                    if bad:
+                        if bad / max(1, audio.size) >= 0.01:
+                            raise ValueError('导入音频含有大量无效采样：' + path.name)
+                        bad_samples += bad
+                        audio = np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0)
+                    if audio.shape[1] > 2:
+                        left = audio[:, 0::2].mean(axis=1)
+                        right = audio[:, 1::2].mean(axis=1)
+                        audio = np.stack([left, right], axis=1).astype('float32', copy=False)
+                    if sr != 44100:
+                        divisor = gcd(sr, 44100)
+                        audio = resample_poly(audio, 44100 // divisor, sr // divisor, axis=0).astype('float32', copy=False)
+                    blocks = iter((audio,))
                 with sf.SoundFile(str(pending), 'w', samplerate=44100, channels=2, subtype='FLOAT') as output:
                     written = 0
                     for block in blocks:
                         cancelled(job)
-                        if not np.isfinite(block).all(): raise ValueError('导入音频含有无效采样：'+path.name)
-                        if info.channels == 1: block = np.repeat(block, 2, axis=1)
+                        if sf_info.samplerate == 44100 and sf_info.channels in (1, 2):
+                            total_samples += block.size
+                            bad = int(np.count_nonzero(~np.isfinite(block)))
+                            if bad:
+                                bad_samples += bad
+                                block = np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0)
+                        if block.shape[1] == 1:
+                            block = np.repeat(block, 2, axis=1)
                         usable = max(0, min(len(block), original.frames - written))
-                        output.write(block[:usable]); written += usable
-                    if written < original.frames: output.write(np.zeros((original.frames - written, 2), dtype='float32'))
+                        if usable > 0:
+                            output.write(block[:usable])
+                            written += usable
+                    if written < original.frames:
+                        output.write(np.zeros((original.frames - written, 2), dtype='float32'))
+                if bad_samples:
+                    if bad_samples / max(1, total_samples) >= 0.01:
+                        raise ValueError('导入音频含有大量无效采样：' + path.name)
+                    msg = f"{name}（{path.name}）含 {bad_samples} 个稀疏非有限采样，已自动清洗为 0。"
+                    stem_warnings.append(msg)
+                    print("提示：" + msg, flush=True)
                 pending.replace(target)
             finally:
                 pending.unlink(missing_ok=True)
-                if info.samplerate != 44100: del audio, blocks
+                if decoded_tmp is not None:
+                    decoded_tmp.unlink(missing_ok=True)
         from contextlib import ExitStack
         from vwa.analysis.voice_roles import imported_vocal_keys
         vocal_keys = imported_vocal_keys(request.get('imported_stems')) or (('lead',) if mode == 'single' else ('lead', 'backing'))
@@ -1039,10 +1125,11 @@ def separate(job, request, *, audition=False, raw_stage=None, plan=None):
         finally:
             pending.unlink(missing_ok=True)
         report = {"method": "imported_stems", "sources": request["imported_stems"],
-                  "samples": original.frames, "sample_rate": 44100, "timeline_offset_seconds": 0}
+                  "samples": original.frames, "sample_rate": 44100, "timeline_offset_seconds": 0,
+                  **({"warnings": stem_warnings} if stem_warnings else {})}
         _separation_diagnostics(job, request, report)
         atomic_json(job / "separation-report.json", report)
-        print("已导入分轨，时间长度检查通过。", flush=True)
+        print("已导入分轨，已完成长度对齐。", flush=True)
         return
     from vwa.preparation.mdx import separate as separate_mdx
     from vwa.preparation.separation_artifacts import (
@@ -1387,7 +1474,13 @@ def separate(job, request, *, audition=False, raw_stage=None, plan=None):
             raise RuntimeError("分离输出长度与原音频不一致。")
     _separation_diagnostics(job, request, report)
     from vwa.preparation import dereverb_analysis
-    report['analysis_dereverb'] = _run_model(job, dereverb_analysis.maybe_prepare_analysis_vocal, job, request, report)
+    try:
+        report['analysis_dereverb'] = _run_model(job, dereverb_analysis.maybe_prepare_analysis_vocal, job, request, report)
+    except (InterruptedError, PausedError):
+        raise
+    except Exception as exc:
+        print(f'提示：可选去混响（FoxJoy）失败（{exc}），已降级使用原始交付人声继续后续步骤。', flush=True)
+        report['analysis_dereverb'] = {'status': 'skipped', 'reason': 'dereverb_failed', 'error': str(exc)[:400]}
     atomic_json(job / "separation-report.json", report)
     (Path(job) / "separation-checkpoints.json").unlink(missing_ok=True)
     print("人声、伴奏验证通过，采样数与原音频一致。", flush=True)
@@ -1830,58 +1923,34 @@ def _run(job, until):
     status.pop('artifact_error', None)
     save_preparation_status(job, status)
     try:
-        from vwa.app.dependency_profiles import task_features
-        validate_dependencies(task_features(request, enabled))
-        separator = request.get('single_separator') or request.get('voice_mode')
-        if 'separation' in enabled and separator == 'roformer':
-            from vwa.app.optional_components import require_ready
-            require_ready()
-        elif 'separation' in enabled and separator == 'roformer_onnx':
-            from vwa.preparation.roformer_onnx_component import require_ready as require_onnx_ready
-            require_onnx_ready()
-        elif 'separation' in enabled and separator == 'duality':
-            from vwa.preparation.roformer_onnx_component import duality_require_ready
-            duality_require_ready()
-        elif 'separation' in enabled and separator == 'duality_karaoke':
-            from vwa.preparation.roformer_onnx_component import duality_require_ready, require_ready as require_onnx_ready
-            duality_require_ready()
-            require_onnx_ready()
-        for key in keys:
-            if not config.get(key) or not Path(config[key]).exists():
-                raise FileNotFoundError(f"工具路径不存在：{config.get(key, key)}（可编辑 config.json 后重做任务）")
-        if needs_mdx_karaoke:
-            for key in ("chorus_model", "chorus_metadata"):
-                if not config.get(key) or not resolve_component_path(config[key]).is_file():
-                    raise FileNotFoundError(f"主唱/和声分离模型路径不存在：{config.get(key, key)}")
-        executed = set()
-        for key, title, function in steps:
-            if request.get("source_kind") == "local":
-                title = {"metadata": "准备本地音乐资料", "download": "导入本地音乐",
-                         "audio": "解码本地音乐"}.get(key, title)
-            cancelled(job)
+        from vwa.preparation.artifact_cache import valid_receipt, receipt
+        cached_stages = {'metadata', 'download', 'audio', 'separation', 'subtitles'}
+        if request.get('injection'):
+            cached_stages.add('exports')
+
+        def _stage_intact(key):
             completed = status["steps"].get(key, {}).get("state") == "done"
+            if not completed:
+                return False
             intact = all((job / x).is_file() and (job / x).stat().st_size > 0 for x in requirements(key, request, job=job))
-            from vwa.preparation.artifact_cache import valid_receipt, receipt
-            cached_stages = {'metadata', 'download', 'audio', 'separation', 'subtitles'}
-            if request.get('injection'):
-                cached_stages.add('exports')
-                if key == 'exports':
-                    title = '注入原唱曲线'
             if key in cached_stages and intact:
                 intact = valid_receipt(job, request, key, requirements(key, request, job=job),
                                        status['steps'].get(key, {}).get('receipt'))
             if key == 'exports' and intact and not request.get('injection'):
                 from vwa.formats.project_exports import outputs_intact
-                intact=outputs_intact(job, request)
+                intact = outputs_intact(job, request)
             if key == 'subtitles' and intact:
                 try:
-                    output = json.loads((job/'subtitles/report.json').read_text(encoding='utf-8'))
+                    output = json.loads((job / 'subtitles/report.json').read_text(encoding='utf-8'))
                     from pathlib import PurePosixPath
-                    intact = bool(output.get('outputs')) and all(
-                        PurePosixPath(name).parts[:1] == ('subtitles',) and '..' not in PurePosixPath(name).parts
-                        and (job/name).is_file() and (job/name).stat().st_size > 0 for name in output['outputs'])
-                    if intact and output.get('sha256'):
-                        intact = all(output['sha256'].get(name) == file_hash(job / name) for name in output['outputs'])
+                    if output.get('status') == 'skipped':
+                        intact = True
+                    else:
+                        intact = bool(output.get('outputs')) and all(
+                            PurePosixPath(name).parts[:1] == ('subtitles',) and '..' not in PurePosixPath(name).parts
+                            and (job / name).is_file() and (job / name).stat().st_size > 0 for name in output['outputs'])
+                        if intact and output.get('sha256'):
+                            intact = all(output['sha256'].get(name) == file_hash(job / name) for name in output['outputs'])
                 except (OSError, ValueError, TypeError):
                     intact = False
             if key == "download" and intact and request.get("source_kind") == "local":
@@ -1904,6 +1973,58 @@ def _run(job, until):
                             )
                     except (OSError, ValueError):
                         intact = False
+            return intact
+
+        # Validate dependencies and component readiness only for stages that will actually run.
+        stage_skip = {}
+        active_stages = set()
+        upstream_dirty = False
+        for key, _title, _fn in steps:
+            if not upstream_dirty and _stage_intact(key):
+                stage_skip[key] = True
+            else:
+                stage_skip[key] = False
+                upstream_dirty = True
+                active_stages.add(key)
+
+        from vwa.app.dependency_profiles import task_features
+        if active_stages:
+            validate_dependencies(task_features(request, active_stages))
+        separator = request.get('single_separator') or request.get('voice_mode')
+        if 'separation' in active_stages and separator == 'roformer':
+            from vwa.app.optional_components import require_ready
+            require_ready()
+        elif 'separation' in active_stages and separator == 'roformer_onnx':
+            from vwa.preparation.roformer_onnx_component import require_ready as require_onnx_ready
+            require_onnx_ready()
+        elif 'separation' in active_stages and separator == 'duality':
+            from vwa.preparation.roformer_onnx_component import duality_require_ready
+            duality_require_ready()
+        elif 'separation' in active_stages and separator == 'duality_karaoke':
+            from vwa.preparation.roformer_onnx_component import duality_require_ready, require_ready as require_onnx_ready
+            duality_require_ready()
+            require_onnx_ready()
+        active_needs_mdx_vocals, active_needs_mdx_karaoke = separation_uses_mdx(request, active_stages)
+        active_keys = (['python', 'ffmpeg'] if active_stages - {'metadata'} else []) + (['vocal2midi'] if 'midi' in active_stages else [])
+        if active_needs_mdx_vocals:
+            active_keys += ["mdx_model", "mdx_metadata"]
+        for key in active_keys:
+            if not config.get(key) or not Path(config[key]).exists():
+                raise FileNotFoundError(f"工具路径不存在：{config.get(key, key)}（可编辑 config.json 后重做任务）")
+        if active_needs_mdx_karaoke:
+            for key in ("chorus_model", "chorus_metadata"):
+                if not config.get(key) or not resolve_component_path(config[key]).is_file():
+                    raise FileNotFoundError(f"主唱/和声分离模型路径不存在：{config.get(key, key)}")
+        executed = set()
+        for key, title, function in steps:
+            if request.get("source_kind") == "local":
+                title = {"metadata": "准备本地音乐资料", "download": "导入本地音乐",
+                         "audio": "解码本地音乐"}.get(key, title)
+            if request.get('injection') and key == 'exports':
+                title = '注入原唱曲线'
+            cancelled(job)
+            completed = status["steps"].get(key, {}).get("state") == "done"
+            intact = stage_skip.get(key, False) if not executed else False
             if completed and intact:
                 if key == "midi" and request.get("voice_mode", "single") != "single" and not (job / "midi/voices.ustx").is_file():
                     try:

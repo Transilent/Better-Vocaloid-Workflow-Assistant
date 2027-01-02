@@ -415,11 +415,12 @@ class ProjectConvertServiceTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
             mf.tracks[1].append(mido.Message('control_change', control=7, value=99, channel=4))
             mf.save(source)
-            with self.assertRaisesRegex(ValueError, '请重新载入'):
-                svc.convert_project_file(source, 'mid', root / 'stale', inspection=info)
-            with self.assertRaisesRegex(ValueError, '不能安全拆分'):
-                svc.convert_project_file(source, 'mid', root / 'unsafe', {'selected_tracks': [1]})
-            self.assertEqual(list((root / 'unsafe').iterdir()), [])
+            # Wave U3 (PF-3/PF-5): source edited between inspect and convert is silently re-read,
+            # and SMF Type 1 tracks sharing channels split cleanly without rejecting shared channels.
+            refreshed = svc.convert_project_file(source, 'mid', root / 'stale', inspection=info)
+            self.assertEqual(len(refreshed['outputs']), 1)
+            shared = svc.convert_project_file(source, 'mid', root / 'shared', {'selected_tracks': [1]})
+            self.assertEqual(len(shared['outputs']), 1)
 
 
     def test_exact_copy_preserves_bytes_name_suffix_and_source_directory(self):
@@ -633,12 +634,18 @@ class ProjectConvertServiceTests(unittest.TestCase):
                 verify_ufdata_pitch_output(corrupted, expected_tracks_with_pitch=1, strip_pitch=False)
 
     def test_acep_v30_mute_ramps_and_sampling_limit(self):
-        from vwa.formats.project_convert_compat import _parse_acep_anchor_runs, _extract_acep_track_pitch
+        from vwa.formats.project_convert_compat import (
+            _UFDATA_PITCH_POINT_LIMIT,
+            _extract_acep_track_pitch,
+            _parse_acep_anchor_runs,
+        )
         points = [0, 0, 1, 4, 2, 11, 5, 40, 6, 40.1, 7, 22, 8, 0]
         self.assertEqual(_parse_acep_anchor_runs(points), [[(5, 40), (6, 40.1)]])
+        # Wave U3 (PF-5): huge ACEP pitch spans dynamically downsample to stay within point budget.
         pattern = {'parameters': {'pitchDelta': [{'type': 'anchor', 'points': [0, 60, 10**12, 61]}]}}
-        with self.assertRaises(ValueError):
-            _extract_acep_track_pitch({'patterns': [pattern]}, float)
+        pitch = _extract_acep_track_pitch({'patterns': [pattern]}, float)
+        self.assertIsNotNone(pitch)
+        self.assertLessEqual(len(pitch['ticks']), _UFDATA_PITCH_POINT_LIMIT)
 
     def test_native_acep_to_ufdata_preserves_anchor_and_string_data_pitch(self):
         """Native ACEP -> UFData handles ACEP2 absolute anchor curves (incl. >E4) and string data deltas."""

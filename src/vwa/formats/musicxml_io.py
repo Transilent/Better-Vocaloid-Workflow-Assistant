@@ -84,7 +84,7 @@ def _read_mxl(raw):
                     raise ValueError(_UNSAFE_MXL)
                 return data
 
-            if 'mimetype' in by_name and item('mimetype', 64) != b'application/vnd.recordare.musicxml':
+            if 'mimetype' in by_name and item('mimetype', 64).strip() != b'application/vnd.recordare.musicxml':
                 raise ValueError(_UNSAFE_MXL)
             container = _parse(item(_CONTAINER, 128 * 1024))
             refs = container.findall('./rootfiles/rootfile')

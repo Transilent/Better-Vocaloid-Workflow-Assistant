@@ -178,13 +178,10 @@ class DeliveryAndConversionTests(unittest.TestCase):
         panel._selected_tracks = [0]
         panel.setTargetFormat('mid')
         self.wait_page('project_convert')
-        # Intercept the worker rather than replace the registered Qt slot.
+        # Wave U3 (PF-5): knownLosses are shown inline on the page without a blocking modal popup.
         with patch.object(panel.worker, 'start', return_value=True) as start:
-            self.item('convertStart').clicked.emit()
-            QTest.qWait(50)
             self.assertIn('音高', self.item('convertKnownLoss').property('text'))
-            start.assert_not_called()
-            self.item('confirmConvertLossReview').clicked.emit()
+            self.item('convertStart').clicked.emit()
             start.assert_called_once()
             start.reset_mock()
             panel.setTargetFormat('ustx')

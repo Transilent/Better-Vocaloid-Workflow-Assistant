@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import time
 from vwa.app.common import DATA_ROOT, cancelled, file_hash, native_path, load_config
+from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH
 from vwa.app.multi_file_commit import FileTransactionError, commit_file_pair
 
 
@@ -17,8 +18,9 @@ def separate_vocals(source, directory, job, device='auto', *, input_kind='vocals
         binary = str(Path(load_config()['ffmpeg']).parent)
         os.environ['PATH'] = binary + os.pathsep + os.environ.get('PATH', '')
         spec = manifest()
+        hasher = cached_file_hash if file_hash is _RAW_FILE_HASH else file_hash
         for item in spec['weights']:
-            if file_hash(environment / item['name']) != item['sha256']:
+            if hasher(environment / item['name']) != item['sha256']:
                 raise ValueError('BS-RoFormer 权重／配置校验失败，请重新安装组件。')
         sys.path.insert(0, str(environment / 'packages'))
         os.environ['PYMSS_PLUGINS_DIR'] = str(DATA_ROOT / 'cache/pymss-plugins')

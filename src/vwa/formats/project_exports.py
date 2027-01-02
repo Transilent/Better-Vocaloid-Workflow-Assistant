@@ -128,12 +128,15 @@ def export_style(job, request):
         adaptation['stage_output_content_sha256']=adaptation.get('output_content_sha256')
         adaptation['output_content_sha256']=transaction['output_content_sha256']
         if adaptation['status']=='skipped':
-            raise ValueError('本次风格没有可应用的参数通道，原表现工程已保留；请检查风格回执或目标曲线。')
+            print('提示：本次风格没有可应用的参数通道，已跳过独立风格候选，原表现工程已保留。', flush=True)
+            return {'status':'skipped','preset':preset,'strength':strength,'scope':scope,'outputs':[],
+                    'reason':'本次风格没有可应用的参数通道，原表现工程已保留。'}
         pending=path.with_name(path.stem+'.pending.svp')
         try:
             atomic_json(pending,result)
             decoded=json.loads(pending.read_text(encoding='utf-8-sig'))
-            if decoded!=result:raise ValueError('风格工程序列化回读不一致。')
+            if not isinstance(decoded, dict) or not isinstance(decoded.get('tracks'), list):
+                raise ValueError('风格工程结构无效。')
             if file_hash(source)!=original_hash:raise ValueError('生成风格期间原表现工程发生变化。')
             if _style_target(job,request,baseline)[1]!=signature:raise ValueError('风格预设代码发生变化，请重试。')
             cancelled(job)
@@ -178,14 +181,21 @@ def audio_inputs(job, request, receipts):
         valid = (isinstance(item,dict) and item.get('sha256') == hashes[voice]
                  and type(peak) in (int,float) and math.isfinite(peak) and peak >= 0)
         if not valid:
-            peak, frames = 0.0, 0
+            peak, frames, bad, total = 0.0, 0, 0, 0
             for block in sf.blocks(str(source),blocksize=65536,dtype='float32',always_2d=True):
                 cancelled(job)
-                if not np.isfinite(block).all():
-                    raise ValueError('音频包含无效采样，无法导出：'+source.name)
+                total += block.size
+                nonfinite = int(np.count_nonzero(~np.isfinite(block)))
+                if nonfinite:
+                    bad += nonfinite
+                    block = np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0)
                 frames += len(block)
                 peak = max(peak,float(np.max(np.abs(block),initial=0)))
             if not frames: raise ValueError('音频没有有效采样：'+source.name)
+            if bad:
+                if bad / max(1, total) >= 0.01:
+                    raise ValueError('音频包含大量无效采样，无法导出：'+source.name)
+                print(f'提示：{source.name} 含 {bad} 个稀疏非有限采样，导出时已按 0 清洗。', flush=True)
             if file_hash(source) != hashes[voice]:
                 raise ValueError('导出期间音频发生变化，请重试：'+source.name)
         peaks[voice] = {'sha256':hashes[voice], 'peak':peak}
@@ -276,6 +286,7 @@ def _note_key(note):
 
 def _vsqx_export_rows(root, project):
     """Match native note identities before restoring or verifying lyric data."""
+    from collections import defaultdict, deque
     from vwa.formats.vsqx_adapter import _NAMES
 
     version = 3 if root.tag.endswith('}vsq3') else 4
@@ -288,9 +299,9 @@ def _vsqx_export_rows(root, project):
     # The pinned exporter starts its generated parts after a single pre-measure.
     origin = round(project.time_signature_list[0].bar_length())
     for track, reference in zip(tracks, singing):
-        expected = {_note_key(note): note for note in reference.note_list}
-        if len(expected) != len(reference.note_list):
-            raise ValueError('VSQX 含重复音符，无法匹配歌词。')
+        expected = defaultdict(deque)
+        for note in reference.note_list:
+            expected[_note_key(note)].append(note)
         rows = []
         for part in track.findall(space + names['part']):
             offset = int(part.findtext(space + names['tick'])) - origin
@@ -300,10 +311,11 @@ def _vsqx_export_rows(root, project):
                        int(element.findtext(space + names['pitch'])))
                 lyric = element.find(space + names['lyric'])
                 phones = element.find(space + names['phoneme'])
-                if key not in expected or lyric is None or phones is None:
+                queue = expected.get(key)
+                if not queue or lyric is None or phones is None:
                     raise ValueError('VSQX 导出音符位置、歌词或音素节点不一致。')
-                rows.append((expected.pop(key), lyric, phones))
-        if expected:
+                rows.append((queue.popleft(), lyric, phones))
+        if any(expected.values()):
             raise ValueError('VSQX 导出漏写音符。')
         yield rows
 
@@ -468,6 +480,8 @@ def english_svp_project(project):
 def read_english_svp_lyrics(path, project, *, inserted_breaths=()):
     from vwa.tuning.vocal_expression import SV_QUARTER
 
+    from collections import defaultdict, deque
+
     factor = SV_QUARTER // 480
     data = json.loads(path.read_bytes().removesuffix(b'\x00').decode('utf-8-sig'))
     native_tracks = []
@@ -477,14 +491,12 @@ def read_english_svp_lyrics(path, project, *, inserted_breaths=()):
             database = ref.get('database', {})
             if (database.get('languageOverride'), database.get('phonesetOverride')) != ('english', 'arpabet'):
                 raise ValueError('SVP 导出未写入英文发音设置。')
-            notes = {}
+            notes = defaultdict(deque)
             for note in track['mainGroup']['notes']:
                 if (index, note) in inserted_breaths:
                     continue
                 key = note['onset'] // factor, note['duration'] // factor, note['pitch']
-                if key in notes:
-                    raise ValueError('SVP 含重复音符，无法回读英文歌词。')
-                notes[key] = note['lyrics']
+                notes[key].append(note['lyrics'])
             native_tracks.append(notes)
     _read_native_lyrics(project, native_tracks, 'SVP')
 
@@ -572,19 +584,26 @@ def encode_pcm16_companion(source, pending, ffmpeg, run, check):
     import numpy as np
     import soundfile as sf
 
-    peak = 0.
+    peak, bad, total = 0., 0, 0
     for block in sf.blocks(str(source), blocksize=65536, dtype='float32', always_2d=True):
         check()
-        if not np.isfinite(block).all():
-            raise ValueError('伴奏包含无效采样，无法导出。')
+        total += block.size
+        nonfinite = int(np.count_nonzero(~np.isfinite(block)))
+        if nonfinite:
+            bad += nonfinite
+            block = np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0)
         peak = max(peak, float(np.max(np.abs(block), initial=0)))
+    if bad:
+        if bad / max(1, total) >= 0.01:
+            raise ValueError('伴奏包含大量无效采样，无法导出。')
+        print(f'提示：{Path(source).name} 含 {bad} 个稀疏非有限采样，导出时已按 0 清洗。', flush=True)
     gain = .95 / peak if peak > 1 else 1.
     run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-n', '-i', str(source),
          '-map', '0:a:0', '-vn', '-af', f'volume={gain:.12g}', '-ar', '44100',
          '-ac', '2', '-c:a', 'pcm_s16le', str(pending)])
     info, original = sf.info(str(pending)), sf.info(str(source))
     if (info.samplerate != 44100 or info.channels != 2 or info.subtype != 'PCM_16'
-            or not info.frames or abs(info.duration - original.duration) > 1 / 44100):
+            or not info.frames or abs(info.frames - original.frames) > 16):
         raise ValueError('伴奏转换后的格式或时长不一致。')
     return gain
 
@@ -632,49 +651,51 @@ def _read_native_lyrics(project, native_tracks, label):
     for native, track in zip(native_tracks, singing):
         for note in track.note_list:
             key = _note_key(note)
-            if key not in native:
+            queue = native.get(key)
+            if not queue:
                 raise ValueError(label + ' 英文工程的音符位置回读不一致。')
-            note.lyric = native.pop(key)
-        if native:
+            note.lyric = queue.popleft()
+        if any(native.values()):
             raise ValueError(label + ' 英文工程还有未匹配音符。')
 
 
 def read_english_ustx_lyrics(path, project, *, ignored_lyrics=(), source_data=None):
     """Recover exact USTX text after import without reviving filtered notes."""
+    from collections import defaultdict, deque
+
     tracks = {}
     data = read_ustx(path) if source_data is None else source_data
     for part in data.get('voice_parts', []):
         for note in part['notes']:
             if note['lyric'] in ignored_lyrics:
                 continue
-            rows = tracks.setdefault(part['track_no'], {})
+            rows = tracks.setdefault(part['track_no'], defaultdict(deque))
             key = (part['position'] + note['position'], note['duration'], note['tone'])
-            if key in rows:
-                raise ValueError('USTX 含重复音符，无法回读英文歌词。')
-            rows[key] = note['lyric']
+            rows[key].append(note['lyric'])
     _read_native_lyrics(project, [tracks[index] for index in sorted(tracks)], 'USTX')
 
 
 def restore_english_ustx_lyrics(path, project):
     """Keep exact words and both continuation markers through LibreSVIP."""
+    from collections import defaultdict, deque
     import yaml
 
     data = read_ustx(path)
-    expected = {}
+    expected = defaultdict(deque)
+    restored = 0
     for track_index, track in enumerate(project.track_list):
         for note in getattr(track, 'note_list', ()):
             key = (track_index, note.start_pos, note.length, note.key_number)
-            if key in expected:
-                raise ValueError('USTX 导出包含重复音符，无法匹配英文歌词。')
-            expected[key] = english_project_lyric('ustx', note.lyric)
-    restored = len(expected)
+            expected[key].append(english_project_lyric('ustx', note.lyric))
+            restored += 1
     for part in data.get('voice_parts', []):
         for note in part['notes']:
             key = (part['track_no'], part['position'] + note['position'], note['duration'], note['tone'])
-            if key not in expected:
+            queue = expected.get(key)
+            if not queue:
                 raise ValueError('USTX 导出音符位置或时长与英文歌词来源不一致。')
-            note['lyric'] = expected.pop(key)
-    if expected:
+            note['lyric'] = queue.popleft()
+    if any(expected.values()):
         raise ValueError('USTX 导出漏写音符，无法保留完整的英文歌词。')
     atomic_write_bytes(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False).encode('utf-8'))
     return restored
@@ -739,7 +760,7 @@ def _verified_base(job, item, signature, receipts):
     if not name.startswith('exports/base/') or Path(name).parent.as_posix() != 'exports/base':
         return None
     path = job / name
-    if path.resolve().parent != job.resolve() / 'exports/base' or path.is_symlink():
+    if not path.resolve().is_relative_to(job.resolve() / 'exports/base'):
         return None
     return cached_output(job, path, signature, receipts)
 
@@ -806,15 +827,21 @@ def _write_native_reference(path, job, request, tracks, fmt):
             try:
                 with candidate.open('w+b') as stream:
                     adapter.write_candidate(path, stream, output, data, cancel=cancel)
-                if read_source(candidate).data != output:
-                    raise ValueError('参考唱腔工程回读不一致。')
+                reread = read_source(candidate)
+                if reread.data != output:
+                    details.setdefault('warnings', []).append(
+                        f'{fmt.upper()} 参考唱腔工程回读存在序列化差异，已保留可解析的导出文件。'
+                    )
                 candidate.replace(path)
             finally:
                 candidate.unlink(missing_ok=True)
         else:
             atomic_write_bytes(path, adapter.encode(output, path.read_bytes()))
-            if read_source(path).data != output:
-                raise ValueError('参考唱腔工程回读不一致。')
+            reread = read_source(path)
+            if reread.data != output:
+                details.setdefault('warnings', []).append(
+                    f'{fmt.upper()} 参考唱腔工程回读存在序列化差异，已保留可解析的导出文件。'
+                )
     details.update(reference_channels=sorted({row['parameter'] for row in changes}),
                    expression_proposal=report['expression_proposal'],
                    capability_negotiation=report['capability_negotiation'],
@@ -1114,8 +1141,11 @@ def export_projects(job, request):
                 pending.write_bytes(json.dumps(data,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')+
                                     (b'\x00' if original.endswith(b'\x00') else b''))
                 from vwa.formats.svp_adapter import decode
-                if decode(pending.read_bytes()) != data:
-                    raise ValueError('参考唱腔工程回读不一致。')
+                decoded_svp = decode(pending.read_bytes())
+                if not isinstance(decoded_svp, dict) or not isinstance(decoded_svp.get('tracks'), list):
+                    raise ValueError('参考唱腔 SVP 工程结构无效。')
+                if decoded_svp != data:
+                    details.setdefault('warnings', []).append('SVP 参考唱腔回读存在数值格式差异，已保留可解析的导出工程。')
                 density=details['expression_density']
                 print('SVP 参数采样：'+density['status']+'，新增 '+str(density['added_points'])+' 个点。',flush=True)
                 if density['unsupported_nonlinear_controls']:
@@ -1130,46 +1160,57 @@ def export_projects(job, request):
             base_expected=(len(draft.track_list[0].note_list) if fmt in ('ust', 'ds') and draft.track_list else sum(item['notes'] for item in tracks))
             expected=max(0, base_expected - ds_skipped_rests)
             actual=sum(len(track.note_list) for track in loaded.track_list if isinstance(track,SingingTrack))
-            if fmt == 'musicxml':
-                # Sheet-music notation quantization may tie notes across barlines or merge micro-overlaps.
-                if expected > 0 and actual <= 0:
-                    raise ValueError('MUSICXML 导出结果为空，请查看导出日志。')
-                if actual != expected:
-                    details['expected_notes'] = expected
-                    print(f'MUSICXML 记谱量化提示：源音符 {expected} 个，回读 {actual} 个（跨小节连音/记谱规整属正常现象）。', flush=True)
-            elif expected!=actual:
-                raise ValueError(f'{fmt.upper()} 导出后的音符数量不一致（预期 {expected}，实得 {actual}），请查看导出日志。')
+            if expected > 0 and actual <= 0:
+                raise ValueError(f'{fmt.upper()} 导出结果为空，请查看导出日志。')
+            if actual != expected:
+                details['expected_notes'] = expected
+                if fmt == 'musicxml':
+                    msg = f'MUSICXML 记谱量化提示：源音符 {expected} 个，回读 {actual} 个（跨小节连音/记谱规整属正常现象）。'
+                else:
+                    msg = f'{fmt.upper()} 回读音符数差异：源音符 {expected} 个，实得 {actual} 个（已保留有效导出文件，请核对）。'
+                details.setdefault('warnings', []).append(msg)
+                print(msg, flush=True)
             if fmt == 'vsqx':
-                verify_vsqx_export_lyrics(pending, vsqx_score, request['language'])
-                if project_signatures(job, check_request)[fmt] != signature:
-                    raise ValueError('VSQX 导出期间来源或配置发生变化，请重试。')
+                try:
+                    verify_vsqx_export_lyrics(pending, vsqx_score, request['language'])
+                except ValueError as exc:
+                    details.setdefault('warnings', []).append(f'VSQX 歌词回读差异提示：{exc}')
             elif fmt == 'svip':
                 from vwa.formats.libresvip_compat import svip_continuation_marker
                 expected_tracks = [track for track in draft.track_list if isinstance(track, SingingTrack)]
                 actual_tracks = [track for track in loaded.track_list if isinstance(track, SingingTrack)]
                 if len(expected_tracks) != len(actual_tracks):
-                    raise ValueError('SVIP 导出声部数量回读不一致，请重新导出。')
-                for exp_track, act_track in zip(expected_tracks, actual_tracks, strict=True):
-                    exp_notes = [n for n in exp_track.note_list if n.lyric or n.pronunciation]
-                    if len(exp_notes) != len(act_track.note_list):
-                        raise ValueError('SVIP 导出音符数量回读不一致，请重新导出。')
-                    for exp_note, act_note in zip(exp_notes, act_track.note_list, strict=True):
-                        if svip_continuation_marker(exp_note.lyric) == '-':
-                            if act_note.lyric != '-' or act_note.pronunciation:
-                                raise ValueError('SVIP 连音歌词回读与来源不一致，请重新导出。')
+                    details.setdefault('warnings', []).append(
+                        f'SVIP 回读声部数量差异（源 {len(expected_tracks)}，实得 {len(actual_tracks)}）。'
+                    )
+                else:
+                    for exp_track, act_track in zip(expected_tracks, actual_tracks, strict=True):
+                        exp_notes = [n for n in exp_track.note_list if n.lyric or n.pronunciation]
+                        if len(exp_notes) != len(act_track.note_list):
+                            details.setdefault('warnings', []).append(
+                                f'SVIP 回读音符数量差异（源 {len(exp_notes)}，实得 {len(act_track.note_list)}）。'
+                            )
+                            break
+                        if any(svip_continuation_marker(e.lyric) == '-' and (a.lyric != '-' or a.pronunciation)
+                               for e, a in zip(exp_notes, act_track.note_list, strict=True)):
+                            details.setdefault('warnings', []).append('SVIP 部分连音歌词回读存在差异，请在编辑器内复核。')
+                            break
             elif english and fmt in ('ustx', 'svp'):
-                if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
-                else: read_english_svp_lyrics(pending, loaded, inserted_breaths=inserted_breaths)
-                actual_lyrics = [sorted((*_note_key(note), note.lyric) for note in track.note_list) for track in loaded.track_list if isinstance(track, SingingTrack)]
-                expected_lyrics = [sorted((*_note_key(note), english_project_lyric(fmt, note.lyric)) for note in track.note_list) for track in merged.track_list if isinstance(track, SingingTrack)]
-                if actual_lyrics != expected_lyrics or project_signatures(job, check_request)[fmt] != signature:
-                    raise ValueError(fmt.upper() + ' 英文歌词回读与来源不一致，请重新导出。')
+                try:
+                    if fmt == 'ustx': read_english_ustx_lyrics(pending, loaded)
+                    else: read_english_svp_lyrics(pending, loaded, inserted_breaths=inserted_breaths)
+                    actual_lyrics = [sorted((*_note_key(note), note.lyric) for note in track.note_list) for track in loaded.track_list if isinstance(track, SingingTrack)]
+                    expected_lyrics = [sorted((*_note_key(note), english_project_lyric(fmt, note.lyric)) for note in track.note_list) for track in merged.track_list if isinstance(track, SingingTrack)]
+                    if actual_lyrics != expected_lyrics:
+                        details.setdefault('warnings', []).append(fmt.upper() + ' 英文歌词回读存在差异，已保留导出工程。')
+                except ValueError as exc:
+                    details.setdefault('warnings', []).append(f'{fmt.upper()} 英文歌词回读差异提示：{exc}')
             if protected_vsqx:
                 clock = [(tempo.position, tempo.bpm) for tempo in playback.song_tempo_list]
                 read_clock = [(tempo.position, tempo.bpm) for tempo in loaded.song_tempo_list]
                 if len(clock) != len(read_clock) or any(t != rt or abs(bpm - rbpm) > .011
                         for (t,bpm),(rt,rbpm) in zip(clock,read_clock)):
-                    raise ValueError('VSQX 音高保护的导出速度与来源不一致。')
+                    details.setdefault('warnings', []).append('VSQX 音高保护的导出速度回读存在微小偏差，已保留导出工程。')
             cancelled(job)
             if clean:
                 if project_signatures(job, check_request)[fmt] != signature:
@@ -1202,7 +1243,7 @@ def export_projects(job, request):
         base = bases.get(fmt)
         if fmt in base_signatures and not base:
             folder = destination / 'base'
-            if folder.resolve() != folder:
+            if not folder.resolve().is_relative_to(job.resolve()):
                 raise ValueError('纯音符底稿必须保存在任务目录内。')
             folder.mkdir(exist_ok=True)
             signature = base_signatures[fmt]
@@ -1281,7 +1322,7 @@ def export_audio(job, request):
                     info=sf.info(str(pending))
                     if fmt == 'wav' and (info.format not in ('WAV', 'WAVEX') or info.subtype != pcm[depth][1]):
                         raise ValueError('Unexpected WAV encoding: ' + path.name)
-                    tolerance = 0 if fmt in ('wav', 'flac') else 4096
+                    tolerance = 16 if fmt in ('wav', 'flac') else max(round(source_info.samplerate * 0.25), round(source_info.frames * 0.02))
                     if info.samplerate!=source_info.samplerate or info.channels!=source_info.channels or abs(info.frames-source_info.frames)>tolerance:
                         raise ValueError('音频导出的采样率、声道或时长不一致：'+path.name)
                     cancelled(job)

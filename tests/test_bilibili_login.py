@@ -131,7 +131,9 @@ class BilibiliLoginTests(unittest.TestCase):
             assert len(calls) == 2, 'An anonymous cache must not suppress an authenticated download'
             for code, logged_in in ((0, True), (-101, False)):
                 data = {'code': code, 'data': {'isLogin': logged_in}}
-                with patch.object(common, 'direct_urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as opening:
+                # Wave U3 (PF-2): isolate load_config so host proxy_mode does not leak into direct-mode assertion.
+                with patch.object(session, 'load_config', return_value={}), \
+                     patch.object(common, 'direct_urlopen', return_value=io.BytesIO(json.dumps(data).encode())) as opening:
                     if logged_in:
                         assert session.verify_login([cookie()])
                     else:

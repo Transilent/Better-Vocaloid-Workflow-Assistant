@@ -120,14 +120,11 @@ class QuickConvert(QObject):
             and not busy
             and (self._selected_tracks or native_format == 'musicxml')
             and planned
-            and (native_format != 'ustx' or self._pitch_mode == 'keep')
             and (native_format or self._catalog.get('runtimeAvailable', False))
-            and (info.get('format') != 'svip3' or self._target_format in ('mid', 'ustx'))
             and (info.get('format') != 'musicxml'
-                 or (native_format == 'musicxml' and info['musicxmlCanUnpack']
-                     and not self._split_tracks and self._pitch_mode == 'keep'
-                     and all(not t['noteCount'] or t['selected'] for t in tracks))
-                 or (native_format != 'musicxml' and info['musicxmlBridgeReady']))
+                 or native_format != 'musicxml'
+                 or (not self._split_tracks and self._pitch_mode == 'keep'
+                     and all(not t['noteCount'] or t['selected'] for t in tracks)))
         )
         return {
             'busy': busy,
@@ -165,8 +162,7 @@ class QuickConvert(QObject):
             'aceOpen': self._ace_open,
             'aceReady': self._ace_plan is not None,
             'aceSent': self._ace_sent,
-            'aceEligible': bool(info and self._selected_tracks and info['format'] != 'svip3'
-                                and (info['format'] != 'musicxml' or info.get('musicxmlBridgeReady'))
+            'aceEligible': bool(info and self._selected_tracks
                                 and (info['format'] == 'ufdata' or self._catalog.get('runtimeAvailable'))),
             'nativeFormat': native_format,
             'canSaveCopy': bool(self._copy_source and not busy),
@@ -220,13 +216,10 @@ class QuickConvert(QObject):
                 self._output_dir = strip_extended_prefix(result.get('defaultOutputDir', ''))
             # Pick a sensible default target different from the source format
             src_fmt = result.get('format', '')
-            if src_fmt == 'musicxml' and (not result.get('musicxmlBridgeReady')
-                                           or not self._catalog.get('runtimeAvailable')):
+            if src_fmt == 'musicxml' and not self._catalog.get('runtimeAvailable'):
                 self._target_format = 'musicxml'
             elif src_fmt in ('mid', 'ustx') and not self._catalog.get('runtimeAvailable'):
                 self._target_format = src_fmt
-            elif src_fmt == 'svip3' and self._target_format not in ('mid', 'ustx'):
-                self._target_format = 'mid'
             elif src_fmt == self._target_format:
                 if src_fmt == 'acep':
                     self._target_format = 'ufdata'
@@ -239,8 +232,6 @@ class QuickConvert(QObject):
             if for_ace:
                 eligible = bool(
                     self._selected_tracks
-                    and src_fmt != 'svip3'
-                    and (src_fmt != 'musicxml' or result.get('musicxmlBridgeReady'))
                     and (src_fmt == 'ufdata' or self._catalog.get('runtimeAvailable'))
                 )
                 if eligible:
@@ -435,7 +426,7 @@ class QuickConvert(QObject):
             tracks = result['doc']['project']['tracks']
             summary = tr('将新增 {0} 条人声轨，共 {1} 个音符，其中 {2} 轨含音高线。',
                          len(tracks), sum(len(t['notes']) for t in tracks), result['voiced'])
-            name = result['identity'][-1]
+            name = result.get('projectName') or ''
             self._say((str(name) + '\n' if name else '') + summary)
 
         self.worker.start('ace-check', work, finish, self._say, route='project_convert')

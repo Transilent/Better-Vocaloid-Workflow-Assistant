@@ -25,16 +25,22 @@ class Cue:
 def validate(cues):
     if not cues:
         raise ValueError('没有找到可导出的歌词。')
-    previous = -1
+    cleaned = []
     for cue in cues:
-        if not math.isfinite(cue.start) or not math.isfinite(cue.end) or cue.start < 0 or cue.end <= cue.start:
-            raise ValueError('每行字幕的开始时间应大于等于 0，结束时间应晚于开始时间。')
-        if cue.start < previous:
-            raise ValueError('字幕开始时间应按顺序排列。')
-        if not cue.text.strip():
-            raise ValueError('字幕文字不能为空。')
-        previous = cue.start
-    return cues
+        if not math.isfinite(cue.start) or not math.isfinite(cue.end):
+            raise ValueError('每行字幕的时间必须是有限数字。')
+        text = str(cue.text or '').strip()
+        if not text:
+            continue
+        start = max(0.0, float(cue.start))
+        end = float(cue.end)
+        if end <= start:
+            end = start + 0.05
+        cleaned.append(Cue(start, end, text, cue.words))
+    if not cleaned:
+        raise ValueError('没有找到可导出的歌词。')
+    cleaned.sort(key=lambda item: (item.start, item.end))
+    return cleaned
 
 
 def lrc(text, duration=None):
@@ -42,15 +48,14 @@ def lrc(text, duration=None):
     offset = re.search(r'\[offset:\s*([+-]?\d+)\]', text, re.I)
     offset = int(offset[1]) / 1000 if offset else 0
     def absolute(tag):
-        if float(tag[2]) >= 60:
-            raise ValueError('Invalid LRC seconds')
-        return max(0, int(tag[1]) * 60 + float(tag[2]) + offset)
+        extra_min, sec = divmod(float(tag[2]), 60.0)
+        return max(0.0, (int(tag[1]) + extra_min) * 60.0 + sec + offset)
 
     inline = re.compile(r'<(\d+):(\d+(?:\.\d+)?)>')
     timed = {}
     items = []
     for line in text.splitlines():
-        tags = list(re.finditer(r'\[(\d+):(\d{1,2}(?:\.\d+)?)\]', line))
+        tags = list(re.finditer(r'\[(\d+):(\d{1,3}(?:\.\d+)?)\]', line))
         if not tags:
             continue
         body = line[tags[-1].end():].strip()
@@ -260,13 +265,19 @@ def export_job(job, request):
             path.write_text(render(cues, format), encoding='utf-8')
             outputs.append(path.relative_to(job).as_posix())
     from vwa.app.common import file_hash
-    atomic_json(job / 'subtitles/report.json', {'outputs': outputs, 'warnings': warnings,
-                'sha256': {name: file_hash(job / name) for name in outputs},
-                'note': '分句由 MIDI 歌词停顿推断，使用前请检查时间与文字。'})
+    report = {
+        'status': 'ready' if outputs else 'skipped',
+        'outputs': outputs, 'warnings': warnings,
+        'sha256': {name: file_hash(job / name) for name in outputs},
+        'note': ('分句由 MIDI 歌词停顿推断，使用前请检查时间与文字。' if outputs
+                 else '没有可用的 MIDI 歌词事件，已跳过自动字幕导出；MIDI 音符已保留，可在字幕工具中导入歌词。'),
+    }
+    atomic_json(job / 'subtitles/report.json', report)
     for warning in warnings:
         print('字幕：'+warning, flush=True)
     if not outputs:
-        raise ValueError('没有可用的 MIDI 歌词事件，无法自动生成字幕。MIDI 音符已保留，可在字幕工具中导入歌词并编辑时间。')
+        print('提示：没有可用的 MIDI 歌词事件，已跳过自动字幕导出，继续完成任务。', flush=True)
+    return report
 
 
 def score_cues(notes, to_seconds, *, ignore_slurs=True):

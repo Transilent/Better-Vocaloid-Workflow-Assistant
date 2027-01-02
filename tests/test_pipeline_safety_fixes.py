@@ -32,39 +32,28 @@ class PipelineSafetyFixesTests(unittest.TestCase):
             STALE_OUTPUT_BACKUP,
             commit_file_pair,
         )
-        from vwa.preparation.source_contract import (
-            UNSUPPORTED_BILIBILI_SUBPAGE,
-            SourceContractError,
-            bilibili_query_pairs,
-        )
+        from vwa.preparation.source_contract import bilibili_query_pairs
 
 
         with tempfile.TemporaryDirectory(dir=APP, prefix='pipeline-safety-', ignore_cleanup_errors=True) as folder:
             root = Path(folder)
 
-            # The GUI and preparation boundary use one explicit subpage denylist. A URL
-            # containing one of these selectors is rejected instead of becoming p=1.
-            try:
-                bilibili_query_pairs('p=2&vd_source=fixture')
-            except SourceContractError as error:
-                assert error.code == UNSUPPORTED_BILIBILI_SUBPAGE
-            else:
-                raise AssertionError('Bilibili query parser accepted a subpage selector')
-            rejected_sources = (
-                'https://www.bilibili.com/video/BV1r668YbEyp/?p=2',
-                'https://www.bilibili.com/video/BV1r668YbEyp/?cid=111',
-                'https://www.bilibili.com/video/BV1r668YbEyp/?page=2',
-                'BV1r668YbEyp?p=2',
-                'https://www.bilibili.com/festival/example?bvid=BV1r668YbEyp&p=2',
-            )
-            for source in rejected_sources:
-                try:
-                    pipeline.create_job(source, parent=root / 'rejected', remember=False)
-                except SourceContractError as error:
-                    assert error.code == UNSUPPORTED_BILIBILI_SUBPAGE
-                    assert error.details['parameters']
-                else:
-                    raise AssertionError(f'unsupported Bilibili subpage accepted: {source}')
+            # Wave U3 (PF-2): Bilibili ?p=1/?page=1 normalizes silently to default URL,
+            # and ?p=N/?page=N preserves ?p=N through create_job & _bilibili_cid.
+            self.assertEqual(bilibili_query_pairs('p=1&vd_source=fixture'), [('vd_source', 'fixture')])
+            self.assertEqual(bilibili_query_pairs('p=2&vd_source=fixture'), [('vd_source', 'fixture'), ('p', '2')])
+            for source, expected_url in (
+                ('https://www.bilibili.com/video/BV1r668YbEyp/?p=1', 'https://www.bilibili.com/video/BV1r668YbEyp/'),
+                ('https://www.bilibili.com/video/BV1r668YbEyp/?page=1', 'https://www.bilibili.com/video/BV1r668YbEyp/'),
+                ('https://www.bilibili.com/video/BV1r668YbEyp/?p=2', 'https://www.bilibili.com/video/BV1r668YbEyp/?p=2'),
+                ('https://www.bilibili.com/video/BV1r668YbEyp/?page=2', 'https://www.bilibili.com/video/BV1r668YbEyp/?p=2'),
+                ('BV1r668YbEyp?p=2', 'https://www.bilibili.com/video/BV1r668YbEyp/?p=2'),
+                ('https://www.bilibili.com/video/BV1r668YbEyp/?cid=111', 'https://www.bilibili.com/video/BV1r668YbEyp/'),
+            ):
+                created = pipeline.create_job(source, parent=root / 'subpages', remember=False)
+                req = json.loads((created / 'request.json').read_text(encoding='utf-8'))
+                assert req['bv'] == 'BV1r668YbEyp'
+                assert req['url'] == expected_url
             allowed = pipeline.create_job(
                 'https://www.bilibili.com/video/BV1r668YbEyp/?vd_source=fixture',
                 parent=root / 'allowed', remember=False)

@@ -415,6 +415,29 @@ _OPENSVIP_MIN_SENTINEL_X = -192_000
 _OPENSVIP_MAX_SENTINEL_X = 1_073_741_823
 
 
+def _downsample_runs_to_budget(runs: list[list[tuple[int, float]]], budget: int) -> list[list[tuple[int, float]]]:
+    """Uniformly decimate inside each contiguous run to fit ``budget`` while preserving endpoints and None breaks."""
+    # Each run needs at most len(run) points plus 1 trailing break sentinel.
+    total = sum(len(r) + 1 for r in runs)
+    if total <= budget:
+        return runs
+    overhead = len(runs) * 3  # endpoints + trailing break per run
+    available = max(len(runs) * 2, budget - overhead)
+    interior_total = sum(max(0, len(r) - 2) for r in runs)
+    if interior_total <= 0:
+        return [[r[0], r[-1]] if len(r) > 1 else r for r in runs[: max(1, budget // 3)]]
+    keep_ratio = min(1.0, available / interior_total)
+    stride = max(2, math.ceil(1.0 / max(keep_ratio, 1e-6)))
+    downsampled: list[list[tuple[int, float]]] = []
+    for run in runs:
+        if len(run) <= 2:
+            downsampled.append(run)
+            continue
+        reduced = [run[0], *run[1:-1:stride], run[-1]]
+        downsampled.append(reduced)
+    return downsampled
+
+
 def _emit_ufdata_absolute_runs(runs: list[list[tuple[int, float]]]) -> dict[str, Any] | None:
     """Serialize ordered absolute pitch runs into spec-compliant UFData v1 ticks/values.
 
@@ -425,6 +448,11 @@ def _emit_ufdata_absolute_runs(runs: list[list[tuple[int, float]]]) -> dict[str,
     if not ordered:
         return None
     ordered.sort(key=lambda r: r[0][0])
+
+    # Downsample inside contiguous runs if needed so None phrase breaks are preserved.
+    estimated = sum(len(r) + 1 for r in ordered)
+    if estimated > _UFDATA_PITCH_POINT_LIMIT:
+        ordered = _downsample_runs_to_budget(ordered, _UFDATA_PITCH_POINT_LIMIT)
 
     ticks: list[int] = []
     values: list[float | None] = []
@@ -453,8 +481,8 @@ def _emit_ufdata_absolute_runs(runs: list[list[tuple[int, float]]]) -> dict[str,
     if not any(v is not None for v in values):
         return None
     if len(ticks) > _UFDATA_PITCH_POINT_LIMIT:
-        # Never stride across nulls, which would join independent phrases.
-        raise ValueError('音高曲线超过安全点数限制，请按片段拆分工程。')
+        ordered = _downsample_runs_to_budget(ordered, max(1000, _UFDATA_PITCH_POINT_LIMIT - len(ordered) * 2))
+        return _emit_ufdata_absolute_runs(ordered)
     return {'ticks': ticks, 'values': values, 'isAbsolute': True}
 
 
@@ -1027,11 +1055,15 @@ def _extract_acep_track_pitch(
                         t_lo = max(t_lo, clip_pos)
                     if t_hi < t_lo:
                         continue
-                    # Include every sample_step tick + exact anchor ticks + endpoints
-                    budget -= (t_hi - t_lo) // max(1, sample_step) + 1 + len(arun)
-                    if budget < 0:
-                        raise ValueError('ACEP 音高采样范围过大，请按片段拆分工程。')
-                    grid_set = set(range(t_lo, t_hi + 1, max(1, sample_step)))
+                    # Include every local_step tick + exact anchor ticks + endpoints; adapt stride to stay within budget.
+                    local_step = max(1, sample_step)
+                    span = t_hi - t_lo
+                    est = span // local_step + 1 + len(arun)
+                    if est > max(budget, 1):
+                        allowed_grid = max(2, max(budget, 64) - min(len(arun), max(budget // 2, 32)))
+                        local_step = max(local_step, math.ceil(span / max(1, allowed_grid)))
+                    budget = max(0, budget - (span // local_step + 1 + len(arun)))
+                    grid_set = set(range(t_lo, t_hi + 1, local_step))
                     grid_set.add(t_lo)
                     grid_set.add(t_hi)
                     for ax, _ in arun:

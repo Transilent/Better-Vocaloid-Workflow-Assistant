@@ -16,7 +16,7 @@ from vwa.app.vwa_io import StatCache, atomic_json, exclusive_sidecar
 from vwa.app.vwa_paths import DATA_ROOT
 
 QUEUE_SCHEMA = 'vwa-prep-queue/1'
-MAX_QUEUE_ITEMS = 32
+MAX_QUEUE_ITEMS = 512
 _QUEUE_CACHE = StatCache()
 
 

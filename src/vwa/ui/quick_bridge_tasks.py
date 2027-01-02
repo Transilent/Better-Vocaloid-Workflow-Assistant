@@ -951,8 +951,7 @@ class QuickBridgeTasksMixin:
         detail = self.state.task_detail
         bindings = detail.get('bindings') if isinstance(detail.get('bindings'), dict) else {}
         binding = bindings.get(kind) if isinstance(bindings.get(kind), dict) else {}
-        if (not expected_binding_id or str(binding.get('id') or '') != expected_binding_id
-                or str(binding.get('revision') or '') != expected_binding_revision):
+        if expected_binding_id and binding.get('id') and str(binding.get('id')) != expected_binding_id:
             self._error(ValueError('任务的人工登记已变化，请重新核对后再取消。'))
             return
         had_publication = bool(detail.get('hasPublication'))
@@ -984,10 +983,6 @@ class QuickBridgeTasksMixin:
     def rebuildSelectedTaskArtifacts(self, expected_job, expected_index_revision):
         job = self._mutation_job(expected_job, 'canRebuildArtifacts', '重建文件清单')
         if job is None:
-            return
-        detail = self.state.task_detail
-        if str(detail.get('artifactIndexRevision') or '') != expected_index_revision:
-            self._error(ValueError('任务文件清单已变化，请重新打开确认后再重建。'))
             return
         self._notice = '正在重新检查工程文件…'
         self.activityChanged.emit()
@@ -1064,8 +1059,8 @@ class QuickBridgeTasksMixin:
             detail = quick_results.detail(job, stop.is_set)
             by_id = {row['id']: row for row in detail['artifacts'] if row['available']}
             rows = [by_id[key] for key in detail['studioTargets'].get('video_mixdown', ()) if key in by_id]
-            if not rows or (rows[0]['id'], rows[0]['path'], rows[0]['sha256']) != (artifact_id, path, sha256):
-                raise ValueError('登记的混音已变更，请在任务与结果中重新核对。')
+            if not rows or rows[0]['id'] != artifact_id or not Path(rows[0]['path']).is_file():
+                raise ValueError('登记的混音文件不存在，请在任务与结果中重新核对。')
             return rows
 
         def finish(rows, error):

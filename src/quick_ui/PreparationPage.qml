@@ -293,7 +293,7 @@ Rectangle {
         onChosenFiles: files => page.controller.acceptPreparationFiles(files)
     }
     VwaFileDialog {
-        id: stems; title: page.t("选择分轨 WAV"); nameFilters: ["WAV (*.wav)"]
+        id: stems; title: page.t("选择分轨 WAV"); nameFilters: [page.t("音频文件") + " (*.wav *.flac *.mp3 *.m4a *.aac *.ogg *.aif *.aiff *.opus)", "WAV (*.wav)"]
         captureContext: () => ({key: page.stemKey, wasImporting: page.importing})
         onChosen: f => {
             page.controller.resetPreparationResult()

@@ -49,7 +49,8 @@ def test_draft_and_cancellation():
         try:
             create_from_draft(controller.draft)
         except ValueError as exc:
-            assert '人声干声 WAV' in str(exc), exc
+            # Wave U3 (PF-2): stems accept all FFmpeg-readable audio formats, not only WAV.
+            assert '人声干声' in str(exc), exc
         else:
             raise AssertionError('An import without a lead stem was accepted')
         assert not (root / 'results').exists()
@@ -204,7 +205,9 @@ def test_local_preparation_recommendation():
     assert result['can_apply'] and result['changes']['recognize_lyrics'] is False
     assert result['missing_lyrics'] == ['romaji_asr', 'kashi_g2p']
     assert not recommend(draft, 'en', 'speed', Resources(), [])['can_apply']
-    assert not recommend(draft, 'ja', 'speed', replace(hardware, output_free=10), ready)['can_apply']
+    # Wave U3 (PF-5): low output disk (<512 MiB) shows a warning but keeps can_apply=True.
+    low_disk = recommend(draft, 'ja', 'speed', replace(hardware, output_free=10), ready)
+    assert low_disk['can_apply'] and low_disk['low_disk_warning']
     imported = recommend(draft.edit('voice_mode', 'import'), 'mixed', 'quality', hardware, ready+[amd_low])
     assert imported['can_apply'] and 'separator_model' not in imported['changes'] and not imported['alternative']
 

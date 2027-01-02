@@ -569,7 +569,7 @@ def inference_model_path(backend, value):
     return adjacent if adjacent.exists() else resolve_component_path(Path('dependencies/vocal2midi') / path)
 
 
-MIDI_SIGNATURE_SCHEMA_VERSION = 10  # Bump when inference_inputs cache-key schema or worker/adapter contracts change.
+MIDI_SIGNATURE_SCHEMA_VERSION = 11  # Bump when inference_inputs cache-key schema or worker/adapter contracts change.
 MIDI_WORKER_VERSION = 1  # Bump when midi_bridge / v2m_runtime / music_timing worker behavior changes.
 MIDI_PITCH_ADAPTER_VERSION = 5  # Keep aligned with pitch_accuracy.ALGORITHM_VERSION / vocal_analyzer.FORMAT_VERSION.
 MIDI_TRANSCRIPTION_ADAPTER_VERSION = 15  # Keep aligned with transcription_quality.ALGORITHM_VERSION.
@@ -629,16 +629,21 @@ def inference_inputs(job, request, voice):
         identities[key] = model_identity(inference_model_path(backend, settings.get(key, default)))
     identities.update({key: model_identity(path) for key, path in alignment_models.items()})
     code = _backend_version_token(backend)
+    from vwa.app.vwa_io import cached_file_hash, file_hash as _raw_file_hash
+
+    def _media_hash(path):
+        return cached_file_hash(path) if file_hash is _raw_file_hash else file_hash(path)
+
     cross_voice = {}
     if voice == 'backing' and analyze_pitch and (backend / 'backend-version.json').is_file():
         peer = Path(job) / 'midi/lead/lead.pitch.npz'
         partition = Path(job) / 'separation-report.json'
         cross_voice = {'lead_signature': fingerprint(inference_inputs(job, request, 'lead')),
-                       'lead_pitch': file_hash(peer) if peer.is_file() else None,
-                       'partition_report': file_hash(partition) if partition.is_file() else None,
+                       'lead_pitch': _media_hash(peer) if peer.is_file() else None,
+                       'partition_report': _media_hash(partition) if partition.is_file() else None,
                        'adapter': MIDI_PARTITION_ADAPTER_VERSION}
     audio_path = Path(job) / 'audio' / (voice + '.wav')
-    audio_hash = file_hash(audio_path)
+    audio_hash = _media_hash(audio_path)
     analysis_audio_hash = None
     try:
         sep_report = json.loads((Path(job) / 'separation-report.json').read_text(encoding='utf-8'))
@@ -647,7 +652,7 @@ def inference_inputs(job, request, voice):
                 and derev.get('voice') == voice and derev.get('source_sha256') == audio_hash):
             dry_file = Path(job) / str(derev.get('output') or '')
             if dry_file.is_file():
-                dry_hash = file_hash(dry_file)
+                dry_hash = _media_hash(dry_file)
                 if dry_hash == derev.get('output_sha256'):
                     analysis_audio_hash = dry_hash
     except (OSError, ValueError, TypeError):
@@ -689,7 +694,7 @@ def inference_inputs(job, request, voice):
             'lyric_mode': lyric_output_mode(request, settings.get),
             'native_project': bool(request.get('project_formats')), 'pitch': pitch,
             'alignment': DEFAULT_ALIGNMENT_ENGINE, 'models': identities, 'code': code,
-            'parameters': effective, 'device': tools.get('midi_device', 'dml'), 'adapter': tools.get('dml_adapter', 'auto')}
+            'parameters': effective}
 
 
 def midi_signature(job, request, voice):

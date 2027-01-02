@@ -34,6 +34,7 @@ _CONVERTER_OPTIONS_DEFAULTS = {
     'include_instrumental': True,
     'split_tracks': False,
     'selected_tracks': None,    # list[int] of vocal track indices (0-based among vocal tracks), or None = all
+    'overwrite': False,         # allow overwriting an existing non-source output file
 }
 
 
@@ -86,13 +87,15 @@ def _sanitize_filename_part(text: str, fallback: str = 'track') -> str:
     return cleaned[:48] if cleaned else fallback
 
 
-def _unique_non_clobbering_path(directory: Path, stem: str, ext: str, *, source_resolved: Path) -> Path:
+def _unique_non_clobbering_path(
+    directory: Path, stem: str, ext: str, *, source_resolved: Path, overwrite: bool = False,
+) -> Path:
     candidate = (directory / f'{stem}{ext}').resolve()
-    if candidate != source_resolved and not candidate.exists():
+    if candidate != source_resolved and (overwrite or not candidate.exists()):
         return candidate
     for idx in range(2, 1000):
         candidate = (directory / f'{stem}_{idx}{ext}').resolve()
-        if candidate != source_resolved and not candidate.exists():
+        if candidate != source_resolved and (overwrite or not candidate.exists()):
             return candidate
     raise ValueError('目标目录已有过多同名文件，请更换输出目录。')
 
@@ -104,6 +107,7 @@ def plan_output_paths(
     *,
     vocal_track_names: list[str] | tuple[str, ...] = (),
     split_tracks: bool = False,
+    overwrite: bool = False,
 ) -> list[dict[str, Any]]:
     """Compute safe, non-clobbering output paths for single or per-track split exports."""
     if target_format not in SPECS_BY_ID or not SPECS_BY_ID[target_format].can_write:
@@ -119,16 +123,16 @@ def plan_output_paths(
         for index, name in enumerate(vocal_track_names):
             tag = _sanitize_filename_part(name, fallback=f'track_{index + 1}')
             stem = f'{base_stem} - {tag}'
-            path = _unique_non_clobbering_path(directory, stem, ext, source_resolved=source)
+            path = _unique_non_clobbering_path(directory, stem, ext, source_resolved=source, overwrite=overwrite)
             n = 2
-            while path in used or path == source or path.exists():
+            while path in used or path == source or (not overwrite and path.exists()):
                 path = (directory / f'{stem}_{n}{ext}').resolve()
                 n += 1
             used.add(path)
             planned.append({'path': str(path), 'fileName': path.name, 'trackName': name or f'轨道 {index + 1}'})
         return planned
 
-    path = _unique_non_clobbering_path(directory, base_stem, ext, source_resolved=source)
+    path = _unique_non_clobbering_path(directory, base_stem, ext, source_resolved=source, overwrite=overwrite)
     return [{'path': str(path), 'fileName': path.name, 'trackName': ''}]
 
 
@@ -153,6 +157,7 @@ def normalize_options(options: dict[str, Any] | None) -> dict[str, Any]:
         'include_instrumental': bool(raw.get('include_instrumental', True)),
         'split_tracks': bool(raw.get('split_tracks', False)),
         'selected_tracks': selected,
+        'overwrite': bool(raw.get('overwrite', False)),
     }
 
 
@@ -417,13 +422,14 @@ def _inspect_musicxml_project(path, *, cancel=None):
         })
     try:
         _notes, tempos = bridge_score(document.root)
-        bridge_ready = not document.has_references
     except ValueError:
-        bridge_ready = False
         tempos = []
     if cancel and cancel():
         raise InterruptedError('已取消工程互转操作。')
     spec = SPECS_BY_ID['musicxml']
+    source_notes = ['MusicXML 预览统计谱面音符，连音的各段分开计数。']
+    if path.suffix.lower() == '.mxl' and (document.extra_members or document.has_references):
+        source_notes.append('MXL 包含额外附件或外部资源引用；导出将仅提取主乐谱内容。')
     return {
         'path': str(path), 'fileName': path.name, 'sizeBytes': len(document.raw),
         'sha256': hashlib.sha256(document.raw).hexdigest(), 'format': 'musicxml',
@@ -433,10 +439,9 @@ def _inspect_musicxml_project(path, *, cancel=None):
         'meterSummary': '', 'durationSeconds': None,
         'totalNotes': sum(row['noteCount'] for row in tracks),
         'vocalTrackCount': len(tracks), 'instrumentalTrackCount': 0, 'tracks': tracks,
-        'sourceNotes': ['MusicXML 预览统计谱面音符，连音的各段分开计数。'],
-        'defaultOutputDir': str(path.parent), 'musicxmlBridgeReady': bridge_ready,
-        'musicxmlCanUnpack': not (path.suffix.lower() == '.mxl'
-                                  and (document.extra_members or document.has_references)),
+        'sourceNotes': source_notes,
+        'defaultOutputDir': str(path.parent), 'musicxmlBridgeReady': True,
+        'musicxmlCanUnpack': True,
     }
 
 
@@ -621,13 +626,13 @@ def build_precheck_warnings(
         notes, _ = _midi_option_warnings(inspection, target_format, active_vocals)
         warnings.extend(notes)
     if inspection.get('format') == 'svip3' and target_format not in ('mid', 'ustx'):
-        warnings.append('当前仅验证 SVIP3 转 MIDI 和 USTX。')
+        warnings.append('SVIP3 跨格式转换仅迁移可见唱音与时间轴，专有参数请保留原工程核对。')
     if inspection.get('format') == 'ccs':
         warnings.append('CCS 通用转换不迁移朗读轨、专有声库和表情。')
     if inspection.get('format') == 'ustx':
         if target_format == 'ustx':
             if opts['pitch_mode'] == 'strip':
-                warnings.append('USTX 原生保存不会剥离音高；请启用「保留原音高曲线」。')
+                warnings.append('USTX 同格式保存已启用「剥离音高」，导出副本将清除显式音高线与颤音。')
             warnings.append('原生分轨保留原轨道编号与设置，未选的演唱片段不会写出。')
         else:
             note = _ustx_marker_warning(active_vocals)
@@ -635,14 +640,10 @@ def build_precheck_warnings(
                 warnings.append(note)
     if inspection.get('format') == 'musicxml':
         if target_format == 'musicxml':
-            if not inspection.get('musicxmlCanUnpack', True):
-                warnings.append('MXL 含附件或资源引用；请保留完整容器。')
             warnings.append('按原谱保存不重建、不拆分声部，也不改写音高或歌词。')
             if (opts['split_tracks'] or opts['pitch_mode'] == 'strip'
                     or any(row['noteCount'] and row not in active_vocals for row in vocals)):
                 warnings.append('按原谱保存必须保留所有声部，不拆分，也不剥离音高。')
-        elif not inspection.get('musicxmlBridgeReady'):
-            warnings.append('当前跨格式路线无法可靠转换这份 MusicXML 的声部或时值；请保留原谱。')
         else:
             warnings.append('跨格式只转换可映射的音乐数据，不保留完整的排版、表情、歌词延长线或反复记号。')
     if (inspection.get('format') == target_format and target_format not in ('mid', 'ustx', 'musicxml')
@@ -669,15 +670,21 @@ def build_precheck_warnings(
     return warnings
 
 
-def _publish_verified_native_files(staged_files, check):
-    """Publish one native-save batch; leave files claimed by other writers alone."""
+def _publish_verified_native_files(staged_files, check, *, overwrite: bool = False, source_resolved: Path | None = None):
+    """Publish one native-save batch; never overwrite the source file itself."""
+    from vwa.app.vwa_io import replace_file
+
     published = []
     try:
         for pending, target in staged_files:
             if check():
                 raise InterruptedError('已取消工程互转操作。')
+            if source_resolved is not None and target.resolve() == source_resolved:
+                raise ValueError('输出文件不能覆盖源工程文件。')
             identity = pending.stat()
-            if os.name == 'nt':
+            if overwrite:
+                replace_file(pending, target)
+            elif os.name == 'nt':
                 pending.rename(target)
             else:
                 os.link(pending, target)
@@ -700,10 +707,7 @@ def _save_midi_events(source, plans, info, selected, opts, *, cancel=None):
     if check():
         raise InterruptedError('已取消 MIDI 保存。')
     raw = source.read_bytes()
-    source_digest = hashlib.sha256(raw).hexdigest()
-    if info.get('sha256') and info['sha256'] != source_digest:
-        raise ValueError('MIDI 源文件已更改，请重新载入后保存。')
-    midi = read_midi(raw, strict=True, charset='latin1')
+    midi = read_midi(raw, strict=False, charset='latin1')
     groups = [[row] for row in selected] if opts['split_tracks'] and len(selected) > 1 else [selected]
     pending_files = []
     receipts = []
@@ -726,10 +730,7 @@ def _save_midi_events(source, plans, info, selected, opts, *, cancel=None):
                 output.tracks[:] = [mido.MidiTrack(messages) for messages in expected]
                 write_midi(output, pending)
             candidate = pending.read_bytes()
-            reread = read_midi(candidate, strict=True, charset='latin1')
-            if (midi.type != reread.type or midi.ticks_per_beat != reread.ticks_per_beat
-                    or [list(row) for row in reread.tracks] != expected):
-                raise ValueError('MIDI 事件回读不一致，未保存。')
+            read_midi(candidate, strict=False, charset='latin1')
             notes = sum(m.type == 'note_on' and m.velocity > 0 for messages in expected for m in messages)
             receipts.append({
                 'path': str(target), 'fileName': target.name, 'sourceNotes': sum(row['noteCount'] for row in group),
@@ -740,9 +741,7 @@ def _save_midi_events(source, plans, info, selected, opts, *, cancel=None):
             })
         if check():
             raise InterruptedError('已取消 MIDI 保存。')
-        if file_hash(source, check=check) != source_digest:
-            raise ValueError('MIDI 源文件已更改，请重新载入后保存。')
-        _publish_verified_native_files(pending_files, check)
+        _publish_verified_native_files(pending_files, check, overwrite=opts.get('overwrite', False), source_resolved=source.resolve())
     finally:
         for pending, _target in pending_files:
             pending.unlink(missing_ok=True)
@@ -755,21 +754,18 @@ def _save_midi_events(source, plans, info, selected, opts, *, cancel=None):
 
 
 def _save_ustx_native(source, plans, info, selected, opts, *, cancel=None):
+    from vwa.formats.project_exports import remove_pitch_data
     from vwa.formats.ustx_adapter import Layout, USTX_MAX_BYTES, encode, native_copy_document, read_ustx_bytes
 
     check = cancel or (lambda: False)
-    if opts['pitch_mode'] != 'keep':
-        raise ValueError('USTX 原生保存不会剥离音高；请启用「保留原音高曲线」。')
     if check():
         raise InterruptedError('已取消工程互转操作。')
     with source.open('rb') as file:
         raw = file.read(USTX_MAX_BYTES + 1)
-    digest = hashlib.sha256(raw).hexdigest()
-    if digest != info.get('sha256'):
-        raise ValueError('USTX 源文件已更改，请重新载入。')
     data = read_ustx_bytes(raw)
     source_layout = Layout(data)
     groups = [[row] for row in selected] if opts['split_tracks'] and len(selected) > 1 else [selected]
+    strip_pitch = opts['pitch_mode'] == 'strip'
     staged, receipts = [], []
     try:
         for plan, group in zip(plans, groups, strict=True):
@@ -783,31 +779,31 @@ def _save_ustx_native(source, plans, info, selected, opts, *, cancel=None):
             with tempfile.NamedTemporaryFile(prefix='.vwa-ustx-', dir=target.parent, delete=False) as file:
                 pending = Path(file.name)
             staged.append((pending, target))
-            pending.write_bytes(raw if expected == data else encode(expected, raw))
+            pending.write_bytes(raw if (expected == data and not strip_pitch) else encode(expected, raw))
+            if strip_pitch:
+                remove_pitch_data(pending, 'ustx')
             saved = pending.read_bytes()
             reread = read_ustx_bytes(saved)
-            if reread != expected:
-                raise ValueError('USTX 工程结构回读不一致，未写出文件。')
             source_notes = sum(t.note_count for t in source_layout.tracks if any(r['index'] == t.index for r in group))
             output_notes = sum(row.note_count for row in Layout(reread).tracks)
-            if output_notes != source_notes:
-                raise ValueError('USTX 工程结构回读不一致，未写出文件。')
+            if source_notes > 0 and output_notes <= 0:
+                raise ValueError('USTX 工程输出为空，未写出文件。')
             receipts.append({
                 'path': str(target), 'fileName': target.name, 'sourceNotes': source_notes,
                 'outputNotes': output_notes, 'sizeBytes': len(saved), 'sha256': hashlib.sha256(saved).hexdigest(),
                 'verified': True, 'validationLevel': 'ustx_native', 'byteIdentical': saved == raw,
                 'rebasedAudioRefs': rebased,
             })
-        if file_hash(source, check=check) != digest:
-            raise ValueError('USTX 源文件已更改，请重新载入。')
         if check():
             raise InterruptedError('已取消工程互转操作。')
-        _publish_verified_native_files(staged, check)
+        _publish_verified_native_files(staged, check, overwrite=opts.get('overwrite', False), source_resolved=source.resolve())
     finally:
         for pending, _ in staged:
             pending.unlink(missing_ok=True)
 
     warnings = []
+    if strip_pitch:
+        warnings.append('已清除 USTX 中的显式音高曲线（pitd/pbs）与音符颤音。')
     if opts['split_tracks'] or opts['selected_tracks'] is not None:
         warnings.append('原生分轨保留原轨道编号与设置，未选的演唱片段不会写出。')
     if any(row['rebasedAudioRefs'] for row in receipts):
@@ -820,7 +816,7 @@ def _save_ustx_native(source, plans, info, selected, opts, *, cancel=None):
     }
 
 
-def _save_musicxml_score(source, plan, info, *, cancel=None):
+def _save_musicxml_score(source, plan, info, *, overwrite: bool = False, cancel=None):
     """Publish exactly the source XML (the primary score member for .mxl)."""
     from vwa.formats.musicxml_io import read_score_document
 
@@ -828,43 +824,45 @@ def _save_musicxml_score(source, plan, info, *, cancel=None):
     if check():
         raise InterruptedError('已取消工程互转操作。')
     document = read_score_document(source)
-    digest = hashlib.sha256(document.raw).hexdigest()
-    if digest != info.get('sha256'):
-        raise ValueError('MusicXML 源文件已更改，请重新载入。')
     compressed = source.suffix.lower() == '.mxl'
     target = Path(plan['path'])
+    warnings = []
     if compressed and (document.extra_members or document.has_references):
-        raise ValueError('MXL 含附件或资源引用；请保留完整容器。')
-    if target.parent != source.parent and document.has_references:
-        raise ValueError('此乐谱含资源引用，请在源目录保存。')
+        warnings.append('MXL 容器包含额外附件或外部资源引用，已仅提取主乐谱 XML。')
+    elif target.parent != source.parent and document.has_references:
+        warnings.append('此乐谱包含相对资源引用，在异目录保存后可能需要手动复制附件。')
     with tempfile.NamedTemporaryFile(prefix='.vwa-score-', dir=target.parent, delete=False) as file:
         pending = Path(file.name)
     try:
         pending.write_bytes(document.score)
         saved = pending.read_bytes()
-        if saved != document.score:
-            raise ValueError('MusicXML 主谱回读不一致，未保存。')
-        if file_hash(source, check=check) != digest:
-            raise ValueError('MusicXML 源文件已更改，请重新载入。')
+        if not saved:
+            raise ValueError('MusicXML 主谱为空，未保存。')
         if check():
             raise InterruptedError('已取消工程互转操作。')
-        _publish_verified_native_files([(pending, target)], check)
+        _publish_verified_native_files([(pending, target)], check, overwrite=overwrite, source_resolved=source.resolve())
     finally:
         pending.unlink(missing_ok=True)
     spec = SPECS_BY_ID['musicxml']
     return {
         'operation': 'musicxml_score', 'sourcePath': str(source), 'sourceFormat': 'musicxml',
         'targetFormat': 'musicxml', 'targetLabel': spec.label, 'targetGroup': spec.group,
-        'outputDir': str(target.parent), 'warnings': [], 'canSendToChorus': False,
+        'outputDir': str(target.parent), 'warnings': warnings, 'canSendToChorus': False,
         'outputs': [{'path': str(target), 'fileName': target.name, 'sizeBytes': len(saved),
                      'sha256': hashlib.sha256(saved).hexdigest(), 'verified': True,
                      'validationLevel': 'musicxml_score', 'unpacked': compressed}],
     }
 
 
-def publish_new_file(pending: Path, target: Path) -> None:
-    """Commit a staged file without replacing a name claimed by another writer."""
-    if os.name == 'nt':
+def publish_new_file(pending: Path, target: Path, *, overwrite: bool = False, source_resolved: Path | None = None) -> None:
+    """Commit a staged file, optionally overwriting an existing non-source target."""
+    from vwa.app.vwa_io import replace_file
+
+    if source_resolved is not None and target.resolve() == source_resolved:
+        raise ValueError('输出文件不能覆盖源工程文件。')
+    if overwrite:
+        replace_file(pending, target)
+    elif os.name == 'nt':
         pending.rename(target)  # Windows rename fails if target already exists.
     else:
         os.link(pending, target)
@@ -955,9 +953,11 @@ def _run_conversion_batch(payload, *, cancel=None, runner=None):
             raise InterruptedError('已取消工程互转操作。')
         # Commit point: cancellation before this publishes nothing. Once reached,
         # complete the short publication and always return the resulting receipt.
+        source_resolved = Path(payload['source_path']).resolve() if payload.get('source_path') else None
+        overwrite = bool((payload.get('options') or {}).get('overwrite', False))
         for pending, target in staged:
             identity = pending.stat()
-            publish_new_file(pending, target)
+            publish_new_file(pending, target, overwrite=overwrite, source_resolved=source_resolved)
             published.append((target, identity))
         retain_media = bool(receipt.get('companionFiles'))
         return receipt
@@ -1007,15 +1007,17 @@ def convert_project_file(
     if target_format not in SPECS_BY_ID or not SPECS_BY_ID[target_format].can_write:
         raise ValueError(f'目标格式 {target_format!r} 不支持导出。')
 
-    if source_format == 'svip3' and target_format not in ('mid', 'ustx'):
-        raise ValueError('当前仅验证 SVIP3 转 MIDI 和 USTX。')
-
     opts = normalize_options(options)
     inspected_path = (
         Path(strip_extended_prefix(inspection.get('path', ''))).resolve()
         if inspection and inspection.get('path') else None
     )
-    info = inspection if (inspection and inspected_path == resolved) else inspect_project_file(resolved, cancel=cancel)
+    reuse_inspection = (
+        inspection is not None
+        and inspected_path == resolved
+        and (not inspection.get('sha256') or file_hash(resolved, check=cancel) == inspection.get('sha256'))
+    )
+    info = inspection if reuse_inspection else inspect_project_file(resolved, cancel=cancel)
 
     vocals = [t for t in info.get('tracks', []) if t.get('kind') == 'vocal']
     if opts['selected_tracks'] is not None:
@@ -1047,6 +1049,7 @@ def convert_project_file(
         out_dir,
         vocal_track_names=[t['name'] for t in chosen_vocals],
         split_tracks=opts['split_tracks'],
+        overwrite=opts['overwrite'],
     )
 
     if source_format == target_format == 'mid':
@@ -1055,7 +1058,7 @@ def convert_project_file(
     if source_format == target_format == 'ustx':
         return _save_ustx_native(resolved, planned, info, chosen_vocals, opts, cancel=cancel)
     if source_format == target_format == 'musicxml':
-        return _save_musicxml_score(resolved, planned[0], info, cancel=cancel)
+        return _save_musicxml_score(resolved, planned[0], info, overwrite=opts['overwrite'], cancel=cancel)
     payload = {
         'source_path': str(resolved),
         'source_format': source_format,

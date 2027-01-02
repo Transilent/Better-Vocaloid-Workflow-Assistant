@@ -164,6 +164,58 @@ _LRC_TRANSLATION = re.compile(
     r'|(?:translation|翻译|翻譯|译文|譯文)\s*[:：])', re.I)
 
 
+_CONTROL_CHARS_RE = re.compile(r'[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_SRT_VTT_TIME_RE = re.compile(
+    r'(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})'
+)
+_ASS_DIALOGUE_RE = re.compile(
+    r'^Dialogue:\s*[^,]*,(\d+):(\d{2}):(\d{2})[.,](\d{1,3}),(\d+):(\d{2}):(\d{2})[.,](\d{1,3}),[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,(.*)$',
+    re.I,
+)
+_ASS_TAGS_RE = re.compile(r'\{[^}]*\}')
+
+
+def _strip_stray_controls(text: str) -> str:
+    return _CONTROL_CHARS_RE.sub('', text)
+
+
+def _parse_srt_vtt(text: str) -> list[Cue]:
+    cues: list[Cue] = []
+    blocks = re.split(r'\r?\n\s*\r?\n', text.strip())
+    for block in blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        if lines[0].upper().startswith('WEBVTT') or lines[0].upper().startswith('NOTE'):
+            continue
+        timing_idx = next((i for i, ln in enumerate(lines) if _SRT_VTT_TIME_RE.search(ln)), -1)
+        if timing_idx < 0:
+            continue
+        m = _SRT_VTT_TIME_RE.search(lines[timing_idx])
+        h1, m1, s1, ms1, h2, m2, s2, ms2 = m.groups()
+        start = int(h1 or 0) * 3600 + int(m1) * 60 + int(s1) + int(ms1.ljust(3, '0')[:3]) / 1000.0
+        end = int(h2 or 0) * 3600 + int(m2) * 60 + int(s2) + int(ms2.ljust(3, '0')[:3]) / 1000.0
+        body = ' '.join(re.sub(r'<[^>]+>', '', ln).strip() for ln in lines[timing_idx + 1:]).strip()
+        if body:
+            cues.append(Cue(max(0.0, start), max(start + 0.05, end), body))
+    return cues
+
+
+def _parse_ass(text: str) -> list[Cue]:
+    cues: list[Cue] = []
+    for line in text.splitlines():
+        m = _ASS_DIALOGUE_RE.match(line.strip())
+        if not m:
+            continue
+        h1, m1, s1, cs1, h2, m2, s2, cs2, raw_body = m.groups()
+        start = int(h1) * 3600 + int(m1) * 60 + int(s1) + int(cs1.ljust(3, '0')[:3]) / 1000.0
+        end = int(h2) * 3600 + int(m2) * 60 + int(s2) + int(cs2.ljust(3, '0')[:3]) / 1000.0
+        body = _ASS_TAGS_RE.sub('', raw_body).replace('\\N', ' ').replace('\\n', ' ').strip()
+        if body:
+            cues.append(Cue(max(0.0, start), max(start + 0.05, end), body))
+    return cues
+
+
 def preparation_lrc(path):
     """Keep the preparation text in file order and collect separate timestamp cues."""
     path = Path(path)
@@ -195,8 +247,9 @@ def preparation_lrc(path):
             continue
     else:
         raise ValueError('歌词文件编码无法识别，请保存为 UTF-8 文本后重试。')
-    if any(ord(char) < 32 and char not in '\r\n\t' for char in text) or '\ufffd' in text:
+    if '\x00' in text or '\ufffd' in text:
         raise ValueError('LRC 文件包含损坏或非文本内容。')
+    text = _strip_stray_controls(text)
     lines, timed = [], []
     for line in text.splitlines():
         line = line.strip()
@@ -212,11 +265,14 @@ def preparation_lrc(path):
             lines.append(line)
             if timing:
                 timed.append(re.sub(r'(\[\d+:\d+):', r'\1.', timing[0]) + line)
-    if not timed:
+    if not lines:
         raise ValueError('LRC 文件没有可用的歌词。')
-    offset = re.search(r'\[offset:[+-]?\d+\]', text, re.I)
-    tags = ([offset[0]] if offset else []) + timed
-    cues = parse_lrc('\n'.join(tags), preserve_order=True)
+    if timed:
+        offset = re.search(r'\[offset:[+-]?\d+\]', text, re.I)
+        tags = ([offset[0]] if offset else []) + timed
+        cues = parse_lrc('\n'.join(tags), preserve_order=True)
+    else:
+        cues = []
     return LyricReference('\n'.join(lines), cues,
                           {'provider': 'file', 'name': path.name, 'format': 'lrc', 'file_order': True},
                           text, tuple(lines))
@@ -235,19 +291,25 @@ def from_file(path):
             try: text=raw.decode('gb18030')
             except UnicodeDecodeError as exc: raise ValueError('歌词文件编码无法识别，请保存为 UTF-8 文本后重试。') from exc
     if '\x00' in text: raise ValueError('请选择文本歌词文件，当前文件包含二进制内容。')
-    if path.suffix.lower()=='.yrc':
-        cues=parse_yrc(text)
-    elif path.suffix.lower()=='.lrc':
-        cues=parse_lrc(text)
-    elif path.suffix.lower()=='.txt':
-        cues=[]
+    text = _strip_stray_controls(text)
+    suffix = path.suffix.lower()
+    if suffix == '.yrc':
+        cues = parse_yrc(text)
+    elif suffix == '.lrc':
+        cues = parse_lrc(text)
+    elif suffix in ('.srt', '.vtt'):
+        cues = _parse_srt_vtt(text)
+    elif suffix == '.ass':
+        cues = _parse_ass(text)
+    elif suffix == '.txt':
+        cues = []
     else:
-        raise ValueError('参考歌词支持 LRC、YRC 或 TXT 文件。')
+        raise ValueError('参考歌词支持 LRC、YRC、SRT、VTT、ASS 或 TXT 文件。')
     cues=[cue for cue in cues if not is_credit(cue.text)]
     plain=clean_lyrics(''.join(cue.text for cue in cues) if cues else '\n'.join(line for line in text.splitlines() if not is_credit(line)))
     if not plain:
         raise ValueError('歌词文件没有有效文本。')
-    return LyricReference(plain,cues,{'provider':'file','name':path.name,'format':path.suffix[1:].lower()},text)
+    return LyricReference(plain,cues,{'provider':'file','name':path.name,'format':suffix[1:]},text)
 
 
 def reference_from_dict(data):

@@ -52,7 +52,7 @@ class QuickPreparationSources(QObject):
         return self.owner.state.draft
 
     def _lyric_revision(self):
-        return self.draft.revision
+        return self.draft.fields.get('lyrics', '')
 
     @Property('QVariantMap', notify=localLrcChanged)
     def localLrcPreview(self):
@@ -317,12 +317,14 @@ class QuickPreparationSources(QObject):
                 'installLabel': install_label,
             })
 
+        low_disk = bool(resources.output_free is not None and resources.output_free < preparation_recommendation._OUTPUT_HEADROOM)
         return {
             'cardsMode': True,
             'busy': False,
             'language': active_lang,
             'languageLabel': lang_label,
             'hardware': ' · '.join(hw_parts),
+            'lowDiskWarning': tr('输出盘可用空间少于 512 MiB，运行前建议清理空间或更换输出目录。') if low_disk else '',
             'cards': cards_out,
         }
 

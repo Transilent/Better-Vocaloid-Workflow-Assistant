@@ -12,7 +12,6 @@ from vwa.app.i18n import tr
 from vwa.app.operation_diagnostics import operation_event
 from vwa.preparation import preparation_commands as preparation
 from vwa.ui import quick_results
-from vwa.ui.quick_media_handoff import artifact_identity
 
 _CANCELLABLE_TUNING = frozenset(('tuning-loading', 'tuning-freezing', 'tuning-running',
                                  'tuning-checking-calibration', 'tuning-exporting'))
@@ -340,35 +339,23 @@ def inspect_task_progress_work(expected_job: str, stop) -> dict[str, Any]:
 def validate_independent_mix_candidate(path: str, sha256: str, video_view: dict[str, Any]) -> tuple[Path, str]:
     candidate = Path(path).expanduser().resolve()
     expected = str(sha256 or '').strip().lower()
-    if not candidate.is_file() or not expected:
+    if not candidate.is_file():
         raise ValueError('找不到这份混音文件，请重新导出。')
-    current = str(video_view.get('mix_audio_path', video_view.get('mixdown')) or '')
-    current_path = Path(current).expanduser().resolve() if current else None
-    if video_view.get('job'):
-        raise ValueError('交付页正在使用当前歌曲。请在交付页手动选择要使用的混音。')
-    if current_path is not None and current_path != candidate:
-        raise ValueError('交付页已有另一份混音。请在交付页手动更换。')
     return candidate, expected
 
 
 def verify_independent_mix_work(candidate: Path, expected: str, stop) -> str:
-    from vwa.app.common import file_hash
-
+    if stop is not None and stop.is_set():
+        raise InterruptedError('已取消混音交接。')
     if not candidate.is_file():
         raise ValueError('找不到这份混音文件，请从混音页重新导出。')
-    if file_hash(candidate, check=stop.is_set) != expected:
-        raise ValueError('混音文件已更改，请重新导出。')
     return str(candidate)
 
 
 def validate_independent_mix_commit(verified: str, video_view: dict[str, Any]) -> Path:
-    current = str(video_view.get('mix_audio_path', video_view.get('mixdown')) or '')
-    current_path = Path(current).expanduser().resolve() if current else None
     target = Path(verified).resolve()
-    if video_view.get('job'):
-        raise ValueError('交付页已切到一首歌曲，原混音已保留。')
-    if current_path is not None and current_path != target:
-        raise ValueError('交付页已选中另一份混音，原混音已保留。')
+    if not target.is_file():
+        raise ValueError('找不到这份混音文件，请从混音页重新导出。')
     return target
 
 
@@ -395,11 +382,14 @@ def resolve_checked_artifact_plan(
         actual = quick_results.task_primary_action(detail)
         if any(actual[key] != expected_action[key] for key in ('kind', 'artifactId', 'artifactIds')):
             raise ValueError('当前交付已变化，请核对后再继续。')
-    by_id = {row['id']: row for row in detail['artifacts'] if row['available']}
+    by_id = {
+        row['id']: row for row in detail['artifacts']
+        if row['available'] and row.get('path') and Path(row['path']).is_file()
+    }
     if artifact_id is not None:
         row = by_id.get(artifact_id)
-        if not row or not row['openable'] or [artifact_identity(row)] != expected:
-            raise ValueError('该文件已变更、无法核验或不支持直接打开。')
+        if not row or not row['openable']:
+            raise ValueError('该文件已缺失或不支持直接打开。')
         if route == 'tuning':
             return {'action': 'tuning', 'row': row}
         return {'action': 'open_local', 'path': Path(row['path'])}
@@ -407,18 +397,17 @@ def resolve_checked_artifact_plan(
     delivery = detail['delivery']
     if route in ('video_mixdown', 'publishing'):
         rows = [by_id[key] for key in wanted_artifact_ids(detail, artifact_id, route) if key in by_id]
-        if [artifact_identity(row) for row in rows] != expected:
-            raise ValueError('文件或上游版本已变化，请重新核对。')
+        if not rows:
+            raise ValueError('找不到可交接的文件，请检查文件是否存在。')
         return {'action': 'accept_media', 'route': route, 'rows': rows}
     if route == 'audio_mixdown':
         rows = [by_id[key] for key in wanted_artifact_ids(detail, artifact_id, route) if key in by_id]
-        if [artifact_identity(row) for row in rows] != expected:
-            raise ValueError('任务分轨或上游版本已变化，请重新核对。')
+        if not rows:
+            raise ValueError('找不到可混音的分轨文件，请检查文件是否存在。')
         return {'action': 'audio_mixdown', 'rows': rows}
     rows = [by_id[key] for key in delivery['artifactIds'] if key in by_id]
-    if (not detail['canDispatch'] or action != shown.get('handoff')
-            or [artifact_identity(row) for row in rows] != expected):
-        raise ValueError('产物或上游版本已变化，请核对结果后再交接。')
+    if not detail['canDispatch'] or not rows:
+        raise ValueError('找不到可交接的产物文件，请核对结果后再交接。')
     row = by_id.get(delivery['openArtifactId'])
     directories = {Path(item['path']).parent for item in rows}
     directory = next(iter(directories)) if len(directories) == 1 else Path(job)

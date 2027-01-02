@@ -478,9 +478,6 @@ class QuickBridgePreparationMixin:
 
     @Slot(str, result=bool)
     def savePreparationPreset(self, name):
-        if self.workBusy:
-            self.pushToast(tr('当前有任务正在运行，请等待完成后再保存方案。'), 'warning')
-            return False
         try:
             preparation.append_preset(self._preparation_preset_library, self.state.draft, name)
             self._refresh_preparation_presets()
@@ -533,7 +530,8 @@ class QuickBridgePreparationMixin:
     def _fetch_lyrics(self, voice, lookup, mode):
         if self.handoffBusy:
             return
-        revision = self.state.draft.revision
+        field_key = 'backing_lyrics' if voice == 'backing' else 'lyrics'
+        original_text = self.state.draft.fields.get(field_key, '')
 
         def work(stop, _send):
             reference = lookup() if not stop.is_set() else None
@@ -547,8 +545,8 @@ class QuickBridgePreparationMixin:
             if error is not None:
                 self._error(error)
                 return
-            if revision != self.state.draft.revision:
-                self._error(ValueError('草稿已修改，请重新获取歌词。'))
+            if self.state.draft.fields.get(field_key, '') != original_text:
+                self._error(ValueError('歌词已修改，请重新获取歌词。'))
                 return
             def update():
                 draft = self.state.draft.apply_lyrics(voice, reference, display_raw=True)
@@ -560,10 +558,26 @@ class QuickBridgePreparationMixin:
     @Slot('QVariantList')
     def acceptPreparationFiles(self, urls):
         from vwa.ui.quick_ux_hub import _to_local_path
-        allowed = {'.wav', '.mp3', '.flac', '.m4a', '.mp4', '.mkv', '.mov', '.aac', '.ogg', '.webm'}
+        allowed = {
+            '.wav', '.mp3', '.flac', '.m4a', '.mp4', '.mkv', '.mov', '.aac', '.ogg', '.webm',
+            '.opus', '.aiff', '.aif', '.wma', '.avi', '.flv', '.ts',
+        }
         paths = list(dict.fromkeys(path for value in urls if (path := _to_local_path(value))
                                   and Path(path).suffix.casefold() in allowed and Path(path).is_file()))
-        if not paths or self.workBusy:
+        if not paths:
+            return
+        if self.workBusy:
+            queued = {str(Path(row.get('music_path') or '').resolve()).casefold()
+                      for row in self.ux.prepQueue if row.get('music_path')}
+            added = 0
+            for path in paths:
+                key = str(Path(path).resolve()).casefold()
+                if key not in queued:
+                    self.ux.enqueuePreparation(path)
+                    queued.add(key)
+                    added += 1
+            if added:
+                self.pushToast(tr('当前正在处理任务，已将 {0} 首歌曲加入等待队列。', added), 'info')
             return
         if self.state.draft.injecting and len(paths) > 1:
             self.pushToast(tr('选择与工程对应的一首歌曲，或粘贴 B 站链接。'), 'warning')
@@ -636,8 +650,10 @@ class QuickBridgePreparationMixin:
 
     def _open_prepared(self, route, *, open_review=False):
         job = self.state.preparation_task.get('job', '')
+        task_state = self.state.preparation_task.get('state', '')
         if (route not in ('tuning', 'chorus', 'audio_mixdown', 'ace', 'tunelab') or not job
-                or self.handoffBusy or self.state.preparation_task.get('state') != 'done' or self._job_is_mutating(job)):
+                or self.handoffBusy or self.preparationBusy
+                or task_state in ('', 'idle', 'running') or self._job_is_mutating(job)):
             return
         if route == 'chorus' and self.chorusHasUnsavedChanges:
             self.pushToast('请先保存人声修音，再打开新素材。', 'warning')

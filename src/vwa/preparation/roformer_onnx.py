@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from vwa.app.common import cancelled, file_hash
+from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH
 from vwa.preparation.separation_onnx import _worker_run_onnx, run_isolated_onnx_step
 from vwa.preparation.separation_registry import MODELS
 from vwa.preparation.separation_spectrogram import (  # noqa: F401
@@ -43,11 +44,12 @@ def resolve_installed_model(environment: Path, spec: dict[str, Any]) -> tuple[Pa
     if not model_path.is_file():
         raise FileNotFoundError(f"缺少 ONNX 模型文件：{item['name']}")
     expected_sha = str(item.get('sha256') or '').strip().lower()
-    if expected_sha and file_hash(model_path) != expected_sha:
+    hasher = cached_file_hash if file_hash is _RAW_FILE_HASH else file_hash
+    if expected_sha and hasher(model_path) != expected_sha:
         raise ValueError('BS-RoFormer ONNX 权重 SHA-256 校验失败，请重新安装实验组件。')
     cfg_item = spec.get('config') or {}
     cfg_path = Path(environment) / cfg_item.get('name', 'config.yaml')
-    if cfg_item.get('sha256') and (not cfg_path.is_file() or file_hash(cfg_path) != cfg_item['sha256']):
+    if cfg_item.get('sha256') and (not cfg_path.is_file() or hasher(cfg_path) != cfg_item['sha256']):
         raise ValueError('BS-RoFormer ONNX 配置文件 SHA-256 校验失败，请重新安装实验组件。')
     return model_path, precision, expected_sha
 

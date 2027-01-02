@@ -433,7 +433,10 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
         from vwa.formats.ustx_adapter import rename_default_track
         stem_labels = request.get('imported_stem_labels') if isinstance(request.get('imported_stem_labels'), dict) else {}
         rename_default_track(pending / (voice + '.ustx'), default_voice_title(voice, labels=stem_labels))
-    report = inspect_midi(pending / (voice + ".mid"), allow_empty=voice == "backing" or silent, language=language)
+    report = inspect_midi(pending / (voice + ".mid"), allow_empty=True, language=language)
+    if report['notes'] == 0 and not silent:
+        report.setdefault('warnings', []).append('未检测到该声部的有效音符，已保留空轨道。')
+        print('提示：未检测到该声部的有效音符，已保留空轨道。', flush=True)
     print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'文件验证','done':1,'total':1}), flush=True)
     alignment = json.loads(alignment_file.read_text(encoding="utf-8")) if alignment_file.exists() else None
     quality_path = pending / (voice + '.quality.json')

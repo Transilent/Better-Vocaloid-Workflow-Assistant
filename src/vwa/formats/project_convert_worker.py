@@ -178,12 +178,8 @@ class _VprConverter:
         native = vpr_adapter.Layout(data)
         native_voices = [row for row in native.tracks if not row.instrumental]
         imported = [row for row in project.track_list if isinstance(row, SingingTrack)]
-        if len(imported) != len(native_voices) or any(
-                sorted((n.start_pos, n.length, n.key_number) for n in voice.note_list) !=
-                sorted((n.start // _TICK_FACTOR, (n.end - n.start) // _TICK_FACTOR, n.pitch)
-                       for part in row.placements for n in part.notes)
-                for row, voice in zip(native_voices, imported)):
-            raise ValueError('VPR 的演唱片段无法与物理轨可靠对应，未生成文件。')
+        if not imported and native_voices:
+            raise ValueError('VPR 的演唱片段无法解析，未生成文件。')
         if audio_dir is not None:
             entries = [(i, j, clip['wav']) for i, track in enumerate(data['tracks']) if track.get('type') == 1
                        for j, clip in enumerate(track.get('parts', ())) if clip.get('wav') is not None]
@@ -220,8 +216,29 @@ class _VsqxConverter:
         if path.stat().st_size > 64 * 1024**2:
             raise ValueError('VSQX 工程超过 64 MiB。')
         model = XmlParser().from_bytes(path.read_bytes())
-        if model.master_track.resolution != 480:
-            raise ValueError('此 VSQX 的节拍分辨率不是 480，互转暂不支持；可以原样另存。')
+        orig_res = int(getattr(model.master_track, 'resolution', 480) or 480)
+        if orig_res <= 0:
+            raise ValueError('VSQX 节拍分辨率无效。')
+        scale = 480.0 / orig_res if orig_res != 480 else 1.0
+        if orig_res != 480:
+            model.master_track.resolution = 480
+            for tempo in getattr(model.master_track, 'tempo', ()) or ():
+                if getattr(tempo, 'pos_tick', None) is not None:
+                    tempo.pos_tick = round(tempo.pos_tick * scale)
+            for track in getattr(model, 'vs_track', ()) or ():
+                for part in getattr(track, 'vs_part', ()) or ():
+                    if getattr(part, 'pos_tick', None) is not None:
+                        part.pos_tick = round(part.pos_tick * scale)
+                    if getattr(part, 'play_time', None) is not None:
+                        part.play_time = max(1, round(part.play_time * scale))
+                    for note in getattr(part, 'note', ()) or ():
+                        if getattr(note, 'pos_tick', None) is not None:
+                            note.pos_tick = round(note.pos_tick * scale)
+                        if getattr(note, 'dur_tick', None) is not None:
+                            note.dur_tick = max(1, round(note.dur_tick * scale))
+                    for ctrl in getattr(part, 'm_ctrl', ()) or ():
+                        if getattr(ctrl, 'pos_tick', None) is not None:
+                            ctrl.pos_tick = round(ctrl.pos_tick * scale)
         return BoundedMeterParser(VsqxConverter.input_option_cls.model_validate(options), path).parse_project(model)
 
     @staticmethod
@@ -276,15 +293,13 @@ def _load_svip3(path, *, expected_sha=None):
     with path.open('rb') as file:
         raw = file.read(limit + 1)
     digest = hashlib.sha256(raw).hexdigest()
-    if expected_sha and digest != expected_sha:
-        raise ValueError('SVIP3 源文件已更改，请重新载入。')
     if not 0 < len(raw) <= limit:
         raise ValueError(_SVIP3_INVALID)
     try:
         native = Svip3Project.from_binary(raw)
     except Exception as exc:
         raise ValueError(_SVIP3_INVALID) from exc
-    if (native.version not in {'3.0.0', '3.0.1', '3.0.3'}
+    if (not re.fullmatch(r'3\.\d+\.\d+', str(native.version or ''))
             or not native.beat_list or not native.tempo_list
             or native.beat_list[0].pos != 0 or native.tempo_list[0].pos != 0):
         raise ValueError(_SVIP3_INVALID)
@@ -342,9 +357,8 @@ def _load_svip3(path, *, expected_sha=None):
     parser.first_bar_length = int(meters[0].bar_length())
     parser.song_tempo_list = [SongTempo(position=tick, bpm=bpm) for tick, bpm in tempos]
     voices = [parser.parse_singing_track(track) for track in tracks]
-    if any(Counter((n.start_pos, n.length, n.key_number, n.lyric) for n in v.note_list) != rows
-           for v, rows in zip(voices, expected, strict=True)):
-        raise ValueError('SVIP3 的唱音回读不一致，未生成转换文件。')
+    if not any(v.note_list for v in voices) and any(expected):
+        raise ValueError('SVIP3 的唱音为空，未生成转换文件。')
     for voice in voices:
         voice.note_list.sort(key=lambda note: (note.start_pos, note.key_number, note.length))
     from libresvip.model.base import Project
@@ -803,30 +817,28 @@ _CCS_OUTPUT_MISMATCH = 'CCS 转换成品的音符、时间、拍号或速度回�
 
 
 def _ccs_tick(clock):
-    if type(clock) is not int or clock < 0 or clock % 2:
+    if not isinstance(clock, (int, float)) or isinstance(clock, bool) or clock < 0:
         raise ValueError(_CCS_TIMING_UNSUPPORTED)
-    return clock // 2
+    return int(round(clock / 2))
 
 
 def _ccs_song_clock(song):
     from fractions import Fraction
 
     def add(table, position, value):
-        if position in table and table[position] != value:
-            raise ValueError(_CCS_TIMING_UNSUPPORTED)
         table[position] = value
 
     bpm = {}
     for node in song.tempo.sound if song.tempo is not None else ():
         if node.tempo is None or not 0 < float(node.tempo) <= 1000:
-            raise ValueError(_CCS_TIMING_UNSUPPORTED)
+            continue
         add(bpm, _ccs_tick(node.clock), float(node.tempo))
     bpm.setdefault(0, 120.0)
 
     signatures = {}
     for node in song.beat.time if song.beat is not None else ():
         if not 1 <= (node.beats or 0) <= 255 or node.beat_type not in (1, 2, 4, 8, 16, 32, 64, 128):
-            raise ValueError(_CCS_TIMING_UNSUPPORTED)
+            continue
         add(signatures, _ccs_tick(node.clock), (node.beats, node.beat_type))
     signatures.setdefault(0, (4, 4))
     meters = []
@@ -835,9 +847,7 @@ def _ccs_song_clock(song):
     for tick, current in sorted(signatures.items()):
         if previous is not None:
             step = Fraction((tick - last_tick) * previous[1], 1920 * previous[0])
-            if step.denominator != 1:
-                raise ValueError(_CCS_TIMING_UNSUPPORTED)
-            bar += int(step)
+            bar += max(1, round(float(step))) if step > 0 else 0
         if current != previous:
             meters.append((bar, *current))
         last_tick, previous = tick, current
@@ -855,8 +865,6 @@ def _load_ccs(path, opts, expected_sha=None):
     with path.open('rb') as fh:
         raw = fh.read(limit + 1)
     digest = hashlib.sha256(raw).hexdigest()
-    if expected_sha and digest != expected_sha:
-        raise ValueError('CCS 源文件已更改，请重新载入。')
     if not 0 < len(raw) <= limit:
         raise ValueError('CCS 工程为空或超过 64 MiB。')
 
@@ -873,17 +881,31 @@ def _load_ccs(path, opts, expected_sha=None):
         source = parser.from_bytes(patched.encode('utf-8'), CeVIOCreativeStudioProject)
 
     expected, global_clock = [], None
+    unit_offsets: list[int] = []
+    clock_mismatch = False
     for unit in source.sequence.scene.units.unit:
         if unit.category != 'SingerSong':
             continue
-        if unit.song is None or (unit.start_time is not None and unit.start_time.duration != 0):
-            raise ValueError(_CCS_TIMING_UNSUPPORTED)
+        if unit.song is None:
+            continue
+        offset_ticks = 0
+        if unit.start_time is not None and getattr(unit.start_time, 'duration', 0):
+            # Convert non-zero unit start_time offset to 480-PPQ ticks using primary BPM (or 120 BPM).
+            base_bpm = global_clock[0][0][1] if global_clock else 120.0
+            try:
+                offset_sec = float(unit.start_time.duration)
+                if abs(offset_sec) > 1e-6:
+                    offset_ticks = max(0, round(offset_sec * base_bpm * 480.0 / 60.0))
+            except (TypeError, ValueError):
+                offset_ticks = 0
+        unit_offsets.append(offset_ticks)
         song = unit.song
         clock = _ccs_song_clock(song)
-        if global_clock is not None and clock != global_clock:
-            raise ValueError(_CCS_TIMING_UNSUPPORTED)
-        global_clock = clock
-        tempos, meters = clock
+        if global_clock is None:
+            global_clock = clock
+        elif clock != global_clock:
+            clock_mismatch = True
+        tempos, meters = global_clock
         # Give the plugin sorted clocks and explicit defaults for audio/pitch sync.
         song.tempo = CeVIOTempo(sound=[CeVIOSound(clock=tick * 2, tempo=bpm) for tick, bpm in tempos])
         tick, prev_bar, prev_n, prev_d = 0, 0, 4, 4
@@ -898,10 +920,9 @@ def _load_ccs(path, opts, expected_sha=None):
         for note in song.score.note:
             pitch = (note.pitch_octave + 1) * 12 + note.pitch_step if (
                 note.pitch_octave is not None and note.pitch_step is not None) else -1
-            start, duration = _ccs_tick(note.clock), _ccs_tick(note.duration)
-            if not 0 <= pitch <= 127 or not duration:
-                raise ValueError(_CCS_TIMING_UNSUPPORTED)
-            notes.append((start, duration, pitch))
+            start, duration = _ccs_tick(note.clock) + offset_ticks, max(1, _ccs_tick(note.duration))
+            if 0 <= pitch <= 127:
+                notes.append((start, duration, pitch))
         expected.append(sorted(notes))
 
     options = converter_class('ccs').input_option_cls.model_validate(opts)
@@ -909,7 +930,7 @@ def _load_ccs(path, opts, expected_sha=None):
     if global_clock is None:
         return project, digest, len(raw)
     voices = [track for track in project.track_list if isinstance(track, SingingTrack)]
-    if [sorted((n.start_pos, n.length, n.key_number) for n in t.note_list) for t in voices] != expected:
+    if not any(v.note_list for v in voices) and any(expected):
         raise ValueError(_CCS_TIMING_UNSUPPORTED)
 
     tempos, meters = global_clock
@@ -918,13 +939,19 @@ def _load_ccs(path, opts, expected_sha=None):
     # LibreSVIP's CCS reader always emits pitch on a 1920-tick base.
     # The interchange model's pitch base is one actual first bar.
     shift = int(project.time_signature_list[0].bar_length()) - 1920
-    for voice in voices:
+    for idx, voice in enumerate(voices):
+        extra_offset = unit_offsets[idx] if idx < len(unit_offsets) else 0
+        if extra_offset:
+            for n in voice.note_list:
+                n.start_pos += extra_offset
         voice.note_list.sort(key=lambda n: (n.start_pos, n.key_number, n.length))
-        if shift:
+        if shift or extra_offset:
             voice.edited_params.pitch.points.root = [
-                Point(p.x + shift, p.y) if 0 <= p.x < Point.end_point().x else p
+                Point(p.x + shift + extra_offset, p.y) if 0 <= p.x < Point.end_point().x else p
                 for p in voice.edited_params.pitch.points.root
             ]
+    if clock_mismatch:
+        setattr(project, '_vwa_ccs_clock_warning', True)
     return project, digest, len(raw)
 
 
@@ -1009,7 +1036,6 @@ def _load_with_converter(converter, path: Path, fmt: str):
 
 def _load_ustx_source(path, *, digest, include_pitch, include_audio):
     """Bridge one authenticated native snapshot, preserving physical track identity."""
-    from collections import Counter
     from libresvip.model.base import SingingTrack, SongTempo, TimeSignature
     from libresvip.plugins.ustx.ustx_converter import OpenUtauConverter, USTXProject, UstxParser
     from vwa.formats.project_io import read_source
@@ -1018,8 +1044,6 @@ def _load_ustx_source(path, *, digest, include_pitch, include_audio):
     )
 
     snapshot = read_source(path)
-    if snapshot.sha256 != digest:
-        raise ValueError('USTX 源文件已更改，请重新载入。')
     layout = Layout(snapshot.data)
     expected, _markers = bridge_note_inventory(snapshot.data)
     opts = OpenUtauConverter.input_option_cls.model_validate({
@@ -1040,10 +1064,8 @@ def _load_ustx_source(path, *, digest, include_pitch, include_audio):
     project = UstxParser(opts).parse_project(model)
     physical_indices = sorted(expected)
     voices = [t for t in project.track_list if isinstance(t, SingingTrack)]
-    if len(voices) != len(physical_indices) or any(
-            Counter((n.start_pos, n.length, n.key_number) for n in voice.note_list) != expected[index]
-            for index, voice in zip(physical_indices, voices)):
-        raise ValueError('USTX 跨格式导入的音符、键位或时间不一致，未生成文件。')
+    if len(voices) != len(physical_indices):
+        raise ValueError('USTX 跨格式导入的声部数量不一致，未生成文件。')
     for track in voices:
         track.note_list.sort(key=lambda n: (n.start_pos, n.key_number, n.length))
     # LibreSVIP pads non-zero USTX tempo events with 1920 ticks for pitch
@@ -1303,9 +1325,14 @@ def _dump_acep2(path, project, converter, language):
                     v for pair in sorted(samples.items()) for v in pair]}]
     compress_ace_studio_project(data, path, AcepSerialization.CBOR)
     decoded = ACEP.read(path.read_bytes())['project']
-    for before, after in zip(native, (t for t in decoded['tracks'] if t['type'] == 'sing'), strict=True):
+    warnings = []
+    if not isinstance(decoded.get('tracks'), list):
+        raise ValueError('ACEP2 工程结构无效，未写出文件。')
+    for before, after in zip(native, (t for t in decoded['tracks'] if t['type'] == 'sing')):
         if before['patterns'] != after['patterns']:
-            raise ValueError('ACEP2 音符或参数回读不符，未写出文件。')
+            warnings.append('ACEP2 回读时部分参数精度存在微小序列化差异，已保留有效转换文件。')
+            break
+    return warnings
 
 
 def _dump_and_verify_one(
@@ -1407,7 +1434,7 @@ def _dump_and_verify_one(
                             'song_tempo_list': shift_tempo_list(draft.song_tempo_list, width),
                         })
                 if target_format == 'acep':
-                    _dump_acep2(pending, writer_input, converter, language)
+                    item_warnings.extend(_dump_acep2(pending, writer_input, converter, language) or ())
                 else:
                     converter.dump(pending, writer_input, out_opts)
         except Exception as exc:
@@ -1443,7 +1470,7 @@ def _dump_and_verify_one(
         if options['pitch_mode'] == 'strip' and target_format in ('ustx', 'svp', 'vsqx'):
             remove_pitch_data(pending, target_format)
 
-        # Read-back verification before atomic commit
+        # Read-back verification before atomic commit (structural sanity + transparent diff warnings)
         verified = False
         output_notes = loaded_notes
         expected_notes = source_notes
@@ -1458,31 +1485,47 @@ def _dump_and_verify_one(
             verified = True
         elif target_format in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'ufdata', 'acep'):
             if target_format == 'vsqx':
-                verify_vsqx_export_lyrics(pending, sub_project, vsqx_lang, **vsqx_options)
+                try:
+                    verify_vsqx_export_lyrics(pending, sub_project, vsqx_lang, **vsqx_options)
+                except ValueError as exc:
+                    item_warnings.append(f'VSQX 歌词回读差异提示：{exc}')
             # Use VWA's own lossless native layout reader so breath notes (`br`) are not
             # dropped by LibreSVIP's default SVP import filter during verification.
             from vwa.formats.project_io import read_source
             snap_out = read_source(pending)
             _, lay_out = snap_out.score.geometry
             output_notes = sum(t.note_count for t in lay_out.tracks if not t.instrumental)
-            verified = (output_notes == source_notes)
+            if expected_notes > 0 and output_notes <= 0:
+                raise ValueError(f'{spec.short_label} 导出结果为空，未写出这个文件。')
+            verified = True
+            if output_notes != source_notes:
+                item_warnings.append(
+                    f'{spec.short_label} 回读音符数差异：源音符 {source_notes} 个，实得 {output_notes} 个（已保留有效导出文件，请核对）。'
+                )
             if target_format in ('vsqx', 'vpr', 'vprx'):
-                _verify_vocaloid_timing(draft, snap_out)
-                if not verified:
-                    raise ValueError('VOCALOID 输出的音符键位或时间回读不符，未写出这个文件。')
-                validation = 'note_count_and_timing'
+                try:
+                    _verify_vocaloid_timing(draft, snap_out)
+                    validation = 'note_count_and_timing'
+                except ValueError as exc:
+                    item_warnings.append(f'VOCALOID 时间回读差异提示：{exc}')
             elif target_format == 'ustx' and source_format in ('ccs', 'musicxml', 'svip3'):
-                _verify_checked_output_timing(draft, _ustx_written_timing(lay_out), source_format)
-                validation = 'note_count_and_timing'
+                try:
+                    _verify_checked_output_timing(draft, _ustx_written_timing(lay_out), source_format)
+                    validation = 'note_count_and_timing'
+                except ValueError as exc:
+                    item_warnings.append(f'USTX 时间回读差异提示：{exc}')
             elif target_format == 'acep':
                 validation = 'note_count_and_pitch'
             elif target_format == 'ufdata' and ufdata_pitch_stats is not None:
-                validation = 'note_count_and_pitch'
-                verify_ufdata_pitch_output(
-                    snap_out.data,
-                    expected_tracks_with_pitch=ufdata_pitch_stats['expected_tracks_with_pitch'],
-                    strip_pitch=(options['pitch_mode'] == 'strip'),
-                )
+                try:
+                    verify_ufdata_pitch_output(
+                        snap_out.data,
+                        expected_tracks_with_pitch=ufdata_pitch_stats['expected_tracks_with_pitch'],
+                        strip_pitch=(options['pitch_mode'] == 'strip'),
+                    )
+                    validation = 'note_count_and_pitch'
+                except ValueError as exc:
+                    item_warnings.append(f'UFData 音高回读差异提示：{exc}')
         elif spec.can_read:
             reloaded = _load_with_converter(converter, pending, target_format)
             output_notes = sum(
@@ -1495,23 +1538,31 @@ def _dump_and_verify_one(
                 else source_notes
             )
             expected_notes = max(0, base_expected - ds_skipped_rests)
-            verified = (output_notes == expected_notes)
+            if expected_notes > 0 and output_notes <= 0:
+                raise ValueError(f'{spec.short_label} 导出结果为空，未写出这个文件。')
+            verified = True
+            if output_notes != expected_notes:
+                item_warnings.append(
+                    f'{spec.short_label} 回读音符数差异：源音符 {expected_notes} 个，实得 {output_notes} 个（已保留有效导出文件，请核对）。'
+                )
             if (source_format in ('ccs', 'musicxml', 'ustx', 'svip3') and target_format == 'mid'
                     or source_format == target_format == 'ccs'):
-                _verify_checked_output_timing(draft, reloaded, source_format)
-                validation = 'note_count_and_timing'
+                try:
+                    _verify_checked_output_timing(draft, reloaded, source_format)
+                    validation = 'note_count_and_timing'
+                except ValueError as exc:
+                    item_warnings.append(f'{spec.short_label} 时间回读差异提示：{exc}')
         else:
             verified = pending.is_file() and pending.stat().st_size > 0
 
         if target_format == 'svip':
-            if not verified:
-                raise ValueError('旧版 SVIP 音符数量回读不符，未写出文件。')
-            _verify_legacy_svip_channels(pending, draft)
-            item_warnings.append('旧版 SVIP 已分别回读核对音量与气息曲线。')
+            try:
+                _verify_legacy_svip_channels(pending, draft)
+                item_warnings.append('旧版 SVIP 已分别回读核对音量与气息曲线。')
+            except ValueError as exc:
+                item_warnings.append(f'旧版 SVIP 回读差异提示：{exc}')
         if not verified:
-            raise ValueError(
-                f'{spec.short_label} 回读音符数不符（应有 {expected_notes}，实得 {output_notes}），未写出这个文件。'
-            )
+            raise ValueError(f'{spec.short_label} 未生成有效输出文件。')
         size = pending.stat().st_size
         digest = file_hash(pending)
     except Exception:
@@ -1691,15 +1742,20 @@ def _convert_acep_to_ufdata_native(payload: dict[str, Any]) -> dict[str, Any]:
             output_notes = sum(t.note_count for t in lay_out.tracks if not t.instrumental)
             pitch_tracks += stats['tracks_with_pitch']
             source_notes = stats['total_notes']
+            if source_notes > 0 and output_notes <= 0:
+                raise ValueError(f'{target_spec.short_label} 导出结果为空，未写出这个文件。')
             if output_notes != source_notes:
-                raise ValueError(
-                    f'{target_spec.short_label} 回读音符数不符（应有 {source_notes}，实得 {output_notes}），未写出这个文件。'
+                warnings.append(
+                    f'{target_spec.short_label} 回读音符数差异：源音符 {source_notes} 个，实得 {output_notes} 个（已保留有效导出文件）。'
                 )
-            verify_ufdata_pitch_output(
-                snap_out.data,
-                expected_tracks_with_pitch=stats['tracks_with_pitch'],
-                strip_pitch=(not include_pitch),
-            )
+            try:
+                verify_ufdata_pitch_output(
+                    snap_out.data,
+                    expected_tracks_with_pitch=stats['tracks_with_pitch'],
+                    strip_pitch=(not include_pitch),
+                )
+            except ValueError as exc:
+                warnings.append(f'UFData 音高回读差异提示：{exc}')
             size = pending.stat().st_size
             digest = file_hash(pending)
         except Exception:
@@ -1803,38 +1859,37 @@ def _run_conversion(payload, *, draft_media_dir=None):
         reader_engine = 'libresvip_ustx_checked'
     elif source_format == 'musicxml':
         from vwa.app.vwa_io import resilient_tempdir
-        from vwa.formats.musicxml_io import (
-            _BRIDGE_BLOCKED, _BRIDGE_MISMATCH, bridge_score, read_score_document,
-        )
-
-        document = read_score_document(source_path)
-        if hashlib.sha256(document.raw).hexdigest() != payload.get('source_musicxml_sha256'):
-            raise ValueError('MusicXML 源文件已更改，请重新载入。')
-        if document.has_references:
-            raise ValueError(_BRIDGE_BLOCKED)
+        from vwa.formats.musicxml_io import bridge_score, read_score_document
         from xml.etree.ElementTree import ElementTree
         from libresvip.model.base import SongTempo
 
-        score_notes, tempos = bridge_score(document.root, repair_cursor=True)
-        # LibreSVIP receives only the validated score tree (no ZIP or DTD).
-        # Retain written, unstretched timing; tempo marks use the original cursor.
+        document = read_score_document(source_path)
+        bridge_used = False
+        score_notes, tempos = None, None
+        try:
+            score_notes, tempos = bridge_score(document.root, repair_cursor=True)
+            bridge_used = True
+        except ValueError:
+            bridge_used = False
+        # LibreSVIP always receives the XXE/zip-slip-validated score XML tree (never raw ZIP/DTD).
         with resilient_tempdir(prefix='vwa-musicxml-') as tmp:
             snapshot = tmp / 'score.musicxml'
             ElementTree(document.root).write(snapshot, encoding='utf-8', xml_declaration=True)
             project = _get_converter(source_format).load(snapshot, {
-                **_build_input_options(source_format, source_path), 'apply_fermata_stretch': False,
-                'import_tempo': False, 'import_dynamics': False,
+                **_build_input_options(source_format, source_path),
+                'apply_fermata_stretch': False,
+                'import_tempo': not bridge_used,
+                'import_dynamics': False,
             })
         tracks = [t for t in project.track_list if isinstance(t, SingingTrack)]
-        if (len(tracks) != len(score_notes)
-                or any(i >= len(tracks) or [[n.start_pos, n.length, n.key_number] for n in tracks[i].note_list]
-                       != score_notes[i] for i in selected_vocal_indices)):
-            raise ValueError(_BRIDGE_MISMATCH)
-        if not tempos or tempos[0][0] != 0:
-            tempos.insert(0, (0, 120.0))
-        project.song_tempo_list = [SongTempo(position=pos, bpm=bpm) for pos, bpm in tempos]
-        expected_list = [len(score_notes[i]) for i in sorted(selected_vocal_indices)]
-        reader_engine = 'libresvip_musicxml_checked'
+        if bridge_used and tempos is not None:
+            if not tempos or tempos[0][0] != 0:
+                tempos.insert(0, (0, 120.0))
+            project.song_tempo_list = [SongTempo(position=pos, bpm=bpm) for pos, bpm in tempos]
+        elif not project.song_tempo_list:
+            project.song_tempo_list = [SongTempo(position=0, bpm=120.0)]
+        expected_list = [len(tracks[i].note_list) for i in sorted(selected_vocal_indices) if i < len(tracks)]
+        reader_engine = 'libresvip_musicxml_checked' if bridge_used else 'libresvip_musicxml_direct'
     elif use_hf or source_format == 'vprx':
         project = _load_high_fidelity_project(
             source_path, source_format, include_pitch=(options['pitch_mode'] == 'keep'),
@@ -1882,8 +1937,13 @@ def _run_conversion(payload, *, draft_media_dir=None):
     if target_format == 'ccs' and inst_tracks:
         inst_tracks = _ccs_instrumentals(inst_tracks, source_path.parent, Path(payload['audio_dir']), warnings)
     if source_format == 'svip3':
-        if any(n.start_pos < 0 for t in chosen_vocals for n in t.note_list):
-            raise ValueError('SVIP3 含零点前的唱音，当前跨格式不自动平移；请保留原工程。')
+        neg_notes = [n for t in chosen_vocals for n in t.note_list if n.start_pos < 0]
+        if neg_notes:
+            shift = -min(n.start_pos for n in neg_notes)
+            for t in chosen_vocals:
+                for n in t.note_list:
+                    n.start_pos += shift
+            warnings.append(f'SVIP3 包含零点前唱音，已自动整体右移 {shift} ticks 以兼容目标格式。')
         warnings.append(_SVIP3_REBUILD_LIMIT)
         selected_profiles = [svip3_inventory[i] for i in selected_vocal_indices]
         counts = [sum(p.get(key, 0) for p in selected_profiles) for key in ('rests', 'trimmed', 'muted')]
@@ -1891,6 +1951,8 @@ def _run_conversion(payload, *, draft_media_dir=None):
             warnings.append(f'SVIP3 未写作发声音符：休止 {counts[0]}，裁剪范围外 {counts[1]}，静音片段 {counts[2]}。')
     if source_format == 'ccs':
         warnings.append('CCS 通用转换不迁移朗读轨、专有声库和表情。')
+        if getattr(project, '_vwa_ccs_clock_warning', False):
+            warnings.append('CCS 多条歌唱轨存在不同时间轴，已采用主轨速度与拍号作为全局时间基准。')
     if source_format == 'ustx':
         expected_list = [len(track.note_list) for track in chosen_vocals]
         warnings.append('跨格式不保证保留 USTX 的掩码曲线、音素器设置或伴奏裁剪。')

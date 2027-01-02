@@ -100,6 +100,17 @@ ColumnLayout {
             }
         }
         Repeater {
+            model: page.view.knownLosses || []
+            delegate: Label {
+                required property string modelData
+                objectName: "convertKnownLoss"
+                Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10
+                color: page.theme.warning; wrapMode: Text.Wrap; font.pixelSize: 12
+                textFormat: Text.PlainText
+                text: "• " + page.t(modelData)
+            }
+        }
+        Repeater {
             model: page.view.warnings || []
             delegate: Label {
                 required property var modelData

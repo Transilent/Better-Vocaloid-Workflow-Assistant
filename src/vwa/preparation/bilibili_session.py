@@ -138,6 +138,22 @@ def import_cookie_file(path):
         raise ValueError('文件中没有可用的 B 站登录信息，请在浏览器登录后重新导出。')
 
 
+def bilibili_proxy_policy(tools=None):
+    """Respect explicit system/custom proxy configuration; default direct when unset."""
+    cfg = dict(load_config(resolve_paths=False) or {})
+    if isinstance(tools, dict):
+        for key in ('network_proxy_mode', 'proxy_url'):
+            if key in tools and tools[key] is not None:
+                cfg[key] = tools[key]
+    mode = str(cfg.get('network_proxy_mode') or 'direct').strip().lower()
+    url = str(cfg.get('proxy_url') or '').strip()
+    if mode == 'custom' and url:
+        return True, url
+    if mode == 'system':
+        return True, None
+    return False, ''
+
+
 def fetch_view(bv, tools=None, *, headers=None, urlopen=None, sleeper=None, allow_system_proxy=None):
     """Fetch public Bilibili video metadata, using optional opt-in cookies."""
     import urllib.error
@@ -153,8 +169,8 @@ def fetch_view(bv, tools=None, *, headers=None, urlopen=None, sleeper=None, allo
     open_kwargs = {'timeout': settings['timeout']}
     if allow_system_proxy is not None:
         open_kwargs['allow_system_proxy'] = allow_system_proxy
-    elif opener is direct_urlopen:
-        open_kwargs['allow_system_proxy'] = False
+    else:
+        open_kwargs['allow_system_proxy'] = bilibili_proxy_policy(tools)[0]
     wait = time.sleep if sleeper is None else sleeper
     for attempt in range(settings['retries'] + 1):
         try:
@@ -203,14 +219,15 @@ def configure_downloader(downloader, cookies):
         downloader.cookiejar.set_cookie(c)
 
 
-def verify_login(cookies, timeout=30):
+def verify_login(cookies, timeout=30, *, tools=None):
     import urllib.request
     from vwa.app.common import direct_urlopen
     url = 'https://api.bilibili.com/x/web-interface/nav'
     request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bilibili.com/'})
     if value := cookie_header(cookies, url):
         request.add_unredirected_header('Cookie', value)
-    with direct_urlopen(request, timeout=timeout, allow_system_proxy=False) as response:
+    allow_proxy = bilibili_proxy_policy(tools)[0]
+    with direct_urlopen(request, timeout=timeout, allow_system_proxy=allow_proxy) as response:
         payload = json.loads(response.read(1024**2))
     if payload.get('code') != 0 or not payload.get('data', {}).get('isLogin'):
         raise ValueError('B 站登录已失效。请在浏览器重新登录并导入登录文件，或关闭下载登录。')

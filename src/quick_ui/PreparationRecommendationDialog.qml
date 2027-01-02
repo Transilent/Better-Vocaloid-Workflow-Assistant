@@ -76,6 +76,16 @@ UiInspectorDrawer {
                 }
             }
         }
+        Label {
+            objectName: "preparationRecommendationDiskWarning"
+            visible: !!recommendationDialog.plan.lowDiskWarning
+            Layout.fillWidth: true
+            text: String(recommendationDialog.plan.lowDiskWarning || "")
+            color: dialogTheme.warning
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
         Flickable {
             id: recommendationDetails
             Layout.fillWidth: true

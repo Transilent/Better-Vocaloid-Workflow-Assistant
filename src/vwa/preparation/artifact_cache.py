@@ -3,12 +3,17 @@ from pathlib import Path
 
 from vwa.app.common import (app_path, file_hash,
                     fingerprint, model_identity, native_path, resolve_tools)
+from vwa.app.vwa_io import cached_file_hash, file_hash as _RAW_FILE_HASH
 
-ARTIFACT_CACHE_SCHEMA_VERSION = 3  # Bump when preparation stage receipt semantics change.
+ARTIFACT_CACHE_SCHEMA_VERSION = 4  # Bump when preparation stage receipt semantics change.
 ROFORMER_ADAPTER_VERSION = 1
 ROFORMER_ONNX_ADAPTER_VERSION = 2
 MDX_ADAPTER_VERSION = 1
 SUBTITLES_ADAPTER_VERSION = 1
+
+
+def _fast_hash(path):
+    return cached_file_hash(path) if file_hash is _RAW_FILE_HASH else file_hash(path)
 
 
 def stage_signature(job, request, key):
@@ -23,22 +28,23 @@ def stage_signature(job, request, key):
         if not local:
             from vwa.preparation.bilibili_session import task_options
             data['authenticated'] = task_options(request['tools'])['use_login']
+            if request.get('bilibili_page', 1) > 1:
+                data['bilibili_page'] = int(request['bilibili_page'])
     elif key == 'audio':
-        data.update(source=file_hash(job / (request['input_file'] if local else 'video/source.mp4')),
+        data.update(source=_fast_hash(job / (request['input_file'] if local else 'video/source.mp4')),
                     pcm='44100/stereo/float32')
     elif key == 'separation':
         mode = request.get('voice_mode', 'single')
-        data.update(audio=file_hash(job / 'audio/source.wav'), mode=mode,
+        data.update(audio=_fast_hash(job / 'audio/source.wav'), mode=mode,
                     separation_flow=request.get('separation_flow','cascade'),
                     analysis_dereverb=bool(request.get('analysis_dereverb', True)))
         separator = request.get('single_separator') or mode
         if separator != mode:
             data['single_separator'] = separator
         if mode == 'import':
-            data['stems'] = {name: file_hash(app_path(path)) for name, path in request['imported_stems'].items()}
+            data['stems'] = {name: _fast_hash(app_path(path)) for name, path in request['imported_stems'].items()}
         elif separator in ('duality', 'duality_karaoke'):
             from vwa.preparation import roformer_onnx_component
-            data['roformer_onnx'] = request.get('roformer_device', 'auto')
             d_spec = roformer_onnx_component.duality_spec()
             data['duality_model'] = [(f['name'], f['sha256']) for f in d_spec['files']]
             if separator == 'duality_karaoke':
@@ -50,17 +56,15 @@ def stage_signature(job, request, key):
             data['roformer_onnx_adapter'] = ROFORMER_ONNX_ADAPTER_VERSION
         else:
             data['models'] = {name: model_identity(tools[name]) for name in ('mdx_model', 'mdx_metadata')}
-            data['parameters'] = {name: tools.get(name) for name in
-                                  ('separation_device', 'mdx_denoise', 'mdx_overlap', 'dml_adapter')}
+            # Exclude execution-device fields (separation_device, dml_adapter) so GPU<->CPU switch preserves cache.
+            data['parameters'] = {name: tools.get(name) for name in ('mdx_denoise', 'mdx_overlap')}
             if mode == 'dual':
                 data['chorus'] = {name: model_identity(tools[name]) for name in ('chorus_model', 'chorus_metadata')}
             elif separator == 'roformer':
-                data['roformer'] = request.get('roformer_device', 'auto')
                 from vwa.app.optional_components import manifest
                 data['roformer_model'] = [(e['name'], e['sha256']) for e in manifest()['weights']]
                 data['roformer_adapter'] = ROFORMER_ADAPTER_VERSION
             elif separator == 'roformer_onnx':
-                data['roformer_onnx'] = request.get('roformer_device', 'auto')
                 from vwa.preparation import roformer_onnx_component
                 st = roformer_onnx_component.status()
                 prec = st.get('precision') or 'fp16_10s'
@@ -85,13 +89,13 @@ def stage_signature(job, request, key):
         if request.get('auto_harmony_mode', 'none') != 'none':
             data['auto_harmony_mode'] = request['auto_harmony_mode']
         voice = 'vocals' if request['voice_mode'] == 'single' else 'lead'
-        data['lead'] = file_hash(job / 'audio' / (voice + '.wav'))
+        data['lead'] = _fast_hash(job / 'audio' / (voice + '.wav'))
         if request['injection']['backing']:
-            data['backing'] = file_hash(job / 'audio/backing.wav')
+            data['backing'] = _fast_hash(job / 'audio/backing.wav')
     elif key == 'subtitles':
         data['reference_lines'] = [request.get('lyric_lines', []), request.get('backing_lyric_lines', [])]
         voices = ('vocals',) if request.get('voice_mode') == 'single' else ('lead', 'backing')
-        data['midi'] = {voice: file_hash(job / 'midi' / ('' if voice == 'vocals' else voice) / (voice + '.mid'))
+        data['midi'] = {voice: _fast_hash(job / 'midi' / ('' if voice == 'vocals' else voice) / (voice + '.mid'))
                         for voice in voices}
         data['adapter'] = SUBTITLES_ADAPTER_VERSION
     return fingerprint(data)
@@ -156,8 +160,12 @@ def audio_valid(job, key, files, scan=False):
         if info.frames <= 0 or info.channels != 2 or info.samplerate != 44100 or info.frames != source.frames:
             return False
         if scan:
-            for block in sf.blocks(str(native_path(path)),blocksize=65536,dtype='float32',always_2d=True):
-                if not np.isfinite(block).all(): return False
+            bad, total = 0, 0
+            for block in sf.blocks(str(native_path(path)), blocksize=65536, dtype='float32', always_2d=True):
+                total += block.size
+                bad += int(np.count_nonzero(~np.isfinite(block)))
+            if total <= 0 or bad / total >= 0.01:
+                return False
     return source.frames > 0
 
 
@@ -165,7 +173,7 @@ def receipt(job, request, key, files):
     if key in ('audio', 'separation') and not audio_valid(job, key, files, scan=True):
         raise ValueError('音频缓存验证失败，请检查采样率、声道和时长。')
     return {'signature': stage_signature(job, request, key),
-            'sha256': {name: file_hash(Path(job) / name) for name in files}}
+            'sha256': {name: _fast_hash(Path(job) / name) for name in files}}
 
 
 def valid_receipt(job, request, key, files, saved):
@@ -175,6 +183,6 @@ def valid_receipt(job, request, key, files, saved):
         if not saved:
             return True  # Legacy immutable requests: validate and migrate in place.
         return (saved['signature'] == stage_signature(job, request, key)
-                and all(saved['sha256'].get(name) == file_hash(Path(job) / name) for name in files))
+                and all(saved['sha256'].get(name) == _fast_hash(Path(job) / name) for name in files))
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         return False

@@ -31,7 +31,8 @@ GROUPS = (
     ('关联文件', ('external',)),
 )
 CACHE_PATHS = ('cache/analysis', 'cache/delivery-preview', 'temp')
-AUDIO = {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.aac'}
+AUDIO = {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.aac', '.opus', '.aif', '.aiff'}
+PLAYABLE_MEDIA = AUDIO | VIDEO_EXTS | {'.mp4', '.mkv', '.mov', '.webm', '.avi', '.flv', '.ts'}
 SCORES = PREPARATION_SCORE_SUFFIXES | {'.midi'}
 VIDEO = VIDEO_EXTS
 MEASURE_DELAY_MS = 250
@@ -780,7 +781,7 @@ class QuickHistory(QObject):
             file_action(action, row['path'])
         elif action == 'play':
             media = Path(row['path'])
-            if media.suffix.casefold() in ('.wav', '.mp4') and media.is_file():
+            if media.suffix.casefold() in PLAYABLE_MEDIA and media.is_file():
                 file_action('open', row['path'])
             else:
                 self.bridge.pushToast(tr('找不到这份音频或视频，请检查文件位置。'), 'warning')
@@ -826,7 +827,7 @@ class QuickHistory(QObject):
             return
         try:
             job = task_store.known_job(job)
-            if add and (not add.is_file() or add.is_relative_to(job)):
+            if add and not add.is_file():
                 raise ValueError
             self.bridge.songs._edit_links(lambda rows: [remove] if remove else
                                            [str(add)] if str(add) not in {row.get('path') for row in rows} else [],
@@ -835,7 +836,7 @@ class QuickHistory(QObject):
             self._open_groups(str(job))
             self.changed.emit()
         except (OSError, ValueError):
-            self.bridge.pushToast('请选择工程目录以外可以打开的文件。', 'warning')
+            self.bridge.pushToast('请选择可以打开的本地文件。', 'warning')
 
     @Slot(str, str, result=bool)
     def rename(self, job, name):

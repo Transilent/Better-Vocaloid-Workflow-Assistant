@@ -1,6 +1,7 @@
 """Synthetic coverage for Quick preparation preset save/apply/remove parity."""
 import gc
 import json
+import os
 import sys
 from pathlib import Path
 import shutil
@@ -256,8 +257,11 @@ class PreparationPresetTests(unittest.TestCase):
         value = preparation.PreparationDraft().edit('dml_adapter', 3).edit('cpu_threads', 16)
         self.assertEqual(value.view['dml_adapter'], 3)
         self.assertEqual(value.view['cpu_threads'], 16)
+        # Wave U3 (PF-5): cpu_threads clamps to max(64, os.cpu_count() or 64) instead of hard-failing at 65.
+        clamped = preparation.PreparationDraft().edit('cpu_threads', 999)
+        self.assertEqual(clamped.view['cpu_threads'], max(64, os.cpu_count() or 64))
         invalid = (('dml_adapter', True), ('dml_adapter', -1), ('cpu_threads', True),
-                   ('cpu_threads', -1), ('cpu_threads', 65))
+                   ('cpu_threads', -1))
         for name, item in invalid:
             with self.subTest(name=name, item=item), self.assertRaises(ValueError):
                 preparation.PreparationDraft().edit(name, item)
@@ -288,10 +292,12 @@ class PreparationPresetTests(unittest.TestCase):
             preparation.create_from_draft(value)
         self.assertFalse(output.exists())
 
-        not_wav = root / 'instrumental.mp3'
-        not_wav.write_bytes(b'fake')
-        value = value.set_stem('instrumental', str(not_wav))
-        with self.assertRaisesRegex(ValueError, '须为 WAV'):
+        # Wave U3 (PF-2): stems accept any FFmpeg-readable audio format (.mp3/.flac/.m4a/etc.),
+        # while non-audio extensions (e.g. .txt) remain rejected.
+        not_audio = root / 'instrumental.txt'
+        not_audio.write_bytes(b'fake')
+        value = value.set_stem('instrumental', str(not_audio))
+        with self.assertRaisesRegex(ValueError, '格式不受支持'):
             preparation.validate_imported_stems(value)
 
         value = value.set_stem('instrumental', str(self.write_wav(root / 'instrumental-ok.wav')))

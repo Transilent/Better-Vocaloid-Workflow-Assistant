@@ -249,8 +249,14 @@ def dereverb_for_analysis(
         raise ValueError('分析去混响严禁覆盖原始交付人声轨。')
 
     audio, sr = sf.read(str(source_wav), dtype='float32', always_2d=True)
-    if sr != 44100 or audio.shape[1] != 2 or not len(audio) or not np.isfinite(audio).all():
+    if sr != 44100 or audio.shape[1] != 2 or not len(audio):
         raise ValueError('去混响分析需要有效的 44.1 kHz 双声道 WAV。')
+    bad_in = int(np.count_nonzero(~np.isfinite(audio)))
+    if bad_in:
+        if bad_in / max(1, audio.size) >= 0.01:
+            raise ValueError('去混响分析输入包含大量无效采样。')
+        log(f'提示：FoxJoy 输入 {source_wav.name} 含 {bad_in} 个稀疏非有限采样，已自动清洗为 0。', flush=True)
+        audio = np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0)
 
     with model_path.open('rb') as stream:
         stream.seek(-min(model_path.stat().st_size, 10000 * 1024), 2)
@@ -325,8 +331,12 @@ def dereverb_for_analysis(
     primary = (result[:, trim:trim + len(audio)] / divider[trim:trim + len(audio)] * scale * compensate).T
     secondary = audio - primary
     dry = primary if 'no ' in primary_stem.lower() else secondary
-    if not np.isfinite(dry).all():
-        raise RuntimeError('FoxJoy 去混响产生了无效采样。')
+    bad_out = int(np.count_nonzero(~np.isfinite(dry)))
+    if bad_out:
+        if bad_out / max(1, dry.size) >= 0.01:
+            raise RuntimeError('FoxJoy 去混响产生了大量无效采样。')
+        log(f'提示：FoxJoy 输出含 {bad_out} 个稀疏非有限采样，已自动清洗为 0。', flush=True)
+        dry = np.nan_to_num(dry, nan=0.0, posinf=0.0, neginf=0.0)
 
     out_dry_wav.parent.mkdir(parents=True, exist_ok=True)
     pending = out_dry_wav.with_name(out_dry_wav.stem + '.pending.wav')

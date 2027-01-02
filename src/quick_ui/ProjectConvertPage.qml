@@ -119,10 +119,7 @@ Rectangle {
                     : page.view.nativeFormat === "musicxml" ? "按原谱保存 MusicXML"
                     : (page.view.source && page.view.source.format === page.view.targetFormat) ? "重建同格式工程"
                     : page.view.hasReceipt ? "再次转换" : "开始转换")
-                onClicked: {
-                    if ((page.view.knownLosses || []).length) lossReview.open()
-                    else page.controller.startConvert()
-                }
+                onClicked: page.controller.startConvert()
             }
         }
     }
@@ -241,46 +238,6 @@ Rectangle {
                 }
             }
         }
-    }
-    UiDialog {
-        id: lossReview
-        objectName: "convertLossReview"
-        theme: page.theme
-        title: page.t("转换前确认不会保留的内容")
-        width: parent ? Math.min(parent.width - 40, 560 * theme.scale) : 560
-        contentItem: ColumnLayout {
-            spacing: 10
-            Repeater {
-                model: page.view.knownLosses || []
-                delegate: Label {
-                    required property string modelData
-                    objectName: "convertKnownLoss"
-                    Layout.fillWidth: true
-                    text: page.t(modelData)
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: page.theme.text
-                }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: page.t("这不是完整兼容性保证。实际结果以转换回执和目标编辑器为准。")
-                wrapMode: Text.Wrap
-                color: page.theme.muted
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                ProjectConvertControls.Action { text: page.t("返回调整"); onClicked: lossReview.reject() }
-                ProjectConvertControls.Action {
-                    objectName: "confirmConvertLossReview"
-                    primary: true
-                    enabled: !!page.view.canConvert
-                    text: page.t("继续转换")
-                    onClicked: lossReview.accept()
-                }
-            }
-        }
-        onAccepted: if (page.view.canConvert) page.controller.startConvert()
     }
     VwaFileDialog {
         id: sourceFileDialog

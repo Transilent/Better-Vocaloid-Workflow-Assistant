@@ -22,44 +22,56 @@ MODELS = ('dual', 'duality', 'roformer_onnx', 'duality_karaoke')
 
 
 def _ensure_readable_audio(audio_path, cache_root=None):
-    """Return a soundfile-readable path, decoding container formats like .m4a/.mp4 via ffmpeg when needed."""
+    """Return a soundfile-readable mono/stereo path, decoding containers or multichannel (>2ch) via ffmpeg."""
     path = Path(audio_path)
+    needs_ffmpeg = False
     try:
-        sf.info(path)
-        return path
-    except (sf.LibsndfileError, RuntimeError) as exc:
+        info = sf.info(path)
+        if info.channels <= 2:
+            return path
+        needs_ffmpeg = True
+    except (sf.LibsndfileError, RuntimeError):
         if not path.is_file():
             raise
+        needs_ffmpeg = True
+    if not needs_ffmpeg:
+        return path
+    try:
+        ffmpeg = resolve_tools(load_config(resolve_paths=False)).get('ffmpeg')
+    except (OSError, ValueError, KeyError, TypeError):
+        ffmpeg = ''
+    if not ffmpeg or not Path(ffmpeg).is_file():
+        # If soundfile can read multichannel audio directly without FFmpeg, let read_stereo downmix in-memory.
         try:
-            ffmpeg = resolve_tools(load_config(resolve_paths=False)).get('ffmpeg')
-        except (OSError, ValueError, KeyError, TypeError):
-            ffmpeg = ''
-        if not ffmpeg or not Path(ffmpeg).is_file():
-            raise ValueError('该音频格式暂无法直接试听，请检查 FFmpeg 或改用 WAV/FLAC/MP3。') from exc
-        stat = path.stat()
-        key = fingerprint([str(path.resolve()), stat.st_size, stat.st_mtime_ns])
-        root = Path(cache_root or DATA_ROOT / 'cache/separation_audition') / '_decoded'
-        root.mkdir(parents=True, exist_ok=True)
-        decoded = root / f'{key}.wav'
-        with exclusive_sidecar(root / f'{key}.lock', blocking=True, timeout=None):
-            if not decoded.is_file():
-                tmp = root / f'.{key}.part.wav'
-                cmd = [
-                    str(ffmpeg), '-hide_banner', '-loglevel', 'error', '-y',
-                    '-i', str(path), '-map', '0:a:0', '-vn',
-                    '-ar', str(RATE), '-ac', '2', '-c:a', 'pcm_f32le', str(tmp),
-                ]
-                kwargs = {'check': True, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.PIPE}
-                if os.name == 'nt':
-                    kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-                try:
-                    subprocess.run(cmd, **kwargs)
-                    tmp.replace(decoded)
-                except (OSError, subprocess.SubprocessError) as ff_exc:
-                    tmp.unlink(missing_ok=True)
-                    raise ValueError('无法解码该本地音频以供试听，请检查文件是否损坏。') from ff_exc
-        sf.info(decoded)
-        return decoded
+            if sf.info(path).channels > 2:
+                return path
+        except (sf.LibsndfileError, RuntimeError):
+            pass
+        raise ValueError('该音频格式暂无法直接试听，请检查 FFmpeg 或改用 WAV/FLAC/MP3。')
+    stat = path.stat()
+    key = fingerprint([str(path.resolve()), stat.st_size, stat.st_mtime_ns])
+    root = Path(cache_root or DATA_ROOT / 'cache/separation_audition') / '_decoded'
+    root.mkdir(parents=True, exist_ok=True)
+    decoded = root / f'{key}.wav'
+    with exclusive_sidecar(root / f'{key}.lock', blocking=True, timeout=None):
+        if not decoded.is_file():
+            tmp = root / f'.{key}.part.wav'
+            cmd = [
+                str(ffmpeg), '-hide_banner', '-loglevel', 'error', '-y',
+                '-i', str(path), '-map', '0:a:0', '-vn',
+                '-ar', str(RATE), '-ac', '2', '-c:a', 'pcm_f32le', str(tmp),
+            ]
+            kwargs = {'check': True, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.PIPE}
+            if os.name == 'nt':
+                kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            try:
+                subprocess.run(cmd, **kwargs)
+                tmp.replace(decoded)
+            except (OSError, subprocess.SubprocessError) as ff_exc:
+                tmp.unlink(missing_ok=True)
+                raise ValueError('无法解码该本地音频以供试听，请检查文件是否损坏。') from ff_exc
+    sf.info(decoded)
+    return decoded
 
 
 def audition_window(audio_path, start_sec=0., duration_sec=15., pad_sec=3., chunk_sec=None):
@@ -98,12 +110,22 @@ def suggest_audition_window(audio_path, duration_sec=15., *, cache_dir=None):
 
 def read_stereo(path, start, duration):
     """Read only the requested interval, on the pipeline's stereo 44.1 kHz timeline."""
-    with sf.SoundFile(path) as f:
+    source = _ensure_readable_audio(path)
+    with sf.SoundFile(source) as f:
         rate = f.samplerate
         f.seek(round(start * rate))
         data = f.read(round((start + duration) * rate) - f.tell(), dtype='float32', always_2d=True)
-    if not len(data) or data.shape[1] > 2 or not np.isfinite(data).all():
-        raise ValueError('Expected finite mono or stereo audio')
+    if not len(data):
+        raise ValueError('Expected non-empty audio')
+    bad = int(np.count_nonzero(~np.isfinite(data)))
+    if bad:
+        if bad / data.size >= 0.01:
+            raise ValueError('Expected finite mono or stereo audio')
+        data = np.nan_to_num(data, nan=0.0, posinf=0.0, neginf=0.0)
+    if data.shape[1] > 2:
+        left = data[:, 0::2].mean(axis=1)
+        right = data[:, 1::2].mean(axis=1)
+        data = np.stack([left, right], axis=1).astype('float32', copy=False)
     if rate != RATE:
         divisor = math.gcd(rate, RATE)
         data = resample_poly(data, RATE // divisor, rate // divisor, axis=0)

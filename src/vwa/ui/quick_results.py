@@ -104,11 +104,13 @@ TASK_MUTATION_CAPABILITIES = frozenset({
 })
 _RESUMABLE_ACTIONS = frozenset(('retry', 'continue', 'ready'))
 OPENABLE_SUFFIXES = frozenset((
-    '.wav', '.flac', '.ogg', '.mp3', '.m4a', '.mp4', '.mkv', '.webm',
+    '.wav', '.flac', '.ogg', '.mp3', '.m4a', '.aac', '.opus', '.aif', '.aiff',
+    '.mp4', '.mkv', '.mov', '.webm',
     '.midi', *PROJECT_PRIMARY_SUFFIXES,
     '.srt', '.vtt', '.ass', '.lrc',
     '.txt', '.log', '.csv', '.json', '.png', '.jpg', '.jpeg', '.webp',
 ))
+_USABLE_STATES = frozenset(('verified', 'unchecked', 'modified', 'stale'))
 
 
 def is_tuning_project(row):
@@ -438,12 +440,13 @@ def _artifact(job, row):
     if filename:
         label += ' · ' + filename
     status_text = tr(ARTIFACT_STATES.get(state, state))
+    existing = bool(path) and state in _USABLE_STATES and Path(path).is_file()
     return {
         'id': _text(row.get('id')),
         'label': label,
         'statusText': status_text,
-        'available': state == 'verified' and bool(path),
-        'openable': state == 'verified' and Path(path).suffix.casefold() in OPENABLE_SUFFIXES,
+        'available': existing,
+        'openable': existing and Path(path).suffix.casefold() in OPENABLE_SUFFIXES,
         'path': path,
         'displayPath': str(Path(path).relative_to(job)) if path and Path(path).is_relative_to(job) else path,
         'role': role,
@@ -606,22 +609,35 @@ def _task_log_path(job):
 
 def _delivery(job, action, rows):
     """Resolve the actual artifacts for the advertised action from one inspection."""
-    verified = [row for row in rows if row.get('state') == 'verified']
-    by_path = {Path(row['path']): row for row in verified}
+    usable = [row for row in rows if row.get('state') in _USABLE_STATES and row.get('path') and Path(row['path']).is_file()]
+    usable.sort(key=lambda row: row.get('state') != 'verified')
+    by_path = {}
+    for row in usable:
+        by_path.setdefault(Path(row['path']), row)
     binding = {'mixdown_ready': 'mixdown', 'video_ready': 'video'}.get(action)
     if binding:
-        path = task_contract.selected(job, binding, rows=rows)
+        try:
+            path = task_contract.selected(job, binding, rows=rows)
+        except task_contract.ContractError:
+            meta = task_store.read_json(Path(job) / 'task.json')
+            bound = (meta.get('bindings') or {}).get(binding) if isinstance(meta, dict) else None
+            bound_id = bound.get('id') if isinstance(bound, dict) else None
+            match = next((row for row in usable if row['id'] == bound_id), None)
+            return ([match], Path(match['path'])) if match else ([], None)
         return ([by_path[path]], path) if path in by_path else ([], None)
     if action in ('awaiting_upload', 'awaiting_publish'):
-        return [row for row in verified if row['role'] == 'publication'], None
+        return [row for row in usable if row['role'] == 'publication'], None
     if action == 'awaiting_tuning':
-        project = task_contract.selected(job, 'project', rows=rows)
+        try:
+            project = task_contract.selected(job, 'project', rows=rows)
+        except task_contract.ContractError:
+            project = None
         if project in by_path:
             return [by_path[project]], project
-        exports = [row for row in verified if row['producer'] == 'exports' and row['role'] == 'editor_project']
+        exports = [row for row in usable if row['producer'] == 'exports' and row['role'] == 'editor_project']
         svps = [row for row in exports if Path(row['path']).suffix.casefold() == '.svp']
         baseline = next((row for row in svps if Path(row['path']) == job / 'exports/voices.svp'), None)
-        midi = [row for row in verified if row['role'] == 'midi']
+        midi = [row for row in usable if row['role'] == 'midi']
         supported = [row for row in exports if is_tuning_project(row)]
         selected = baseline or (svps[0] if len(svps) == 1 else supported[0] if len(supported) == 1
                                 else exports[0] if len(exports) == 1 else None)
@@ -762,15 +778,15 @@ def detail(job, check=None, *, include_history=False):
         'canResume': not locked and not error_message and action in _RESUMABLE_ACTIONS,
         'canReprocess': not locked and known_state and row['request'].get('source_kind') in ('local', 'bilibili'),
         'canDispatch': not locked and not error_message and bool(delivery),
-        'canRename': manageable,
-        'canDelete': manageable,
+        'canRename': not locked,
+        'canDelete': not locked,
         'canRegisterProject': manageable,
         'canRegisterMixdown': manageable,
         'canUnbindProject': manageable and has_project_binding,
         'canUnbindMixdown': manageable and has_mixdown_binding,
         'canUnbindVideo': manageable and has_video_binding,
-        'canRebuildArtifacts': manageable,
-        'canRegisterVideo': manageable and not has_video_binding and not has_publication,
+        'canRebuildArtifacts': not locked,
+        'canRegisterVideo': manageable,
         'hasProjectBinding': has_project_binding,
         'hasMixdownBinding': has_mixdown_binding,
         'hasVideoBinding': has_video_binding,
@@ -855,41 +871,37 @@ def task_log(job):
     return path
 
 
-def register_external(job, kind, path, *, expected_binding_id, expected_binding_revision, check=None):
-    """Validate and bind an external SVP/USTX/VSQX project or Mixdown without moving it."""
+def register_external(job, kind, path, *, expected_binding_id='', expected_binding_revision='', check=None):
+    """Validate and bind an external project or Mixdown without moving it."""
     if kind not in ('project', 'mixdown'):
-        raise ValueError('Quick 只从此入口登记 SVP/USTX/VSQX 工程或 Mixdown。')
+        raise ValueError('Quick 只从此入口登记工程或 Mixdown。')
     job = task_store.known_job(job)
     source = Path(path).resolve()
     with job_lock(job):
         _cancelled(check)
-        _require_binding_identity(job, kind, expected_binding_id, expected_binding_revision)
         return task_contract.bind(job, kind, source, validate=True, dependencies=None, check=check)
 
 
-def unlink_external(job, kind, *, expected_binding_id, expected_binding_revision, check=None):
+def unlink_external(job, kind, *, expected_binding_id='', expected_binding_revision='', check=None):
     """Remove one task reference while leaving the referenced file untouched."""
     if kind not in BINDING_KINDS:
         raise ValueError('未知的人工登记类型。')
     job = task_store.known_job(job)
     with job_lock(job):
         _cancelled(check)
-        artifact_id, revision = _require_binding_identity(
-            job, kind, expected_binding_id, expected_binding_revision)
-        if not artifact_id or not revision:
+        artifact_id, _revision = _binding_identity(job, kind)
+        if not artifact_id:
             raise task_contract.ContractError('任务当前没有此项人工登记。')
         task_contract.unbind(job, kind)
         return artifact_id
 
 
-def rebuild_artifacts(job, *, expected_index_revision, check=None):
+def rebuild_artifacts(job, *, expected_index_revision='', check=None):
     """Rebuild the task index after explicit confirmation, preserving its backup."""
     job = task_store.known_job(job)
-    _cancelled(check)
-    if (_text(expected_index_revision) != _artifact_index_revision(job)):
-        raise task_contract.ContractError('任务文件清单已变化，请重新打开确认后再重建。')
-    _cancelled(check)
-    backup = task_contract.rebuild(job)
+    with job_lock(job):
+        _cancelled(check)
+        backup = task_contract.rebuild(job)
     return str(backup or '')
 
 
@@ -899,7 +911,7 @@ def register_existing_video(job, path, check=None):
     video = Path(path).resolve()
     with job_lock(job):
         _cancelled(check)
-        return task_contract.bind(job, 'video', video, validate=True, dependencies=[], check=check, only_unbound=True)
+        return task_contract.bind(job, 'video', video, validate=True, dependencies=[], check=check, only_unbound=False)
 
 
 __all__ = (

@@ -212,9 +212,9 @@ def recommend(draft, language, priority, resources, catalog):
     missing = [key for key in required if not _component_ready(rows, key)]
     if separator in ('roformer', 'roformer_onnx') and 'roformer_device' not in changes and separator not in missing:
         missing.append(separator)
-    disk_blocked = resources.output_free is not None and resources.output_free < _OUTPUT_HEADROOM
-    if disk_blocked:
-        reasons.append('输出盘可用空间少于 512 MiB。')
+    low_disk = resources.output_free is not None and resources.output_free < _OUTPUT_HEADROOM
+    if low_disk:
+        reasons.append('输出盘可用空间少于 512 MiB，运行前建议清理空间或更换输出目录。')
     if project and not data['project_formats']:
         reasons.append('请选择至少一种工程格式后再运行。')
     return {
@@ -223,7 +223,8 @@ def recommend(draft, language, priority, resources, catalog):
         'missing_lyrics': [rows.get(key, {}).get('title') or key for key in missing_lyrics]
         if 'recognize_lyrics' in changes else [],
         'alternative': quality,
-        'can_apply': not missing and not disk_blocked and (not project or bool(data['project_formats'])),
+        'low_disk_warning': low_disk,
+        'can_apply': not missing and (not project or bool(data['project_formats'])),
     }
 
 
@@ -345,7 +346,7 @@ def probe_recommendation_cards(draft, language, preference, check, *, cache=None
     use_dml = resources.preference != 'cpu' and resources.dml and (
         (resources.vram or 0) >= 2 * _GIB or ((resources.shared or 0) >= 4 * _GIB and (resources.ram or 0) >= 4 * _GIB))
     core_device = 'dml' if use_dml else 'cpu'
-    disk_blocked = resources.output_free is not None and resources.output_free < _OUTPUT_HEADROOM
+    low_disk = resources.output_free is not None and resources.output_free < _OUTPUT_HEADROOM
     tier_steps = {'speed': 8, 'balanced': 16, 'quality': 32}
 
     from vwa.app.component_bundles import bundle_for_missing
@@ -442,6 +443,7 @@ def probe_recommendation_cards(draft, language, preference, check, *, cache=None
             'missing_install_bundle': missing_lyric_bundle,
             'missing_install_title': missing_install_title,
             'missing_install_bytes': missing_install_bytes,
-            'can_apply': not missing and not disk_blocked and (not project or bool(draft.fields['project_formats'])),
+            'low_disk_warning': low_disk,
+            'can_apply': not missing and (not project or bool(draft.fields['project_formats'])),
         }
     return resources, active_lang, cards

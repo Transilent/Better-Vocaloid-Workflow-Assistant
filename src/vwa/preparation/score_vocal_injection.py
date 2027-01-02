@@ -12,7 +12,7 @@ from vwa.analysis import score_matching as matching
 from vwa.analysis.phrase_segmenter import segment_vocal_phrases
 from vwa.analysis.vocal_analyzer import infer_pitch
 from vwa.analysis.vocal_structure import segment_vocal_notes
-from vwa.app.vwa_io import atomic_json, file_hash, publish_without_overwrite
+from vwa.app.vwa_io import atomic_json, file_hash, replace_file
 from vwa.formats.conversion_registry import FORMAT_SPECS
 from vwa.formats.edit_ir import music_time_to_ticks
 from vwa.formats.host_capabilities import inspect_project_capabilities, negotiate_expression, requested_expression
@@ -82,10 +82,12 @@ def _alignment_warnings(confidence, audio_seconds, score_seconds, score_coverage
     # Coverage is measured on the audio side. A short unrelated clip can
     # score perfect coverage against a small fragment of a much longer song.
     short = audio_seconds < .1 * score_seconds
-    if confidence < (.8 if short else .6):
-        raise ValueError(f"Low confidence matching reference vocal to score ({confidence:.3f})")
     warnings = []
-    if confidence < .8:
+    if confidence < (.8 if short else .6):
+        warnings.append(
+            f'Low alignment confidence ({confidence:.3f}). Review the reference and score alignment before use.'
+        )
+    elif confidence < .8:
         warnings.append('Low alignment confidence. Review the reference and score before use.')
     if score_coverage is not None and score_coverage < .35:
         warnings.append(f'Low score coverage ({score_coverage:.1%}). Review the matched score regions before use.')
@@ -229,8 +231,8 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
     """
     source, output = Path(score_path).resolve(), Path(output_path).resolve()
     receipt = Path(receipt_path or output.with_name('injection_receipt.json')).resolve()
-    if output.exists() or receipt in (source, output) or source == output:
-        raise ValueError('Choose a new score path and a distinct receipt')
+    if receipt in (source, output) or source == output:
+        raise ValueError('Choose an output score path distinct from the source and receipt')
     if not 0 < strength <= 1:
         raise ValueError('Expected a positive strength up to one')
     density_settings({'expression_density': expression_density})
@@ -256,15 +258,18 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
     if not sources or not lanes:
         raise ValueError('A singing track and a reference vocal are required')
     options = _normalize_expression_options(expression_options)
-    ops, reports, alignments, used, written = [], [], [], set(), set()
+    ops, reports, alignments, used, written, extra_warnings = [], [], [], set(), set(), []
     caps = inspect_project_capabilities(snapshot.data, fmt, sv2_native=snapshot.score.geometry[1].sv2 if fmt == 'svp' else None)
     wanted = requested_expression(options)
     for voice, path in sorted(sources.items(), key=lambda pair: pair[0] != 'lead'):
         midi, step = _pitch(Path(path), pitch_provider)
         available = [lane for lane in lanes if lane.id not in used]
         if not available:
+            if voice != 'lead' and alignments:
+                extra_warnings.append('工程中只有 1 条演唱轨，已跳过和声注入并保留主唱曲线注入结果。')
+                continue
             from vwa.app.i18n import tr
-            raise ValueError(tr('工程中没有第二条演唱轨，请关闭和声注入。'))
+            raise ValueError(tr('工程中没有可用的演唱轨。'))
         preferred = [lane for lane in available if matching._part_bucket(lane.name) in
                      (('lead',) if voice in ('vocals', 'lead') else ('high', 'low', 'harmony'))]
         candidates = [(lane, _alignment(midi, step, lane)) for lane in preferred or available]
@@ -368,20 +373,27 @@ def inject_reference_vocal_to_score(score_path, audio_path=None, output_path=Non
         if _signature(checked.score.to_editable_score()) != original or file_hash(source) != snapshot.sha256:
             raise ValueError('Score verification failed')
         report = {**alignments[0], 'tracks': alignments, 'phrase_alignments': reports,
-                  'warnings': sorted({w for track in alignments for w in track['warnings']}),
+                  'warnings': sorted({*extra_warnings, *(w for track in alignments for w in track['warnings'])}),
                   'capability_negotiation': negotiate_expression(wanted, caps, written=written),
                   'pitch_written': 'pitch' in written, 'notes_preserved_exact': True, 'source_score_sha256': snapshot.sha256,
                   'output_score_sha256': checked.sha256, 'curve_operations': len(ops)}
-        return _publish_injection(pending, output, receipt, report, auto_harmony_mode)
+        return _publish_injection(pending, output, receipt, report, auto_harmony_mode, source=source)
 
 
-def _publish_injection(pending, output, receipt, report, mode):
+def _publish_injection(pending, output, receipt, report, mode, *, source=None):
+    from vwa.app.common import preserve_changed_file
+
+    if source is not None and Path(output).resolve() == Path(source).resolve():
+        raise ValueError('Output score path must not overwrite the source score')
     if mode != 'none':
         from vwa.tuning.harmony_native import apply_auto_harmony
         report.update(apply_auto_harmony(pending, mode))
         report.update(injection_sha256=report['output_score_sha256'], output_score_sha256=file_hash(pending))
-    if not publish_without_overwrite(pending, output):
-        raise FileExistsError(output)
+    if Path(output).is_file():
+        preserved = preserve_changed_file(Path(output).parent, Path(output), None, file_hash(pending))
+        if preserved:
+            report['preserved_copy'] = preserved
+    replace_file(pending, output)
     atomic_json(receipt, report)
     return report
 
@@ -412,8 +424,10 @@ def inject_prepared_vocals(job, request, *, cancel, progress):
 
     spec = request['injection']
     source = Path(spec['score_path'])
-    if file_hash(source) != spec['source_sha256']:
-        raise ValueError(tr('原工程已更改，请重新选择工程。'))
+    if not source.is_file():
+        raise FileNotFoundError(tr('找不到原工程文件，请重新选择工程。'))
+    if spec.get('source_sha256') and file_hash(source) != spec['source_sha256']:
+        print('提示：原工程在创建任务后有过修改，将基于当前磁盘版本继续注入。', flush=True)
     output, receipt = (job / name for name in requirements('exports', request))
     voice = 'vocals' if request['voice_mode'] == 'single' else 'lead'
     sources = {'lead': job / 'audio' / (voice + '.wav')}
@@ -423,10 +437,16 @@ def inject_prepared_vocals(job, request, *, cancel, progress):
     mode = request.get('auto_harmony_mode', 'none')
     folder = job / 'temp/injection'
     base, metadata = folder / output.name, folder / receipt.name
-    if metadata.is_file():
+    if metadata.is_file() and base.is_file():
         report = json.loads(metadata.read_bytes())
-        if report['source_score_sha256'] != spec['source_sha256'] or file_hash(base) != report['output_score_sha256']:
-            raise ValueError('Cached injection changed')
+        if report['source_score_sha256'] != file_hash(source) or file_hash(base) != report['output_score_sha256']:
+            report = inject_reference_vocal_to_score(
+                source, output_path=base if mode != 'none' else output,
+                receipt_path=metadata if mode != 'none' else receipt, voice_sources=sources,
+                strength=spec['strength'], expression_options=spec['options'], expression_density=spec['density'],
+                pitch_provider=lambda path: infer_pitch(path, cancel, progress))
+            if mode == 'none':
+                return
     else:
         report = inject_reference_vocal_to_score(
             source, output_path=base if mode != 'none' else output,
@@ -440,4 +460,4 @@ def inject_prepared_vocals(job, request, *, cancel, progress):
         pending = Path(scratch) / output.name
         copyfile(base, pending)
         cancel()
-        _publish_injection(pending, output, receipt, report, mode)
+        _publish_injection(pending, output, receipt, report, mode, source=source)

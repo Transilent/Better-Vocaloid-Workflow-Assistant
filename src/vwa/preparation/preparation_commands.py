@@ -18,6 +18,7 @@ from vwa.preparation.preparation_languages import (
 )
 
 
+_MAX_CPU_THREADS = max(64, os.cpu_count() or 64)
 _STEMS = ('lead', 'backing', 'instrumental')
 _CHOICES = {
     'preparation_mode': ('transcribe', 'inject'),
@@ -309,8 +310,9 @@ class PreparationDraft:
             if value != 'auto' and (type(value) is not int or value < 0):
                 raise ValueError('DirectML 显卡选择无效。')
         elif name == 'cpu_threads':
-            if type(value) is not int or not 0 <= value <= 64:
-                raise ValueError('CPU 线程数应为自动或 1–64。')
+            if type(value) is not int or value < 0:
+                raise ValueError(f'CPU 线程数应为自动或 1–{_MAX_CPU_THREADS}。')
+            value = min(value, _MAX_CPU_THREADS)
         else:
             raise ValueError('未知的准备选项。')
         if name == 'voice_mode':
@@ -515,8 +517,13 @@ def restore_draft_settings(draft):
         return draft
 
 
+_STEM_AUDIO_EXTS = frozenset({
+    '.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg', '.aif', '.aiff', '.opus',
+})
+
+
 def validate_imported_stems(draft):
-    """Require a lead WAV and validate each optional/extra stem before creating a job."""
+    """Require a lead stem audio file and validate each optional/extra stem before creating a job."""
     if draft.voice_mode != 'import':
         return {}
     from vwa.analysis.voice_roles import EXTRA_VOICE_RE, imported_vocal_keys
@@ -533,22 +540,26 @@ def validate_imported_stems(draft):
         raw = values.get(key) if isinstance(values, dict) else None
         if not isinstance(raw, str) or not raw.strip():
             if key == 'lead':
-                raise ValueError('请先选择人声干声 WAV。')
+                raise ValueError('请先选择人声干声音频。')
             continue
         label = labels.get(key, f"额外干声 {key.split('_', 1)[1]}" if key.startswith('vocal_') else str(key))
         path = app_path(raw)
-        if path.suffix.casefold() != '.wav':
-            raise ValueError(label + '分轨须为 WAV 文件。')
+        if path.suffix.casefold() not in _STEM_AUDIO_EXTS:
+            raise ValueError(label + '分轨格式不受支持，请选择 WAV/FLAC/MP3/M4A/AAC/OGG/AIFF/OPUS 音频文件。')
         try:
             if not path.is_file() or path.stat().st_size == 0:
                 raise OSError
+        except OSError as error:
+            raise ValueError(label + '分轨文件不存在或为空。') from error
+        try:
             import soundfile as sf
             info = sf.info(str(path))
-        except (ImportError, OSError, RuntimeError, ValueError) as error:
-            raise ValueError(label + '分轨不是可读取的完整 WAV 文件。') from error
-        if (str(info.format).upper() != 'WAV' or info.frames <= 0
-                or info.channels not in (1, 2) or info.samplerate <= 0):
-            raise ValueError(label + '分轨不是可用的单/双声道 WAV 文件。')
+            if info.frames <= 0 or info.channels < 1 or info.samplerate <= 0:
+                raise ValueError(label + '分轨不是有效的音频文件。')
+        except (ImportError, OSError, RuntimeError):
+            # Container formats like .m4a/.aac/.opus are decoded via FFmpeg in the separation stage.
+            if path.suffix.casefold() == '.wav':
+                raise ValueError(label + '分轨不是可读取的完整 WAV 文件。')
         paths[key] = path
     if len(set(paths.values())) != len(paths):
         raise ValueError('请选择不同的分轨文件。')
@@ -624,8 +635,8 @@ def apply_recommendation(draft, changes):
 def configured_hardware(draft, hardware):
     """Use global settings for devices that the current draft has not explicitly selected."""
     threads = hardware.get('cpu_threads', 0)
-    if type(threads) is int and 0 <= threads <= 64:
-        draft = draft.edit('cpu_threads', threads)
+    if type(threads) is int and threads >= 0:
+        draft = draft.edit('cpu_threads', min(threads, _MAX_CPU_THREADS))
     accelerator = hardware.get('gpu_backend', 'auto')
     for name, choices in (('separation_device', ('cpu', 'dml')), ('midi_device', ('cpu', 'dml')),
                           ('roformer_device', ('cpu', 'cuda', 'webgpu'))):
@@ -689,7 +700,8 @@ def _job_arguments(draft):
     if (options['reference_mode'] == 'netease' and data['target'] != 'separation'
             and options['recognize_lyrics'] and
             (not (draft.lyric_reference or {}).get('origin', {}).get('provider') == 'netease' or not data['lyrics'].strip())):
-        raise ValueError('请先获取网易云歌词，或切换为本地填写。')
+        # Gracefully fall back to local / ASR mode instead of blocking job creation.
+        options['reference_mode'] = 'local'
     execution = workflow.execution_options(options, midi_enabled=data['target'] != 'separation')
     if injection:
         execution.update(injection=injection, audio_formats=['wav'], wav_bit_depth='float32', audio_export_enabled=True,

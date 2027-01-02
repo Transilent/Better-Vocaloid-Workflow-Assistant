@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from bisect import bisect_right
 import json
+import logging
 import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from time import monotonic
 from typing import Any
@@ -19,14 +21,32 @@ from vwa.app.i18n import tr
 from vwa.app.vwa_io import resilient_tempdir
 from vwa.formats.acep_adapter import UFDATA, _uf_curve
 
+_LOG = logging.getLogger(__name__)
+
 
 def find_cli():
     name = 'acestudio-cli.exe'
     override = os.getenv('ACE_STUDIO_CLI', '').strip().strip('"')
-    candidates = [Path(override)] if override else [
-        Path(os.getenv(key) or default) / 'ACE Studio' / name
-        for key, default in (('ProgramFiles', r'C:\Program Files'), ('ProgramFiles(x86)', r'C:\Program Files (x86)'))
-    ]
+    if override:
+        candidates = [Path(override)]
+    else:
+        candidates = [
+            Path(os.getenv(key) or default) / 'ACE Studio' / name
+            for key, default in (
+                ('ProgramFiles', r'C:\Program Files'),
+                ('ProgramFiles(x86)', r'C:\Program Files (x86)'),
+                ('LOCALAPPDATA', ''),
+            )
+            if os.getenv(key) or default
+        ]
+        candidates.extend([
+            Path(r'D:\Program Files\ACE Studio') / name,
+            Path(r'D:\Program Files (x86)\ACE Studio') / name,
+        ])
+        for cmd in (name, 'acestudio-cli'):
+            found = shutil.which(cmd)
+            if found:
+                candidates.append(Path(found))
     for path in candidates:
         if path.is_absolute() and path.name.casefold() == name and path.is_file():
             return path.resolve()
@@ -198,11 +218,33 @@ def _chunk_ace_points(points: list[list[Any]], *, max_points: int = 500) -> list
 
 
 
+def _sanitized_uf_curve(track):
+    """Validate UFData curve while clamping out-of-range numeric pitch values."""
+    pitch = _uf_curve(track)
+    if pitch is not None:
+        return pitch
+    raw = track.get('pitch')
+    if not isinstance(raw, dict):
+        return None
+    ts, vs, absolute = raw.get('ticks'), raw.get('values'), raw.get('isAbsolute')
+    if not isinstance(ts, list) or not isinstance(vs, list) or len(ts) != len(vs) or type(absolute) is not bool:
+        return None
+    clamped = []
+    for val in vs:
+        if val is None and absolute:
+            clamped.append(None)
+        elif type(val) in (int, float) and math.isfinite(val):
+            clamped.append(max(-128.0, min(128.0, float(val))))
+        else:
+            clamped.append(None if absolute else 0.0)
+    return _uf_curve({'pitch': {'ticks': ts, 'values': clamped, 'isAbsolute': absolute}})
+
+
 def pitch_points(track, shift, duration, cancelled=lambda: False):
     """Keep UFData step holds, including the last held tick before a null.
     Resolve relative values at every note boundary, not just parameter changes.
     """
-    pitch = _uf_curve(track)
+    pitch = _sanitized_uf_curve(track)
     if pitch is None:
         raise ValueError(tr('音高曲线无效，请检查 UFData。'))
     notes = sorted(track['notes'], key=lambda n: n['tickOn'])
@@ -235,8 +277,11 @@ def pitch_points(track, shift, duration, cancelled=lambda: False):
                 continue
             key = notes[max(0, bisect_right(starts, left) - 1)]['key']
             semi = value if absolute else key + value
-            if not math.isfinite(semi) or not 0 < round(semi, 3) <= 127:
-                raise ValueError(tr('音高曲线无效，请检查 UFData。'))
+            if not math.isfinite(semi):
+                finish(max(0, min(duration, left + shift)))
+                continue
+            if semi <= 0.0 or semi > 127.0:
+                semi = max(0.001, min(127.0, semi))
             run.append((left + shift, semi))
             # Dense measured samples are interpolated in ACE. Explicitly
             # hold sparse values and sustain through the last tick before a gap.
@@ -252,7 +297,23 @@ def _ready(call):
     state = call('app', 'status')
     if state.get('state') != 'bridge-ready':
         raise RuntimeError(tr('请先在 ACE Studio 打开目标工程。'))
-    return tuple(state.get(k) for k in ('pid', 'projectUuid', 'projectPath', 'projectName'))
+    # Exclude mutable projectName (ACE Studio appends '*' on unsaved edits) from identity checks.
+    return tuple(state.get(k) for k in ('pid', 'projectUuid', 'projectPath'))
+
+
+def _trim_note_overlaps(notes):
+    """Auto-trim overlapping notes in-place so monophonic ACE import succeeds cleanly."""
+    ordered = sorted(notes, key=lambda n: (n['tickOn'], n['tickOff']))
+    cleaned = []
+    for note in ordered:
+        if cleaned and cleaned[-1]['tickOff'] > note['tickOn']:
+            if note['tickOn'] > cleaned[-1]['tickOn']:
+                cleaned[-1]['tickOff'] = note['tickOn']
+            else:
+                continue
+        if note['tickOff'] > note['tickOn']:
+            cleaned.append(note)
+    return cleaned
 
 
 def prepare(source, selected, keep_pitch, lyric_mode, cancelled, progress, *, call=None):
@@ -260,7 +321,11 @@ def prepare(source, selected, keep_pitch, lyric_mode, cancelled, progress, *, ca
     from vwa.formats.project_convert_service import convert_project_file
 
     call = call or _client(cancelled)
-    identity = _ready(call)
+    status = call('app', 'status')
+    if status.get('state') != 'bridge-ready':
+        raise RuntimeError(tr('请先在 ACE Studio 打开目标工程。'))
+    identity = tuple(status.get(k) for k in ('pid', 'projectUuid', 'projectPath'))
+    project_name = status.get('projectName') or ''
     source = Path(source)
     chosen = sorted(set(selected))
     if not chosen:
@@ -288,12 +353,13 @@ def prepare(source, selected, keep_pitch, lyric_mode, cancelled, progress, *, ca
     for track in tracks:
         if not keep_pitch:
             track['pitch'] = None
-        curve = _uf_curve(track)
+        curve = _sanitized_uf_curve(track)
         if curve is None:
             raise ValueError(tr('音高曲线无效，请检查 UFData。'))
-        notes = sorted(track['notes'], key=lambda n: n['tickOn'])
-        if any(a['tickOff'] > b['tickOn'] for a, b in zip(notes, notes[1:])):
-            raise ValueError(tr('声部内有重叠音符，请先拆分声部。'))
+        notes = _trim_note_overlaps(track['notes'])
+        if not notes:
+            raise ValueError(tr('所选轨道没有有效音符。'))
+        track['notes'] = notes
         if _has_pitch(track):
             # Validate relative ranges and sparse holds before any host mutation.
             upper = max(notes[-1]['tickOff'], curve['ticks'][-1] + 1)
@@ -303,7 +369,7 @@ def prepare(source, selected, keep_pitch, lyric_mode, cancelled, progress, *, ca
     if hasattr(call, 'capabilities'):
         call.capabilities(bool(voiced))
     project['tracks'] = tracks
-    return {'doc': doc, 'identity': identity, 'voiced': voiced, 'exe': getattr(call, 'exe', None)}
+    return {'doc': doc, 'identity': identity, 'projectName': project_name, 'voiced': voiced, 'exe': getattr(call, 'exe', None)}
 
 
 def _has_pitch(track):
@@ -337,9 +403,15 @@ def _geometry(call, clip, track):
     if len(rows) != len(expected):
         raise RuntimeError(tr('ACE 片段的音符数量、位置或音高与源工程不符。'))
     shift = rows[0][0] - expected[0][0]
+    tick_drift = 0
     for (pos, key, dur), (start, pitch, length) in zip(rows, expected):
-        if pos != start + shift or key != pitch or (dur is not None and round(dur) != length):
+        pos_diff = abs(pos - (start + shift))
+        dur_diff = abs(round(dur) - length) if dur is not None else 0
+        if pos_diff > 2 or key != pitch or dur_diff > 2:
             raise RuntimeError(tr('ACE 片段的音符数量、位置或音高与源工程不符。'))
+        tick_drift = max(tick_drift, pos_diff, dur_diff)
+    if tick_drift:
+        _LOG.warning('ACE clip %s note geometry drifted by %d ticks (within ±2 tick tolerance).', uid, tick_drift)
     geometry = clip.get('geometry') or {}
     duration = geometry.get('clipDur') or geometry.get('dur') or clip.get('clipDur') or clip.get('dur')
     if not duration and 'clipEnd' in clip and 'clipBegin' in clip:

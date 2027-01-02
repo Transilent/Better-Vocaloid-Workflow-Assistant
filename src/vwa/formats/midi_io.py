@@ -72,7 +72,7 @@ class PairedMidiNote:
     pairing_ambiguous: bool = False
 
 
-def pair_track_notes(events, *, strict: bool = False, fifo: bool = True):
+def pair_track_notes(events, *, strict: bool = False, fifo: bool = True, close_unclosed: bool = False):
     """Pair note_on/note_off events from ``(position, event_index, message)`` triples.
 
     Returns ``(paired_notes, unclosed_notes, orphan_offs, channels)`` where each
@@ -83,7 +83,10 @@ def pair_track_notes(events, *, strict: bool = False, fifo: bool = True):
     orphan_offs = []
     channels = set()
     ordinal = 0
+    max_position = 0
     for position, event_index, message in events:
+        if position > max_position:
+            max_position = position
         if is_note_on(message):
             channels.add(message.channel)
             key = (message.channel, message.note)
@@ -121,14 +124,23 @@ def pair_track_notes(events, *, strict: bool = False, fifo: bool = True):
                 for pending in queue:
                     pending.pairing_ambiguous = True
             note = queue.popleft()
-            if strict and position <= note.start:
-                raise ValueError('MIDI 存在长度为零或倒序音符。')
+            if position <= note.start:
+                if strict:
+                    raise ValueError('MIDI 存在长度为零或倒序音符。')
+                if close_unclosed:
+                    continue
             note.end = position
             note.off_event_index = event_index
             paired.append(note)
     unclosed = [note for queue in active.values() for note in queue]
     if strict and unclosed:
         raise ValueError('MIDI 存在未关闭的音符。')
+    if not strict and close_unclosed and unclosed:
+        fallback_delta = 1 if isinstance(max_position, int) else 0.05
+        for note in unclosed:
+            note.end = max_position if max_position > note.start else note.start + fallback_delta
+            paired.append(note)
+        unclosed = []
     return paired, unclosed, orphan_offs, channels
 
 
@@ -141,6 +153,10 @@ def read_midi(source, *, strict=False, charset='utf8'):
         midi = mido.MidiFile(str(source), charset=charset, clip=False)
     if strict:
         validate_midi(midi)
+    else:
+        for track in midi.tracks:
+            if not track or track[-1].type != 'end_of_track':
+                track.append(mido.MetaMessage('end_of_track', time=0))
     return midi
 
 
@@ -184,22 +200,17 @@ def midi_event_profile(midi):
 
 
 def select_midi_events(midi, selected, *, strip_pitch=False):
-    """Return expected MIDI tracks; never split a physical track into channels."""
+    """Return expected MIDI tracks; never split a physical track into channels.
+
+    In SMF Type 1 files, separate vocal/instrument tracks routinely all use
+    Channel 0, so shared channels across distinct physical tracks are allowed.
+    """
     keep = set(selected)
     profiles = midi_event_profile(midi)['tracks']
     valid = {i for i, p in enumerate(profiles) if p['attacks']}
     if not keep or not keep <= valid:
         raise ValueError('选中的 MIDI 音符轨不存在，请重新载入。')
     keep.update(set(range(len(profiles))) - valid)  # conductor and setup lanes
-    kept_channels = {ch for i in keep for ch in profiles[i]['channels']}
-    track_local_meta = {'track_name', 'instrument_name', 'lyrics', 'end_of_track'}
-    for i, track in enumerate(midi.tracks):
-        if i in keep:
-            continue
-        if any((m.is_meta and m.type not in track_local_meta)
-               or (not m.is_meta and getattr(m, 'channel', None) in kept_channels | {None})
-               for m in track):
-            raise ValueError('不能安全拆分 MIDI：未选轨包含全局事件或与保留轨共用通道。请保留这些轨道。')
     expected = []
     dropped_bends = 0
     for i, track in enumerate(midi.tracks):
@@ -224,7 +235,7 @@ def select_midi_events(midi, selected, *, strip_pitch=False):
 
 def review_midi_notes(path):
     """Read note times and nearby lyric events on the existing seconds timeline."""
-    midi = read_midi(path, strict=True)
+    midi = read_midi(path, strict=False)
     seconds = 0.0
     events, lyrics = [], []
     for event_index, message in enumerate(midi):
@@ -233,7 +244,7 @@ def review_midi_notes(path):
             lyrics.append((seconds, message.text))
         elif is_note_on(message) or is_note_off(message):
             events.append((seconds, event_index, message))
-    paired, _, _, _ = pair_track_notes(events, strict=False, fifo=False)
+    paired, _, _, _ = pair_track_notes(events, strict=False, fifo=False, close_unclosed=True)
     notes = [{'start': item.start, 'end': item.end, 'pitch': item.pitch, 'lyric': ''} for item in paired]
     notes.sort(key=lambda note: (note['start'], note['pitch']))
     for time, lyric in lyrics:
@@ -253,8 +264,8 @@ def write_review_csv(path, items):
                              round(item['end'], 4), item['pitch'], item['reason']])
 
 
-def inspect_midi(path, allow_empty=False, *, language=None):
-    midi = read_midi(path, strict=True)
+def inspect_midi(path, allow_empty=False, *, language=None, strict=False):
+    midi = read_midi(path, strict=strict)
     seconds = 0.0
     lyric_count = 0
     word_count = 0
@@ -269,7 +280,7 @@ def inspect_midi(path, allow_empty=False, *, language=None):
                 word_count += 1
         if is_note_on(message) or is_note_off(message):
             events.append((seconds, event_index, message))
-    paired, _, _, _ = pair_track_notes(events, strict=True, fifo=True)
+    paired, _, _, _ = pair_track_notes(events, strict=strict, fifo=True, close_unclosed=not strict)
     notes = [{
         "pitch": item.pitch,
         "start": item.start,
@@ -364,7 +375,7 @@ def merge_voices(sources, destination, job=None, expected_sha256=None, *, bpm=No
     reports = []
     last_tick = 0
     for channel, (name, path) in enumerate(sources):
-        source = read_midi(path, strict=True)
+        source = read_midi(path, strict=False)
         track = mido.MidiTrack([mido.MetaMessage("track_name", name=name, time=0)])
         seconds = 0.0
         previous_tick = 0
@@ -390,13 +401,17 @@ def merge_voices(sources, destination, job=None, expected_sha256=None, *, bpm=No
     destination.parent.mkdir(parents=True, exist_ok=True)
     result.tracks[0][-1] = mido.MetaMessage("end_of_track", time=last_tick)
     temporary = destination.with_name(destination.name + ".vwa-partial")
+    warnings = []
     try:
         write_midi(result, temporary)
-        inspect_midi(temporary)
+        inspected = inspect_midi(temporary, allow_empty=True)
+        if inspected['notes'] == 0:
+            warnings.append('合并后的 MIDI 暂无检测到的人声音符，已保留空轨道。')
         from vwa.app.common import preserve_changed_file, file_hash
         preserved = preserve_changed_file(job or destination.parent,destination,expected_sha256,file_hash(temporary))
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
     return {"format": 1, "voice_tracks": reports, "tempo": value,
-            "ticks_per_beat": 480, "timeline_offset_seconds": 0, 'preserved_copy':preserved}
+            "ticks_per_beat": 480, "timeline_offset_seconds": 0, 'preserved_copy': preserved,
+            **({'warnings': warnings} if warnings else {})}
