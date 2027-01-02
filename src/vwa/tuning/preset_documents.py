@@ -63,7 +63,8 @@ _PREPARATION_REFERENCE_KEYS = (
 )
 _PREPARATION_EXPRESSION_KEYS = ('expression_tier', 'dynamics_strength', *REFERENCE_DETAIL_DEFAULTS)
 PREPARATION_KEYS = (
-    'language', 'recognize_lyrics', 'zh_lyric_mode', 'voice_mode', 'midi_steps',
+    'language', 'recognize_lyrics', 'zh_lyric_mode', 'ja_lyric_mode', 'voice_mode', 'midi_steps',
+    'midi_quantize_grid', 'midi_quantize_mode', 'midi_quantize_simplicity',
     'midi_backend', 'alignment_engine', 'project_formats', 'audio_formats',
     'project_export_enabled', 'audio_export_enabled', 'export_pitch',
     'include_instrumental', 'separation_flow', 'reference_mode', 'subtitles_mode',
@@ -125,9 +126,13 @@ _GRAPH = _object({
 })
 _PREPARATION_OPTIONS = _object({
     'language': _enum(*LANGUAGES), 'recognize_lyrics': _BOOL,
-    'zh_lyric_mode': _enum('hanzi', 'pinyin'), 'voice_mode': _enum('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
+    'zh_lyric_mode': _enum('hanzi', 'pinyin'), 'ja_lyric_mode': _enum('romaji', 'kana'),
+    'voice_mode': _enum('single', 'dual', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
     'single_separator': _enum('dual', 'roformer', 'roformer_onnx', 'duality'),
     'midi_steps': _enum(8, 16, 32), 'midi_backend': _enum('v1', 'v2'),
+    'midi_quantize_grid': _enum('off', '1/4', '1/8', '1/16', '1/32', '1/64'),
+    'midi_quantize_mode': _enum('smart', 'simple'),
+    'midi_quantize_simplicity': _number(0, 6),
     'alignment_engine': _enum('hfa', 'tifa'),
     'project_formats': _array(_enum(*PROJECT_FORMATS), 0, len(PROJECT_FORMATS), unique=True),
     'audio_formats': _array(_enum('wav', 'flac', 'mp3', 'ogg'), 0, 4, unique=True),
@@ -141,7 +146,10 @@ _PREPARATION_OPTIONS = _object({
     **dict.fromkeys(REFERENCE_DETAIL_DEFAULTS, _BOOL),
     'separation_flow': _enum('cascade', 'independent'),
     'reference_mode': _enum('local', 'netease'), 'subtitles_mode': _enum('midi', 'netease'),
-}, (key for key in PREPARATION_KEYS if key not in (*_PREPARATION_EXPRESSION_KEYS, 'export_pitch', 'auto_harmony_mode', 'wav_bit_depth')))
+}, (key for key in PREPARATION_KEYS if key not in (
+    *_PREPARATION_EXPRESSION_KEYS, 'export_pitch', 'auto_harmony_mode', 'wav_bit_depth',
+    'ja_lyric_mode', 'midi_quantize_grid', 'midi_quantize_mode', 'midi_quantize_simplicity',
+)))
 _BAND = _object({'type': _enum('highpass', 'lowshelf', 'bell', 'highshelf'),
                  'freq_hz': _number(10, 20000), 'gain_db': _number(-24, 24),
                  'q': _number(.1, 18), 'enabled': _BOOL})

@@ -850,6 +850,44 @@ Item {
                 }
             }
             UiG2Rect {
+                objectName: "tuningToneRescueBar"
+                visible: (page.reviewProgress.toneRescueCount || 0) > 0
+                Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                Layout.preferredHeight: toneRescueCol.implicitHeight + 12
+                radius: VwaTheme.radiusSm
+                fillColor: page.theme.bgRaised
+                borderWidth: 1
+                borderColor: page.theme.glassBorder
+                ColumnLayout {
+                    id: toneRescueCol
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.margins: 6; spacing: 6
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 6
+                        DawControls.Small {
+                            text: page.t("救字力度")
+                            color: page.theme.text
+                        }
+                        UiSegmentedControl {
+                            objectName: "tuningToneRescueIntensity"
+                            Layout.fillWidth: true
+                            theme: page.theme
+                            labels: [page.t("轻"), page.t("标准"), page.t("强")]
+                            currentIndex: Math.max(0, ["light", "standard", "strong"].indexOf(page.controller.toneRescueIntensity || "standard"))
+                            onActivated: index => page.controller.setToneRescueIntensity(["light", "standard", "strong"][index] || "standard")
+                        }
+                    }
+                    DawControls.Button {
+                        objectName: "tuningBatchToneRescue"
+                        Layout.fillWidth: true
+                        primary: true
+                        enabled: !page.view.busy
+                        text: page.t("一键曲线救字（{0}）").replace("{0}", page.reviewProgress.toneRescueCount || 0)
+                        onClicked: page.controller.rescueAllToneClashes(page.controller.toneRescueIntensity || "standard")
+                    }
+                }
+            }
+            UiG2Rect {
                 visible: !!page.controller.reviewNotice
                 Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
                 Layout.preferredHeight: reviewNoticeCaption.implicitHeight + 10
@@ -901,6 +939,69 @@ Item {
                                 id: secondaryItems
                                 model: page.reviewOpen ? page.reviewItems.filter(row => row.tier === "secondary") : []
                                 delegate: ReviewCard {}
+                            }
+                        }
+                        Section {
+                            id: scoreAuditSection
+                            objectName: "tuningScoreAuditSection"
+                            readonly property var audit: page.controller.scoreAudit || ({})
+                            readonly property var auditFindings: audit.findings || []
+                            title: page.t("工程结构体检")
+                            expanded: !!scoreAuditSection.audit.scanned
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                DawControls.Button {
+                                    objectName: "tuningRunScoreAudit"
+                                    Layout.fillWidth: true
+                                    quiet: !scoreAuditSection.audit.scanned
+                                    enabled: page.hasProject && !page.view.busy
+                                    text: page.t("扫描工程结构")
+                                    onClicked: page.controller.runScoreAudit()
+                                }
+                                DawControls.Tool {
+                                    objectName: "tuningCleanMicroNotes"
+                                    visible: Number(scoreAuditSection.audit.cleanableMicroCount || 0) > 0
+                                    enabled: !page.view.busy
+                                    text: page.t("清理空碎音（{0}）").replace("{0}", Number(scoreAuditSection.audit.cleanableMicroCount || 0))
+                                    onClicked: page.controller.applyScoreAuditFix("clean_micro_notes")
+                                }
+                            }
+                            Flow {
+                                visible: !!scoreAuditSection.audit.scanned
+                                Layout.fillWidth: true; spacing: 4
+                                UiBadge {
+                                    theme: page.theme
+                                    visible: !!scoreAuditSection.audit.estimatedKey
+                                    text: page.t("估算调性 ") + String(scoreAuditSection.audit.estimatedKey || "")
+                                }
+                                UiBadge {
+                                    theme: page.theme
+                                    text: Number(scoreAuditSection.audit.totalFindings || 0) > 0
+                                        ? page.t("发现 {0} 处结构提示").replace("{0}", Number(scoreAuditSection.audit.totalFindings || 0))
+                                        : page.t("工程结构健康")
+                                }
+                            }
+                            Repeater {
+                                model: scoreAuditSection.auditFindings
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    objectName: "tuningScoreAuditRow"
+                                    Layout.fillWidth: true; spacing: 4
+                                    DawControls.Tool {
+                                        Layout.fillWidth: true; leftAligned: true
+                                        enabled: !!modelData.canLocate
+                                        text: [modelData.timeText, modelData.label, modelData.reason].filter(Boolean).join(" · ")
+                                        onClicked: page.focusNote(modelData)
+                                    }
+                                    DawControls.Tool {
+                                        objectName: "tuningScoreAuditFix"
+                                        visible: !!modelData.canFix
+                                        enabled: !page.view.busy
+                                        primary: true
+                                        text: modelData.fixLabel || page.t("修复")
+                                        onClicked: page.controller.applyScoreAuditFix(modelData.findingId)
+                                    }
+                                }
                             }
                         }
                         Section {

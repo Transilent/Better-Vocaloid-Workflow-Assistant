@@ -74,6 +74,7 @@ Rectangle {
         if (workspaceTab) {
             arrangementLoader.active = true
             controller.setReviewPanelOpen(false)
+            quantizeOpen = false
             lyrics.close()
         }
     }
@@ -84,6 +85,7 @@ Rectangle {
     }
     property int laneChannel: 0
     property bool searchOpen: false
+    property bool quantizeOpen: false
     readonly property bool reviewOpen: controller.reviewPanelOpen
     readonly property var reviewProgress: controller.reviewProgress
     readonly property var reviewItems: controller.reviewItems
@@ -97,6 +99,7 @@ Rectangle {
     onVisibleChanged: {
         if (!visible) {
             if (lyrics) lyrics.close()
+            quantizeOpen = false
             if (draftDialog && draftDialog.visible) draftDialog.close()
             if (controller) controller.stopReviewAudio()
         }
@@ -188,12 +191,22 @@ Rectangle {
     function fileName(path) { return String(path || "").replace(/\\/g, "/").split("/").pop() }
     function search() {
         workspaceTab = 0
+        quantizeOpen = false
         searchOpen = true
         editor.searchField.forceActiveFocus()
         editor.searchField.selectAll()
     }
     function closeSearch() {
         searchOpen = false
+        roll.forceActiveFocus()
+    }
+    function openQuantize() {
+        workspaceTab = 0
+        searchOpen = false
+        quantizeOpen = true
+    }
+    function closeQuantize() {
+        quantizeOpen = false
         roll.forceActiveFocus()
     }
     function focusNote(row) {
@@ -273,6 +286,7 @@ Rectangle {
     Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
     Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject; onActivated: page.search() }
     Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.searchOpen && !lyrics.opened; onActivated: page.closeSearch() }
+    Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.quantizeOpen && !page.searchOpen && !lyrics.opened; onActivated: page.closeQuantize() }
     Shortcut { sequence: "Escape"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && lyrics.opened; onActivated: lyrics.close() }
 
     DawWorkspaceScaffold {
@@ -454,6 +468,7 @@ Rectangle {
     readonly property bool shortcutReady: page.visible && !page.textFocus
         && !VwaTheme.hasActiveOverlay && !lyrics.opened && !draftDialog.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
     Shortcut { sequence: "A"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
+    Shortcut { sequence: "Q"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.scoreEditable && !page.view.busy; onActivated: page.quantizeOpen ? page.closeQuantize() : page.openQuantize() }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
     Shortcut { sequences: page.shortcut("tuning_redo", ["Ctrl+Y", "Ctrl+Shift+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && redoAction.enabled; onActivated: redoAction.trigger() }
     Shortcut { sequence: "Alt+Down"; enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.reviewOpen; onActivated: page.controller.stepReviewItem(1) }
@@ -467,6 +482,21 @@ Rectangle {
         sequence: "Ctrl+A"
         enabled: !VwaTheme.hasActiveModal && page.shortcutReady && page.hasProject
         onActivated: page.controller.selectAllNotes()
+    }
+    Shortcut {
+        sequence: "Ctrl+C"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.scoreEditable && !page.view.busy && roll.selectedNotes.length > 0
+        onActivated: page.controller.copyNotesAsCommonNote()
+    }
+    Shortcut {
+        sequence: "Ctrl+V"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.scoreEditable && !page.view.busy
+        onActivated: page.playhead >= 0 ? page.controller.pasteNotesFromCommonNoteAt(page.playhead) : page.controller.pasteNotesFromCommonNote()
+    }
+    Shortcut {
+        sequence: "Ctrl+D"
+        enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.scoreEditable && !page.view.busy && roll.selectedNotes.length > 0
+        onActivated: page.controller.duplicateSelectedNotes()
     }
     Shortcut {
         sequence: "Ctrl+0"

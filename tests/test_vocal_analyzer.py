@@ -76,7 +76,7 @@ class VocalAnalyzerTests(unittest.TestCase):
                 np.testing.assert_array_equal(result.midi_pitch, original.midi_pitch)
                 track = SimpleNamespace(id='lead', path=source, name='lead', check_source=lambda: None)
                 with (patch.object(analyzer, 'ROOT', root),
-                      patch('vwa.chorus.chorus_model_worker.model_batch', side_effect=AssertionError('Repeated F0 work'))):
+                      patch('vwa.app.model_batch.model_batch', side_effect=AssertionError('Repeated F0 work'))):
                     tuned = analyzer.infer_pitch(source, lambda: None, lambda _: None)
                     repaired = analyzer.estimate_many((track,), root, lambda: None, lambda *_: None)
                 np.testing.assert_array_equal(tuned.midi_pitch, original.midi_pitch)
@@ -153,7 +153,7 @@ class VocalAnalyzerTests(unittest.TestCase):
         clock = perf_counter()
         pitch = analyzer._estimate({source: 'Vocal pitch'}, root, lambda: None, lambda *_: None)[source]
         pitch_seconds = perf_counter() - clock
-        with patch('vwa.chorus.chorus_model_worker.model_batch',
+        with patch('vwa.app.model_batch.model_batch',
                    side_effect=AssertionError('Cached pitch should not need a worker')):
             cached = analyzer._estimate({source: 'Vocal pitch'}, root, lambda: None, lambda *_: None)[source]
         self.assertGreater(np.count_nonzero(pitch.voiced_mask), 100)

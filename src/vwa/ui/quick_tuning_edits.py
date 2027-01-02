@@ -283,12 +283,149 @@ class QuickTuningEditsMixin:
             self._record_edit()
             self._change_toast('表现力曲线', len(self._expression_gestures), len(gestures))
             self._expression_gestures = gestures
+            try:
+                self._studio_expression = workflow.studio_expression(after, snapshot.format, track)
+                self.studioCurvesChanged.emit()
+            except (OSError, ValueError):
+                pass
             self._dirty_draft(keep_style=True)
             return True
         except (OSError, ValueError) as error:
             self._studio_notice = tr(str(error))
             self.changed.emit()
             return False
+
+    @Slot(result=bool)
+    @Slot(float, result=bool)
+    @Slot(float, int, result=bool)
+    def decimateActivePitchCurve(self, tolerance_cents=8.0, max_points_per_note=12):
+        """Thin dense active-track pitch curves (manual strokes and/or native SVP pitchDelta) undoably."""
+        if not self.project or self._editing_blocked or self._active not in self.project.tracks:
+            return False
+        tol = float(tolerance_cents)
+        max_pts = int(max_points_per_note)
+        if not math.isfinite(tol) or tol < 0 or max_pts < 2:
+            self._error(ValueError('抽稀容差或每音符点数上限无效。'))
+            return False
+        from vwa.tuning.curve_fit import decimate_pairs
+
+        project = self.project
+        track_id = self._active
+        track_index = project.tracks[track_id]['index']
+        strokes_reduced = 0
+        new_strokes = list(project.pitch_strokes)
+        if new_strokes:
+            updated_strokes = []
+            for row in new_strokes:
+                note = project.notes.get(row['note_id'])
+                pts = row.get('points') or []
+                if note and note.get('trackId') == track_id and len(pts) >= 3:
+                    pairs = [(int(p[0]), float(p[1])) for p in pts]
+                    kept, _ = decimate_pairs(
+                        pairs,
+                        pairs[0][0],
+                        pairs[-1][0] + 1,
+                        'linear',
+                        {
+                            'channel': 'pitchDelta',
+                            'tolerance': tol,
+                            'max_points_per_note': max_pts,
+                            'enforce_budget': True,
+                        },
+                    )
+                    if 2 <= len(kept) < len(pairs):
+                        strokes_reduced += len(pairs) - len(kept)
+                        row = {**row, 'points': [[int(x), int(round(y))] for x, y in kept]}
+                updated_strokes.append(row)
+            new_strokes = updated_strokes
+
+        native_reduced = 0
+        new_edits = project.note_edits
+        native_preview = getattr(project, 'native_preview', None)
+        fmt = str((project.project or {}).get('format') or '')
+        editor = project.score_editor
+        if fmt == 'svp' and editor is not None and not self._editor_block():
+            from vwa.tuning.desktop_score import apply_native, pitch_lane
+            anchor_id = next(
+                (
+                    nid for nid, note in project.notes.items()
+                    if note.get('trackId') == track_id
+                    and nid in editor.targets
+                    and nid not in editor.shared_ids
+                    and nid not in editor.locked_ids
+                ),
+                None,
+            )
+            if anchor_id is not None:
+                lane = pitch_lane(project, anchor_id)
+                if lane is not None and len(lane[3]) >= 6:
+                    _clock, _offset, mode, raw = lane
+                    pairs = [(int(raw[i]), float(raw[i + 1])) for i in range(0, len(raw), 2)]
+                    target = editor.targets[anchor_id]
+                    group_path = target.path[:-2]
+                    note_spans = [
+                        (t.old['onset'], t.old['onset'] + t.old['duration'])
+                        for t in editor.targets.values()
+                        if t.track == track_index and t.path[:-2] == group_path
+                    ]
+                    fit_mode = mode if mode in ('linear', 'cosine', 'cubic') else 'linear'
+                    kept, _ = decimate_pairs(
+                        pairs,
+                        pairs[0][0],
+                        pairs[-1][0] + 1,
+                        fit_mode,
+                        {
+                            'channel': 'pitchDelta',
+                            'tolerance': tol,
+                            'max_points_per_note': max_pts,
+                            'note_spans': note_spans,
+                            'enforce_budget': True,
+                        },
+                    )
+                    if len(kept) < len(pairs):
+                        kept_times = {x for x, _ in kept}
+                        splices = []
+                        run_start = run_end = None
+                        for x, _ in pairs:
+                            if x not in kept_times:
+                                if run_start is None:
+                                    run_start = run_end = x
+                                else:
+                                    run_end = x
+                            elif run_start is not None:
+                                splices.append([run_start, run_end + 1, []])
+                                run_start = run_end = None
+                        if run_start is not None:
+                            splices.append([run_start, run_end + 1, []])
+                        if splices:
+                            native = deepcopy(project.note_patches.get(anchor_id, {}).get('native', {}))
+                            native.setdefault('splices', []).extend(splices)
+                            try:
+                                candidate_edits = editor.update(project.note_edits, anchor_id, {'native': native})
+                                candidate_native = apply_native(editor, project.snapshot.data, candidate_edits, review=False)
+                                new_edits = candidate_edits
+                                native_preview = candidate_native
+                                native_reduced = len(pairs) - len(kept)
+                            except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as error:
+                                if strokes_reduced == 0:
+                                    self._error(error)
+                                    return False
+
+        total_reduced = strokes_reduced + native_reduced
+        if total_reduced <= 0:
+            self._studio_notice = tr('当前音高曲线已足够简洁，无需抽稀。')
+            self.changed.emit()
+            return False
+
+        notice = tr('已稀疏化音高曲线（减少 {0} 个冗余控制点），可撤销。').replace('{0}', str(total_reduced))
+        updated = project.with_edits(new_edits, tuple(new_strokes) if strokes_reduced else project.pitch_strokes)
+        if native_reduced and native_preview is not None:
+            updated.native_preview = native_preview
+        self._record_edit()
+        self._studio_notice = notice
+        self._replace_edits(updated, self._regions, notice)
+        self.studioCurvesChanged.emit()
+        return True
 
     @Slot(str, str, 'QVariantList', result=bool)
     def editPitchStroke(self, identity, kind, samples):
@@ -732,17 +869,254 @@ class QuickTuningEditsMixin:
     def transposeSelectedNotes(self, semitones):
         if not self.project or self._editing_blocked or not self._selected_notes or not semitones:
             return False
-        primary = self._selected_notes[-1]
-        note = self.project.notes.get(primary)
-        if not note:
+        delta = int(semitones)
+        try:
+            self._ensure_preserve_for_edit()
+            if reason := self._score_block():
+                raise ValueError(reason)
+            editor = self.project.score_editor
+            changes = {}
+            skipped_locked = 0
+            audition_pitch = None
+            for nid in self._selected_notes:
+                note = self.project.notes.get(nid)
+                if not note or note.get('trackId') != self._active:
+                    continue
+                if (nid in editor.locked_ids
+                        or 'pitch' in editor.field_locks.get(nid, ())
+                        or note.get('pitchReason')):
+                    skipped_locked += 1
+                    continue
+                old_pitch = int(note['pitch'])
+                new_pitch = max(0, min(127, old_pitch + delta))
+                if new_pitch != old_pitch:
+                    changes[nid] = {'pitch': new_pitch}
+                    audition_pitch = new_pitch
+            if not changes:
+                if skipped_locked:
+                    self._studio_notice = tr('所选音符已锁定或受保护，未执行移调。')
+                    self.changed.emit()
+                return False
+            notice = (
+                tr('已移调 {0} 个音符（{1} 半音），可撤销。').replace('{0}', str(len(changes))).replace(
+                    '{1}', f'+{delta}' if delta > 0 else str(delta)
+                )
+                if len(changes) > 1 else '音符已更新，可撤销。'
+            )
+            ok = self._commit_notes(changes, notice, preserve_selection=True)
+            if ok and audition_pitch is not None:
+                self.playPianoNote(audition_pitch, True)
+            return ok
+        except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+            self._remember_edit_issue(self._selected_notes[-1], error)
+            self._error(error)
             return False
-        target_pitch = max(0, min(127, int(note['pitch']) + int(semitones)))
-        if target_pitch == note['pitch']:
+
+    @Slot(result=bool)
+    def duplicateSelectedNotes(self):
+        """Duplicate selected note(s) immediately after the selection end without overlap (undoable)."""
+        if not self.project or self._editing_blocked or not self._selected_notes:
             return False
-        ok = self.editNoteGeometry(primary, 'move', note['start'], target_pitch, False)
-        if ok:
-            self.playPianoNote(target_pitch, True)
-        return ok
+        try:
+            self._ensure_preserve_for_edit()
+            if reason := self._score_block():
+                raise ValueError(reason)
+            editor = self.project.score_editor
+            track_id = self._active
+            track_index = self.project.tracks[track_id]['index']
+            selected = sorted(
+                (self.project.notes[i] for i in self._selected_notes
+                 if i in self.project.notes and self.project.notes[i].get('trackId') == track_id),
+                key=lambda row: (row['start'], row['end'], row['id']),
+            )
+            if not selected:
+                return False
+            parts = [(pk, part) for (trk, pk), part in editor.parts.items() if trk == track_index]
+            if not parts:
+                raise ValueError('当前轨道没有可写入的片段。')
+            projected = editor.projected(list(self.project.note_edits))
+            row_by_id = {row['note_id']: row for row in projected.get('notes', ())}
+            first_row = row_by_id.get(selected[0]['id'])
+            chosen_key, chosen_part = parts[0]
+            if first_row:
+                pref_key = first_row.get('group_placement', 'main')
+                for pk, part in parts:
+                    if pk == pref_key:
+                        chosen_key, chosen_part = pk, part
+                        break
+            place, _, step, minimum, maximum, _ = chosen_part
+            min_global = (place.offset + minimum * step + step - 1) // step
+            max_global = (place.offset + maximum * step) // step
+
+            sel_spans = []
+            for note in selected:
+                r = row_by_id.get(note['id'])
+                if r is not None:
+                    onset_u = int(r['project_onset_tick']) // step
+                    dur_u = max(1, int(r['duration_tick']) // step)
+                else:
+                    onset_u = max(min_global, round(editor.clock.to_position(note['start']) / step))
+                    dur_u = max(1, round((editor.clock.to_position(note['end']) - editor.clock.to_position(note['start'])) / step))
+                sel_spans.append((note, onset_u, dur_u))
+
+            sel_start_u = min(onset_u for _, onset_u, _ in sel_spans)
+            sel_end_u = max(onset_u + dur_u for _, onset_u, dur_u in sel_spans)
+            block_len_u = max(1, sel_end_u - sel_start_u)
+
+            # Collect existing occupied intervals on this track after sel_end_u to avoid overlap.
+            occupied = sorted(
+                (int(r['project_onset_tick']) // step,
+                 (int(r['project_onset_tick']) + int(r['duration_tick'])) // step)
+                for r in projected.get('notes', ())
+                if r.get('track_index') == track_index
+            )
+            candidate_start = sel_end_u
+            for occ_start, occ_end in occupied:
+                if occ_end <= candidate_start:
+                    continue
+                if candidate_start + block_len_u <= occ_start:
+                    break
+                candidate_start = max(candidate_start, occ_end)
+
+            shift_u = candidate_start - sel_start_u
+            if candidate_start + block_len_u > max_global and editor.format not in ('ustx', 'vpr'):
+                raise ValueError('当前片段末尾没有足够空间复制音符。')
+
+            new_rows = []
+            new_ids = []
+            for note, onset_u, dur_u in sel_spans:
+                insert_id = 'ins_' + uuid4().hex[:16]
+                lyric = str(note.get('lyric') or '').strip() or self._default_insert_lyric()
+                row = {
+                    'op': 'insert',
+                    'insert_id': insert_id,
+                    'track_index': track_index,
+                    'onset': onset_u + shift_u,
+                    'duration': dur_u,
+                    'pitch': max(0, min(127, int(note['pitch']))),
+                    'lyric': lyric,
+                }
+                if chosen_key != 'main':
+                    row['part_key'] = str(chosen_key)
+                new_rows.append(row)
+                new_ids.append(insert_id)
+
+            edits = [*self.project.note_edits, *new_rows]
+            notice = (
+                tr('已复制 {0} 个音符副本，可撤销。').replace('{0}', str(len(new_ids)))
+                if len(new_ids) > 1 else '已复制音符副本，可撤销。'
+            )
+            return self._commit_structural_edits(edits, notice, selected=tuple(new_ids))
+        except (ValueError, KeyError, TypeError, StopIteration) as error:
+            self._error(error)
+            return False
+
+    def _effective_locked_notes(self):
+        native = getattr(self, '_native_locked_notes', frozenset())
+        locked = getattr(self, '_user_locked_notes', frozenset())
+        unlocked = getattr(self, '_user_unlocked_notes', frozenset())
+        return (native - unlocked) | locked
+
+    def _sync_note_locks(self):
+        if not self.project or not self.project.score_editor:
+            return
+        from vwa.tuning.tuning_score_edits import TIMING
+        editor = self.project.score_editor
+        effective = self._effective_locked_notes()
+        editor.locked_ids.clear()
+        editor.locked_ids.update(effective)
+        for nid, note in self.project.notes.items():
+            is_locked = nid in effective
+            note['locked'] = is_locked
+            if is_locked:
+                note['timingReason'] = TIMING
+                note['pitchReason'] = TIMING
+                note['lyricReason'] = TIMING
+            else:
+                caps = editor.capabilities(nid)
+                # If unlocked from a native lock, clear the lock reason cleanly.
+                if nid in getattr(self, '_user_unlocked_notes', frozenset()):
+                    note['timingReason'] = ''
+                    note['pitchReason'] = ''
+                    note['lyricReason'] = ''
+                else:
+                    note['timingReason'] = caps['timingReason']
+                    note['pitchReason'] = caps['pitchReason']
+                    note['lyricReason'] = caps['lyricReason']
+
+    @Slot(result=bool)
+    def toggleLockSelectedNotes(self):
+        """Toggle explicit lock on selected notes for SVP/USTX/ACEP (verified with ScoreEditEngine, undoable)."""
+        if not self.project or self._editing_blocked or not self._selected_notes:
+            return False
+        fmt = str((self.project.project or {}).get('format') or '')
+        if fmt not in ('svp', 'ustx', 'acep'):
+            self._studio_notice = tr('当前工程格式暂不支持音符锁定。')
+            self.changed.emit()
+            return False
+        if reason := self._editor_block():
+            self._error(ValueError(reason))
+            return False
+
+        target_ids = tuple(
+            nid for nid in self._selected_notes
+            if nid in self.project.notes and self.project.notes[nid].get('trackId') == self._active
+        )
+        if not target_ids:
+            return False
+
+        effective = self._effective_locked_notes()
+        target_locked = not all(nid in effective for nid in target_ids)
+
+        # Verify native set_lock support through ScoreEditEngine on native targets.
+        editor = self.project.score_editor
+        native_targets = [nid for nid in target_ids if nid in editor.targets and not nid.startswith('ins_')]
+        if native_targets:
+            from vwa.formats.edit_bindings import extract_editable_score
+            from vwa.tuning.edit_plan import EditOperation, EditPlan
+            from vwa.tuning.score_edit_engine import ScoreEditEngine
+            base_data = getattr(self.project, 'native_preview', self.project.snapshot.data)
+            score_ir = extract_editable_score(base_data, fmt)
+            by_path = {}
+            for ir_note in score_ir.notes.values():
+                p = ir_note.binding.native_path
+                by_path.setdefault(p[1:] if p[:1] == ('xml',) else p, []).append(ir_note)
+            ir_ids = []
+            for nid in native_targets:
+                choices = by_path.get(editor.targets[nid].path, [])
+                if len(choices) == 1:
+                    ir_ids.append(choices[0].note_id)
+            if ir_ids:
+                receipt = ScoreEditEngine.apply(
+                    base_data,
+                    fmt,
+                    EditPlan((EditOperation('set_lock', {'note_ids': ir_ids, 'locked': target_locked}),)),
+                )
+                if not receipt.ok:
+                    self._error(ValueError(tr('无法切换音符锁定状态。')))
+                    return False
+
+        self._record_edit()
+        target_set = frozenset(target_ids)
+        if target_locked:
+            self._user_locked_notes = self._user_locked_notes | target_set
+            self._user_unlocked_notes = self._user_unlocked_notes - target_set
+        else:
+            self._user_locked_notes = self._user_locked_notes - target_set
+            self._user_unlocked_notes = self._user_unlocked_notes | target_set
+        self._sync_note_locks()
+        notice = (
+            tr('已锁定 {0} 个音符，可撤销。').replace('{0}', str(len(target_ids)))
+            if target_locked else
+            tr('已解锁 {0} 个音符，可撤销。').replace('{0}', str(len(target_ids)))
+        )
+        self.state, self.message = 'ready', notice
+        self._studio_notice = notice
+        self._update_notes(schedule_curves=False)
+        self.editingIssuesChanged.emit()
+        self.selectionChanged.emit()
+        self.changed.emit()
+        return True
 
     @Slot(int, result=bool)
     def nudgeSelectedNotes(self, direction):
@@ -775,6 +1149,8 @@ class QuickTuningEditsMixin:
         pitches = [int(n['pitch']) for n in notes]
         selected_set = {n['id'] for n in notes}
         has_curve = any(row['note_id'] in selected_set for row in self.project.pitch_strokes)
+        locked_set = self._effective_locked_notes()
+        fmt = str((self.project.project or {}).get('format') or '')
         return {
             'count': len(notes),
             'minPitch': min(pitches),
@@ -782,12 +1158,61 @@ class QuickTuningEditsMixin:
             'canMerge': len(notes) >= 2 and not self._score_block(),
             'canDelete': not self._score_block(),
             'hasCurve': has_curve,
+            'anyLocked': any(i in locked_set for i in selected_set),
+            'allLocked': all(i in locked_set for i in selected_set),
+            'canToggleLock': fmt in ('svp', 'ustx', 'acep') and not self._editor_block(),
         }
+
+    @Slot(int, float, str, bool, result=bool)
+    @Slot(int, float, str, bool, float, result=bool)
+    def quantizeNotes(self, division=16, strength=1.0, target='onset', whole_track=False, swing=0.0):
+        if not self.project or self._editing_blocked:
+            return False
+        if reason := self._score_block():
+            self._error(ValueError(reason))
+            return False
+        try:
+            use_track = bool(whole_track) or not self._selected_notes
+            if use_track:
+                if not self._active:
+                    return False
+                targets = tuple(
+                    n['id'] for n in self.project.notes.values()
+                    if n.get('trackId') == self._active
+                )
+            else:
+                targets = tuple(self._selected_notes)
+            if not targets:
+                raise ValueError('当前轨道没有可量化的音符。')
+            changes, stats = self.project.score_editor.quantize_selection(
+                self.project.note_patches,
+                targets,
+                division=int(division),
+                strength=float(strength),
+                target=str(target or 'onset'),
+                swing=float(swing),
+                edits=self.project.note_edits,
+            )
+            grid_labels = {4: '1/4', 8: '1/8', 12: '1/8T', 16: '1/16', 24: '1/16T', 32: '1/32', 64: '1/64'}
+            grid_text = grid_labels.get(int(division), f'1/{int(division)}')
+            pct = round(float(strength) * 100)
+            if not changes:
+                self._studio_notice = tr('音符已在 {0} 网格上，无需调整。').replace('{0}', grid_text)
+                self.changed.emit()
+                return True
+            scope_text = tr('整轨') if use_track else tr('已选')
+            notice = tr('已量化{0} {1} 个音符（{2} · {3}%），可撤销。').replace(
+                '{0}', scope_text
+            ).replace('{1}', str(stats['affected'])).replace('{2}', grid_text).replace('{3}', str(pct))
+            return self._commit_notes(changes, notice, preserve_selection=True)
+        except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+            self._error(error)
+            return False
 
     def _commit_note(self, identity, changes, notice):
         return self._commit_notes({identity: changes}, notice)
 
-    def _commit_notes(self, changes, notice):
+    def _commit_notes(self, changes, notice, *, preserve_selection=False):
         previous = self.project
         edits = previous.score_editor.update_many(previous.note_edits, changes)
         if tuple(edits) == previous.note_edits:
@@ -798,15 +1223,23 @@ class QuickTuningEditsMixin:
                      != (project.notes[key]['start'], project.notes[key]['end']) for key in changes)
         rows = project.rebase_regions(previous, self._regions) if timing else self._regions
         self._record_edit()
-        selected = tuple(i for i in self._selected_notes if i in changes) or tuple(changes)
-        self._selected_region, self._selected_notes = '', selected
-        self._start, self._end = self._note_bounds(project, self._selected_notes)
+        if preserve_selection:
+            selected = tuple(i for i in self._selected_notes if i in project.notes)
+            self._selected_region, self._selected_notes = '', selected
+            if selected:
+                self._start, self._end = self._note_bounds(project, selected)
+        else:
+            selected = tuple(i for i in self._selected_notes if i in changes) or tuple(changes)
+            self._selected_region, self._selected_notes = '', selected
+            self._start, self._end = self._note_bounds(project, self._selected_notes)
         self._replace_edits(project, rows, notice)
         return True
 
     def _edit_state(self):
         return (self.project, self._regions, frozenset(self._muted_regions),
-                self._expression_gestures, self._review_resolved)
+                self._expression_gestures, self._review_resolved,
+                getattr(self, '_user_locked_notes', frozenset()),
+                getattr(self, '_user_unlocked_notes', frozenset()))
 
     def _invalidate_undo_action(self):
         self._undo_action = ''
@@ -864,6 +1297,7 @@ class QuickTuningEditsMixin:
         if muted is not None:
             self._muted_regions = set(muted)
         self.project = project
+        self._sync_note_locks()
         self._regions = rows
         if self._selected_region and self._region(self._selected_region) is None:
             self._selected_region = ''
@@ -1102,15 +1536,27 @@ class QuickTuningEditsMixin:
 
         def restore(state):
             nonlocal pitch_only
-            project, rows, muted, gestures, resolved = state
+            project, rows, muted, gestures, resolved, user_locked, user_unlocked = state
             if project.has_score_changes and self._preset:
                 raise ValueError('请先解除预设绑定，再恢复改谱或手绘。')
             if project.sha256 != self.project.sha256:
                 raise ValueError('原工程已更改，请刷新同步。')
             restored_review = self._review_resolved - resolved
             review_changed = self._review_resolved != resolved
+            locks_changed = (
+                user_locked != getattr(self, '_user_locked_notes', frozenset())
+                or user_unlocked != getattr(self, '_user_unlocked_notes', frozenset())
+            )
             self._review_resolved = resolved
-            if project is self.project and rows == self._regions and muted == self._muted_regions and gestures == self._expression_gestures:
+            self._user_locked_notes = user_locked
+            self._user_unlocked_notes = user_unlocked
+            if (project is self.project and rows == self._regions and muted == self._muted_regions
+                    and gestures == self._expression_gestures):
+                if locks_changed:
+                    self._sync_note_locks()
+                    self._update_notes(schedule_curves=False)
+                    self.editingIssuesChanged.emit()
+                    self.changed.emit()
                 if review_changed:
                     self._restore_review_focus(restored_review)
                 return
@@ -1150,19 +1596,3 @@ class QuickTuningEditsMixin:
         self.focusTrack(row['track_id'])
         self._set_selection(recipe['start'], recipe['end'], region=identity)
         self.setViewport(recipe['start'] - self._span * .15, self._span)
-
-    @Slot()
-    def migrateLegacy(self):
-        if self._legacy and not self._editing_blocked:
-            try:
-                if self._drafts.legacy(self.project.sha256)['revision'] != self._legacy_revision:
-                    raise ValueError('旧草稿已被更新，请重新载入工程查看最新版。')
-                rows = self.project.expand_legacy(self._legacy, self._targets)
-                self._options.update(deepcopy(self._legacy['tool']))
-                self._regions, self._legacy, self._preset = rows, None, None
-                self.regionsChanged.emit()
-                self._dirty_draft()
-                self.message = tr('已将旧片段按原轨道展开；旧草稿未改动。')
-                self.changed.emit()
-            except (ValueError, OSError) as error:
-                self._error(error)

@@ -1171,6 +1171,206 @@ class ScoreEdits:
                 result[peer['note_id']] = {'duration': position - a}
         return result
 
+    def quantize_selection(self, patches, selected, *, division=16, strength=1.0,
+                           target='onset', swing=0.0, edits=None):
+        """Quantize selected notes onto the project musical grid without overlap."""
+        from .tuning_clock import SV_QUARTER
+
+        if self.format not in FORMATS or self.clock is None:
+            raise ValueError(UNSUPPORTED)
+        if type(division) is bool or division not in (4, 8, 12, 16, 24, 32, 64):
+            raise ValueError('量化网格无效。')
+        if (isinstance(strength, bool) or not isinstance(strength, (int, float))
+                or not math.isfinite(strength) or not 0.0 <= strength <= 1.0):
+            raise ValueError('量化力度必须在 0 到 1 之间。')
+        if (isinstance(swing, bool) or not isinstance(swing, (int, float))
+                or not math.isfinite(swing) or not -0.5 <= swing <= 0.5):
+            raise ValueError('摇摆度必须在 -0.5 到 0.5 之间。')
+        if target not in ('onset', 'both', 'end', 'duration'):
+            raise ValueError('量化方式无效。')
+
+        selected_order = tuple(dict.fromkeys(selected))
+        if not selected_order:
+            return {}, {'affected': 0, 'skipped': 0, 'total': 0}
+
+        context = self.projected(list(edits if edits is not None else patches.values()))
+        current_rows = {row['note_id']: row for row in context['notes']}
+        edit_rows = {
+            row.get('note_id', row.get('insert_id')): row
+            for row in (self._flatten_splits(edits) if edits is not None and self.allow_curve_edits else patches.values())
+        }
+
+        editable_ids = set()
+        skipped = 0
+        duration_locked = (self.format == 'ufdata')
+        for identity in selected_order:
+            note_target = self.targets.get(identity)
+            row = current_rows.get(identity)
+            if (note_target is None or row is None
+                    or identity in self.locked_ids or identity in self.field_locks
+                    or note_target.reason('onset')
+                    or (target in ('both', 'end', 'duration') and (duration_locked or note_target.reason('duration')))):
+                skipped += 1
+                continue
+            editable_ids.add(identity)
+
+        if not editable_ids:
+            raise ValueError('所选音符均受保护或不支持时间量化。')
+
+        if strength == 0.0:
+            return {}, {'affected': 0, 'skipped': skipped, 'total': len(editable_ids)}
+
+        grid_sv = (4 * SV_QUARTER) // int(division)
+
+        def snap_sv(pos_sv):
+            idx = round(pos_sv / grid_sv)
+            snapped = (idx + (idx % 2) * swing) * grid_sv
+            return round(pos_sv + strength * (snapped - pos_sv))
+
+        tracks_affected = {current_rows[i]['track_index'] for i in editable_ids}
+        changes = {}
+
+        for track_index in sorted(tracks_affected):
+            track_rows = sorted(
+                (row for row in context['notes'] if row['track_index'] == track_index),
+                key=lambda r: (r['project_onset_tick'], r['project_onset_tick'] + r['duration_tick'], r.get('note_index', 0)),
+            )
+            n = len(track_rows)
+            # Right-to-left upper bound pass: prevent pushing into fixed neighbors or part ceiling.
+            max_end = [0] * n
+            next_wall = math.inf
+            for idx in range(n - 1, -1, -1):
+                row = track_rows[idx]
+                nid = row['note_id']
+                start_sv = row['project_onset_tick']
+                end_sv = start_sv + row['duration_tick']
+                if nid not in editable_ids:
+                    max_end[idx] = end_sv
+                    next_wall = start_sv
+                else:
+                    nt = self.targets[nid]
+                    part_max_sv = nt.offset + nt.maximum * nt.step
+                    min_dur_sv = nt.minimum_duration * nt.step
+                    ceiling = min(part_max_sv, next_wall) if math.isfinite(next_wall) else part_max_sv
+                    max_end[idx] = max(end_sv, ceiling) if ceiling < start_sv + min_dur_sv else ceiling
+                    next_wall = max_end[idx] - min_dur_sv
+
+            resolved = [None] * n  # list of (start_sv, end_sv, onset_u, dur_u)
+            for idx, row in enumerate(track_rows):
+                nid = row['note_id']
+                start_sv = row['project_onset_tick']
+                dur_sv = row['duration_tick']
+                end_sv = start_sv + dur_sv
+                if nid not in editable_ids:
+                    resolved[idx] = (start_sv, end_sv, None, None)
+                    continue
+
+                nt = self.targets[nid]
+                step = nt.step
+                offset = nt.offset
+                min_u = nt.minimum
+                max_u = nt.maximum
+                min_dur_u = nt.minimum_duration
+                cur_onset_u = row['onset_tick'] // step
+                cur_dur_u = row['duration_tick'] // step
+
+                if target == 'onset':
+                    des_start_sv = snap_sv(start_sv)
+                    des_end_sv = des_start_sv + dur_sv
+                elif target == 'both':
+                    des_start_sv = snap_sv(start_sv)
+                    des_end_sv = max(des_start_sv + min_dur_u * step, snap_sv(end_sv))
+                elif target == 'end':
+                    des_start_sv = start_sv
+                    des_end_sv = max(start_sv + min_dur_u * step, snap_sv(end_sv))
+                else:  # duration
+                    des_start_sv = start_sv
+                    des_dur_sv = max(min_dur_u * step, snap_sv(dur_sv))
+                    des_end_sv = start_sv + des_dur_sv
+
+                # Lower bound from previous note on this track.
+                part_min_sv = offset + min_u * step
+                prev_end_sv = resolved[idx - 1][1] if idx > 0 else part_min_sv
+                ceil_sv = min(max_end[idx], offset + max_u * step)
+                latest_start_sv = ceil_sv - min_dur_u * step
+
+                prop_start_sv = max(part_min_sv, min(latest_start_sv, des_start_sv))
+                if prop_start_sv < prev_end_sv:
+                    # Try gently trimming previous selected note if it owns the overlapping tail.
+                    prev_row = track_rows[idx - 1]
+                    prev_id = prev_row['note_id']
+                    if prev_id in editable_ids and not duration_locked and not self.targets[prev_id].reason('duration'):
+                        pt = self.targets[prev_id]
+                        p_start_sv, _, p_onset_u, _ = resolved[idx - 1]
+                        trimmed_end_u = math.floor((prop_start_sv - pt.offset) / pt.step)
+                        trimmed_dur_u = trimmed_end_u - p_onset_u
+                        if trimmed_dur_u >= pt.minimum_duration:
+                            new_prev_end_sv = pt.offset + trimmed_end_u * pt.step
+                            resolved[idx - 1] = (p_start_sv, new_prev_end_sv, p_onset_u, trimmed_dur_u)
+                            prev_end_sv = new_prev_end_sv
+                    if prop_start_sv < prev_end_sv:
+                        prop_start_sv = prev_end_sv
+
+                # Convert start to native units while guaranteeing >= prev_end_sv and <= latest_start_sv.
+                min_onset_u = max(min_u, math.ceil((prev_end_sv - offset) / step))
+                max_onset_u = min(max_u - min_dur_u, math.floor((ceil_sv - offset) / step) - min_dur_u)
+                if max_onset_u < min_onset_u:
+                    # Crowded immutable span: keep original position safely.
+                    resolved[idx] = (start_sv, end_sv, cur_onset_u, cur_dur_u)
+                    continue
+
+                onset_u = max(min_onset_u, min(max_onset_u, round((prop_start_sv - offset) / step)))
+                final_start_sv = offset + onset_u * step
+
+                if target == 'onset':
+                    des_end_sv = final_start_sv + dur_sv
+                max_end_u = min(max_u, math.floor((ceil_sv - offset) / step))
+                if duration_locked:
+                    dur_u = cur_dur_u
+                    if onset_u + dur_u > max_end_u:
+                        onset_u = max(min_onset_u, max_end_u - dur_u)
+                        final_start_sv = offset + onset_u * step
+                    if onset_u + dur_u > max_end_u or onset_u < min_onset_u:
+                        resolved[idx] = (start_sv, end_sv, cur_onset_u, cur_dur_u)
+                        continue
+                else:
+                    end_u = max(onset_u + min_dur_u, min(max_end_u, round((des_end_sv - offset) / step)))
+                    dur_u = end_u - onset_u
+
+                final_end_sv = offset + (onset_u + dur_u) * step
+                resolved[idx] = (final_start_sv, final_end_sv, onset_u, dur_u)
+
+            for idx, row in enumerate(track_rows):
+                nid = row['note_id']
+                if nid not in editable_ids:
+                    continue
+                _, _, onset_u, dur_u = resolved[idx]
+                nt = self.targets[nid]
+                cur_onset_u = row['onset_tick'] // nt.step
+                cur_dur_u = row['duration_tick'] // nt.step
+                if onset_u == cur_onset_u and dur_u == cur_dur_u:
+                    continue
+                proposed = {}
+                if onset_u != cur_onset_u:
+                    proposed['onset'] = onset_u
+                if dur_u != cur_dur_u and not duration_locked:
+                    proposed['duration'] = dur_u
+                if self.allow_curve_edits:
+                    base_patch = edit_rows.get(nid, {})
+                    current = {**nt.old, **patches.get(nid, {}),
+                               'onset': cur_onset_u, 'duration': cur_dur_u,
+                               **({'curve_offset': base_patch['curve_offset']} if 'curve_offset' in base_patch else {})}
+                    previous_offset = current.get(
+                        'curve_offset',
+                        current['onset'] - nt.old['onset'] if current['duration'] == nt.old['duration'] else 0,
+                    )
+                    proposed['curve_offset'] = previous_offset + (
+                        onset_u - cur_onset_u if dur_u == cur_dur_u else 0
+                    )
+                changes[nid] = proposed
+
+        return changes, {'affected': len(changes), 'skipped': skipped, 'total': len(editable_ids)}
+
     def materialize(self, data, rows):
         edits = normalize_edits(rows)
         if self.allow_curve_edits:

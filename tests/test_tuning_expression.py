@@ -186,7 +186,7 @@ from scipy.signal import butter, sosfiltfilt
 import soundfile as sf
 
 from vwa.analysis.vocal_analyzer import PitchResult
-from vwa.tuning.mimicry_ablation import classify_phone, overlap_f1, run_ablation
+from tools.mimicry_ablation import classify_phone, overlap_f1, run_ablation
 from vwa.tuning.vocal_expression import detect_breaths, estimate_phoneme_timing
 from vwa.tuning.vocal_timbre import detect_falsetto
 
@@ -345,7 +345,7 @@ import subprocess
 import sys
 
 
-from vwa.analysis.alignment_benchmark import (
+from tools.alignment_benchmark import (
     alignment_metrics, parse_gtsinger_gold, parse_textgrid, run_benchmark,
 )
 

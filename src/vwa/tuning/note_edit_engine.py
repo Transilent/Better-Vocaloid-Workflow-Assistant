@@ -384,7 +384,7 @@ class NoteEditEngine:
             "fill_lyrics": ["lyric"],
             "assign_takes": ["expression"],
         }.get(op, p.get("patch", {}))
-        structural = op in ("delete", "split", "merge", "duplicate", "move_to_track")
+        structural = op in ("delete", "split", "merge", "duplicate")
         g = self.placement(pid, fields=fields, structural=structural)
         notes = [self.notes[k][1] for k in keys]
         if len({id(n) for n in notes}) != len(notes):

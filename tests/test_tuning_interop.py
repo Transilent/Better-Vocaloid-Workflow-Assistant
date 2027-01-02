@@ -17,8 +17,8 @@ if os.environ.get('VWA_TEST_QT6_ROOT'):
     sys.path.append(os.environ['VWA_TEST_QT6_ROOT'])
 os.environ.update(QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software', BVWA_TESTING='1', VWA_TESTING='1')
 
-from vwa.app import model_batch, vwa_config
-from vwa.chorus import chorus_model_worker, chorus_project
+from vwa.app import vwa_config
+from vwa.chorus import chorus_project
 from vwa.formats import commonnote, score_contract, tunelab_bridge
 from vwa.mixdown.reaper_rpp import export_reaper_project
 
@@ -122,7 +122,6 @@ class InteropTests(unittest.TestCase):
         self.assertFalse(json.loads(result['commands']['app_info']['stdout'])['hasEditor'])
 
     def test_shared_contracts_and_preferences(self):
-        self.assertIs(chorus_model_worker, model_batch)
         self.assertIs(chorus_project.SCORE_SUFFIXES, score_contract.SCORE_SUFFIXES)
         key = 'show_chorus_workspace'
         self.assertTrue(vwa_config.load_appearance(self.root)[key])

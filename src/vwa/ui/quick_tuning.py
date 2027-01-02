@@ -113,6 +113,8 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     referenceTransportChanged = Signal()
     gpuCurveRevisionChanged = Signal()
     acepRedirectRequested = Signal(str, str)
+    scoreAuditChanged = Signal()
+    hostReadinessChanged = Signal()
 
     @cached_property
     def _timeline_controller(self):
@@ -147,10 +149,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._session_warning = ''
         self._portable_preferences_imported = False
         self._reload_session = None
-        self._tuning_tasks = []
-        self._tuning_task_projects = []
-        self._selected_tuning_task = ''
-        self._task_picker_message = ''
         self._saved_copy = ''
         self.state, self.message = 'idle', ''
         self._candidate_stale = False
@@ -180,11 +178,17 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._review_resolved = frozenset()
         self._review_panel_open = False
         self._review_filter, self._review_active = 'all', ''
+        self._tone_rescue_intensity = 'standard'
         self._review_audio_mode = 'dry'
         self._review_sources = {}
         self._review_end = 0.
         self._pending_review_focus = ''
         self._review_notice = ''
+        self._score_audit = {}
+        self._host_readiness = {}
+        self._native_locked_notes = frozenset()
+        self._user_locked_notes = frozenset()
+        self._user_unlocked_notes = frozenset()
         self._review_preview = ReviewAudioPreview(
             hardware_playback=QGuiApplication.platformName() not in ('offscreen', 'minimal', 'headless'))
         self._review_audio_request = None
@@ -270,9 +274,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self.pitchCurvesChanged.connect(self._bump_gpu_curves)
         self.notesChanged.connect(self._bump_gpu_curves)
         self.beatMarksChanged.connect(self._bump_gpu_curves)
-        bridge_task_changed = getattr(parent, 'taskChanged', None)
-        if bridge_task_changed is not None:
-            bridge_task_changed.connect(self._bridge_tasks_changed)
 
     @staticmethod
     def _defaults():
@@ -603,8 +604,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._clipboard_notice(tr('已复制为 commonnote。粘贴到 SynthV、OpenUtau 等软件需要原生支持或配套脚本。'), 'info')
         return True
 
-    @Slot(result=bool)
-    def pasteNotesFromCommonNote(self):
+    def _paste_commonnote_notes(self, target_sec=None):
         if self._editing_blocked:
             return False
         if reason := self._score_block():
@@ -621,18 +621,46 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         except ValueError:
             self._clipboard_notice(tr('剪贴板中没有有效的 commonnote 音符，请重新复制。'))
             return False
-        # Preserve gaps within the phrase and append without overlapping existing notes.
-        end = max((n['end'] for n in self.project.notes.values() if n['trackId'] == self._active), default=0.)
-        shift = round(editor.clock.to_position(end) / step) - min(n['onset'] for n in notes)
+        # Preserve gaps within the phrase; paste at target time if non-overlapping, else append at track end.
+        track_notes = [n for n in self.project.notes.values() if n['trackId'] == self._active]
+        min_onset = min(n['onset'] for n in notes)
+        use_target = False
+        if target_sec is not None and math.isfinite(target_sec) and target_sec >= 0.:
+            candidate_shift = round(editor.clock.to_position(float(target_sec)) / step) - min_onset
+            cand_bounds = [
+                (editor.clock.to_seconds((n['onset'] + candidate_shift) * step),
+                 editor.clock.to_seconds((n['onset'] + candidate_shift + n['duration']) * step))
+                for n in notes
+            ]
+            overlaps = any(
+                not (ce <= existing['start'] + 1e-6 or cs >= existing['end'] - 1e-6)
+                for cs, ce in cand_bounds
+                for existing in track_notes
+            )
+            if not overlaps:
+                shift = candidate_shift
+                use_target = True
+        if not use_target:
+            end = max((n['end'] for n in track_notes), default=0.)
+            shift = round(editor.clock.to_position(end) / step) - min_onset
         inserts = [dict(n, onset=n['onset'] + shift, op='insert', insert_id='ins_' + uuid4().hex[:16],
                         track_index=track) for n in notes]
+        notice = tr('音符已粘贴到当前位置，可一次撤销。') if use_target else tr('音符已粘贴到轨道末尾，可一次撤销。')
         try:
             return self._commit_structural_edits(
-                [*self.project.note_edits, *inserts], tr('音符已粘贴到轨道末尾，可一次撤销。'),
+                [*self.project.note_edits, *inserts], notice,
                 selected=[n['insert_id'] for n in inserts])
         except ValueError as error:
             self._clipboard_notice(tr(str(error)))
             return False
+
+    @Slot(result=bool)
+    def pasteNotesFromCommonNote(self):
+        return self._paste_commonnote_notes()
+
+    @Slot(float, result=bool)
+    def pasteNotesFromCommonNoteAt(self, seconds):
+        return self._paste_commonnote_notes(float(seconds))
 
     def _error(self, error):
         if isinstance(error, SourceChanged):
@@ -1151,6 +1179,16 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                                 **studio.get('amounts', {})}
         self._muted_regions = set(studio.get('muted_regions', ()))
         self._expression_gestures = copy_project_data(studio.get('expression_gestures', []))
+        self._score_audit = {}
+        self._host_readiness = {}
+        self._native_locked_notes = (
+            frozenset(self.project.score_editor.locked_ids)
+            if self.project and self.project.score_editor else frozenset()
+        )
+        self._user_locked_notes = frozenset()
+        self._user_unlocked_notes = frozenset()
+        self.scoreAuditChanged.emit()
+        self.hostReadinessChanged.emit()
         self._preset_review = self._draft_conflict = self._draft_review = None
         self._history.clear()
         self._autosave.cancel()
@@ -1315,6 +1353,10 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                                              **self._prepared_reference.get('options', {})})
             self._portable_preferences_imported = False
         self._studio_reference, self._studio_notice = '', ''
+        if self._prepared_reference.get('applied') and self._prepared_reference.get('base_verified') is False:
+            if self._options.get('expression_mode') == 'reference':
+                self._options = engine.settings({**self._options, 'expression_mode': 'preserve', 'reference_sources': []})
+            self._studio_notice = tr('检测到原工程已在外部编辑或准备底稿不可核验，导出时将自动保留当前工程已有唱腔。')
         self._reference_points = []
         self._studio_plot, self._studio_expression = {}, {}
         self._visual_note_cache.clear()
@@ -1768,6 +1810,10 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     def reviewCategoryFilter(self):
         return self._review_filter
 
+    @Property(str, notify=reviewChanged)
+    def toneRescueIntensity(self):
+        return getattr(self, '_tone_rescue_intensity', 'standard')
+
     @Property(str, notify=reviewFocusChanged)
     def reviewActiveId(self):
         return self._review_active
@@ -1775,6 +1821,14 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
     @Property(str, notify=reviewFocusChanged)
     def reviewNotice(self):
         return self._review_notice
+
+    @Property('QVariantMap', notify=scoreAuditChanged)
+    def scoreAudit(self):
+        return dict(self._score_audit)
+
+    @Property('QVariantMap', notify=hostReadinessChanged)
+    def hostReadiness(self):
+        return dict(self._host_readiness)
 
     @Property('QVariantList', notify=reviewChanged)
     def reviewResolvedIds(self):
@@ -1791,6 +1845,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                 'remainingHigh': sum(row['tier'] == 'high' for row in pending),
                 'secondaryCount': sum(row['tier'] == 'secondary' for row in pending),
                 'autoGhostCount': len(self._auto_review_ghosts()),
+                'toneRescueCount': len(self._pending_tone_rescues()),
                 'truncated': bool(self._review_summary.get('truncated'))}
 
 

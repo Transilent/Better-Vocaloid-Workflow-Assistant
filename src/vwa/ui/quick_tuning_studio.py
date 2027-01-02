@@ -5,7 +5,6 @@ import math
 from pathlib import Path
 from time import monotonic
 from PySide6.QtCore import QTimer, QUrl, Slot
-from PySide6.QtGui import QDesktopServices
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.tuning import style_catalog
@@ -68,17 +67,6 @@ class QuickTuningStudioMixin:
     def canDropStudioReference(self, urls):
         return (len(urls) == 1 and (url := QUrl(urls[0])).isLocalFile()
                 and Path(url.toLocalFile()).suffix.casefold() in ('.wav', '.mp3', '.flac'))
-
-    @Slot()
-    def openLastExportFolder(self):
-        if not self._saved_copy:
-            return
-        from vwa.ui.quick_song_workspace import file_action
-        target = Path(self._saved_copy)
-        if target.exists():
-            file_action('reveal', str(target))
-        elif target.parent.is_dir():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(str(target.parent))))
 
     def _studio_amount_defaults(self):
         return {'loudness': self._prepared_reference.get('strength', .6),
@@ -167,10 +155,6 @@ class QuickTuningStudioMixin:
         elif channel in self._studio_amounts and self._studio_amounts[channel] != amount:
             self._studio_amounts[channel] = amount
             self._dirty_draft()
-
-    @Slot(bool)
-    def setStudioMode(self, reference):
-        self.setStudioModeKey('reference' if reference else 'style')
 
     def _studio_indices(self):
         edits = self.project.edit_track_indices() if self.project else set()
@@ -366,10 +350,6 @@ class QuickTuningStudioMixin:
             self.stopReviewAudio()
         self._piano_tone.play(midi, soft=bool(soft))
 
-    @Slot()
-    def stopPianoNote(self):
-        self._piano_tone.stop()
-
     @Slot(str)
     def restoreNoteCurve(self, identity):
         if self.project and not self._editing_blocked:
@@ -417,12 +397,6 @@ class QuickTuningStudioMixin:
             self.externalChangeChanged.emit()
 
     @Slot()
-    def openInEditor(self):
-        if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(strip_extended_prefix(self._display_source))):
-            self._studio_notice = tr('系统未能打开工程。请先安装对应的虚拟歌手软件。')
-            self.changed.emit()
-
-    @Slot()
     def syncExternal(self):
         if self.project and not self.worker.kind and self._flush_draft():
             self._load(self._display_source, self.job)
@@ -441,6 +415,184 @@ class QuickTuningStudioMixin:
         source = Path(self._display_source)
         return QUrl.fromLocalFile(strip_extended_prefix(source.parent))
 
+    @staticmethod
+    def _format_host_readiness(report, *, last_export_path='', manifest_path=''):
+        blockers = list(report.get('blockers') or ())
+        warnings = list(report.get('warnings') or ())
+        voicebanks = list(report.get('voicebanks') or ())
+        missing_bindings = list(report.get('missing_bindings') or ())
+        broken_audio_refs = list(report.get('broken_audio_refs') or ())
+        curve_density = list(report.get('curve_density') or ())
+        dense_curves = [row for row in curve_density if row.get('dense_warning')]
+        return {
+            'available': True,
+            'checked': True,
+            'host_ready': bool(report.get('host_ready')),
+            'target_host': str(report.get('target_host') or ''),
+            'source': str(report.get('source') or ''),
+            'total_vocal_notes': int(report.get('total_vocal_notes') or 0),
+            'voicebanks': voicebanks,
+            'missing_bindings': missing_bindings,
+            'broken_audio_refs': broken_audio_refs,
+            'stripped_tracks': list(report.get('stripped_tracks') or ()),
+            'unresolved_high_reviews': int(report.get('unresolved_high_reviews') or 0),
+            'curve_density_ok': bool(report.get('curve_density_ok', True)),
+            'curve_density': curve_density,
+            'dense_curve_count': len(dense_curves),
+            'blockers': blockers,
+            'blocker_count': len(blockers),
+            'warnings': warnings,
+            'warning_count': len(warnings),
+            'lastExportPath': str(last_export_path or report.get('file') or ''),
+            'manifestPath': str(manifest_path or report.get('manifest_path') or ''),
+            'error': '',
+        }
+
+    def _run_host_finalizer(self, *, dry_run: bool, package_dir=None, voicebank_name=None,
+                            drop_empty_tracks=False, source_override=None, output_name=None):
+        import tempfile
+        from vwa.state.host_finalizer import SUPPORTED_HOSTS, finalize_host_project
+
+        source_path = Path(source_override or self._display_source or self.project.project['path'])
+        fmt = str(self.project.project.get('format') or source_path.suffix.lstrip('.')).lower()
+        if fmt not in SUPPORTED_HOSTS:
+            raise ValueError(tr('当前工程格式（{0}）暂不支持宿主体检打包。').format(fmt.upper()))
+        has_job = bool(self.job and Path(self.job).is_dir())
+        vb = voicebank_name.strip() if isinstance(voicebank_name, str) and voicebank_name.strip() else None
+        if has_job:
+            return finalize_host_project(
+                self.job,
+                source=str(source_path),
+                voicebank_name=vb,
+                package_dir=str(package_dir) if package_dir else None,
+                output=output_name,
+                strip_empty_vocal_tracks=bool(drop_empty_tracks),
+                dry_run=dry_run,
+                actor='human',
+            )
+        with tempfile.TemporaryDirectory(prefix='vwa-host-finalize-', ignore_cleanup_errors=True) as tmp_job:
+            return finalize_host_project(
+                tmp_job,
+                source=str(source_path),
+                voicebank_name=vb,
+                package_dir=str(package_dir) if package_dir else None,
+                output=output_name,
+                strip_empty_vocal_tracks=bool(drop_empty_tracks),
+                dry_run=dry_run,
+                actor='human',
+            )
+
+    @Slot(result='QVariantMap')
+    def inspectHostReadiness(self):
+        """Run dry-run host readiness validation via finalize_host_project."""
+        if not self.project:
+            self._host_readiness = {'available': False, 'checked': False, 'host_ready': False,
+                                    'blockers': [], 'warnings': [], 'error': tr('请先载入调音工程。')}
+            self.hostReadinessChanged.emit()
+            return self.hostReadiness
+        try:
+            report = self._run_host_finalizer(dry_run=True)
+            self._host_readiness = self._format_host_readiness(report)
+        except (OSError, ValueError, RuntimeError) as error:
+            self._host_readiness = {
+                'available': False, 'checked': True, 'host_ready': False,
+                'blockers': [], 'warnings': [], 'error': tr(str(error)),
+            }
+        self.hostReadinessChanged.emit()
+        return self.hostReadiness
+
+    @Slot(QUrl, result=bool)
+    @Slot(QUrl, str, result=bool)
+    @Slot(QUrl, str, bool, result=bool)
+    def exportHostPortablePack(self, folder_url, voicebank_name='', drop_empty_tracks=False):
+        """Export a verified portable host package with relative audio & .host_manifest.json."""
+        if not self.project:
+            self._export_fail(tr('请先载入调音工程。'))
+            return False
+        if not isinstance(folder_url, QUrl) or not folder_url.isLocalFile():
+            self._export_fail(tr('请选择本机导出目录。'))
+            return False
+        if self.worker.kind:
+            self._export_fail(tr('当前有任务正在进行，请等待完成后再打包。'))
+            return False
+        if not self._flush_draft():
+            self._export_fail(tr('自动保存尚未完成，请稍后重试打包。'))
+            return False
+
+        import tempfile
+        dest_dir = Path(folder_url.toLocalFile()).resolve()
+        source_path = Path(self._display_source or self.project.project['path']).resolve()
+        fmt = str(self.project.project.get('format') or source_path.suffix.lstrip('.')).lower()
+
+        # Choose a non-colliding final filename inside dest_dir.
+        base_stem = f'{source_path.stem}-final'
+        output_name = f'{base_stem}.{fmt}'
+        suffix_idx = 2
+        while (dest_dir / output_name).exists() or (dest_dir / f'{Path(output_name).stem}.host_manifest.json').exists():
+            output_name = f'{base_stem}-{suffix_idx}.{fmt}'
+            suffix_idx += 1
+
+        staged_dir = None
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            has_pending_edits = bool(
+                self.project.has_score_changes or self._regions or self._expression_gestures
+            )
+            effective_source = source_path
+            if has_pending_edits and fmt != 'acep':
+                options = self._studio_options()
+                if options is not None:
+                    staged_dir = tempfile.TemporaryDirectory(prefix='vwa-host-stage-', ignore_cleanup_errors=True)
+                    staged_file = Path(staged_dir.name) / f'{source_path.stem}.{fmt}'
+                    workflow.export_current_project(
+                        str(source_path),
+                        self.project.sha256,
+                        options,
+                        str(staged_file),
+                        dict(self._studio_amounts),
+                        expression_gestures=self._expression_gestures,
+                        job=self.job or None,
+                    )
+                    effective_source = staged_file
+
+            result = self._run_host_finalizer(
+                dry_run=False,
+                package_dir=dest_dir,
+                voicebank_name=voicebank_name,
+                drop_empty_tracks=bool(drop_empty_tracks),
+                source_override=effective_source,
+                output_name=output_name,
+            )
+            payload = result.get('result') if isinstance(result.get('result'), dict) else result
+            exported_file = str(payload.get('file') or (dest_dir / output_name))
+            manifest_path = str(payload.get('manifest_path') or Path(exported_file).with_suffix('.host_manifest.json'))
+            self._saved_copy = exported_file
+            self._host_readiness = self._format_host_readiness(
+                payload, last_export_path=exported_file, manifest_path=manifest_path
+            )
+            ready = bool(payload.get('host_ready'))
+            msg = (
+                tr('已导出便携宿主包：{0}').format(Path(exported_file).name)
+                if ready else
+                tr('已导出便携宿主包：{0}（仍含 {1} 处待补齐项）').format(
+                    Path(exported_file).name, len(payload.get('blockers') or ())
+                )
+            )
+            self._studio_notice = msg
+            self._export_toast(msg, 'success' if ready else 'info')
+            self.hostReadinessChanged.emit()
+            self.changed.emit()
+            return True
+        except (OSError, ValueError, RuntimeError, FileExistsError) as error:
+            msg = tr('导出便携宿主包失败：{0}').format(error)
+            self._host_readiness = {**self._host_readiness, 'error': msg}
+            self.hostReadinessChanged.emit()
+            self._export_fail(msg)
+            return False
+        finally:
+            if staged_dir is not None:
+                staged_dir.cleanup()
+
     def _studio_options(self, *, preview=False):
         has_edits = self.project.note_edits if preview else self.project.has_score_changes
         if not self._targets and not has_edits:
@@ -458,7 +610,9 @@ class QuickTuningStudioMixin:
         if options['expression_mode'] == 'reference':
             bindings = {**self._reference_bindings(), **{row['track_index']: row for row in options['reference_sources']}}
             bound_indices = [index for index in indices if index in bindings]
-            if not bound_indices:
+            if not bound_indices or self._prepared_base_unavailable(bound_indices):
+                if bound_indices and self._prepared_base_unavailable(bound_indices):
+                    self._studio_notice = tr('检测到原工程已在外部编辑或准备底稿不可核验，已自动保留当前工程已有唱腔。')
                 options.update(expression_mode='preserve', **dict.fromkeys(_REFERENCE_FLAGS, False))
                 options['reference_sources'] = []
             else:
@@ -482,8 +636,17 @@ class QuickTuningStudioMixin:
         options['dynamics_strength'] = self._studio_amounts['loudness']
         return editor_options(options)
 
+    def _prepared_base_unavailable(self, indices):
+        handoff = self._prepared_reference
+        if not handoff or handoff.get('base_verified', True):
+            return False
+        applied = handoff.get('applied') or {}
+        return any(applied.get(index) for index in indices)
+
     def _apply_review_reference_options(self, options, indices):
         if not options.get('note_edits') or options['expression_mode'] != 'preserve':
+            return
+        if self._prepared_base_unavailable(indices):
             return
         tracks = self.project.project.get('review_reference_tracks', ())
         if not self.project.edit_track_indices().intersection(tracks):

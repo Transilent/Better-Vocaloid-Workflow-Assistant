@@ -1,6 +1,7 @@
 import QtQuick
 import VwaTheme
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Vwa.Tuning 1.0
 import "core"
@@ -186,10 +187,21 @@ Item {
                             text: panel.curveStatus.busy
                                 ? panel.t("正在刷新当前乐句曲线预览…")
                                 : panel.manualDraw
-                                    ? panel.t("手绘微调已开启，可在下方曲线区手动修正局部走向。")
+                                    ? (panel.laneChannel === 0
+                                        ? panel.t("手绘微调已开启，可在下方曲线区手动修正局部走向。")
+                                        : panel.t("拖拽可手绘当前参数曲线（左键绘制，右键擦除）。"))
                                     : panel.curveStatus.hasStylePitch
                                         ? panel.t("已刷新风格曲线预览（紫线为风格效果，灰线为原工程）。")
                                         : panel.t("只读预览当前乐句曲线；应用下方风格卡片或参数后立即刷新对照。")
+                        }
+                        UiButton {
+                            objectName: "tuningDecimateCurveBtn"
+                            theme: panel.theme
+                            quiet: true
+                            text: panel.t("曲线抽稀")
+                            visible: panel.laneChannel === 0 && (panel.view.pitchEditReason === "" || panel.view.format === "svp")
+                            enabled: !panel.view.busy
+                            onClicked: panel.controller.decimateActivePitchCurve(8.0, 12)
                         }
                         UiButton {
                             objectName: "tuningManualDrawToggle"
@@ -198,7 +210,6 @@ Item {
                             selected: panel.manualDraw
                             leadingGlyph: "edit"
                             text: panel.manualDraw ? panel.t("关闭手绘微调") : panel.t("手绘微调")
-                            visible: panel.laneChannel === 0
                             onClicked: panel.manualDraw = !panel.manualDraw
                         }
                     }
@@ -244,10 +255,86 @@ Item {
                             projection: [panel.roll.visibleStart, panel.roll.visibleSpan, 12, Math.max(40, width - 24),
                                 height * 0.5, -height * 0.40]
                         }
+                        TuningCurvePaintItem {
+                            objectName: "tuningExpressionLiveInk"
+                            anchors.fill: parent
+                            visible: previewExprLane.visible && exprMouse.drawing && exprMouse.livePoints.length >= 2
+                            projection: [panel.roll.visibleStart, panel.roll.visibleSpan, 12, Math.max(40, width - 24),
+                                height * 0.5, -height * 0.40]
+                            layers: visible ? [{
+                                rows: [{points: exprMouse.livePoints}],
+                                color: exprMouse.activeTool === "erase" ? String(panel.theme.warning) : String(panel.theme.accent),
+                                width: 2.0 * (panel.theme.scale || 1),
+                                dash: exprMouse.activeTool === "erase" ? [5, 4] : []
+                            }] : []
+                        }
                         Hint {
                             anchors.centerIn: parent
-                            visible: !previewExprLane.hasChannelCurve && !panel.curveStatus.busy
+                            visible: !previewExprLane.hasChannelCurve && !panel.curveStatus.busy && !panel.manualDraw
                             text: panel.t("当前通道暂无曲线变化，应用风格卡或勾选白盒参数后自动刷新。")
+                        }
+                        Hint {
+                            objectName: "tuningExpressionDrawHint"
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 6
+                            visible: panel.manualDraw && previewExprLane.visible
+                            text: panel.t("拖拽可手绘当前参数曲线")
+                        }
+                        MouseArea {
+                            id: exprMouse
+                            objectName: "tuningExpressionMouse"
+                            anchors.fill: parent
+                            enabled: panel.manualDraw && previewExprLane.visible && !panel.view.busy && previewExprLane.channel.length > 0
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            preventStealing: true
+                            cursorShape: enabled ? Qt.CrossCursor : Qt.ArrowCursor
+                            property bool drawing: false
+                            property string activeTool: "draw"
+                            property var livePoints: []
+                            function samplePoint(mx, my) {
+                                const plotW = Math.max(40, width - 24)
+                                const u = Math.max(0, Math.min(1, (mx - 12) / plotW))
+                                const sec = panel.roll.visibleStart + u * panel.roll.visibleSpan
+                                const halfH = Math.max(1, height * 0.40)
+                                const val = Math.max(-1.0, Math.min(1.0, (height * 0.5 - my) / halfH))
+                                return [sec, val]
+                            }
+                            function appendPoint(mx, my, force) {
+                                const pt = samplePoint(mx, my)
+                                const pts = livePoints.slice()
+                                const last = pts.length ? pts[pts.length - 1] : null
+                                if (!force && last
+                                        && Math.abs(last[0] - pt[0]) < panel.roll.visibleSpan * 0.004
+                                        && Math.abs(last[1] - pt[1]) < 0.015)
+                                    return
+                                if (pts.length >= 512) pts[pts.length - 1] = pt
+                                else pts.push(pt)
+                                livePoints = pts
+                            }
+                            onPressed: mouse => {
+                                drawing = true
+                                activeTool = mouse.button === Qt.RightButton ? "erase" : "draw"
+                                livePoints = []
+                                appendPoint(mouse.x, mouse.y, true)
+                            }
+                            onPositionChanged: mouse => {
+                                if (drawing) appendPoint(mouse.x, mouse.y, false)
+                            }
+                            onReleased: mouse => {
+                                if (!drawing) return
+                                appendPoint(mouse.x, mouse.y, true)
+                                const payload = livePoints.slice()
+                                const tool = activeTool
+                                drawing = false
+                                livePoints = []
+                                if (payload.length > 0 && previewExprLane.channel.length > 0)
+                                    panel.controller.paintExpression(previewExprLane.channel, tool, payload)
+                            }
+                            onCanceled: {
+                                drawing = false
+                                livePoints = []
+                            }
                         }
                     }
                 }
@@ -684,15 +771,160 @@ Item {
                                     Layout.fillWidth: true
                                     receipt: panel.controller.view.negotiationReceipt || ({})
                                 }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Button {
+                                        id: finalizeBtn
+                                        objectName: "tuningHostFinalizeBtn"
+                                        Layout.fillWidth: true
+                                        leadingGlyph: "export_file"
+                                        enabled: !!panel.view.source && !panel.view.busy
+                                        text: panel.t("宿主体检打包")
+                                        onClicked: {
+                                            panel.controller.inspectHostReadiness()
+                                            hostFinalizePopover.openAt(finalizeBtn)
+                                        }
+                                    }
+                                }
                                 Hint {
                                     Layout.fillWidth: true
-                                    text: panel.t("调整满意后，点击右上角「导出工程」保存新副本，或直接「外部编辑器打开」。")
+                                    text: panel.t("调整满意后，点击右上角「导出工程」保存新副本，或使用「宿主体检打包」生成便携交付包。")
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    UiPopover {
+        id: hostFinalizePopover
+        objectName: "tuningHostFinalizePopover"
+        theme: panel.theme
+        width: Math.min(440, Math.max(320, panel.width - 32))
+        title: panel.t("宿主体检与便携打包")
+        subtitle: panel.t("核查声库绑定、伴奏路径与曲线密度，导出含清单的便携交付目录。")
+        readonly property var readiness: panel.controller.hostReadiness || ({})
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                UiStatusDot {
+                    theme: panel.theme
+                    state: hostFinalizePopover.readiness.error ? "error"
+                        : hostFinalizePopover.readiness.host_ready ? "ready" : "warning"
+                }
+                Label {
+                    Layout.fillWidth: true
+                    color: panel.theme.text
+                    font.weight: Font.DemiBold
+                    font.pixelSize: 12
+                    text: hostFinalizePopover.readiness.error
+                        ? String(hostFinalizePopover.readiness.error)
+                        : hostFinalizePopover.readiness.host_ready
+                            ? panel.t("宿主就绪，可直接交付")
+                            : panel.t("发现 {0} 处阻断项，建议打包时补齐").replace("{0}", Number(hostFinalizePopover.readiness.blocker_count || 0))
+                }
+                UiBadge {
+                    theme: panel.theme
+                    visible: !!hostFinalizePopover.readiness.target_host
+                    text: String(hostFinalizePopover.readiness.target_host || "").toUpperCase()
+                }
+            }
+            ColumnLayout {
+                visible: (hostFinalizePopover.readiness.blockers || []).length > 0
+                Layout.fillWidth: true
+                spacing: 4
+                Repeater {
+                    model: (hostFinalizePopover.readiness.blockers || []).slice(0, 6)
+                    delegate: UiG2Rect {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: blockerText.implicitHeight + 10
+                        radius: panel.theme.radiusSm
+                        fillColor: panel.theme.bgRaised
+                        borderWidth: 1
+                        borderColor: panel.theme.line
+                        Hint {
+                            id: blockerText
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 6
+                            color: panel.theme.warning
+                            text: String(modelData.message || modelData.code || "")
+                        }
+                    }
+                }
+            }
+            ColumnLayout {
+                visible: (hostFinalizePopover.readiness.warnings || []).length > 0
+                Layout.fillWidth: true
+                spacing: 4
+                Repeater {
+                    model: (hostFinalizePopover.readiness.warnings || []).slice(0, 4)
+                    delegate: Hint {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: "• " + String(modelData.message || "")
+                    }
+                }
+            }
+            UiTextField {
+                id: hostVoicebankField
+                objectName: "tuningHostVoicebankField"
+                theme: panel.theme
+                Layout.fillWidth: true
+                placeholderText: panel.t("声库名称（可选，如 Asterian / 诗岸）")
+                Accessible.name: panel.t("声库名称")
+            }
+            UiCheckBox {
+                id: hostDropEmptyCheck
+                objectName: "tuningHostDropEmptyCheck"
+                theme: panel.theme
+                text: panel.t("自动剔除空轨")
+                checked: false
+            }
+            Hint {
+                visible: !!hostFinalizePopover.readiness.lastExportPath
+                Layout.fillWidth: true
+                color: panel.theme.accent
+                text: panel.t("最近打包：") + String(hostFinalizePopover.readiness.lastExportPath || "")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Button {
+                    objectName: "tuningHostRefreshBtn"
+                    quiet: true
+                    text: panel.t("重新体检")
+                    onClicked: panel.controller.inspectHostReadiness()
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    objectName: "tuningHostExportPackBtn"
+                    primary: true
+                    enabled: !!panel.view.source && !panel.view.busy && !hostFinalizePopover.readiness.error
+                    text: panel.t("导出便携宿主包…")
+                    onClicked: {
+                        hostPackFolderDialog.currentFolder = panel.controller.suggestedProjectExportFolder()
+                        hostPackFolderDialog.open()
+                    }
+                }
+            }
+        }
+    }
+
+    FolderDialog {
+        id: hostPackFolderDialog
+        objectName: "tuningHostPackFolderDialog"
+        title: panel.t("选择便携宿主包导出目录")
+        onAccepted: {
+            const folder = selectedFolder
+            const vb = hostVoicebankField.text
+            const dropEmpty = hostDropEmptyCheck.checked
+            Qt.callLater(() => panel.controller.exportHostPortablePack(folder, vb, dropEmpty))
         }
     }
 }

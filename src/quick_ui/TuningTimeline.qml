@@ -471,13 +471,14 @@ CoreTimelineCanvas {
     function pitchKey(direction, event) {
         if (gestureType)
             return true
-        const note = controller.currentSelectionNote()
         const modifiers = event.modifiers
-        if (noteTool && note.id && (modifiers === Qt.NoModifier || modifiers === Qt.ControlModifier)) {
-            const next = note.pitch + direction * (modifiers === Qt.ControlModifier ? 12 : 1)
-            if (next >= 0 && next <= 127 && controller.editNoteGeometry(note.id, "move", note.start, next, false)) {
-                revealPitch(next, note.trackId, note.id)
-                controller.playPianoNote(next, true)
+        const validMod = modifiers === Qt.NoModifier || modifiers === Qt.ControlModifier || modifiers === Qt.ShiftModifier
+        if (noteTool && selectedNotes.length > 0 && validMod) {
+            const step = direction * ((modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) ? 12 : 1)
+            if (controller.transposeSelectedNotes(step)) {
+                const updated = controller.currentSelectionNote()
+                if (updated && updated.id)
+                    revealPitch(updated.pitch, updated.trackId, updated.id)
             }
             return true
         }
@@ -1533,10 +1534,60 @@ CoreTimelineCanvas {
                 onTriggered: timeline.controller.phrases.action("-12")
             }
             UiMenuItem {
+                objectName: "tuningContextQuantizeQuick"
+                readonly property int quickDivision: Number(timeline.view.beatDivision || 0) > 0
+                    ? Number(timeline.view.beatDivision) : 16
+                text: timeline.vwaTr("按 1/{0} 网格量化").replace("{0}", quickDivision)
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.quantizeNotes(quickDivision, 1.0, "onset", false)
+            }
+            UiMenuItem {
+                objectName: "tuningContextQuantizePanel"
+                text: timeline.vwaTr("打开音符量化面板… (Q)")
+                visible: timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: if (timeline.editActions && timeline.editActions.openQuantize) timeline.editActions.openQuantize()
+            }
+            UiMenuItem {
                 text: timeline.vwaTr("恢复原始音高曲线")
                 visible: timeline.selectedNotes.length > 0
                 enabled: !timeline.view.busy && Number(timeline.controller.editStatus.pitchStrokeCount || 0) > 0
                 onTriggered: timeline.controller.restoreSelectedNotesCurve()
+            }
+            UiMenuSeparator {
+                visible: timeline.scoreEditable
+            }
+            UiMenuItem {
+                objectName: "tuningContextCopyNotes"
+                text: timeline.vwaTr("复制音符 (Ctrl+C)")
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.copyNotesAsCommonNote()
+            }
+            UiMenuItem {
+                objectName: "tuningContextDuplicateNotes"
+                text: timeline.vwaTr("复制副本 (Ctrl+D)")
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.duplicateSelectedNotes()
+            }
+            UiMenuItem {
+                objectName: "tuningContextPasteNotes"
+                text: timeline.vwaTr("粘贴音符 (Ctrl+V)")
+                visible: timeline.scoreEditable
+                enabled: !timeline.view.busy
+                onTriggered: isFinite(timeline.contextTime) && timeline.contextTime >= 0
+                    ? timeline.controller.pasteNotesFromCommonNoteAt(timeline.contextTime)
+                    : timeline.controller.pasteNotesFromCommonNote()
+            }
+            UiMenuItem {
+                objectName: "tuningContextToggleLock"
+                text: timeline.vwaTr("锁定/解锁音符")
+                visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable
+                    && (timeline.view.format === "svp" || timeline.view.format === "ustx" || timeline.view.format === "acep")
+                enabled: !timeline.view.busy
+                onTriggered: timeline.controller.toggleLockSelectedNotes()
             }
             UiMenuSeparator {
                 visible: timeline.selectedNotes.length > 0 && timeline.scoreEditable

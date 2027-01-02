@@ -283,12 +283,23 @@ def prepared_reference_handoff(job, source, indices=()):
             measured = (track.get('pitch_source') or {}).get('source_sha256')
             if index in sources and isinstance(measured, str):
                 pitch[index] = measured
+    source_sha = file_hash(source) if _isfile(source) else None
+    receipt_sha = receipt.get('sha256')
+    external_modified = bool(
+        not clean_source and isinstance(receipt_sha, str) and source_sha and source_sha != receipt_sha
+    )
+    base_verified = bool(
+        base and isinstance(receipt_sha, str) and source_sha == receipt_sha
+        and _isfile(base[0]) and file_hash(base[0]) == base[1]
+    )
     return {'sources': sources, 'cache': cache if cache.is_relative_to(job) else None,
             'strength': strength, 'tier': 'notes_only' if clean_source else metadata.get('expression_tier'),
             'base': base, 'applied': applied if not clean_source else {}, 'note_details': note_details,
             'options': details, 'measured_pitch': pitch, 'job': job,
             'native_changes': native_changes,
-            'source_sha256': receipt.get('sha256')}
+            'source_sha256': receipt_sha,
+            'base_verified': base_verified,
+            'external_modified': external_modified}
 
 
 def _reference_base(handoff, options, sha256):

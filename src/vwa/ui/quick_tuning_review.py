@@ -965,8 +965,17 @@ class QuickTuningReviewMixin:
         onset = round((editor.clock.to_position(float(action['split_time'])) - target.offset) / target.step)
         return editor.update(edits, identity, {'split': {'onset': onset, 'pitch': action['second_pitch']}})
 
+    @Slot(str)
+    def setToneRescueIntensity(self, intensity):
+        from vwa.analysis.tone_alignment import RESCUE_INTENSITIES
+
+        if intensity in RESCUE_INTENSITIES and getattr(self, '_tone_rescue_intensity', 'standard') != intensity:
+            self._tone_rescue_intensity = intensity
+            self.reviewChanged.emit()
+
     @Slot(str, result=bool)
-    def applyReviewFix(self, item_id):
+    @Slot(str, str, result=bool)
+    def applyReviewFix(self, item_id, intensity=''):
         row = self._review_items.get(item_id)
         if not row or item_id in self._review_resolved or row['action'].get('type') not in _REVIEW_FIXES:
             return self._review_blocked(tr('核对建议缺少有效的修正数据。'), item_id=item_id)
@@ -979,14 +988,17 @@ class QuickTuningReviewMixin:
                 raise ValueError('找不到对应的工程声部。')
             base = self._review_base()
             if row['action']['type'] == 'rescue_tone_pitch':
-                from vwa.analysis.tone_alignment import plan_tone_rescue_points
+                from vwa.analysis.tone_alignment import RESCUE_INTENSITIES, plan_tone_rescue_points
 
                 if reason := self._review_fix_block_reason(row):
                     raise ValueError(reason)
                 identity, action = row['note_id'], row['action']
+                effective = intensity or getattr(self, '_tone_rescue_intensity', '') or action.get('intensity', 'standard')
+                if effective not in RESCUE_INTENSITIES:
+                    raise ValueError('曲线救字强度无效。')
                 note = base.notes[identity]
                 points = plan_tone_rescue_points(note['end'] - note['start'], action['tone'], action['language'],
-                                                 intensity=action['intensity'], delta_pitch=action['delta_pitch'])
+                                                 intensity=effective, delta_pitch=action['delta_pitch'])
                 samples = [[note['start'] + t, cents] for t, cents in points]
                 strokes = base.pitch_layer.gesture(base.pitch_strokes, base.note_patches, identity, 'draw', samples)
                 project = base.with_edits(base.note_edits, strokes)
@@ -999,7 +1011,7 @@ class QuickTuningReviewMixin:
             self._review_error(row['note_id'], notice, item_id=item_id)
             return False
 
-    def _commit_review_score(self, project, identities, current):
+    def _commit_review_score(self, project, identities, current, *, notice='已修正核对项，可撤销。'):
         previous = self.project
         same_geometry = previous.notes.keys() == project.notes.keys() and all(
             (note['start'], note['end']) == (project.notes[key]['start'], project.notes[key]['end'])
@@ -1007,7 +1019,7 @@ class QuickTuningReviewMixin:
         rows = self._regions if same_geometry else project.rebase_regions(previous, self._regions)
         self._record_edit()
         self._selected_notes = tuple(identity for identity in self._selected_notes if identity in project.notes)
-        self._replace_edits(project, rows, '已修正核对项，可撤销。')
+        self._replace_edits(project, rows, notice)
         self._resolve_review(identities, current)
 
     @Slot(str, str, result=bool)
@@ -1044,6 +1056,67 @@ class QuickTuningReviewMixin:
         return [row for row in self._pending_reviews() if row['tier'] == 'high' and row['category'] == 'ghost_note'
                 and row['action'].get('high_confidence') is True and row['note_id'] in self.project.notes]
 
+    def _pending_tone_rescues(self):
+        if not self.project:
+            return []
+        return [
+            row for row in self._pending_reviews()
+            if row['action'].get('type') == 'rescue_tone_pitch'
+            and row['note_id'] in self.project.notes
+            and not self._review_fix_block_reason(row)
+        ]
+
+    @Slot(result=bool)
+    @Slot(str, result=bool)
+    def rescueAllToneClashes(self, intensity=''):
+        from vwa.analysis.tone_alignment import RESCUE_INTENSITIES, plan_tone_rescue_points
+
+        if not self._review_ready():
+            return False
+        effective = intensity or getattr(self, '_tone_rescue_intensity', 'standard')
+        if effective not in RESCUE_INTENSITIES:
+            return self._review_blocked(tr('曲线救字强度无效。'))
+        if intensity and getattr(self, '_tone_rescue_intensity', 'standard') != effective:
+            self._tone_rescue_intensity = effective
+        targets = self._pending_tone_rescues()
+        if not targets:
+            return self._review_blocked(tr('没有可一键救字的倒字项。'))
+        self.setMode('single')
+        self.focusTrack(targets[0]['trackId'])
+        try:
+            base = self._review_base()
+            strokes = base.pitch_strokes
+            rescued_ids = []
+            seen_notes = set()
+            for row in targets:
+                identity, action = row['note_id'], row['action']
+                if identity not in base.notes:
+                    continue
+                if identity not in seen_notes:
+                    note = base.notes[identity]
+                    points = plan_tone_rescue_points(
+                        note['end'] - note['start'],
+                        action['tone'],
+                        action['language'],
+                        intensity=effective,
+                        delta_pitch=action.get('delta_pitch', 0),
+                    )
+                    if len(points) <= 2:
+                        continue
+                    samples = [[note['start'] + t, cents] for t, cents in points]
+                    strokes = base.pitch_layer.gesture(strokes, base.note_patches, identity, 'draw', samples)
+                    seen_notes.add(identity)
+                rescued_ids.append(row['id'])
+            if not rescued_ids:
+                return self._review_blocked(tr('没有可一键救字的倒字项。'))
+            project = base.with_edits(base.note_edits, strokes)
+            notice = tr('已一键曲线救字 {0} 处，可一次撤销。').replace('{0}', str(len(rescued_ids)))
+            self._commit_review_score(project, rescued_ids, self._review_active, notice=notice)
+            return True
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:
+            self._review_error('', error)
+            return False
+
     @Slot(result=bool)
     def cleanAllHighConfidenceGhosts(self):
         if not self._review_ready():
@@ -1062,3 +1135,407 @@ class QuickTuningReviewMixin:
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, StopIteration) as error:
             self._review_error('', error)
             return False
+
+    @staticmethod
+    def _audit_time_text(seconds):
+        minutes, tenths = divmod(max(0, round(float(seconds) * 10)), 600)
+        return f'{minutes:02d}:{tenths / 10:04.1f}'
+
+    @staticmethod
+    def _is_placeholder_lyric(lyric):
+        text = str(lyric or '').strip()
+        return not text or text.casefold() in ('-', '+', 'r', 'sil', 'pau', 'sp', 'br')
+
+    @Slot(result='QVariantMap')
+    def scanScoreAudit(self):
+        """Run whitebox structural QA (audit_score rules) on the live projected project."""
+        if not self.project:
+            self._score_audit = {'scanned': False, 'totalFindings': 0, 'findings': [], 'counts': {}}
+            self.scoreAuditChanged.emit()
+            return self.scoreAudit
+
+        from types import SimpleNamespace
+        from vwa.analysis.diatonic import estimated_key
+        from vwa.state.song_ops_service import _curve_stats
+        from vwa.state.song_whitebox_ops import _audit_notes
+
+        project = self.project
+        editor = project.score_editor
+        fmt = str((project.project or {}).get('format') or '')
+        pitch_names = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
+        ctx_rows = {}
+        if editor is not None:
+            try:
+                projected = editor.projected(list(project.note_edits))
+                ctx_rows = {row['note_id']: row for row in projected.get('notes', ())}
+            except (ValueError, KeyError, TypeError):
+                ctx_rows = {}
+
+        all_ns = []
+        track_notes = {}
+        for tid, tinfo in sorted(project.tracks.items(), key=lambda item: item[1].get('index', 0)):
+            notes = sorted(
+                (n for n in project.notes.values() if n.get('trackId') == tid),
+                key=lambda row: (row['start'], row['end'], row['id']),
+            )
+            track_notes[tid] = (tinfo, notes)
+            for row in notes:
+                all_ns.append(SimpleNamespace(
+                    id=row['id'],
+                    start_sec=float(row['start']),
+                    end_sec=float(row['end']),
+                    pitch=int(row['pitch']),
+                    lyric=str(row.get('lyric') or ''),
+                ))
+
+        key_info = estimated_key(all_ns)
+        scale_pcs = key_info.get('scale_pcs') or []
+        key_label = (f"{key_info['tonic']} {key_info['mode']}"
+                     if key_info.get('tonic') and key_info.get('mode') else '')
+
+        anomalies = {name: [] for name in ('out_of_key', 'hold_dash_notes', 'micro_notes', 'overlaps', 'large_leaps')}
+        operations = []
+        for tid, (tinfo, notes) in track_notes.items():
+            ns_list = []
+            targets = {}
+            for row in notes:
+                nid = row['id']
+                ns_list.append(SimpleNamespace(
+                    id=nid,
+                    start_sec=float(row['start']),
+                    end_sec=float(row['end']),
+                    pitch=int(row['pitch']),
+                    lyric=str(row.get('lyric') or ''),
+                ))
+                ctx = ctx_rows.get(nid)
+                if ctx is not None:
+                    start_u = int(ctx['project_onset_tick'])
+                    end_u = start_u + int(ctx['duration_tick'])
+                    pid = f"{ctx.get('track_index', tinfo.get('index', 0))}:{ctx.get('group_placement', 'main')}"
+                else:
+                    start_u = round(float(row['start']) * 1000)
+                    end_u = round(float(row['end']) * 1000)
+                    pid = f"{tinfo.get('index', 0)}:main"
+                targets[nid] = SimpleNamespace(note_id=nid, placement_id=pid, start=start_u, end=end_u)
+            if ns_list:
+                _audit_notes(ns_list, targets, scale_pcs, anomalies, operations, None)
+
+        merge_by_tail = {}
+        for op in operations:
+            if op.get('op') == 'merge' and isinstance(op.get('note_ids'), list) and len(op['note_ids']) >= 2:
+                chain = list(op['note_ids'])
+                for tail_id in chain[1:]:
+                    merge_by_tail[tail_id] = chain
+
+        findings = []
+        can_edit_score = not self._score_block()
+
+        def note_finding(category, label, severity, nid, reason, *, can_fix=False, fix_label='', fix_payload=None):
+            note = project.notes.get(nid)
+            if not note:
+                return
+            tid = note.get('trackId', '')
+            track_name = project.tracks.get(tid, {}).get('name', '')
+            pitch = int(note['pitch'])
+            findings.append({
+                'findingId': f'audit:{category}:{nid}',
+                'id': nid,
+                'noteId': nid,
+                'trackId': tid,
+                'trackName': track_name,
+                'start': float(note['start']),
+                'end': float(note['end']),
+                'pitch': pitch,
+                'pitchName': f'{pitch_names[pitch % 12]}{pitch // 12 - 1}',
+                'lyric': str(note.get('lyric') or ''),
+                'timeText': self._audit_time_text(note['start']),
+                'category': category,
+                'label': tr(label),
+                'severity': severity,
+                'reason': reason,
+                'canLocate': True,
+                'canFix': bool(can_fix),
+                'fixLabel': tr(fix_label) if fix_label else '',
+                '_fix': fix_payload or {},
+            })
+
+        for row in anomalies['out_of_key']:
+            nid = row.get('note_id')
+            nearest = row.get('nearest_in_key_pitch')
+            pitch = row.get('pitch')
+            if nid and isinstance(nearest, int):
+                target_name = f'{pitch_names[nearest % 12]}{nearest // 12 - 1}'
+                note_finding(
+                    'out_of_key', '离调音符', 'medium', nid,
+                    tr('音高 {0} 偏离估算调性 {1}，最近调内音为 {2}').format(
+                        f'{pitch_names[pitch % 12]}{pitch // 12 - 1}', key_label or tr('当前调'), target_name
+                    ),
+                    can_fix=can_edit_score,
+                    fix_label=tr('归位到 {0}').format(target_name),
+                    fix_payload={'type': 'set_pitch', 'note_id': nid, 'pitch': nearest},
+                )
+
+        cleanable_micro_ids = []
+        for row in anomalies['micro_notes']:
+            nid = row.get('note_id')
+            dur_ms = float(row.get('duration_ms') or 0.0)
+            note = project.notes.get(nid) if nid else None
+            if not note:
+                continue
+            is_cleanable = dur_ms < 40.0 and self._is_placeholder_lyric(note.get('lyric'))
+            if is_cleanable:
+                cleanable_micro_ids.append(nid)
+            note_finding(
+                'micro_note', '极短碎音', 'high' if dur_ms < 40.0 else 'medium', nid,
+                tr('时长仅 {0} ms（小于 70 ms）').format(round(dur_ms, 1)),
+                can_fix=can_edit_score,
+                fix_label='删除碎音',
+                fix_payload={'type': 'delete_note', 'note_id': nid},
+            )
+
+        for row in anomalies['overlaps']:
+            nid = row.get('note_id')
+            if nid:
+                note_finding(
+                    'overlap', '音符重叠', 'high', nid,
+                    tr('与前一音符存在时间重叠，建议缩短前一音符或调整起点'),
+                    can_fix=False,
+                )
+
+        for row in anomalies['large_leaps']:
+            nid = row.get('note_id')
+            semi = int(row.get('semitones') or 0)
+            if nid:
+                sign = f'+{semi}' if semi > 0 else str(semi)
+                note_finding(
+                    'large_leap', '大跳音程', 'medium', nid,
+                    tr('与前一音符跳进 {0} 半音（超过 9 半音）').format(sign),
+                    can_fix=False,
+                )
+
+        seen_chains = set()
+        for row in anomalies['hold_dash_notes']:
+            nid = row.get('note_id')
+            if not nid:
+                continue
+            chain = merge_by_tail.get(nid)
+            if chain:
+                key = tuple(chain)
+                if key in seen_chains:
+                    continue
+                seen_chains.add(key)
+                note_finding(
+                    'hold_dash', '可合并延音', 'medium', nid,
+                    tr('同音高连续延音链（共 {0} 个音符），可合并为单个长音').format(len(chain)),
+                    can_fix=can_edit_score,
+                    fix_label='合并延音',
+                    fix_payload={'type': 'merge_chain', 'note_ids': chain},
+                )
+            elif not row.get('same_pitch_as_prev'):
+                note_finding(
+                    'hold_dash', '异音高延音', 'medium', nid,
+                    tr('延音符 "-" 与前一音符音高不同，请确认是否为滑音意图'),
+                    can_fix=False,
+                )
+
+        # Curve density audit (native score curves + dense manual pitch strokes)
+        dense_count = 0
+        score = getattr(project.snapshot, 'score', None)
+        if score is not None:
+            try:
+                ir = score.to_editable_score()
+                for tid, (tinfo, notes) in track_notes.items():
+                    idx = tinfo.get('index', -1)
+                    if not (0 <= idx < len(score.tracks) and idx < len(ir.tracks)):
+                        continue
+                    for crow in _curve_stats(score, idx, ir.tracks[idx].placements, len(notes)):
+                        if crow['pts_per_note'] > 16:
+                            dense_count += 1
+                            param = crow['parameter']
+                            is_pitch = param in ('pitchDelta', 'pitd', 'PIT', 'P', 'pitchBend')
+                            findings.append({
+                                'findingId': f'audit:dense_curve:{idx}:{param}',
+                                'id': notes[0]['id'] if notes else '',
+                                'noteId': notes[0]['id'] if notes else '',
+                                'trackId': tid,
+                                'trackName': tinfo.get('name', ''),
+                                'start': float(notes[0]['start']) if notes else 0.0,
+                                'end': float(notes[-1]['end']) if notes else 0.0,
+                                'pitch': int(notes[0]['pitch']) if notes else 60,
+                                'pitchName': '',
+                                'lyric': '',
+                                'timeText': tinfo.get('name', f'Track {idx}'),
+                                'category': 'dense_curve',
+                                'label': tr('曲线过密'),
+                                'severity': 'high',
+                                'reason': tr('{0} 曲线密度偏高（{1} 点/音符，共 {2} 点）').format(
+                                    param, crow['pts_per_note'], crow['point_count']
+                                ),
+                                'canLocate': bool(notes),
+                                'canFix': bool(is_pitch and (fmt == 'svp' or project.pitch_strokes) and not self._editing_blocked),
+                                'fixLabel': tr('曲线抽稀') if is_pitch else '',
+                                '_fix': {'type': 'decimate_pitch', 'track_id': tid} if is_pitch else {},
+                            })
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
+
+        # Also check dense manual pitch strokes on active/all tracks
+        if project.pitch_strokes:
+            strokes_by_track = {}
+            for row in project.pitch_strokes:
+                note = project.notes.get(row['note_id'])
+                if note:
+                    strokes_by_track.setdefault(note['trackId'], []).append(len(row.get('points') or ()))
+            for tid, counts in strokes_by_track.items():
+                avg_pts = sum(counts) / max(1, len(counts))
+                if avg_pts > 16 and not any(f['category'] == 'dense_curve' and f['trackId'] == tid for f in findings):
+                    dense_count += 1
+                    tinfo, notes = track_notes.get(tid, ({'name': '', 'index': 0}, []))
+                    findings.append({
+                        'findingId': f'audit:dense_curve:stroke:{tid}',
+                        'id': notes[0]['id'] if notes else '',
+                        'noteId': notes[0]['id'] if notes else '',
+                        'trackId': tid,
+                        'trackName': tinfo.get('name', ''),
+                        'start': float(notes[0]['start']) if notes else 0.0,
+                        'end': float(notes[-1]['end']) if notes else 0.0,
+                        'pitch': int(notes[0]['pitch']) if notes else 60,
+                        'pitchName': '',
+                        'lyric': '',
+                        'timeText': tinfo.get('name', ''),
+                        'category': 'dense_curve',
+                        'label': tr('曲线过密'),
+                        'severity': 'high',
+                        'reason': tr('手绘音高笔触平均 {0} 点/音符，建议抽稀').format(round(avg_pts, 1)),
+                        'canLocate': bool(notes),
+                        'canFix': not self._editing_blocked,
+                        'fixLabel': tr('曲线抽稀'),
+                        '_fix': {'type': 'decimate_pitch', 'track_id': tid},
+                    })
+
+        findings.sort(key=lambda r: (0 if r['severity'] == 'high' else 1, r['start'], r['findingId']))
+        self._score_audit_fixes = {row['findingId']: row['_fix'] for row in findings if row.get('_fix')}
+        self._score_audit_cleanable_micro = list(cleanable_micro_ids)
+        public_findings = [{k: v for k, v in row.items() if k != '_fix'} for row in findings]
+        counts = {
+            'out_of_key': len(anomalies['out_of_key']),
+            'micro_note': len(anomalies['micro_notes']),
+            'overlap': len(anomalies['overlaps']),
+            'large_leap': len(anomalies['large_leaps']),
+            'hold_dash': len(anomalies['hold_dash_notes']),
+            'dense_curve': dense_count,
+        }
+        self._score_audit = {
+            'scanned': True,
+            'source': str(self._display_source or project.project.get('path', '')),
+            'format': fmt,
+            'estimatedKey': key_label,
+            'keyConfidence': float(key_info.get('confidence', 0)),
+            'totalFindings': len(public_findings),
+            'counts': counts,
+            'cleanableMicroCount': len(cleanable_micro_ids),
+            'findings': public_findings[:80],
+            'truncated': len(public_findings) > 80,
+        }
+        self.scoreAuditChanged.emit()
+        return self.scoreAudit
+
+    @Slot()
+    def runScoreAudit(self):
+        self.scanScoreAudit()
+
+    @Slot(str, result=bool)
+    def applyScoreAuditFix(self, finding_id):
+        if not self.project or self._editing_blocked:
+            return False
+        if not self._score_audit.get('scanned'):
+            self.scanScoreAudit()
+        if finding_id == 'clean_micro_notes':
+            ids = [nid for nid in getattr(self, '_score_audit_cleanable_micro', ()) if nid in self.project.notes]
+            if not ids:
+                return False
+            try:
+                if reason := self._score_block():
+                    raise ValueError(reason)
+                inserted = {row['insert_id'] for row in self.project.note_edits if row.get('op') == 'insert'}
+                target_set = set(ids)
+                remaining = [
+                    row for row in self.project.note_edits
+                    if row.get('note_id') not in target_set and row.get('insert_id') not in target_set
+                ]
+                native_targets = target_set - inserted
+                edits = remaining + [{'note_id': nid, 'deleted': True} for nid in sorted(native_targets)]
+                ok = self._commit_structural_edits(
+                    edits,
+                    tr('已清理 {0} 处极短空碎音，可撤销。').replace('{0}', str(len(ids))),
+                    selected=(),
+                )
+                if ok:
+                    self.scanScoreAudit()
+                return ok
+            except (ValueError, KeyError, TypeError) as error:
+                self._error(error)
+                return False
+
+        fixes = getattr(self, '_score_audit_fixes', {})
+        action = fixes.get(finding_id)
+        if action is None:
+            for fid, candidate in fixes.items():
+                if candidate.get('note_id') == finding_id:
+                    action = candidate
+                    break
+        if not action:
+            return False
+        kind = action.get('type')
+        try:
+            if kind == 'set_pitch':
+                nid = action['note_id']
+                if nid not in self.project.notes:
+                    return False
+                self.focusTrack(self.project.notes[nid]['trackId'])
+                if reason := self._score_block():
+                    raise ValueError(reason)
+                ok = self._commit_notes({nid: {'pitch': int(action['pitch'])}}, '已将离调音符归位到调内音高，可撤销。')
+                if ok:
+                    self.scanScoreAudit()
+                return ok
+            if kind == 'delete_note':
+                nid = action['note_id']
+                if nid not in self.project.notes:
+                    return False
+                self.focusTrack(self.project.notes[nid]['trackId'])
+                if reason := self._score_block():
+                    raise ValueError(reason)
+                inserted = {row['insert_id'] for row in self.project.note_edits if row.get('op') == 'insert'}
+                remaining = [row for row in self.project.note_edits if row.get('note_id') != nid and row.get('insert_id') != nid]
+                edits = remaining if nid in inserted else [*remaining, {'note_id': nid, 'deleted': True}]
+                ok = self._commit_structural_edits(edits, '已删除极短碎音，可撤销。', selected=())
+                if ok:
+                    self.scanScoreAudit()
+                return ok
+            if kind == 'merge_chain':
+                chain = [nid for nid in action.get('note_ids', ()) if nid in self.project.notes]
+                if len(chain) < 2:
+                    return False
+                self.focusTrack(self.project.notes[chain[0]]['trackId'])
+                if reason := self._score_block():
+                    raise ValueError(reason)
+                edits = list(self.project.note_edits)
+                head = chain[0]
+                for tail in chain[1:]:
+                    edits = plan_merge_notes(self.project.score_editor, head, tail, edits)
+                ok = self._commit_structural_edits(edits, '已合并连续同音高延音，可撤销。', selected=(head,))
+                if ok:
+                    self.scanScoreAudit()
+                return ok
+            if kind == 'decimate_pitch':
+                if action.get('track_id'):
+                    self.focusTrack(action['track_id'])
+                ok = self.decimateActivePitchCurve(8.0, 12)
+                if ok:
+                    self.scanScoreAudit()
+                return ok
+        except (ValueError, KeyError, TypeError) as error:
+            self._error(error)
+            return False
+        return False

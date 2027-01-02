@@ -75,7 +75,7 @@ ColumnLayout {
             Component.onCompleted: setSource(Qt.resolvedUrl("TuningTimeline.qml"), {
                 phrase: Qt.binding(() => page.currentPhrase),
                 pageActive: Qt.binding(() => page.pageActive),
-                editActions: {split: page.splitAction, merge: page.mergeAction, deleteNotes: page.deleteAction},
+                editActions: {split: page.splitAction, merge: page.mergeAction, deleteNotes: page.deleteAction, openQuantize: page.openQuantize},
                 theme: page.theme, controller: page.controller,
                 view: Qt.binding(() => page.view),
                 tracks: Qt.binding(() => page.tracks),
@@ -141,6 +141,162 @@ ColumnLayout {
                     Keys.onEscapePressed: event => { page.closeSearch(); event.accepted = true }
                 }
                 DawControls.Tool { text: page.t("关闭搜词"); glyph: "close"; onClicked: page.closeSearch() }
+            }
+        }
+        UiG2Rect {
+            id: quantizePanel
+            objectName: "tuningQuantizePanel"
+            visible: page.hasProject && page.quantizeOpen && page.roll.scoreEditable
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 12
+            width: Math.min(348, Math.max(260, parent.width - 24))
+            implicitHeight: quantizeCol.implicitHeight + 24
+            radius: page.theme.radiusLg
+            z: 11
+            fillColor: page.theme.glassEnabled ? page.theme.glassElevated : page.theme.bgSurface
+            borderWidth: 1
+            borderColor: page.theme.glassBorder
+            property int division: 16
+            property string targetMode: "onset"
+            property real strength: 1.0
+            property real swing: 0.0
+            property bool wholeTrack: page.roll.selectedNotes.length === 0
+            Connections {
+                target: page.roll
+                function onSelectedNotesChanged() {
+                    if (page.roll.selectedNotes.length === 0)
+                        quantizePanel.wholeTrack = true
+                    else if (page.quantizeOpen)
+                        quantizePanel.wholeTrack = false
+                }
+            }
+            Rectangle {
+                visible: page.theme.glassEnabled
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                anchors.leftMargin: parent.radius; anchors.rightMargin: parent.radius; anchors.topMargin: 1
+                height: 1; color: page.theme.glassSpecular
+            }
+            ColumnLayout {
+                id: quantizeCol
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                anchors.margins: 12
+                spacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Label {
+                        text: page.t("音符量化")
+                        color: page.theme.text
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                    DawControls.Small {
+                        Layout.fillWidth: true
+                        text: page.t("Ctrl+Z 可随时撤销")
+                    }
+                    DawControls.Tool {
+                        objectName: "tuningQuantizeClose"
+                        text: page.t("关闭")
+                        glyph: "close"
+                        onClicked: page.closeQuantize()
+                    }
+                }
+                UiSegmentedControl {
+                    objectName: "tuningQuantizeScope"
+                    Layout.fillWidth: true
+                    theme: page.theme
+                    labels: [
+                        page.roll.selectedNotes.length > 0
+                            ? page.t("已选音符 ({0})").replace("{0}", page.roll.selectedNotes.length)
+                            : page.t("已选音符"),
+                        page.t("当前整轨")
+                    ]
+                    currentIndex: (quantizePanel.wholeTrack || page.roll.selectedNotes.length === 0) ? 1 : 0
+                    onActivated: index => {
+                        if (index === 0 && page.roll.selectedNotes.length === 0)
+                            return
+                        quantizePanel.wholeTrack = (index === 1)
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    DawControls.Small { text: page.t("节拍网格") }
+                    Flow {
+                        objectName: "tuningQuantizeGridRow"
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Repeater {
+                            model: [
+                                {label: "1/4", value: 4},
+                                {label: "1/8", value: 8},
+                                {label: "1/8T", value: 12},
+                                {label: "1/16", value: 16},
+                                {label: "1/16T", value: 24},
+                                {label: "1/32", value: 32},
+                                {label: "1/64", value: 64}
+                            ]
+                            delegate: DawControls.Tool {
+                                required property var modelData
+                                text: modelData.label
+                                selected: quantizePanel.division === modelData.value
+                                quiet: !selected
+                                onClicked: quantizePanel.division = modelData.value
+                            }
+                        }
+                    }
+                }
+                UiSegmentedControl {
+                    objectName: "tuningQuantizeTarget"
+                    Layout.fillWidth: true
+                    theme: page.theme
+                    labels: [page.t("对齐起点"), page.t("起点+时长"), page.t("仅结束"), page.t("仅时长")]
+                    currentIndex: Math.max(0, ["onset", "both", "end", "duration"].indexOf(quantizePanel.targetMode))
+                    onActivated: index => quantizePanel.targetMode = ["onset", "both", "end", "duration"][index] || "onset"
+                }
+                UiSlider {
+                    objectName: "tuningQuantizeStrength"
+                    Layout.fillWidth: true
+                    theme: page.theme
+                    compact: true
+                    fieldLabel: page.t("量化力度")
+                    from: 0.1; to: 1.0; stepSize: 0.05; resetValue: 1.0
+                    value: quantizePanel.strength
+                    valueText: Math.round(value * 100) + "%"
+                    onMoved: quantizePanel.strength = value
+                }
+                UiSlider {
+                    objectName: "tuningQuantizeSwing"
+                    Layout.fillWidth: true
+                    theme: page.theme
+                    compact: true
+                    fieldLabel: page.t("摇摆度")
+                    from: -0.5; to: 0.5; stepSize: 0.05; resetValue: 0.0
+                    value: quantizePanel.swing
+                    valueText: (value > 0 ? "+" : "") + Math.round(value * 100) + "%"
+                    onMoved: quantizePanel.swing = value
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Item { Layout.fillWidth: true }
+                    DawControls.Button {
+                        objectName: "tuningQuantizeApply"
+                        primary: true
+                        enabled: !page.view.busy && page.roll.scoreEditable
+                        text: (quantizePanel.wholeTrack || page.roll.selectedNotes.length === 0)
+                            ? page.t("量化整轨")
+                            : page.t("量化已选 ({0})").replace("{0}", page.roll.selectedNotes.length)
+                        onClicked: page.controller.quantizeNotes(
+                            quantizePanel.division,
+                            quantizePanel.strength,
+                            quantizePanel.targetMode,
+                            quantizePanel.wholeTrack || page.roll.selectedNotes.length === 0,
+                            quantizePanel.swing
+                        )
+                    }
+                }
             }
         }
     }
@@ -260,6 +416,16 @@ ColumnLayout {
                     enabled: page.splitAction.enabled && page.directory.hasReferenceAudio
                     onClicked: page.directory.action("snap")
                 }
+            }
+            DawControls.Tool {
+                objectName: "tuningQuantizeToggle"
+                visible: page.roll.scoreEditable
+                selected: page.quantizeOpen
+                quiet: !page.quantizeOpen
+                text: page.t("量化")
+                helpText: page.t("将选中音符或当前整轨按节拍网格量化 (Q)")
+                enabled: !page.view.busy
+                onClicked: page.quantizeOpen ? page.closeQuantize() : page.openQuantize()
             }
         }
     }
