@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.28.0.schema.json
 
 PackageIdentifier: Transilent.VWA
 PackageVersion: 4.3.1
@@ -31,4 +31,4 @@ Documentations:
   - DocumentLabel: 完整使用指南
     DocumentUrl: https://github.com/Transilent/Better-Vocaloid-Workflow-Assistant/blob/main/docs/UserGuide.zh-CN.md
 ManifestType: locale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0

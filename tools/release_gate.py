@@ -59,7 +59,6 @@ def update_winget(root: Path, version: str, sha256: str | None = None) -> list[s
         raise ValueError("Invalid Winget installer SHA-256")
     installer_fields = {
         "PackageVersion": version,
-        "DisplayVersion": version,
         "InstallerUrl": f"{_WINGET_REPO}/releases/download/v{version}/VWA-Setup-{version}-x64.exe",
     }
     if sha256 is not None:
@@ -203,8 +202,8 @@ def check_version_sync(root: Path = ROOT) -> dict:
             if f"PackageVersion: {ver}" not in wtext:
                 errors.append(f"{rel} PackageVersion != {ver!r}")
             if rel == WINGET_INSTALLER:
-                if f"DisplayVersion: {ver}" not in wtext:
-                    errors.append(f"{rel} DisplayVersion != {ver!r}")
+                if f"DisplayVersion: {ver}" in wtext:
+                    errors.append(f"{rel} must omit redundant DisplayVersion equal to PackageVersion ({ver!r})")
                 if f"InstallerUrl: {expected_installer_url}" not in wtext:
                     errors.append(f"{rel} InstallerUrl != {expected_installer_url!r}")
             elif rel in (WINGET_LOCALE_EN, WINGET_LOCALE_ZH):

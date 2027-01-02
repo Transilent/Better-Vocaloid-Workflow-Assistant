@@ -333,7 +333,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             for rel in release_gate.WINGET_FILES:
                 self.assertIn("PackageVersion: 4.0.0-beta.9", (fake / rel).read_text(encoding="utf-8"))
             installer_text = winget_installer.read_text(encoding="utf-8")
-            self.assertIn("DisplayVersion: 4.0.0-beta.9", installer_text)
+            self.assertNotIn("DisplayVersion:", installer_text)
             self.assertIn("/v4.0.0-beta.9/VWA-Setup-4.0.0-beta.9-x64.exe", installer_text)
             self.assertIn("InstallerSha256: " + digest, installer_text)
             for rel in (release_gate.WINGET_LOCALE_EN, release_gate.WINGET_LOCALE_ZH):
@@ -345,7 +345,7 @@ class Stage3CatalogAndReleaseGateTests(unittest.TestCase):
             registry.write_text(json.dumps({**json.loads(registry.read_text()), "version": "0.0.0"}))
             self.assertIn("vwa-mcp version mismatch", str(release_gate.check_version_sync(fake)["errors"]))
             winget_installer.write_text(
-                installer_text.replace("DisplayVersion: 4.0.0-beta.9", "DisplayVersion: 0.0.0"),
+                installer_text.replace("    Publisher: Transilent", "    Publisher: Transilent\n    DisplayVersion: 4.0.0-beta.9"),
                 encoding="utf-8",
             )
             self.assertIn("DisplayVersion", str(release_gate.check_version_sync(fake)["errors"]))
