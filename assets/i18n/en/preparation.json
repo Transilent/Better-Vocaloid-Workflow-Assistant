@@ -32,6 +32,7 @@
   "Mel-Band RoFormer 三轨（约 230 MB）：全显卡/CPU 通用，干净省时。": "Mel-Band RoFormer 3-Stem (~230 MB): clean and fast on all GPUs and CPU.",
   "Mel-Band RoFormer 合并人声（约 230 MB）：干净省时，不拆和声。": "Mel-Band RoFormer merged vocal (~230 MB): clean & fast without harmony split.",
   "OpenUtau 工程": "OpenUtau project",
+  "OpenUtau 日语声库建议使用假名（平假名）": "Hiragana (Kana) is recommended for OpenUtau Japanese voicebanks",
   "OpenVPI / DiffScope 工程": "OpenVPI / DiffScope project",
   "SJTU PyTorch 加速": "SJTU PyTorch",
   "SV1 通用版": "SV1 Compatible",
@@ -127,6 +128,7 @@
   "分离质量": "Separation Quality",
   "分轨导出格式": "Stem export format",
   "切回高质三轨": "Switch to HQ 3-Stem",
+  "切换为假名": "Switch to Kana",
   "切换演唱语言会同步更新准备页与上方方案的歌词组件检测。": "Changing the singing language updates both Preparation and the plan checks above.",
   "刷新登录状态": "Refresh sign-in status",
   "前往补齐组件": "Open Components",
@@ -187,6 +189,7 @@
   "处理失败：": "Processing failed: ",
   "处理耗时": "Processing time",
   "外部编辑器": "External Editor",
+  "多数 OpenUtau 日语声库需平假名歌词；罗马音配合默认音素器会显示正常但渲染静音。": "Most OpenUtau Japanese voicebanks require hiragana lyrics; romaji with DefaultPhonemizer displays normally but renders silence.",
   "安装去混响模型": "Install De-reverb Model",
   "安装所需组件": "Install Required Component",
   "安装歌词识别模型": "Install lyric recognition model",
@@ -481,8 +484,5 @@
   "高质三轨（推荐）": "HQ 3-Stem (Recommended)",
   "高质分离（推荐）": "HQ Separation (Recommended)",
   "高质量合并输出完整人声与伴奏，不拆和声，全显卡与 CPU 通用。": "Cleanly outputs merged vocals and instrumental without splitting harmonies; works on all GPUs and CPUs.",
-  "魔搭 ModelScope（国内优先）": "ModelScope (China)",
-  "OpenUtau 日语声库建议使用假名（平假名）": "Hiragana (Kana) is recommended for OpenUtau Japanese voicebanks",
-  "切换为假名": "Switch to Kana",
-  "多数 OpenUtau 日语声库需平假名歌词；罗马音配合默认音素器会显示正常但渲染静音。": "Most OpenUtau Japanese voicebanks require hiragana lyrics; romaji with DefaultPhonemizer displays normally but renders silence."
+  "魔搭 ModelScope（国内优先）": "ModelScope (China)"
 }

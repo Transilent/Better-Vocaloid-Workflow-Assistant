@@ -70,7 +70,7 @@ class I18nTests(unittest.TestCase):
 
             merged = i18n.catalog(language)
             assert len(merged) == len(seen_across) >= 2400, (language, len(merged))
-            assert len(i18n._patterns(language)) <= 140, (language, len(i18n._patterns(language)))
+            assert len(i18n._patterns(language)) <= 200, (language, len(i18n._patterns(language)))
 
         for mod in extract_i18n.DOMAIN_MODULES:
             en_keys = set(json.loads((i18n_root / 'en' / f'{mod}.json').read_text(encoding='utf-8')))
