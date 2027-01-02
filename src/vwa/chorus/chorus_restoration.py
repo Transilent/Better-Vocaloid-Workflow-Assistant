@@ -72,10 +72,33 @@ def repair(audio, rate, edits, origin, check):
                 delta = -low[band] * env
             else:
                 if e.basis == 'declick':
-                    if (e.end - e.start) > .001 + 1e-6 or b - a > round(.001 * rate) + 2:
-                        raise ValueError('单次脉冲修复区间需在 1 毫秒以内。')
                     mask = np.zeros(len(x), bool)
-                    mask[band] = True
+                    max_click = max(3, round(.001 * rate))
+                    if (e.end - e.start) <= .001 + 1e-6 and (b - a) <= max_click + 2:
+                        mask[band] = True
+                    else:
+                        # Wave U2 (CM-7): auto-locate impulse click peak(s) inside wider selection windows.
+                        from scipy.signal import find_peaks
+                        from scipy.ndimage import uniform_filter1d
+
+                        seg = x[band]
+                        if len(seg) >= 5:
+                            d = np.abs(np.diff(seg, 2))
+                            local_rms = np.sqrt(np.maximum(0., uniform_filter1d(d * d, max(5, round(rate * .012)))))
+                            ratio = d / (1e-4 + local_rms)
+                            peaks = find_peaks(ratio, height=7.0, distance=max(4, round(.004 * rate)))[0]
+                            peaks = [int(j) for j in peaks if d[j] > 5e-4]
+                            if not peaks and len(ratio):
+                                best = int(np.argmax(ratio))
+                                if ratio[best] >= 3.5 and d[best] > 5e-4:
+                                    peaks = [best]
+                            half_win = max(2, min(max_click // 2, 4))
+                            base_off = a - lo
+                            for j in peaks:
+                                c_lo = max(base_off, base_off + j + 1 - half_win)
+                                c_hi = min(b - lo, c_lo + min(max_click, 2 * half_win + 1))
+                                if c_hi > c_lo:
+                                    mask[c_lo:c_hi] = True
                 else:
                     mask = plateaus(x)
                     for l, r in _runs(mask):

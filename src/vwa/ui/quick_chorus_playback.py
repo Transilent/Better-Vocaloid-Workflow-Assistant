@@ -239,6 +239,10 @@ class QuickChorusPlaybackMixin:
             self._requested = None
             self._stop_session()
             return
+        # Wave U2 (CM-1): transparently refresh externally modified sources before cache lookup/render.
+        refresh = getattr(self, '_refresh_changed_sources', None)
+        if callable(refresh):
+            refresh(announce=True)
         project, variant, solo = self.project, self._variant, self._solo
         if self._gain_audition:
             solo = self._selected

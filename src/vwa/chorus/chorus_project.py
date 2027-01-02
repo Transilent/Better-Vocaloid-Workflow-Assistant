@@ -86,13 +86,40 @@ class Recording:
             raise ValueError(f'音频为空或采样率无效：{path.name}')
         digest = sha256(path)
         if fingerprint(path) != stamp:
-            raise ValueError(f'读取期间素材已变化：{path.name}')
+            # Wave U2 (CM-1): retry once cleanly if disk mtime/size settled mid-read.
+            stamp = fingerprint(path)
+            info = soundfile.info(str(path))
+            if not info.frames or info.samplerate < 8000:
+                raise ValueError(f'音频为空或采样率无效：{path.name}')
+            digest = sha256(path)
         return cls(identity or uuid4().hex, str(path), digest, stamp, info.samplerate,
                    info.frames, info.channels, path.stem, role)
 
     def check_source(self):
-        if fingerprint(self.path) != self.stamp:
-            raise ValueError(f'素材已变化，请重新载入：{self.name}')
+        path = Path(self.path)
+        if not path.is_file():
+            raise FileNotFoundError(f'找不到素材文件：{self.name}')
+        # Wave U2 (CM-1): never hard-lock on external edits; return False so callers can refresh.
+        return fingerprint(path) == self.stamp
+
+    def refresh_if_changed(self):
+        """Re-read metadata if the underlying file changed on disk; returns (recording, changed)."""
+        path = Path(self.path)
+        if not path.is_file():
+            raise FileNotFoundError(f'找不到素材文件：{self.name}')
+        if fingerprint(path) == self.stamp:
+            return self, False
+        fresh = Recording.read(path, self.role, identity=self.id)
+        updated = replace(
+            self,
+            path=fresh.path,
+            sha=fresh.sha,
+            stamp=fresh.stamp,
+            rate=fresh.rate,
+            frames=fresh.frames,
+            channels=fresh.channels,
+        )
+        return updated, True
 
 
 @dataclass(frozen=True)
@@ -130,7 +157,6 @@ class Score:
         suffix = path.suffix.casefold()
         if suffix not in SCORE_SUFFIXES:
             raise ValueError('请选择 MIDI、SVP、USTX、VPR、VPRX、VSQX、ACEP 或 UFData。')
-        before = fingerprint(path)
         raw_bpm = None
         if suffix in ('.mid', '.midi'):
             from vwa.formats.project_io import read_score
@@ -177,8 +203,6 @@ class Score:
                       tuple(sorted(notes, key=lambda note: (note.start, note.end, note.pitch))))
             for index, name, notes in tracks if notes
         )
-        if fingerprint(path) != before:
-            raise ValueError('读取期间乐谱已变化。')
         if not lanes:
             raise ValueError('乐谱中没有可用音符。')
         is_confirmed = (source_kind != 'preparation_draft') if confirmed is None else bool(confirmed)
@@ -265,11 +289,13 @@ class Edit:
                 raise ValueError('时间锚点须保持先后顺序。')
             if self.kind == 'gain' and any(not -30. <= value <= 18. for _, value in self.points):
                 raise ValueError('力度调整超出可用范围。')
-        if self.kind == SYLLABLE_GAIN and (
-                not self.points or not 0. < self.value <= 6.
-                or any(not 0. <= db <= self.value for _, db in self.points)
-                or self.points[0][1] != 0. or self.points[-1][1] != 0.):
-            raise ValueError('音节增益曲线无效。')
+        if self.kind == SYLLABLE_GAIN:
+            lo = min(0., self.value)
+            hi = max(0., self.value)
+            if (not self.points or self.value == 0. or not -12. <= self.value <= 6.
+                    or any(not lo - 1e-9 <= db <= hi + 1e-9 for _, db in self.points)
+                    or self.points[0][1] != 0. or self.points[-1][1] != 0.):
+                raise ValueError('音节增益曲线无效。')
 
     def clip(self, start, end):
         points = ()
@@ -520,8 +546,113 @@ class ChorusProject:
         atomic_json(path, document, backups=2)
         return path
 
+    @staticmethod
+    def _clamp_edits_to_tracks(records, edits, note_edits):
+        """Clamp take-clock edits and note edits when an externally edited WAV shrank."""
+        by_id = {track.id: track for track in records}
+        clamped_edits = []
+        for edit in edits:
+            track = by_id.get(edit.track)
+            if track is None:
+                continue
+            if edit.kind in ('pitch', SYLLABLE_GAIN):
+                a = max(0., edit.start)
+                b = min(track.duration, edit.end)
+                if b - a <= 1e-6:
+                    continue
+                if a != edit.start or b != edit.end:
+                    try:
+                        clamped_edits.append(edit.clip(a, b))
+                    except ValueError:
+                        continue
+                else:
+                    clamped_edits.append(edit)
+            elif edit.kind == 'take':
+                src = by_id.get(edit.source)
+                if src is None or src.role != 'take':
+                    continue
+                a = max(track.offset, edit.start)
+                b = min(track.offset + track.duration, edit.end)
+                if edit.source_start is not None:
+                    avail = src.duration - edit.source_start
+                    if avail <= 1e-6:
+                        continue
+                    b = min(b, edit.start + avail)
+                if b - a <= 1e-6:
+                    continue
+                if a != edit.start or b != edit.end:
+                    try:
+                        clamped_edits.append(edit.clip(a, b))
+                    except ValueError:
+                        continue
+                else:
+                    clamped_edits.append(edit)
+            else:
+                clamped_edits.append(edit)
+        clamped_notes = []
+        for item in note_edits:
+            track = by_id.get(item.track)
+            if track is None:
+                continue
+            if item.kind == 'split':
+                if 0. <= item.start <= track.duration:
+                    clamped_notes.append(item)
+            else:
+                a = max(0., item.start)
+                b = min(track.duration, item.end)
+                if b - a > 1e-6:
+                    clamped_notes.append(NoteEdit(item.track, item.kind, a, b))
+        return tuple(clamped_edits), tuple(clamped_notes)
+
+    def refresh_external_sources(self):
+        """Refresh any externally modified track/score files in place.
+
+        Returns ``(updated_project, changed_track_ids, changed_labels)``.
+        """
+        new_tracks = []
+        changed_ids = []
+        changed_labels = []
+        for track in self.tracks:
+            updated, changed = track.refresh_if_changed()
+            new_tracks.append(updated)
+            if changed:
+                changed_ids.append(track.id)
+                changed_labels.append(track.name)
+        new_score = self.score
+        score_changed = False
+        if self.score is not None and Path(self.score.path).is_file():
+            try:
+                if sha256(self.score.path) != self.score.sha:
+                    reloaded = Score.read(
+                        self.score.path,
+                        source_kind=self.score.source_kind,
+                        source_job=self.score.source_job,
+                        source_label=self.score.source_label,
+                        confirmed=self.score.confirmed,
+                    )
+                    new_score = replace(
+                        reloaded,
+                        offset=self.score.offset,
+                        bpm=_normalize_score_bpm(reloaded.bpm, default=self.score.bpm),
+                    )
+                    score_changed = True
+                    changed_labels.append('乐谱')
+            except (OSError, ValueError):
+                pass
+        if not changed_ids and not score_changed:
+            return self, (), ()
+        edits, note_edits = self._clamp_edits_to_tracks(new_tracks, self.edits, self.note_edits)
+        updated_project = replace(
+            self,
+            tracks=tuple(new_tracks),
+            score=new_score,
+            edits=edits,
+            note_edits=note_edits,
+        )
+        return updated_project, tuple(changed_ids), tuple(changed_labels)
+
     @classmethod
-    def open(cls, path, check=lambda: None, progress=lambda _: None):
+    def open(cls, path, check=lambda: None, progress=lambda _: None, *, notices=None):
         target = Path(path).expanduser().resolve()
         data, source = read_json_with_recovery(
             target, backups=2, validator=lambda doc: isinstance(doc, dict) and doc.get('schema') == 'vwa-chorus/1',
@@ -530,10 +661,10 @@ class ChorusProject:
             if source == 'missing':
                 raise FileNotFoundError(str(target))
             raise ValueError('请选择新版 VWA 修音工程。')
-        return cls.from_document(data, check, progress, base_dir=target.parent)
+        return cls.from_document(data, check, progress, base_dir=target.parent, notices=notices)
 
     @classmethod
-    def from_document(cls, data, check=lambda: None, progress=lambda _: None, *, base_dir=None):
+    def from_document(cls, data, check=lambda: None, progress=lambda _: None, *, base_dir=None, notices=None):
         if data.get('schema') != 'vwa-chorus/1':
             raise ValueError('请选择新版 VWA 修音工程。')
         records = []
@@ -542,8 +673,8 @@ class ChorusProject:
             progress(str(raw['name']))
             track_path = _resolve_chorus_path(raw['path'], base_dir)
             source = Recording.read(track_path, raw['role'], identity=str(raw['id']))
-            if source.sha != raw['sha']:
-                raise ValueError(f'源文件和保存工程时不一致：{source.name}')
+            if source.sha != raw.get('sha') and isinstance(notices, list):
+                notices.append(f'音频「{raw["name"]}」')
             records.append(replace(source, name=str(raw['name']), offset=number(raw['offset']),
                                    part=str(raw['part']), score_lane=str(raw['score_lane']),
                                    score_octave=int(raw.get('score_octave', 0) or 0),
@@ -564,8 +695,8 @@ class ChorusProject:
                 source_label=str(raw_score.get('source_label', '')),
                 confirmed=raw_score.get('confirmed', source_kind != 'preparation_draft'),
             )
-            if score.sha != raw_score['sha']:
-                raise ValueError('乐谱和保存工程时不一致，请重新绑定。')
+            if score.sha != raw_score.get('sha') and isinstance(notices, list):
+                notices.append('乐谱')
             score = replace(
                 score,
                 offset=number(raw_score['offset']),
@@ -579,19 +710,35 @@ class ChorusProject:
                                      if not line['track'] or line['track'] in ids),
                                str(row.get('reference', '')) if row.get('reference') in ids else '')
                         for row in data['phrases'] if number(row['start']) < number(row['end']))
-        edits = tuple(Edit(str(row['track']), str(row['kind']), number(row['start']),
-                           number(row['end']), number(row['value']),
-                           tuple((number(x), number(y)) for x, y in row.get('points', ())),
-                           str(row.get('source', '')), bool(row.get('manual', False)), str(row.get('basis', '')),
-                           None if row.get('source_start') is None else number(row['source_start']),
-                           number(row.get('fade_in', .016)), number(row.get('fade_out', .016)))
-                      for row in data['edits'] if row['track'] in ids and
-                      (row['kind'] != 'take' or any(item.id == row.get('source') and item.role == 'take'
-                                                   for item in records)))
-        note_edits = tuple(
-            NoteEdit(str(row['track']), str(row['kind']), number(row['start']), number(row['end']))
-            for row in data.get('note_edits', ()) if row.get('track') in ids
-        )
+        raw_edits = []
+        for row in data['edits']:
+            if row['track'] not in ids:
+                continue
+            if row['kind'] == 'take' and not any(
+                    item.id == row.get('source') and item.role == 'take' for item in records):
+                continue
+            try:
+                raw_edits.append(Edit(
+                    str(row['track']), str(row['kind']), number(row['start']),
+                    number(row['end']), number(row['value']),
+                    tuple((number(x), number(y)) for x, y in row.get('points', ())),
+                    str(row.get('source', '')), bool(row.get('manual', False)), str(row.get('basis', '')),
+                    None if row.get('source_start') is None else number(row['source_start']),
+                    number(row.get('fade_in', .016)), number(row.get('fade_out', .016)),
+                ))
+            except ValueError:
+                continue
+        raw_note_edits = []
+        for row in data.get('note_edits', ()):
+            if row.get('track') not in ids:
+                continue
+            try:
+                raw_note_edits.append(NoteEdit(
+                    str(row['track']), str(row['kind']), number(row['start']), number(row['end']),
+                ))
+            except ValueError:
+                continue
+        edits, note_edits = cls._clamp_edits_to_tracks(records, raw_edits, raw_note_edits)
         lane_bindings = tuple(
             LaneBinding(str(row['track']), number(row['start']), number(row['end']),
                         str(row['lane']), int(row.get('octave', 0) or 0))

@@ -2,6 +2,7 @@
   "0% 单声道检查 · 100% 原样 · 130% 宽阔副歌": "0% Mono check · 100% Original · 130% Wide chorus",
   "16-bit（体积较小）": "16-bit (Smaller file)",
   "24-bit（推荐，无损）": "24-bit (Recommended, lossless)",
+  "32-bit 浮点": "32-bit Float",
   "一键切换原声与混音效果，方便对比听感。": "Toggle between dry original audio and mixed audio for quick comparison.",
   "一键套用、保存或导入整套混音预设。": "Apply, save, or import a full mixdown preset in one click.",
   "中心频率": "Center frequency",

@@ -47,22 +47,30 @@ def is_recoverable_device_error(message: Any) -> bool:
 
 
 class DeviceReconnectGuard:
-    """Bounded 1-shot automatic reconnect controller with cooldown protection."""
+    """Bounded automatic reconnect controller with exponential backoff and cooldown protection."""
 
     def __init__(
         self,
         *,
-        max_attempts: int = 1,
-        cooldown_seconds: float = 2.0,
+        max_attempts: int = 3,
+        cooldown_seconds: float = 1.5,
         backoff_ms: int = 300,
+        max_backoff_ms: int = 3000,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_attempts = max(1, int(max_attempts))
         self.cooldown_seconds = max(0.0, float(cooldown_seconds))
-        self.backoff_ms = max(0, int(backoff_ms))
+        self._base_backoff_ms = max(0, int(backoff_ms))
+        self._max_backoff_ms = max(self._base_backoff_ms, int(max_backoff_ms))
         self._clock = clock
         self._attempts = 0
         self._last_attempt_at = -1e9
+
+    @property
+    def backoff_ms(self) -> int:
+        if self._attempts <= 1:
+            return self._base_backoff_ms
+        return min(self._max_backoff_ms, self._base_backoff_ms * (2 ** (self._attempts - 1)))
 
     def should_attempt(self, message: Any) -> bool:
         if not is_recoverable_device_error(message):

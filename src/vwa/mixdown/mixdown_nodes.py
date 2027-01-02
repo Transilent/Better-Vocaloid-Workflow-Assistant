@@ -615,8 +615,12 @@ class PeakGuard:
 
     latency_frames = 0
 
-    def __init__(self, sample_rate):
+    def __init__(self, sample_rate, *, ceiling_dbtp=None):
         self._release = 1. / (.100 * sample_rate)
+        self._ceiling = (
+            float(10.0 ** (float(ceiling_dbtp) / 20.0))
+            if ceiling_dbtp is not None else PEAK_CEILING
+        )
         self.reset()
 
     def reset(self):
@@ -631,7 +635,7 @@ class PeakGuard:
         decay = np.exp(-self._release * np.arange(1, len(block) + 1))
         envelope = np.maximum.accumulate(np.maximum(peaks / decay, self._envelope)) * decay
         self._envelope = float(envelope[-1])
-        return (block * np.minimum(1., PEAK_CEILING / np.maximum(envelope, 1e-12))[:, None]).astype(np.float32)
+        return (block * np.minimum(1., self._ceiling / np.maximum(envelope, 1e-12))[:, None]).astype(np.float32)
 
     def finish(self):
         import numpy as np

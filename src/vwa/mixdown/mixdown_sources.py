@@ -255,25 +255,48 @@ def _prepare_sources(settings: request_contract._Settings, cache_root: Path,
     stage = generation / ("s-" + uuid.uuid4().hex[:8])
     stage.mkdir(parents=True, exist_ok=False)
     try:
-        vocal_paths = []
-        vocal_frames = []
-        for index, track in enumerate(settings.vocals):
-            target = stage / ("v%d.wav" % (index + 1))
-            info = _decode_to_float_wav(
-                track.path, target, sample_rate, channels, ffmpeg,
-                stage / ("decode-vocal-%d.log" % (index + 1)), cancel,
-            )
-            vocal_paths.append(target)
-            vocal_frames.append(int(info.frames))
+        decode_tasks = [
+            (index, track.path, stage / ("v%d.wav" % (index + 1)),
+             stage / ("decode-vocal-%d.log" % (index + 1)))
+            for index, track in enumerate(settings.vocals)
+        ]
         backing_stage = None
-        backing_frames = 0
         if settings.instrumental_path is not None:
             backing_stage = stage / "b.wav"
+            decode_tasks.append((-1, settings.instrumental_path, backing_stage, stage / "decode-backing.log"))
+
+        vocal_paths = [stage / ("v%d.wav" % (index + 1)) for index in range(len(settings.vocals))]
+        vocal_frames = [0] * len(settings.vocals)
+        backing_frames = 0
+
+        def _decode_one(task):
+            idx, src_path, dst_path, log_path = task
             info = _decode_to_float_wav(
-                settings.instrumental_path, backing_stage, sample_rate, channels, ffmpeg,
-                stage / "decode-backing.log", cancel,
+                src_path, dst_path, sample_rate, channels, ffmpeg, log_path, cancel,
             )
-            backing_frames = int(info.frames)
+            return idx, int(info.frames)
+
+        # Wave U2 (CM-6): parallelize per-track FFmpeg decode across a bounded pool.
+        if len(decode_tasks) > 1:
+            import concurrent.futures
+            import os
+
+            workers = min(4, len(decode_tasks), max(2, os.cpu_count() or 2))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(_decode_one, task) for task in decode_tasks]
+                for future in concurrent.futures.as_completed(futures):
+                    idx, frames_count = future.result()
+                    if idx < 0:
+                        backing_frames = frames_count
+                    else:
+                        vocal_frames[idx] = frames_count
+        else:
+            for task in decode_tasks:
+                idx, frames_count = _decode_one(task)
+                if idx < 0:
+                    backing_frames = frames_count
+                else:
+                    vocal_frames[idx] = frames_count
         _check_cancel(cancel)
 
         final_vocals = tuple(
@@ -591,8 +614,9 @@ class _AudioInfo:
 def _valid_audio_info(info: _AudioInfo) -> _AudioInfo:
     if info.sample_rate < 8000 or info.sample_rate > 384000:
         raise ValueError(f"音频采样率 {info.sample_rate} Hz 不受支持（允许 8000–384000 Hz）。")
-    if info.channels not in (1, 2):
-        raise ValueError(f"简易混音仅支持单声道或双声道音频，当前为 {info.channels} 声道。")
+    # Wave U2 (CM-5): allow >=1ch audio (FFmpeg downmixes >2ch to stereo automatically).
+    if info.channels < 1:
+        raise ValueError(f"音频声道数无效：{info.channels}。")
     if info.frames <= 0:
         raise ValueError("音频没有可解码的采样。")
     if info.duration > MAX_SOURCE_SECONDS:
@@ -628,6 +652,12 @@ def _probe_with_ffmpeg(path: Path, ffmpeg: Path, log_path: Path,
         channels = 1
     elif re.search(r"\bstereo\b", audio_line, re.IGNORECASE):
         channels = 2
+    elif re.search(r"\bquad\b", audio_line, re.IGNORECASE):
+        channels = 4
+    elif re.search(r"\b5\.1\b", audio_line, re.IGNORECASE):
+        channels = 6
+    elif re.search(r"\b7\.1\b", audio_line, re.IGNORECASE):
+        channels = 8
     else:
         channel_match = re.search(r"(\d+)\s+channels", audio_line, re.IGNORECASE)
         if not channel_match:
@@ -671,7 +701,7 @@ def _decode_to_float_wav(source: Path, target: Path, sample_rate: int, channels:
     _run_ffmpeg(
         [
             str(ffmpeg), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-threads", "1", "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
+            "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
             "-ar", str(sample_rate), "-ac", str(channels), "-c:a", "pcm_f32le",
             "-rf64", "auto", str(target),
         ],

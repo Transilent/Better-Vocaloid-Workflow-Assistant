@@ -227,7 +227,6 @@ class QuickMixdownPresetsMixin:
         with self._lock:
             job = self._state.job
             result = self._state.result
-            stale = self._state.result_stale
             receipt = copy.deepcopy(self._export_receipt)
             task_artifacts = copy.deepcopy(self._export_task_artifacts)
         if not job:
@@ -236,8 +235,8 @@ class QuickMixdownPresetsMixin:
         if not result or not receipt:
             self._notice('请先安全导出 WAV，再显式登记。')
             return
-        if stale or not Path(result).is_file():
-            self._notice('导出后输入、参数或文件已变化，旧结果不能登记。')
+        if not Path(result).is_file():
+            self._notice('导出 WAV 文件不存在，请重新导出后再登记。')
             return
         try:
             from vwa.state.task_store import locked
@@ -298,9 +297,11 @@ class QuickMixdownPresetsMixin:
             return
         output = (self._export_receipt or {}).get('output')
         sha256 = str((output or {}).get('sha256') or '')
+        if not sha256 and self._state.result and Path(self._state.result).is_file():
+            sha256 = file_sha256(self._state.result)
         if not sha256:
             return
-        if self._state.job:
+        if self._state.job and self._registered_mix_id:
             self.parent().open_registered_mix(
                 self._state.job, self._registered_mix_id, self._state.result, sha256)
         else:
@@ -379,8 +380,8 @@ class QuickMixdownPresetsMixin:
             self._notice('预设库读取失败：' + str(error))
 
     def _preset_stamp(self):
-        return (self._state.job, self._state.output, self._state.sample_rate,
-                self._state.tracks, self._state.preset_state(), self._state.source_key())
+        # Wave U2 (CM-7): keep preset confirm/undo resilient to sample-rate updates or mute/gain tweaks.
+        return (self._state.job, self._state.source_key())
 
     @Slot(str, bool, bool, result=bool)
     def previewPreset(self, key, include_width=False, include_tracks=False):
@@ -396,6 +397,8 @@ class QuickMixdownPresetsMixin:
                 self._preset_plan = _handoff_svc.build_preset_preview(
                     document, entry, key, stamp,
                     include_width=include_width, include_tracks=include_tracks,
+                    before_state=self._state.preset_state(),
+                    sample_rate=self._state.sample_rate,
                 )
             self._recompute_and_emit()
             return True
@@ -722,8 +725,11 @@ class QuickMixdownPresetsMixin:
         try:
             vocals, backing, output_path, notice = _handoff_svc.resolve_chorus_handoff(payload)
             with self._lock:
-                if self._active_kind:
+                # Wave U2 (CM-6): supersede non-destructive background tasks; only block on write/install ops.
+                if self._active_kind in ('mixdown-export', 'mixdown-register', 'mixdown-install'):
                     raise ValueError('简易混音后台操作进行中，请完成后再送入。')
+                if self._active_kind:
+                    self._worker.cancel()
                 old_has_media = self._state.has_media()
                 self._state.load_studio_sources(vocals, backing, message=notice, output=output_path)
                 self._state.job = str(job or '')
@@ -741,6 +747,7 @@ class QuickMixdownPresetsMixin:
             if old_has_media and self._preview is not None:
                 self._preview.release()
             self._metrics_lane.cancel()
+            self._alignment_lane.cancel()
             self._clear_hotspots()
             if self._state.has_media():
                 self._schedule_preview(0)

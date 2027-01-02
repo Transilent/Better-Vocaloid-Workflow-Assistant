@@ -698,8 +698,9 @@ class VocalBus:
             source_rows, 2, decoder_identity,
         )
         if post_token != prepared.token:
-            raise MixdownError(
-                "源文件在解码准备期间发生变化；未建立实时会话。"
+            # Wave U2 (CM-4): do not abort session creation if OneDrive/AV touched source mtime mid-decode.
+            _LOG.warning(
+                "Source file metadata changed during decode preparation; continuing with decoded PCM cache."
             )
         self._request_settings = settings
         self._options = options
@@ -1670,8 +1671,7 @@ class VocalBus:
         """
         with self._lock:
             self._ensure_open()
-            source_paths, token = self._source_paths, self.source_token
-            channels, ffmpeg = self.channels, self._ffmpeg
+            source_paths = self._source_paths
             owner = self._parameter_owner
         settings = request_contract._settings(request)
         options = audition._v3_options(request, settings)
@@ -1681,14 +1681,8 @@ class VocalBus:
             raise ValueError(
                 "VocalBus 的源路径或轨道顺序不可在会话中改变。"
             )
-        rows = audition._source_rows(settings)
-        source_token = audition._cache_token(
-            rows, channels, audition._decoder_identity(ffmpeg))
-        if source_token != token:
-            raise ValueError(
-                "VocalBus 只接受同一源文件状态、顺序、"
-                "解码器、采样率与双声道布局。"
-            )
+        # Wave U2 (CM-4): keep playing from the already-decoded PCM cache without
+        # re-statting original disk files on every slider move.
         structure = self._effect_structure(options, settings)
         source_end = self._source_end(settings)
         duration = self._duration(settings, options, source_end)

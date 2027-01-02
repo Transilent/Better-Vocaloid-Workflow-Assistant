@@ -207,7 +207,8 @@ Rectangle {
                     action: UiSpinBox {
                         objectName: "mixdownLoopDuration"
                         theme: page.theme
-                        from: 2; to: 30; value: Math.round(page.view.previewDuration || 12); editable: true
+                        from: 2; to: Math.max(30, Math.min(600, Math.ceil((page.view.duration || 600000) / 1000)))
+                        value: Math.round(page.view.previewDuration || 12); editable: true
                         onValueModified: page.controller.setPreviewRange(page.view.previewStart, value)
                     }
                 }
@@ -284,9 +285,9 @@ Rectangle {
             onSecondaryTriggered: exportSettings.reject()
             onPrimaryTriggered: exportSettings.accept()
             contentItem: UiSegmentedControl {
-                theme: page.theme; labels: [page.t("24-bit（推荐，无损）"), page.t("16-bit（体积较小）")]
-                currentIndex: page.bits === 24 ? 0 : 1
-                onActivated: index => page.bits = index === 0 ? 24 : 16
+                theme: page.theme; labels: [page.t("32-bit 浮点"), page.t("24-bit（推荐，无损）"), page.t("16-bit（体积较小）")]
+                currentIndex: page.bits === 32 ? 0 : (page.bits === 24 ? 1 : 2)
+                onActivated: index => page.bits = index === 0 ? 32 : (index === 1 ? 24 : 16)
             }
             onAccepted: exportSettings.openAfterClosed(() => {
                 outputPicker.currentFolder = page.controller.suggestedStudioOutputFolder()
@@ -342,8 +343,7 @@ Rectangle {
     VwaFileDialog {
         id: sourcePicker
         title: page.t("选择音频")
-        nameFilters: page.pickerTrack === "instrumental"
-            ? [page.t("音频") + " (*.wav *.mp3 *.m4a *.flac *.aiff *.ogg)"] : ["WAV (*.wav)"]
+        nameFilters: [page.t("音频") + " (*.wav *.flac *.aif *.aiff *.ogg *.mp3 *.m4a *.aac)"]
         captureContext: () => page.pickerTrack
         onChosen: f => page.controller.chooseSource(chosenContext, f)
     }

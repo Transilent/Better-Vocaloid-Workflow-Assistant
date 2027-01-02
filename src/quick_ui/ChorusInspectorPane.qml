@@ -124,7 +124,7 @@ ColumnLayout {
                     objectName: "chorusScoreOffset"
                     theme: page.theme; Layout.fillWidth: true; compact: true
                     fieldLabel: page.t("参考谱偏移")
-                    from: -2000; to: 2000; stepSize: 10; resetValue: 0
+                    from: -60000; to: 60000; stepSize: 10; resetValue: 0
                     value: Math.round((page.view.scoreOffset || 0) * 1000)
                     valueText: (value >= 0 ? "+" : "") + Math.round(value) + " ms"
                     enabled: !page.view.busy
@@ -573,10 +573,10 @@ ColumnLayout {
                         }
                         UiSlider {
                             theme: page.theme; Layout.fillWidth: true; compact: true
-                            from: 0; to: Math.max(.01, syllable.entry.limit || 0)
-                            enabled: !page.view.busy && !!syllable.entry.limit
+                            from: -12; to: Math.max(0, syllable.entry.limit || 6)
+                            enabled: !page.view.busy
                             stepSize: .1; resetValue: 0; value: syllable.entry.db || 0
-                            valueText: "+" + value.toFixed(1) + " dB"
+                            valueText: (value >= 0 ? "+" : "") + value.toFixed(1) + " dB"
                             helpText: page.t("仅调节这个音节的增益。")
                             onMoved: page.controller.setSyllableGain(syllable.index, value)
                         }

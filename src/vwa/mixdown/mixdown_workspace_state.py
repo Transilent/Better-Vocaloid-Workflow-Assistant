@@ -50,7 +50,7 @@ from vwa.mixdown.mixdown_request import build_mixdown_request, build_processing_
 
 TELEMETRY_SCHEMA = 'vwa.audio_mixdown.realtime-telemetry/v1'
 TELEMETRY_SOURCE = 'realtime_dsp'
-AUDIO_SUFFIXES = frozenset(('.wav', '.flac', '.ogg', '.mp3', '.m4a', '.aac'))
+AUDIO_SUFFIXES = frozenset(('.wav', '.flac', '.aif', '.aiff', '.ogg', '.mp3', '.m4a', '.aac'))
 ANALYSES = frozenset(('eq', 'gr', 'reverb', 'align'))
 EQ_CURVE_POINTS = RESPONSE_POINTS
 MAX_SPECTRUM_POINTS = 256
@@ -59,7 +59,7 @@ GR_HISTORY_SECONDS = 30.0
 GR_HISTORY_BUCKET_MS = 100.0
 MAX_GR_HISTORY_POINTS = 301
 PREVIEW_MIN_SECONDS = 2.0
-PREVIEW_MAX_SECONDS = 30.0
+PREVIEW_MAX_SECONDS = 600.0
 PREVIEW_MAX_START_SECONDS = 86400.0
 CLASSIC_EQ_LOW_CUT_HZ = 80.0
 CLASSIC_EQ_PRESENCE_DB = 1.0
@@ -547,6 +547,8 @@ class MixdownWorkspaceState:
         self.result_stale = False
         self.master_gain = 0.0
         self.target_lufs = -14.
+        self.export_limiter_enabled = True
+        self.export_limiter_ceiling_dbtp = float(PEAK_CEILING_DBFS)
         self.sample_rate = float(DEFAULT_SAMPLE_RATE)
         self.eq_enabled = False
         self.compression_enabled = False
@@ -687,9 +689,8 @@ class MixdownWorkspaceState:
         elif name == 'pan':
             row['pan'] = _clamp(value, -1.0, 1.0, 'pan')
         elif name == 'offset':
-            if row['id'] == 'instrumental':
-                raise ValueError('位置偏移仅作用于歌声轨；伴奏提供时间基准。')
-            row['offset'] = _clamp(value, -30.0, 30.0, 'offset')
+            # Wave U2 (CM-7): relax track offset beyond ±30s and allow backing track offset.
+            row['offset'] = _clamp(value, -600.0, 600.0, 'offset')
         elif name == 'send':
             if row['id'] == 'instrumental':
                 raise ValueError('混响发送仅作用于歌声轨。')
@@ -716,14 +717,10 @@ class MixdownWorkspaceState:
         candidate = Path(_path_text(path, 'path')).expanduser().resolve()
         if not candidate.is_file():
             raise ValueError('音频文件不存在或不可读取。')
-        if row['id'] != 'instrumental' and candidate.suffix.casefold() != '.wav':
-            raise ValueError('歌声分轨必须使用 WAV 文件。')
-        if row['id'] == 'instrumental' and candidate.suffix.casefold() not in AUDIO_SUFFIXES:
-            raise ValueError('伴奏格式不受支持。')
-        wanted = _normal_path(candidate)
-        for other in self._tracks:
-            if other is not row and other['path'] and _normal_path(other['path']) == wanted:
-                raise ValueError('同一音频文件不能重复添加。')
+        # Wave U2 (CM-5): accept full AUDIO_SUFFIXES for both vocals and instrumental,
+        # and allow duplicate source paths for parallel compression / ADT doubling.
+        if candidate.suffix.casefold() not in AUDIO_SUFFIXES:
+            raise ValueError('音频格式不受支持。')
         row['path'] = str(candidate)
         row['name'] = candidate.name
         row['_artifact'] = copy.deepcopy(dict(artifact)) if artifact else None
@@ -781,19 +778,14 @@ class MixdownWorkspaceState:
     ) -> None:
         """Replace the mix with vocal stems (and optional backing) handed off from the Pitch & Timing workbench."""
         if not vocals:
-            raise ValueError('至少需要一路人声 WAV 才能送入简易混音。')
-        seen: set[str] = set()
+            raise ValueError('至少需要一路人声才能送入简易混音。')
         rows: list[dict[str, Any]] = []
         for index, source in enumerate(vocals, 1):
             path = Path(_path_text(source.get('path'), 'vocal path')).expanduser().resolve()
             if not path.is_file():
                 raise ValueError(f'第 {index} 路人声文件不存在或不可读取。')
-            if path.suffix.casefold() != '.wav':
-                raise ValueError(f'第 {index} 路人声分轨必须为 WAV 文件。')
-            key = _normal_path(path)
-            if key in seen:
-                raise ValueError('同一音频文件不能重复载入混音。')
-            seen.add(key)
+            if path.suffix.casefold() not in AUDIO_SUFFIXES:
+                raise ValueError(f'第 {index} 路人声格式不受支持。')
             label = str(source.get('label') or '').strip() or f'歌声 {index}'
             rows.append({
                 'id': f'vocal-{index}',
@@ -804,7 +796,7 @@ class MixdownWorkspaceState:
                 'muted': bool(source.get('muted', False)),
                 'solo': False,
                 'pan': _clamp(source.get('pan', 0.0), -1.0, 1.0, 'pan'),
-                'offset': _clamp(source.get('offset', 0.0), -30.0, 30.0, 'offset'),
+                'offset': _clamp(source.get('offset', 0.0), -600.0, 600.0, 'offset'),
                 'send': _clamp(source.get('send', 1.0), 0.0, 1.0, 'send'),
                 'deess_enabled': False,
                 'deess_strength': DEFAULT_DEESS_STRENGTH,
@@ -820,9 +812,6 @@ class MixdownWorkspaceState:
                 raise ValueError('伴奏文件不存在或不可读取。')
             if bpath.suffix.casefold() not in AUDIO_SUFFIXES:
                 raise ValueError('伴奏格式不受支持。')
-            bkey = _normal_path(bpath)
-            if bkey in seen:
-                raise ValueError('伴奏文件不能与歌声文件重复。')
             backing_row['path'] = str(bpath)
             backing_row['name'] = bpath.name
             if backing.get('label'):
@@ -1031,6 +1020,16 @@ class MixdownWorkspaceState:
             changed = strength != self.compression_strength
             self.compression_strength = strength
             return changed, '压缩参数'
+        if folded in ('exportlimiterenabled',):
+            enabled = _boolean(value, key)
+            changed = enabled != self.export_limiter_enabled
+            self.export_limiter_enabled = enabled
+            return changed, '导出限制器'
+        if folded in ('exportlimiterceiling', 'exportlimiterceilingdbtp'):
+            ceiling = _clamp(value, -6.0, 0.0, key)
+            changed = abs(ceiling - self.export_limiter_ceiling_dbtp) > 1e-9
+            self.export_limiter_ceiling_dbtp = ceiling
+            return changed, '导出限制器上限'
         if folded in ('limiterenabled',):
             if value is not True:
                 raise ValueError('固定 -1 dBFS 安全限制器不能关闭。')
@@ -1069,9 +1068,11 @@ class MixdownWorkspaceState:
 
     def write_track_template(self, tracks: Sequence[Mapping[str, Any]]) -> None:
         vocals = [row for row in self._tracks if row['id'] != 'instrumental']
-        if len(tracks) != len(vocals):
-            raise ValueError('预设声部模板与当前歌声轨数量不一致。')
-        for row, values in zip(vocals, tracks, strict=True):
+        if not tracks or not vocals:
+            return
+        # Wave U2 (CM-7): map preset track templates gracefully to any N vocal tracks.
+        for index, row in enumerate(vocals):
+            values = tracks[min(index, len(tracks) - 1)]
             row['pan'] = _clamp(values['pan'], -1.0, 1.0, 'pan')
             row['send'] = _clamp(values.get('reverb_send', row['send']), 0.0, 1.0, 'reverb_send')
             if 'fx' in values:
@@ -1129,32 +1130,31 @@ class MixdownWorkspaceState:
         vocals = self.active_vocals()
         backing = self.instrumental()
         if not vocals:
-            raise ValueError('请至少选择一路歌声干声 WAV。')
+            raise ValueError('请至少选择一路歌声干声。')
         for number, row in enumerate(vocals, 1):
             path = Path(row['path'])
             if not path.is_file():
                 raise ValueError(f'第 {number} 路歌声文件不存在或不可读取。')
-            if path.suffix.casefold() != '.wav':
-                raise ValueError(f'第 {number} 路歌声必须选择 WAV 文件。')
-        keys = [_normal_path(row['path']) for row in vocals]
+            if path.suffix.casefold() not in AUDIO_SUFFIXES:
+                raise ValueError(f'第 {number} 路歌声格式不受支持。')
         if backing['path']:
             backing_path = Path(backing['path'])
             if not backing_path.is_file():
                 raise ValueError('伴奏文件不存在或不可读取。')
-            keys.append(_normal_path(backing_path))
-        if len(keys) != len(set(keys)):
-            raise ValueError('同一音频文件不能同时作为歌声或伴奏输入。')
+            if backing_path.suffix.casefold() not in AUDIO_SUFFIXES:
+                raise ValueError('伴奏格式不受支持。')
         return vocals, backing
 
-    def validate_output(self) -> Path:
+    def validate_output(self, *, allow_overwrite: bool = True) -> Path:
         vocals, backing = self.validate_sources()
         output = Path(self.output).expanduser().resolve()
         if output.suffix.casefold() != '.wav':
             raise ValueError('导出文件必须使用 .wav 扩展名。')
-        if output.exists():
+        if not allow_overwrite and output.exists():
             raise FileExistsError('导出目标已存在；请换一个文件名，现有文件不会被覆盖。')
+        # Bucket C safety invariant: output must NEVER overwrite any active input source file.
         for row in [*vocals, backing]:
-            if _normal_path(output) == _normal_path(row['path']):
+            if row['path'] and _normal_path(output) == _normal_path(row['path']):
                 raise ValueError('导出文件不能与任一源文件相同。')
         return output
 
@@ -1190,6 +1190,8 @@ class MixdownWorkspaceState:
             bypass_processing=bool(bypass_processing),
         )
         request['instrumental_offset_seconds'] = float(backing.get('offset', 0.))
+        request['export_limiter_enabled'] = bool(self.export_limiter_enabled)
+        request['export_limiter_ceiling_dbtp'] = float(self.export_limiter_ceiling_dbtp)
         request.update({'instrumental_' + key: value for key, value in self.track_request_effects(backing).items()})
         return request
 
@@ -1268,6 +1270,8 @@ class MixdownWorkspaceState:
             'reverbPredelay': float(self.reverb_predelay_ms),
             'limiterEnabled': True,
             'limiterCeiling': float(PEAK_CEILING_DBFS),
+            'exportLimiterEnabled': bool(self.export_limiter_enabled),
+            'exportLimiterCeiling': float(self.export_limiter_ceiling_dbtp),
             'maxHz': round(float(max_hz), 5),
             'sampleRate': float(self.sample_rate),
             'presetName': str(self.preset_name),

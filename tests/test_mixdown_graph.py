@@ -192,8 +192,11 @@ class MixGraphTests(unittest.TestCase):
         self.assertFalse(plan.destination.exists())
         report = render_wav(request)
         self.assertEqual(sf.info(report['output_path']).subtype, 'PCM_16')
+        # Wave U2 (CM-2): explicit overwrite=False refuses overwrite; default overwrite=True replaces atomically.
         with self.assertRaises(FileExistsError):
-            render_wav(request)
+            render_wav(request, overwrite=False)
+        replaced = render_wav(request)
+        self.assertEqual(sf.info(replaced['output_path']).subtype, 'PCM_16')
 
     def test_individual_track_effects_share_the_export_graph(self):
         request = self.request(2)

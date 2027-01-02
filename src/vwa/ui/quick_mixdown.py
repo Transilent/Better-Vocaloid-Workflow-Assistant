@@ -173,6 +173,8 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._result_fingerprint = ''
         self._last_telemetry_identity = None
         self._source_edit_pending = False
+        self._preview_last_activity_at = 0.0
+        self._preview_cache_stamp = None
         self._last_telemetry_at = 0.0
         self._preview_open_started_at = 0.0
         self._last_meter_identity = None
@@ -418,7 +420,7 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             if waveform is not None:
                 # A spare viewport lets the drag preview reveal hidden peaks
                 # without Qt/Python calls in the pointer or playback hot path.
-                guard = min(30000.0, span) if identifier != 'instrumental' else span * .25
+                guard = min(600000.0, span) if identifier != 'instrumental' else min(600000.0, span * .5)
                 offset = track['offset'] * 1000.0
                 segments[identifier] = waveform.window(start_ms, end_ms, offset, guard_ms=guard)
         return segments
@@ -1237,20 +1239,55 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             self._spectrum = {'before': [], 'after': [], 'freqs': [], 'source': ''}
             self.spectrumChanged.emit()
 
+    def _preview_cache_progress_stamp(self):
+        cache_dir = getattr(self, '_cache_dir', None)
+        if not cache_dir:
+            return None
+        try:
+            root = Path(cache_dir)
+            if not root.is_dir():
+                return None
+            total_bytes = 0
+            count = 0
+            for child in root.rglob('*'):
+                if child.is_file():
+                    count += 1
+                    try:
+                        total_bytes += child.stat().st_size
+                    except OSError:
+                        pass
+            return (count, total_bytes)
+        except OSError:
+            return None
+
     def _poll_player(self):
         if self._closed or self._player is None:
             return
-        if (self._player.loading and self._preview_open_started_at > 0.0
-                and time.monotonic() - self._preview_open_started_at >= 45.0):
-            self._preview_open_started_at = 0.0
-            if self._preview is not None:
-                self._preview.release()
-                self._preview.dirty = True
-            self._player_error(
-                '连续试听准备超时（45 秒），已自动取消；请检查音频文件或点击播放重试。',
-                phase='prepare',
-            )
-            return
+        if self._player.loading and self._preview_open_started_at > 0.0:
+            now = time.monotonic()
+            if self._preview_last_activity_at < self._preview_open_started_at:
+                self._preview_last_activity_at = self._preview_open_started_at
+                self._preview_cache_stamp = self._preview_cache_progress_stamp()
+            stamp = self._preview_cache_progress_stamp()
+            if stamp != self._preview_cache_stamp:
+                self._preview_cache_stamp = stamp
+                self._preview_last_activity_at = now
+            # Wave U2 (CM-6): inactivity/stall timeout instead of fixed 45s wall-clock kill.
+            if now - self._preview_last_activity_at >= 120.0:
+                self._preview_open_started_at = 0.0
+                self._preview_last_activity_at = 0.0
+                self._preview_cache_stamp = None
+                if self._preview is not None:
+                    self._preview.release()
+                    self._preview.dirty = True
+                self._player_error(
+                    '连续试听准备长时间无进展，已自动取消；请检查音频文件或点击播放重试。',
+                    phase='prepare',
+                )
+                return
+        else:
+            self._preview_last_activity_at = 0.0
+            self._preview_cache_stamp = None
         try:
             self._player.poll()
             if self._preview is not None and self._player.ready:

@@ -465,7 +465,7 @@ Rectangle {
     VwaFileDialog {
         id: scorePicker
         title: page.t("导入参考 MIDI / 虚拟歌手工程")
-        nameFilters: [page.t("参考谱") + " (*.mid *.midi *.svp *.ustx *.vpr *.vprx *.vsqx *.acep)"]
+        nameFilters: [page.t("参考谱") + " (*.mid *.midi *.svp *.ustx *.vpr *.vprx *.vsqx *.acep *.ufdata)"]
         onChosen: f => page.controller.importScore(f)
     }
     VwaFileDialog {

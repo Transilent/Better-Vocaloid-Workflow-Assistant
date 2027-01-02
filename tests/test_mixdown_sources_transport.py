@@ -14,12 +14,15 @@ from vwa.mixdown import mixdown_sources as sources, mixdown_transport as transpo
 class MixdownTests(unittest.TestCase):
     def test_audio_limits(self):
         limit = 8000 * sources.MAX_SOURCE_SECONDS
-        for rate, channels, frames in [(7999, 1, 1), (384001, 1, 1), (8000, 3, 1),
+        # Wave U2 (CM-5): multichannel (>=1ch) audio is accepted for FFmpeg stereo downmix; 0ch is still rejected.
+        for rate, channels, frames in [(7999, 1, 1), (384001, 1, 1), (8000, 0, 1),
                                        (8000, 1, 0), (8000, 2, limit + 1)]:
             with self.subTest(rate=rate, channels=channels, frames=frames), self.assertRaises(ValueError):
                 sources._valid_audio_info(sources._AudioInfo(Path('a.wav'), rate, channels, frames))
         info = sources._AudioInfo(Path('a.wav'), 8000, 2, limit)
         self.assertIs(sources._valid_audio_info(info), info)
+        mc = sources._AudioInfo(Path('surround.wav'), 48000, 6, 48000)
+        self.assertIs(sources._valid_audio_info(mc), mc)
 
     def test_cache_members_must_be_leaf_names(self):
         for name in ('', '.', '..', '../clip.wav', 'dir/clip.wav'):

@@ -504,6 +504,7 @@
   "混合人声": "Mixed vocals",
   "混音": "Mix",
   "混音与导出": "Mix & Export",
+  "混音参数已改动，将交付上次导出的 WAV（可重新导出更新）。": "Mix settings changed; will deliver the last exported WAV (re-export to update).",
   "混音正在后台试听": "Mix preview is playing in the background",
   "混音正在播放（点击查看本机诊断）": "Mixdown playing (click for local diagnostics)",
   "混音预设": "Mix preset",

@@ -35,12 +35,56 @@ def _rows(parameters):
         yield dict(row, id='instrumental', gain_db=row.get('gain_db', row.get('db', 0)))
 
 
-def export_reaper_project(parameters: Mapping[str, Any], output_rpp: str | Path, *,
-                          stem_mode: str = 'dry_relative', bpm: float | None = None,
-                          sample_rate: int = 44100, wet_stems: Mapping[str, Path] | None = None) -> dict[str, Any]:
-    """Export dry sources or rendered stems keyed by track ID. Wet timing is baked."""
+_REAPER_SOURCE_BY_SUFFIX = {
+    '.wav': 'WAVE',
+    '.wave': 'WAVE',
+    '.rf64': 'WAVE',
+    '.aif': 'WAVE',
+    '.aiff': 'WAVE',
+    '.flac': 'FLAC',
+    '.mp3': 'MP3',
+    '.ogg': 'OGG',
+    '.m4a': 'VIDEO',
+    '.aac': 'VIDEO',
+}
+
+
+def _reaper_source_and_duration(path: Path, key: str) -> tuple[str, float]:
+    """Resolve REAPER <SOURCE ...> tag and duration in seconds for WAV and non-WAV tracks."""
     import soundfile as sf
 
+    suffix = path.suffix.casefold()
+    source_type = _REAPER_SOURCE_BY_SUFFIX.get(suffix)
+    try:
+        info = sf.info(str(path))
+        if info.frames > 0 and info.samplerate > 0:
+            if source_type is None:
+                fmt = str(info.format or '').upper()
+                if fmt in ('WAV', 'WAVEX', 'RF64', 'AIFF'):
+                    source_type = 'WAVE'
+                elif fmt == 'FLAC':
+                    source_type = 'FLAC'
+                elif fmt == 'OGG':
+                    source_type = 'OGG'
+                elif fmt == 'MP3':
+                    source_type = 'MP3'
+            if source_type is not None:
+                return source_type, float(info.frames) / float(info.samplerate)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    from vwa.analysis.audio_primitives import probe_media_json
+
+    probed = probe_media_json(path)
+    if probed is not None and probed.has_audio and probed.duration and probed.duration > 0:
+        return source_type or 'WAVE', float(probed.duration)
+    raise ValueError(f'Unable to probe audio duration for {key}')
+
+
+def export_reaper_project(parameters: Mapping[str, Any], output_rpp: str | Path, *,
+                          stem_mode: str = 'dry_relative', bpm: float | None = None,
+                          sample_rate: int = 44100, wet_stems: Mapping[str, Path] | None = None,
+                          overwrite: bool = True) -> dict[str, Any]:
+    """Export dry sources or rendered stems keyed by track ID. Wet timing is baked."""
     target = Path(output_rpp).absolute()
     tempo = float(parameters.get('bpm', 120) if bpm is None else bpm)
     if target.suffix.lower() != '.rpp' or stem_mode not in ('dry_relative', 'copy_dry_stems', 'wet_stems'):
@@ -58,9 +102,7 @@ def export_reaper_project(parameters: Mapping[str, Any], output_rpp: str | Path,
         if not source:
             raise ValueError(f'Missing audio for {key}')
         path = Path(source).resolve(strict=True)
-        info = sf.info(path)
-        if info.format not in ('WAV', 'WAVEX', 'RF64'):
-            raise ValueError(f'Expected a WAV stem for {key}')
+        source_type, duration = _reaper_source_and_duration(path, key)
         offset = 0. if wet else (float(row['offset_ms']) / 1000 if 'offset_ms' in row
                                 else float(row.get('offset_seconds', row.get('offset', 0))))
         gain = float(row.get('gain_db', row.get('gain', 0)))
@@ -68,7 +110,7 @@ def export_reaper_project(parameters: Mapping[str, Any], output_rpp: str | Path,
         if not math.isfinite(offset) or not -1 <= pan <= 1 or not -1000 <= gain <= 1000:
             raise ValueError(f'Invalid mixer values for {key}')
         position, slip = max(0., offset), max(0., -offset)
-        length = info.frames / info.samplerate - slip
+        length = duration - slip
         if length <= 0:
             raise ValueError(f'Offset trims the entire stem for {key}')
         name = row.get('name') or row.get('label') or path.stem
@@ -89,21 +131,34 @@ def export_reaper_project(parameters: Mapping[str, Any], output_rpp: str | Path,
             f'  <TRACK {guid}', f'    NAME {_quote(name)}',
             f'    VOLPAN {10 ** (gain / 20):.15g} {pan} -1 -1 1', f'    MUTESOLO {mute} {solo} 0',
             '    <ITEM', f'      POSITION {position}', f'      LENGTH {length}', f'      SOFFS {slip}',
-            '      <SOURCE WAVE', f'        FILE {_quote(filename)}', '      >', '    >', '  >',
+            f'      <SOURCE {source_type}', f'        FILE {_quote(filename)}', '      >', '    >', '  >',
         ])
         count += 1
     if not count:
-        raise ValueError('No WAV tracks to export')
+        raise ValueError('No audio tracks to export')
     if copies:
         directory.parent.mkdir(parents=True, exist_ok=True)
-        if directory.exists():
+        if directory.exists() and not overwrite:
             raise FileExistsError(directory)
         with tempfile.TemporaryDirectory(dir=directory.parent, ignore_cleanup_errors=True) as staging:
             stems = Path(staging) / 'stems'
             stems.mkdir()
             for source, destination in copies:
                 shutil.copyfile(source, stems / destination.name)
-            stems.rename(directory)
+            if directory.exists():
+                backup = directory.with_name(f'.{directory.name}.{uuid4().hex[:8]}.old')
+                directory.rename(backup)
+                try:
+                    stems.rename(directory)
+                except OSError:
+                    try:
+                        backup.rename(directory)
+                    except OSError:
+                        pass
+                    raise
+                shutil.rmtree(backup, ignore_errors=True)
+            else:
+                stems.rename(directory)
     atomic_write_bytes(target, ('\n'.join([*lines, '>', ''])).encode('utf-8'))
     return {'path': str(target), 'track_count': count, 'relative_paths': relative == count,
             'relative_count': relative, 'stem_mode': stem_mode}

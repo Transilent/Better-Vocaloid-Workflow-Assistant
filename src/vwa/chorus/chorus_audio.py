@@ -86,6 +86,8 @@ def _comped_audio(project, track, rate, check):
     from vwa.chorus.chorus_comp import blend_take
     from vwa.chorus.chorus_restoration import repair
     audio = _read_take(track, rate, check)
+    if track.role != 'vocal':
+        return audio
     origin = round(track.offset * rate)
     alternatives = {}
     previous = None
@@ -607,11 +609,12 @@ def render_region(project, track, variant, first, last, check=lambda: None, *, s
         variant = 'original'
     if variant not in VARIANTS:
         raise ValueError('试听版本无效。')
-    if variant in ('timing', 'processed') and project.edits_for(track.id, 'timing'):
+    is_vocal = track.role == 'vocal'
+    if is_vocal and variant in ('timing', 'processed') and project.edits_for(track.id, 'timing'):
         return render_track(project, track, variant, check)[first - project.first_frame:last - project.first_frame]
     rate = project.rate
     requested = first, last
-    if variant == 'processed':
+    if is_vocal and variant == 'processed':
         for edit in project.edits_for(track.id, 'gain'):
             a, b = round(edit.start * rate), round(edit.end * rate)
             if a < last and b > first:
@@ -620,20 +623,24 @@ def render_region(project, track, variant, first, last, check=lambda: None, *, s
     start = first - round(track.offset * rate)
     size = last - first
     key = (track.id, rate, recording_key(project, track))
-    regions = project.edits_for(track.id, 'pitch') if variant in ('pitch', 'processed') else ()
-    syllables = project.edits_for(track.id, SYLLABLE_GAIN) if variant == 'processed' else ()
-    if not regions and not syllables and isinstance(key[-1], str) and track.rate == rate:
+    regions = project.edits_for(track.id, 'pitch') if (is_vocal and variant in ('pitch', 'processed')) else ()
+    syllables = project.edits_for(track.id, SYLLABLE_GAIN) if (is_vocal and variant == 'processed') else ()
+    if not regions and not syllables and (not is_vocal or isinstance(key[-1], str)) and track.rate == rate:
         track.check_source()
-        left, right = max(0, start), min(track.frames, start + size)
+        actual_frames = sf.info(track.path).frames
+        left, right = max(0, start), min(actual_frames, start + size)
         result = np.zeros((size, track.channels), dtype=np.float32)
         if left < right:
             data, _ = sf.read(track.path, start=left, stop=right, dtype='float32', always_2d=True)
             if not np.isfinite(data).all():
                 raise ValueError('音频包含无效采样。')
-            result[left - start:right - start] = data
+            if data.shape[1] != result.shape[1]:
+                result = np.zeros((size, data.shape[1]), dtype=np.float32)
+            result[left - start:left - start + len(data)] = data
         track.check_source()
         check()
-        _phrase_gains(project, track, result, first, rate, variant, True, check)
+        if is_vocal:
+            _phrase_gains(project, track, result, first, rate, variant, True, check)
         return result[requested[0] - first:requested[1] - first]
     if sources is None:
         sources = {}
@@ -676,6 +683,8 @@ def render_track(project, track, variant, check=lambda: None, *, phrase_gain=Tru
     original = _comped_audio(project, track, rate, check)
     origin = project.first_frame
     offset = origin - round(track.offset * rate)
+    if track.role != 'vocal':
+        return _window(original, offset, project.frames)
     timing = project.edits_for(track.id, 'timing') if variant in ('timing', 'processed') else ()
     syllables = project.edits_for(track.id, SYLLABLE_GAIN) if variant == 'processed' else ()
     dry_reference = None
@@ -958,7 +967,8 @@ def _render_process(request):
         destination, receipt = export_stems(project, spec['folder'], spec['variant'], spec['selection'],
                                            lambda: None, progress, include_mix=spec['include_mix'],
                                            balance_vocals=bool(spec.get('balance_vocals', False)),
-                                           vocal_ids=spec.get('vocal_ids'))
+                                           vocal_ids=spec.get('vocal_ids'),
+                                           overwrite=bool(spec.get('overwrite', False)))
         (request.parent / 'export.json').write_text(json.dumps({'folder': destination.name, 'receipt': receipt},
                                                                 ensure_ascii=False), encoding='utf-8')
     else:
@@ -970,8 +980,27 @@ def _stem_name(value):
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', value)[:80].rstrip(' .') or '音轨'
 
 
-def _publish_stems(stage, folder, title):
+def _publish_stems(stage, folder, title, *, overwrite=False):
+    import shutil
+    from uuid import uuid4
+
     base = folder / (_stem_name(title) + ' - 分轨')
+    if overwrite:
+        if not base.exists():
+            stage.rename(base)
+            return base
+        backup = folder / f'.{base.name}.{uuid4().hex[:8]}.old'
+        base.rename(backup)
+        try:
+            stage.rename(base)
+        except OSError:
+            try:
+                backup.rename(base)
+            except OSError:
+                pass
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
+        return base
     number = 1
     while True:
         destination = base if number == 1 else base.with_name(f'{base.name} {number}')
@@ -985,7 +1014,7 @@ def _publish_stems(stage, folder, title):
 
 
 def export_delivery(project, folder, variant, selection, cache, check, progress, *,
-                    include_mix=False, balance_vocals=False, vocal_ids=None):
+                    include_mix=False, balance_vocals=False, vocal_ids=None, overwrite=False):
     """Render delivery in a child process so the desktop stays responsive."""
     from vwa.app.model_batch import model_batch
 
@@ -996,13 +1025,15 @@ def export_delivery(project, folder, variant, selection, cache, check, progress,
         rows.append('合唱干声')
     if variant == 'original':
         return export_stems(project, folder, variant, selection, check, progress,
-                            include_mix=include_mix, balance_vocals=balance_vocals, vocal_ids=vocal_ids)
+                            include_mix=include_mix, balance_vocals=balance_vocals,
+                            vocal_ids=vocal_ids, overwrite=overwrite)
     # The parent owns this directory. Cancellation removes everything here
     # even if the render process was terminated while writing a stem.
     with resilient_tempdir(folder, '.vwa-delivery-') as directory:
         stage = directory.resolve()
         spec = _render_spec(project, variant, export=True, folder=str(stage), selection=selection,
-                            include_mix=include_mix, balance_vocals=bool(balance_vocals), vocal_ids=vocal_ids)
+                            include_mix=include_mix, balance_vocals=bool(balance_vocals),
+                            vocal_ids=vocal_ids, overwrite=bool(overwrite))
         with model_batch(__file__, spec, cache, check, lambda i, text: progress(i, len(rows), text), rows,
                          '分轨渲染失败') as worker:
             result = json.loads((worker / 'export.json').read_text(encoding='utf-8'))
@@ -1010,11 +1041,11 @@ def export_delivery(project, folder, variant, selection, cache, check, progress,
         if source.parent != stage or not source.is_dir():
             raise RuntimeError('分轨渲染返回的目录无效。')
         check()
-        return _publish_stems(source, folder, project.title), result['receipt']
+        return _publish_stems(source, folder, project.title, overwrite=overwrite), result['receipt']
 
 
 def export_stems(project, folder, variant, selection, check, progress, *,
-                 include_mix=False, balance_vocals=False, vocal_ids=None):
+                 include_mix=False, balance_vocals=False, vocal_ids=None, overwrite=False):
     """Publish only the completed directory, without replacing an export."""
     folder = Path(folder).expanduser().resolve(strict=True)
     if not folder.is_dir():
@@ -1090,7 +1121,7 @@ def export_stems(project, folder, variant, selection, check, progress, *,
         view = json.dumps(receipt, ensure_ascii=False, indent=2, allow_nan=False)
         (stage / '分轨说明.json').write_text(view + '\n', encoding='utf-8')
         check()
-        return _publish_stems(stage, folder, project.title), receipt
+        return _publish_stems(stage, folder, project.title, overwrite=overwrite), receipt
 
 
 def prepare_mixdown_handoff(project, destination, receipt, selection, check, *, merged_vocals=False):
@@ -1185,24 +1216,28 @@ class AuditionPCM:
 
     def set_parameters(self, request):
         audio = request['pcm'].audio
-        if audio.shape != self.audio.shape or audio.dtype != np.float32:
-            raise ValueError('试听快照与工程时间轴不一致。')
+        if audio.ndim != 2 or audio.shape[1] != 2 or audio.dtype != np.float32:
+            raise ValueError('试听快照格式无效。')
+        # Wave U2 (CM-3): safely adapt duration and clamp playhead on timeline length changes.
         if audio is not self.audio:
             self.previous, self.audio = self.audio, audio
+            self.duration_frames = len(audio)
+            self.position_frame = max(0, min(self.position_frame, self.duration_frames))
             self.fade_remaining = max(1, round(.012 * self.sample_rate))
 
     def set_volume(self, value):
         self.volume = float(value) / 100.
 
     def seek(self, frame):
-        self.position_frame = frame
+        self.position_frame = max(0, min(int(frame), self.duration_frames))
 
     def render_block(self, frames):
         start = self.position_frame
         end = start + frames
         data = self.audio[start:end] * self.volume
         if self.previous is not None and self.fade_remaining:
-            length = min(len(data), self.fade_remaining)
+            prev_avail = max(0, len(self.previous) - start)
+            length = min(len(data), self.fade_remaining, prev_avail)
             if length > 0:
                 duration = max(1, round(.012 * self.sample_rate))
                 weight = ((duration - self.fade_remaining + np.arange(length)) / duration)[:, None]
@@ -1211,7 +1246,7 @@ class AuditionPCM:
             if not self.fade_remaining or length < frames:
                 self.previous = None
                 self.fade_remaining = 0
-        self.position_frame = end
+        self.position_frame = min(end, self.duration_frames)
         return np.ascontiguousarray(data, dtype=np.float32)
 
     def close(self):

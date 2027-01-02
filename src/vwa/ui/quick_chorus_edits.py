@@ -49,18 +49,12 @@ class QuickChorusEditsMixin:
         candidate = next((row for row in self._prep_scores if Path(row['path']) == path), None)
 
         def work(stop, _send):
-            if candidate is not None:
-                from vwa.app.vwa_io import cached_file_hash
-                from vwa.state import task_contract
-
-                artifact_id = candidate['artifactId']
-                rows = task_contract.inspect(candidate['jobId'], verify=False, check=stop.is_set,
-                                             artifact_ids=(artifact_id,))
-                current = next((row for row in rows if row['id'] == artifact_id), {})
-                if (current.get('state') != 'unchecked' or Path(current.get('path', '')) != path
-                        or cached_file_hash(path, check=stop.is_set) != current.get('sha256')):
-                    raise ValueError('准备任务谱轨已更改，请刷新列表后重试。')
-            score = Score.read(path, source_kind=source_kind or 'preparation_draft', source_label=label or path.name)
+            # Wave U2 (CM-1): never reject verified or externally tweaked preparation scores; check file exists and read.
+            if not path.is_file():
+                raise FileNotFoundError(f'找不到准备任务谱轨：{path.name}')
+            source_job = str(candidate.get('jobId', '')) if isinstance(candidate, dict) else ''
+            score = Score.read(path, source_kind=source_kind or 'preparation_draft',
+                               source_job=source_job, source_label=label or path.name)
             _check(stop)
             return score
 
@@ -176,15 +170,17 @@ class QuickChorusEditsMixin:
             aligned, found, added = result
             self._features.update(added)
             self._curves.update({recording_key(project, t): found[t.id] for t in vocals if t.id in found})
-            if self.project != project:
+            if not self._tracks_compatible(project, tuple(t.id for t in vocals), require_score=True):
                 self._say('工程已变化，请重新对齐乐谱。')
                 return
             if not aligned['tracks'] or aligned['coverage'] < .15:
                 self._say('未检测到足够的旋律重合，请手动调整乐谱偏移或确认 MIDI 对应同一首歌。', error=True)
                 return
-            updated = replace(project, score=replace(project.score, offset=aligned['offset']))
+            base = self.project
+            updated = replace(base, score=replace(base.score, offset=aligned['offset']))
             for tid, info in aligned['tracks'].items():
-                updated = updated.update_track(tid, score_lane=info['laneId'], score_octave=info['octave'])
+                if updated.track(tid) is not None:
+                    updated = updated.update_track(tid, score_lane=info['laneId'], score_octave=info['octave'])
             self._commit(updated)
             oct_summary = ', '.join(
                 f'{updated.track(tid).name}({info["octave"]:+d}st)'
@@ -235,11 +231,17 @@ class QuickChorusEditsMixin:
             working, suggestions, found, added, aligned_info = result
             self._features.update(added)
             self._curves.update({recording_key(project, t): found[t.id] for t in all_vocals if t.id in found})
-            if self.project != project:
+            if not self._tracks_compatible(project, tuple(t.id for t in targets), require_score=True):
                 self._say('工程已变化，请重新执行对照 MIDI 修音。')
                 return
+            base = working if self.project == project else self.project
+            if base is not working and aligned_info and base.score is not None and working.score is not None:
+                base = replace(base, score=replace(base.score, offset=working.score.offset))
+                for t in working.tracks:
+                    if base.track(t.id) is not None and t.id in {row.id for row in targets}:
+                        base = base.update_track(t.id, score_lane=t.score_lane, score_octave=t.score_octave)
             next_project, resolved, changed, msg = _review_svc.apply_auto_tune_result(
-                working, suggestions, aligned_info, kind=kind,
+                base, suggestions, aligned_info, kind=kind,
             )
             self._commit(next_project, keep_suggestions=True, variant='processed' if changed else None)
             self._suggestions, self._resolved, self._issue = suggestions, resolved, -1
@@ -456,11 +458,11 @@ class QuickChorusEditsMixin:
         def done(result):
             phrases, found, added = result
             self._features.update(added)
-            if self.project != project:
+            if not self._tracks_compatible(project, (track.id,)):
                 self._say('工程已变化，请在当前版本重新识别。')
                 return
             try:
-                updated, count = merge_speech_drafts(project, track.id, language, phrases, found)
+                updated, count = merge_speech_drafts(self.project, track.id, language, phrases, found)
             except ValueError as error:
                 self._say(error, error=True)
                 return
@@ -563,18 +565,39 @@ class QuickChorusEditsMixin:
                 leveled = level_project(current, targets, studio[2], studio[3],
                                         lambda: _check(stop), lambda i, label: _meter(send, 'analyze', i, len(targets), label))
                 prepared = leveled, resolved, applied or leveled != current, msg
-            return suggestions, found, measured, added, failure, prepared
+            return suggestions, found, measured, added, failure, prepared, phrases
 
         def done(result):
-            suggestions, found, measured, added, failure, prepared = result
+            suggestions, found, measured, added, failure, prepared, phrases = result
             self._features.update(added)
             self._curves.update({recording_key(project, track): found[track.id]
                                  for track in voice_tracks if track.id in found})
             self._remember_speech(measured)
-            if self.project != project:
+            if self.project == project:
+                next_project, resolved, applied, msg = prepared
+            elif self._tracks_compatible(project, tuple(t.id for t in targets), require_score=has_score):
+                next_project, resolved, applied, msg = _review_svc.apply_analysis_result(
+                    self.project, phrases, suggestions, failure,
+                    full=full, language=language, commit=commit, include_review=include_review,
+                )
+                if studio and studio[1]:
+                    # Preserve gain edits computed on the target tracks if studio gain was requested.
+                    leveled_project = prepared[0]
+                    for t in targets:
+                        new_gains = leveled_project.edits_for(t.id, 'gain')
+                        if new_gains != project.edits_for(t.id, 'gain'):
+                            next_project = replace(
+                                next_project,
+                                edits=tuple(sorted(
+                                    (*(e for e in next_project.edits if not (e.track == t.id and e.kind == 'gain')),
+                                     *new_gains),
+                                    key=lambda e: (e.track, e.kind, e.start),
+                                )),
+                            )
+                            applied = True
+            else:
                 self._say('工程已变化，请按当前版本重新生成建议。')
                 return
-            next_project, resolved, applied, msg = prepared
             self._commit(next_project, keep_suggestions=True, variant='processed' if applied else None)
             self._suggestions, self._resolved, self._issue = suggestions, resolved, -1
             self._say(msg, error=bool(failure))
@@ -818,14 +841,14 @@ class QuickChorusEditsMixin:
     def _keep_syllable_level(row, previous):
         center = (row.first + row.last) * .5
         saved = next((edit for edit in previous if edit.basis == row.label and edit.start < center < edit.end), None)
-        return replace(row, db=min(row.limit, saved.value)) if saved else row
+        return replace(row, db=max(-12., min(row.limit, saved.value))) if saved else row
 
     @Slot(int, float)
     def setSyllableGain(self, index, value):
         if not 0 <= index < len(self._syllables):
             return
         row = self._syllables[index]
-        value = max(0., min(row.limit, number(value)))
+        value = max(-12., min(row.limit, number(value)))
         if value == row.db:
             return
         self._syllables = (*self._syllables[:index], replace(row, db=value), *self._syllables[index + 1:])
@@ -1262,10 +1285,11 @@ class QuickChorusEditsMixin:
 
         def done(edits):
             self._curves.update({recording_key(project, row): known[row.id] for row in tracks})
-            if self.project != project:
+            if not self._tracks_compatible(project, (track.id, reference.id)):
                 self._say('工程已变化，请按当前版本重新生成。')
             elif edits:
-                self._commit_pitch(track, edits, '已应用参照走势' if mode == 'contour' else '已跟随参照音高')
+                live_track = self.project.track(track.id) or track
+                self._commit_pitch(live_track, edits, '已应用参照走势' if mode == 'contour' else '已跟随参照音高')
             else:
                 self._say('本轨与参照在选段中没有重叠的有效音高。')
 
@@ -1323,11 +1347,6 @@ class QuickChorusEditsMixin:
         a, b = left + track.offset, right + track.offset
         if b <= a:
             return
-        if kind == 'declick':
-            rate = self.project.rate
-            if (b - a) > .001 + 1e-6 or round(b * rate) - round(a * rate) > round(rate * .001) + 1:
-                self._say('单次脉冲修复区间需在 1 毫秒以内，请缩小选区或使用「自动扫描损伤」。', error=True)
-                return
         edits = () if kind == 'clear' else (Edit(track.id, 'repair', a, b,
                 .94 if kind == 'depop' else 1., manual=True, basis=kind),)
         self._commit(self.project.replace_region(track.id, 'repair', a, b, edits), keep_suggestions=True)
@@ -1404,14 +1423,16 @@ class QuickChorusEditsMixin:
         drift_strength = min(1., 1.1 * (self._studio_amounts['smooth'] / 100.))
 
         def apply_curve(curve):
-            if self.project != project or self._selected != track.id:
+            if not self._tracks_compatible(project, (track.id,), require_score=True) or self._selected != track.id:
                 self._say('工程已变化，请重新生成选区和声。')
                 return False
+            live_project = self.project
+            live_track = live_project.track(track.id) or track
             mid_t = 0.5 * (first + last)
-            b_lane, b_oct = project.score_binding_for(track.id, mid_t)
+            b_lane, b_oct = live_project.score_binding_for(live_track.id, mid_t)
             try:
                 updated, info = harmony_region_to_score(
-                    project, track, curve, first, last,
+                    live_project, live_track, curve, first, last,
                     mode=mode_key, lane_id=b_lane, target_octave=b_oct,
                     pitch_strength=pitch_strength, drift_strength=drift_strength,
                 )
@@ -1480,7 +1501,7 @@ class QuickChorusEditsMixin:
             return _review_svc.format_damage_hits(raw, track_id=track.id)
 
         def done(hits):
-            if self.project != project or self._selected != track.id:
+            if not self._tracks_compatible(project, (track.id,)):
                 self._say('工程已变化，请重新扫描损伤。')
                 return
             self._damage_hits = tuple(hits)
@@ -1551,10 +1572,11 @@ class QuickChorusEditsMixin:
         known = {t.id: self._curves[k] for t in vocals if (k := recording_key(project, t)) in self._curves}
 
         def finish_scan(curves_map):
-            if self.project != project:
+            if not self._tracks_compatible(project, tuple(t.id for t in vocals)):
                 self._say('工程已变化，请重新执行齐唱音差体检。')
                 return
-            issues = _review_svc.detect_unison_spread(project, vocals, curves_map)
+            live_vocals = tuple(self.project.track(t.id) or t for t in vocals)
+            issues = _review_svc.detect_unison_spread(self.project, live_vocals, curves_map)
             self._unison_issues = issues
             if issues:
                 self._say(f'齐唱体检发现 {len(issues)} 处音差偏大（> 60¢），点击可定位核对。')

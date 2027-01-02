@@ -59,6 +59,7 @@ class ExportPlan:
     source_job: str | None
     _request_json: str = field(repr=False)
     _parameters_json: str = field(repr=False)
+    overwrite: bool = True
 
     @property
     def export_guard_warnings(self):
@@ -107,7 +108,7 @@ def _resolved_source(value: Any, label: str) -> Path:
 
 
 def plan_export(parameters: Mapping[str, Any], *,
-                source_job: Any = None) -> ExportPlan:
+                source_job: Any = None, overwrite: bool = True) -> ExportPlan:
     """Freeze the final request before a worker is launched.
 
     The worker receives a separate copy whose output is a hidden staging WAV.
@@ -118,7 +119,7 @@ def plan_export(parameters: Mapping[str, Any], *,
     final_request = copy.deepcopy(dict(parameters))
     raw_vocals = final_request.get('vocals')
     if not isinstance(raw_vocals, list) or not raw_vocals:
-        raise ValueError('请至少选择一路歌声干声 WAV。')
+        raise ValueError('请至少选择一路歌声干声。')
     vocal_paths = []
     normalized_vocals = []
     for index, raw in enumerate(raw_vocals, 1):
@@ -140,11 +141,11 @@ def plan_export(parameters: Mapping[str, Any], *,
     destination = Path(raw_output).expanduser().resolve()
     if destination.suffix.lower() != '.wav':
         raise ValueError('导出文件必须使用 .wav 扩展名。')
-    if os.path.lexists(destination):
+    allow_overwrite = bool(overwrite)
+    if not allow_overwrite and os.path.lexists(destination):
         raise FileExistsError('导出目标已存在；请换一个文件名，现有文件不会被覆盖。')
     sources = (*vocal_paths, *((instrumental,) if instrumental is not None else ()))
-    if len({normal_path_key(path) for path in sources}) != len(sources):
-        raise ValueError('同一音频文件不能重复作为歌声或伴奏输入。')
+    # Bucket C safety invariant: output must NEVER overwrite an active input source file.
     if any(same_path(destination, path) for path in sources):
         raise ValueError('导出文件不能与任一源文件相同。')
     final_request['output_path'] = str(destination)
@@ -173,6 +174,7 @@ def plan_export(parameters: Mapping[str, Any], *,
                                  separators=(',', ':'), sort_keys=True),
         _parameters_json=json.dumps(final_request, ensure_ascii=False,
                                     separators=(',', ':'), sort_keys=True),
+        overwrite=allow_overwrite,
     )
 
 
@@ -384,6 +386,8 @@ def publish_without_overwrite(temporary: str | os.PathLike[str],
 def execute(plan: ExportPlan, check: Callable[[], Any] | None = None,
             progress: Callable[[dict[str, Any]], Any] | None = None) -> dict[str, Any]:
     """Execute one frozen export plan, cleaning staging on every exit path."""
+    from vwa.app.vwa_io import replace_file
+
     if not isinstance(plan, ExportPlan):
         raise TypeError('execute 需要 ExportPlan。')
     check_cancel(check)
@@ -394,13 +398,26 @@ def execute(plan: ExportPlan, check: Callable[[], Any] | None = None,
         validate_render(report, plan.temporary)
         validate_render_source_hashes(report, plan.source_paths)
         check_cancel(check)
-        if not plan.signatures_unchanged():
-            raise ValueError('处理期间源 WAV 发生了变化；没有发布成品，请重新检查输入。')
-        if os.path.lexists(plan.destination):
-            raise FileExistsError('导出目标在渲染期间出现；没有覆盖该文件。')
-        publish_without_overwrite(plan.temporary, plan.destination)
+        # Bucket C guard: never overwrite any active input source file.
+        if any(same_path(plan.destination, path) for path in plan.source_paths):
+            raise ValueError('导出文件不能与任一源文件相同。')
+        unchanged = plan.signatures_unchanged()
+        if not unchanged:
+            # Wave U2 (CM-4): once decode & render succeeded, do not throw away the WAV on mtime touch.
+            _LOG.warning('Source file metadata changed during mixdown export; publishing rendered WAV with warning.')
+            warnings_list = list(report.get('warnings') or [])
+            msg = '导出期间检测到源音频时间戳或属性变动，已按解码快照完成成品发布。'
+            if msg not in warnings_list:
+                warnings_list.append(msg)
+            report['warnings'] = warnings_list
+        if plan.overwrite:
+            replace_file(plan.temporary, plan.destination)
+        else:
+            if os.path.lexists(plan.destination):
+                raise FileExistsError('导出目标在渲染期间出现；没有覆盖该文件。')
+            publish_without_overwrite(plan.temporary, plan.destination)
         report.update(output_path=str(plan.destination),
-                      source_files_unchanged=True)
+                      source_files_unchanged=unchanged)
         return report
     finally:
         try:
@@ -459,7 +476,7 @@ def _install_new_file(staged: Path, destination: Path) -> None:
         pass
 
 
-def _guard_true_peak(path, measured, cancel):
+def _guard_true_peak(path, measured, cancel, *, ceiling_dbtp=None, is_float=False):
     """Measure across block edges and trim the entire stereo master by one gain."""
     import math
     import numpy as np
@@ -467,6 +484,7 @@ def _guard_true_peak(path, measured, cancel):
     from scipy.signal import resample_poly
     from vwa.mixdown.mixdown_nodes import PEAK_CEILING
 
+    ceiling = float(10.0 ** (float(ceiling_dbtp) / 20.0)) if ceiling_dbtp is not None else PEAK_CEILING
     peak = 10 ** (measured / 20) if (measured is not None and math.isfinite(measured)) else 0.
     # Overlap exceeds the 10 input frames on either side of SciPy's default FIR.
     with sf.SoundFile(str(path), mode='r+') as stream:
@@ -480,10 +498,11 @@ def _guard_true_peak(path, measured, cancel):
             block_peak = float(np.max(np.abs(oversampled))) if oversampled.size else 0.0
             if math.isfinite(block_peak):
                 peak = max(peak, block_peak)
-        if not math.isfinite(peak) or peak <= PEAK_CEILING:
+        if not math.isfinite(peak) or peak <= ceiling:
             return 1.
-        # Leave room for PCM16 quantization after the linked gain change.
-        gain = (PEAK_CEILING - .0002) / peak
+        # Leave room for integer PCM quantization after the linked gain change.
+        margin = 0.0 if is_float else .0002
+        gain = max(1e-6, ceiling - margin) / peak
         for start in range(0, len(stream), 65536):
             check_cancel(cancel)
             stream.seek(start)
@@ -493,13 +512,13 @@ def _guard_true_peak(path, measured, cancel):
         return gain
 
 
-def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
-    """Stream the device graph to a new PCM WAV and meter the published samples."""
+def render_wav(request, cancel=None, progress=None, *, ffmpeg=None, overwrite=None):
+    """Stream the device graph to a PCM/Float WAV and meter the published samples."""
     import math
     import numpy as np
     import soundfile as sf
 
-    from vwa.app.vwa_io import resilient_tempdir
+    from vwa.app.vwa_io import replace_file, resilient_tempdir
     from vwa.mixdown.graph_engine import MixGraph
     from vwa.mixdown.mixdown_ffmpeg import _ffmpeg_executable
     from vwa.mixdown.mixdown_metering import measure_file
@@ -508,7 +527,8 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
     from vwa.mixdown.mixdown_sources import _source_fingerprint
 
     check_cancel(cancel)
-    settings = _settings(request, validate_output=True)
+    allow_overwrite = bool(request.get('overwrite', True)) if overwrite is None else bool(overwrite)
+    settings = _settings(request, validate_output=True, overwrite=allow_overwrite)
     destination = settings.output_path
     paths = tuple(dict.fromkeys(path for path in (*(track.path for track in settings.vocals),
                                                   settings.instrumental_path) if path is not None))
@@ -522,9 +542,14 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
             progress({'phase': phase, 'fraction': fraction, 'message': message})
 
     emit('prepare', 0.0, '正在读取音轨')
+    render_warnings: list[str] = []
     with resilient_tempdir(destination.parent, 'mix-') as work:
         staged = work / 'output.wav'
-        graph = MixGraph(request, work / 'audio', ffmpeg=ffmpeg, cancel=cancel, measure_reverb=False)
+        graph = MixGraph(
+            request, work / 'audio', ffmpeg=ffmpeg, cancel=cancel, measure_reverb=False,
+            export_limiter_enabled=settings.export_limiter_enabled,
+            export_limiter_ceiling_dbtp=settings.export_limiter_ceiling_dbtp,
+        )
         try:
             rate, channels = graph.sample_rate, graph.channels
             begin = min(graph.duration_frames, round((settings.preview_start_seconds or 0.) * rate))
@@ -536,8 +561,9 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
             if begin:
                 graph.seek(begin)
             peak = 0.
+            subtype = 'FLOAT' if settings.bit_depth == 32 else f'PCM_{settings.bit_depth}'
             with sf.SoundFile(str(staged), mode='w', samplerate=rate, channels=channels,
-                              subtype=f'PCM_{settings.bit_depth}', format='WAV') as stream:
+                              subtype=subtype, format='WAV') as stream:
                 frames = 0
                 while begin + frames < end:
                     check_cancel(cancel)
@@ -555,22 +581,31 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
             loudness['true_peak_time_ms'] = peak_time
         except (MixdownError, OSError, ValueError) as error:
             _LOG.debug('FFmpeg loudness unavailable, using streaming measurement: %s', error)
-        gain = _guard_true_peak(staged, loudness.get('true_peak_dbtp'), cancel)
-        if gain < 1.:
-            peak *= gain
-            for key in ('integrated_lufs', 'true_peak_dbtp'):
-                if loudness.get(key) is not None:
-                    loudness[key] += 20 * math.log10(gain)
-            try:
-                loudness.update(measure_file(staged, ffmpeg, work / 'master.log', rate, frames, cancel))
-            except (MixdownError, OSError, ValueError) as error:
-                _LOG.debug('Using gain-adjusted streaming measurement: %s', error)
+        if settings.export_limiter_enabled:
+            gain = _guard_true_peak(
+                staged, loudness.get('true_peak_dbtp'), cancel,
+                ceiling_dbtp=settings.export_limiter_ceiling_dbtp,
+                is_float=(settings.bit_depth == 32),
+            )
+            if gain < 1.:
+                peak *= gain
+                for key in ('integrated_lufs', 'true_peak_dbtp'):
+                    if loudness.get(key) is not None:
+                        loudness[key] += 20 * math.log10(gain)
+                try:
+                    loudness.update(measure_file(staged, ffmpeg, work / 'master.log', rate, frames, cancel))
+                except (MixdownError, OSError, ValueError) as error:
+                    _LOG.debug('Using gain-adjusted streaming measurement: %s', error)
         check_cancel(cancel)
         if any(_source_fingerprint(source) != stamp for source, stamp in source_stamps.items()):
-            raise ValueError('混音期间源音频发生变化，请重新导出。')
+            _LOG.warning('Source file metadata changed during render_wav; publishing WAV with warning.')
+            render_warnings.append('导出期间检测到源音频时间戳变动，已按解码快照发布成品 WAV。')
         output_sha256 = file_sha256(staged, cancel)
         output_bytes = staged.stat().st_size
-        _install_new_file(staged, destination)
+        if allow_overwrite:
+            replace_file(staged, destination)
+        else:
+            _install_new_file(staged, destination)
     emit('done', 1., '混音 WAV 已保存')
     return {'schema': 'vwa.audio_mixdown.render/v4', 'output_path': str(destination),
             'sample_rate': rate, 'channels': channels, 'frames': frames, 'bit_depth': settings.bit_depth,
@@ -582,4 +617,4 @@ def render_wav(request, cancel=None, progress=None, *, ffmpeg=None):
                          'render_start_frame': begin, 'render_end_frame': begin + frames,
                          'rendered_frames': frames, 'source_domain': 'mix_graph'},
             'source_sha256': hashes, 'output_sha256': output_sha256,
-            'export_guard_warnings': export_guard_warnings(request), 'warnings': []}
+            'export_guard_warnings': export_guard_warnings(request), 'warnings': render_warnings}

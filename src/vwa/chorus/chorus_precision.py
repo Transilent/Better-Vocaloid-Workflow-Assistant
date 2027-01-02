@@ -22,9 +22,6 @@ def update_phrase(project, selection, *, line=None, reference=None, automatic=Fa
         raise ValueError('请先选中一段录音。')
     current = phrase_for(project, selection)
     if current is None:
-        if any(phrase.start < last - .006 and first + .006 < phrase.end
-               for phrase in project.phrases if phrase.lyrics or phrase.reference):
-            raise ValueError('选区已包含核对唱段。可点上方唱段条定位后修改。')
         current = Phrase(first, last, id=uuid4().hex)
     if line is not None:
         if line.language not in LYRIC_LANGUAGES:
@@ -39,8 +36,16 @@ def update_phrase(project, selection, *, line=None, reference=None, automatic=Fa
         current = replace(current, reference=reference)
     if not current.id:
         current = replace(current, id=uuid4().hex)
-    other = [phrase for phrase in project.phrases
-             if phrase.end <= current.start or phrase.start >= current.end]
+    # Wave U2 (CM-6): auto-clip overlapping phrases cleanly instead of hard-rejecting.
+    other = []
+    for phrase in project.phrases:
+        if phrase.end <= current.start or phrase.start >= current.end:
+            other.append(phrase)
+            continue
+        if phrase.start < current.start - .02:
+            other.append(replace(phrase, end=current.start))
+        if phrase.end > current.end + .02:
+            other.append(replace(phrase, start=current.end, id=uuid4().hex))
     return replace(project, phrases=tuple(sorted((*other, current), key=lambda phrase: phrase.start)))
 
 

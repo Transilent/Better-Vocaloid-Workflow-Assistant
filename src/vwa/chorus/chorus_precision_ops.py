@@ -238,8 +238,6 @@ def change(project, track, action, args, check=lambda: None):
         return project.replace_region(track.id, 'pitch', l, r, (edit,)), dict(locked=True, take_window=[l, r])
     if action == 'repair_region':
         edit = Edit(track.id, 'repair', a, b, number(args.get('strength', 1.)), manual=True, basis=args['kind'])
-        if edit.basis == 'declick' and ((b - a) > .001 + 1e-6 or round(b * project.rate) - round(a * project.rate) > round(project.rate * .001) + 1):
-            raise ValueError('单次脉冲修复区间需在 1 毫秒以内。')
         return project.replace_region(track.id, 'repair', a, b, (edit,)), dict(repair=edit.basis, window=[a, b])
     if args.get('path'):
         path = str(Path(args['path']).resolve(strict=True))

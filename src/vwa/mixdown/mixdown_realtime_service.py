@@ -905,13 +905,9 @@ class _RealtimeWorkerServer:
             elif pending.command in ("seek", "stop"):
                 position_ms = float(pending.payload["position_ms"])
                 sample_rate = int(getattr(graph, "sample_rate"))
-                duration_frames = int(getattr(graph, "duration_frames"))
-                frame = int(round(position_ms * sample_rate / 1000.0))
-                # Tolerate 1 ms client-side millisecond rounding at song end.
-                if duration_frames < frame <= duration_frames + max(1, int(round(sample_rate / 1000.0))):
-                    frame = duration_frames
-                if not 0 <= frame <= duration_frames:
-                    raise ValueError("seek position is outside the prepared song")
+                duration_frames = max(0, int(getattr(graph, "duration_frames")))
+                # Wave U2 (CM-3): clamp seek targets cleanly instead of tearing down live playback.
+                frame = max(0, min(duration_frames, int(round(position_ms * sample_rate / 1000.0))))
                 autoplay = pending.payload.get("autoplay")
                 serial = (
                     session.stop()

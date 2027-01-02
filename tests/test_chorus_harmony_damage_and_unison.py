@@ -244,11 +244,13 @@ class ChorusHarmonyDamageAndUnisonQtTests(unittest.TestCase):
                 chorus.undo()
 
                 # --- U3: Auto Damage Scanner + Declick Repair ---
-                # Verify declick rejects overly wide (> 1ms) manual selection cleanly
+                # Wave U2 (CM-7): wide manual declick selections (> 1ms) auto-locate impulses instead of failing
                 chorus.selectRange(0.20, 0.50)
                 chorus.repairSelection('declick')
+                self.assertEqual(len(chorus.project.edits_for(track_a.id, 'repair')), 1)
+                self.assertFalse(chorus.view['error'])
+                chorus.undo()
                 self.assertEqual(chorus.project.edits_for(track_a.id, 'repair'), ())
-                self.assertTrue(chorus.view['error'])
 
                 # Scan track for synthetic declip + declick + depop damage
                 chorus.scanTrackDamage()

@@ -374,18 +374,36 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()['state'], 'ended')
 
     def test_loud_premix_fails_before_writing_and_closes(self):
+        # Wave U2 (CM-3): finite samples above PEAK_CEILING are soft-clipped & clamped without killing playback,
+        # while Bucket C non-finite (NaN/Inf) samples still abort immediately before writing.
+        from vwa.mixdown.mixdown_nodes import PEAK_CEILING
+
         renderer, output = Renderer(loud=True), Output()
         session = RealtimeAuditionSession(renderer, output, block_frames=64)
         self.addCleanup(session.close)
         session.start()
-        until = time.monotonic() + 3
-        while session.snapshot()['state'] != 'failed' and time.monotonic() < until:
-            time.sleep(.002)
-        self.assertEqual(session.snapshot()['state'], 'failed')
-        self.assertIn('safe output ceiling', session.snapshot()['error'])
+        snap = wait(session, lambda s: s['accepted_frames'] > 0)
+        self.assertNotEqual(snap['state'], 'failed')
+        self.assertLessEqual(snap['sample_peak'], PEAK_CEILING + 1e-6)
         session.close()
-        self.assertFalse(output.accepted)
-        self.assertEqual((renderer.closed, output.closed), (1, 1))
+
+        class NanRenderer(Renderer):
+            def render_block(self, frames):
+                self.position_frame += frames
+                return np.full((frames, 2), np.nan, dtype=np.float32)
+
+        bad_renderer, bad_output = NanRenderer(), Output()
+        bad_session = RealtimeAuditionSession(bad_renderer, bad_output, block_frames=64)
+        self.addCleanup(bad_session.close)
+        bad_session.start()
+        until = time.monotonic() + 3
+        while bad_session.snapshot()['state'] != 'failed' and time.monotonic() < until:
+            time.sleep(.002)
+        self.assertEqual(bad_session.snapshot()['state'], 'failed')
+        self.assertIn('safe output ceiling', bad_session.snapshot()['error'])
+        bad_session.close()
+        self.assertFalse(bad_output.accepted)
+        self.assertEqual((bad_renderer.closed, bad_output.closed), (1, 1))
 
     def test_device_failure_does_not_restart(self):
         session, renderer, output = self.make()
@@ -414,8 +432,10 @@ class SessionTests(unittest.TestCase):
         renderer = Renderer()
         session = RealtimeAuditionSession(renderer, factory, block_frames=64)
         self.addCleanup(session.close)
+        # Wave U2 (CM-3): WASAPI stall watchdog runs only when actually playing (with 3.5s grace).
+        session.play()
         session.start()
-        snap = wait(session, lambda s: s['state'] == 'failed', seconds=3)
+        snap = wait(session, lambda s: s['state'] == 'failed', seconds=5.5)
         self.assertIn('stopped responding', snap['error'])
         session.close()
         self.assertEqual(len(created), 1)
@@ -423,8 +443,9 @@ class SessionTests(unittest.TestCase):
 
     def test_close_before_start_and_invalid_commands(self):
         session, renderer, output = self.make()
-        with self.assertRaises(ValueError): session.seek(-1)
-        with self.assertRaises(ValueError): session.seek(renderer.duration_frames + 1)
+        # Wave U2 (CM-3): out-of-range seek targets are clamped cleanly instead of throwing ValueError.
+        self.assertIsNotNone(session.seek(-1))
+        self.assertIsNotNone(session.seek(renderer.duration_frames + 1))
         session.close()
         session.close()
         self.assertEqual((renderer.closed, output.closed), (1, 1))

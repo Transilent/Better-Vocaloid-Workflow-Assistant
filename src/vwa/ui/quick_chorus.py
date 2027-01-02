@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 
-from vwa.state.project_state import read_project, resolve_paths, song_directory
+from vwa.state.project_state import read_project, resolve_paths
 from vwa.ui.quick_undo import QtUndoHistory
 from vwa.mixdown.audio_device_recovery import DeviceReconnectGuard
 from vwa.chorus.chorus_precision import mapped_time
@@ -278,9 +278,13 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
         """Load stems and reference score from a prepared song directory in one atomic pass."""
         if self.worker.kind:
             return
-        if self.dirty:
-            self._say('请先保存当前修音修改，再打开新素材。', error=True)
-            return
+        if self.dirty and self.project.tracks:
+            try:
+                from vwa.state import draft_recovery
+                src = str(self._path or self.project.tracks[0].path)
+                draft_recovery.write_chorus_draft(self.project, source_path=src)
+            except OSError:
+                pass
         from vwa.ui.quick_song_workspace import _song_files
         try:
             job_path = Path(job).resolve()
@@ -404,9 +408,25 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
                                      lambda i, label: _meter(send, 'analyze', i, len(targets), label))
 
             def done(updated):
+                target_ids = tuple(t.id for t in targets)
                 if self.project == project:
                     self._commit(updated, keep_suggestions=True, variant='processed')
                     self._say('已均衡所选人声的力度。' if updated != project else '没有需要调整力度的唱段。')
+                elif self._tracks_compatible(project, target_ids):
+                    merged = self.project
+                    for tid in target_ids:
+                        new_gains = updated.edits_for(tid, 'gain')
+                        if new_gains != project.edits_for(tid, 'gain'):
+                            merged = replace(
+                                merged,
+                                edits=tuple(sorted(
+                                    (*(e for e in merged.edits if not (e.track == tid and e.kind == 'gain')),
+                                     *new_gains),
+                                    key=lambda e: (e.track, e.kind, e.start),
+                                )),
+                            )
+                    self._commit(merged, keep_suggestions=True, variant='processed')
+                    self._say('已均衡所选人声的力度。' if merged != self.project else '没有需要调整力度的唱段。')
 
             if targets:
                 self._start('level', '正在均衡人声力度', work, done)
@@ -686,10 +706,85 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
 
         return self.worker.start('chorus-' + kind, work, finish, label=label, route='chorus')
 
+    def _invalidate_track_caches(self, track_ids, *, score_changed=False):
+        """Drop cached renders/curves only for externally modified tracks."""
+        changed_ids = set(track_ids or ())
+        if changed_ids:
+            for key in list(self._cache):
+                self._cache.pop(key, None)
+            for key in list(self._curves):
+                self._curves.pop(key, None)
+            self._notes_cache.clear()
+            self._pitch_observations.clear()
+            self._rec_cache.clear()
+        elif score_changed:
+            self._rec_cache.clear()
+            self._match_cache.clear()
+
+    def _refresh_changed_sources(self, *, announce=True):
+        """Detect externally edited track/score files, refresh metadata and invalidate only affected caches."""
+        try:
+            updated, changed_ids, changed_labels = self.project.refresh_external_sources()
+        except (OSError, ValueError):
+            return False
+        if not changed_ids and not changed_labels:
+            return False
+        self._invalidate_track_caches(changed_ids, score_changed=('乐谱' in changed_labels))
+        if changed_ids:
+            from vwa.chorus.chorus_analysis import feature_track
+            for tid in changed_ids:
+                track = updated.track(tid)
+                if track is not None:
+                    try:
+                        self._features[track.sha] = feature_track(track, lambda: None)
+                    except (OSError, ValueError):
+                        pass
+        self._restore(updated, keep_suggestions=True)
+        if announce:
+            self._say('已自动更新外部修改的音频/乐谱')
+        return True
+
+    def _tracks_compatible(self, snapshot_project, track_ids, *, require_score=False):
+        """Return True if target tracks (and optionally score) still match a background job's snapshot."""
+        from vwa.chorus.chorus_audio import recording_key
+
+        if self.project == snapshot_project:
+            return True
+        if self.project.id != snapshot_project.id:
+            return False
+        if require_score:
+            old_s, new_s = snapshot_project.score, self.project.score
+            if (old_s is None) != (new_s is None):
+                return False
+            if old_s is not None and (old_s.sha != new_s.sha or old_s.offset != new_s.offset):
+                return False
+        for tid in track_ids:
+            old_t = snapshot_project.track(tid)
+            new_t = self.project.track(tid)
+            if old_t is None or new_t is None:
+                return False
+            if (old_t.sha != new_t.sha or old_t.offset != new_t.offset
+                    or old_t.role != new_t.role
+                    or old_t.score_lane != new_t.score_lane
+                    or old_t.score_octave != new_t.score_octave
+                    or old_t.timing_ref != new_t.timing_ref):
+                return False
+            if recording_key(snapshot_project, old_t) != recording_key(self.project, new_t):
+                return False
+        return True
+
     @Slot(bool)
     def newProject(self, replace_dirty=False):
-        if self.worker.kind or self.dirty and not replace_dirty:
+        if self.worker.kind:
             return
+        if self.dirty and not replace_dirty:
+            if self.project.tracks:
+                try:
+                    from vwa.state import draft_recovery
+                    src = str(self._path or self.project.tracks[0].path)
+                    draft_recovery.write_chorus_draft(self.project, source_path=src)
+                except OSError:
+                    pass
         self._replace(ChorusProject.fresh(), {}, None)
         self._say('新建修音工程')
 
@@ -730,27 +825,26 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             from vwa.chorus.chorus_analysis import feature_track
             check = lambda: _check(stop)
             progress = lambda name: send(f'核对素材 · {name}')
-            from vwa.app.common import output_directory
-            song = song_directory(path, output_directory())
-            saved = resolve_paths(song, read_project(song)['chorus']) if not mark_dirty else {}
-            if saved.get('source_path') == str(path) and saved.get('editor'):
-                job = ChorusProject.from_document(saved['editor'], check, progress)
-            else:
-                job = ChorusProject.open(path, check, progress)
+            notices = []
+            # Wave U2 (CM-1): always trust the explicit .vwachorus file on disk over stale project.json.
+            job = ChorusProject.open(path, check, progress, notices=notices)
             features = {}
             for index, track in enumerate(job.tracks):
                 _meter(send, 'analyze', index, len(job.tracks), f'读取波形 · {track.name}')
                 features[track.sha] = feature_track(track, check)
             check()
-            return job, features
+            return job, features, notices
 
         def done(result):
-            job, features = result
+            job, features, notices = result
             self._replace(job, features, resolved_target)
             if mark_dirty:
                 self._saved = ChorusProject.fresh()
                 self.changed.emit()
-            self._say(notice)
+            if notices:
+                self._say('已自动更新外部修改的音频/乐谱')
+            else:
+                self._say(notice)
             if on_finished is not None:
                 on_finished(True, '')
 
@@ -866,13 +960,14 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
                 loaded = next((track for track in initial.tracks if track.role == 'guide'
                                and Path(track.path) == paths[0]), None)
                 if loaded:
-                    loaded.check_source()
-                    bind_reference(initial, loaded)
+                    self._refresh_changed_sources(announce=False)
+                    loaded = self.project.track(loaded.id) or loaded
+                    bind_reference(self.project, loaded)
                     return
-            known = {Path(track.path) for track in self.project.tracks if track.role == role}
-            paths = tuple(path for path in paths if path not in known)
-            if not paths:
-                self._say('所选音频已在此类音轨中。')
+            existing_by_path = {Path(track.path): track for track in self.project.tracks if track.role == role}
+            refresh_targets = tuple(existing_by_path[p] for p in paths if p in existing_by_path)
+            new_paths = tuple(p for p in paths if p not in existing_by_path)
+            if not new_paths and not refresh_targets:
                 return
         except (OSError, ValueError) as error:
             self._say(error, error=True)
@@ -882,20 +977,32 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
             from vwa.chorus.chorus_analysis import feature_track
 
             check = lambda: _check(stop)
-            tracks, features = [], {}
-            for index, path in enumerate(paths):
+            tracks, refreshed, features = [], [], {}
+            total = len(refresh_targets) + len(new_paths)
+            for index, existing in enumerate(refresh_targets):
                 check()
-                _meter(send, 'analyze', index, len(paths), f'读取波形 · {path.name}')
+                _meter(send, 'analyze', index, total, f'重新读取 · {existing.name}')
+                fresh = Recording.read(existing.path, role, identity=existing.id)
+                updated_track = replace(
+                    existing,
+                    path=fresh.path, sha=fresh.sha, stamp=fresh.stamp,
+                    rate=fresh.rate, frames=fresh.frames, channels=fresh.channels,
+                )
+                features[updated_track.sha] = feature_track(updated_track, check)
+                refreshed.append(updated_track)
+            for offset_idx, path in enumerate(new_paths):
+                check()
+                _meter(send, 'analyze', len(refresh_targets) + offset_idx, total, f'读取波形 · {path.name}')
                 track = Recording.read(path, role)
                 if reference_span:
                     track = replace(track, muted=True, phrase_reference_only=True)
                 features[track.sha] = feature_track(track, check)
                 tracks.append(track)
             check()
-            return tracks, features
+            return tracks, refreshed, features
 
         def done(result):
-            tracks, features = result
+            tracks, refreshed, features = result
             self._features.update(features)
             if reference_span:
                 if self.project != initial:
@@ -903,21 +1010,81 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
                     return
                 bind_reference(initial.add(tracks), tracks[0])
                 return
-            project = self.project.add(tracks)
-            if role == 'guide':
-                project = replace(project, guide=tracks[0].id)
-            if role == 'vocal' and project.score and len(project.score.lanes) == 1:
-                only_lane = project.score.lanes[0].id
-                for t in tracks:
-                    project = project.update_track(t.id, score_lane=only_lane)
+            project = self.project
+            if refreshed:
+                by_id = {t.id: t for t in refreshed}
+                new_tracks = tuple(by_id.get(t.id, t) for t in project.tracks)
+                edits, note_edits = ChorusProject._clamp_edits_to_tracks(
+                    new_tracks, project.edits, project.note_edits)
+                project = replace(project, tracks=new_tracks, edits=edits, note_edits=note_edits)
+                self._invalidate_track_caches(by_id.keys())
+            if tracks:
+                project = project.add(tracks)
+                if role == 'guide':
+                    project = replace(project, guide=tracks[0].id)
+                if role == 'vocal' and project.score and len(project.score.lanes) == 1:
+                    only_lane = project.score.lanes[0].id
+                    for t in tracks:
+                        project = project.update_track(t.id, score_lane=only_lane)
             self._commit(project)
-            wet_names = [t.name for t in tracks if t.role == 'vocal' and features.get(t.sha) and features[t.sha].wet_warning]
-            if wet_names:
+            wet_names = [t.name for t in (*refreshed, *tracks)
+                         if t.role == 'vocal' and features.get(t.sha) and features[t.sha].wet_warning]
+            if refreshed and not tracks:
+                self._say('已自动更新外部修改的音频/乐谱')
+            elif wet_names:
                 self._say(f'已导入 {len(tracks)} 路音频（检测到 {", ".join(wet_names[:2])} 含明显立体声混响，建议优先用无混响纯干声修音）')
             else:
                 self._say(f'已导入 {len(tracks)} 路音频')
 
         self._start('import', '正在导入录音', work, done)
+
+    @Slot(str, QUrl)
+    def relinkTrack(self, identity, url):
+        """Relink an existing track to a new or updated audio file in place, preserving edits."""
+        track = self.project.track(identity)
+        if track is None:
+            return
+        try:
+            path = _path(url)
+        except (OSError, ValueError) as error:
+            self._say(error, error=True)
+            return
+
+        def work(stop, send):
+            from vwa.chorus.chorus_analysis import feature_track
+
+            check = lambda: _check(stop)
+            _meter(send, 'analyze', 0, 1, f'重新读取 · {path.name}')
+            fresh = Recording.read(path, track.role, identity=track.id)
+            updated_track = replace(
+                track,
+                path=fresh.path, sha=fresh.sha, stamp=fresh.stamp,
+                rate=fresh.rate, frames=fresh.frames, channels=fresh.channels,
+            )
+            feat = feature_track(updated_track, check)
+            return updated_track, feat
+
+        def done(result):
+            updated_track, feat = result
+            if self.project.track(identity) is None:
+                return
+            self._features[updated_track.sha] = feat
+            new_tracks = tuple(updated_track if t.id == identity else t for t in self.project.tracks)
+            edits, note_edits = ChorusProject._clamp_edits_to_tracks(
+                new_tracks, self.project.edits, self.project.note_edits)
+            updated = replace(self.project, tracks=new_tracks, edits=edits, note_edits=note_edits)
+            self._invalidate_track_caches((identity,))
+            self._commit(updated)
+            self._say('已自动更新外部修改的音频/乐谱')
+
+        self._start('relink', '正在重新载入音频', work, done)
+
+    @Slot(str)
+    def reloadTrack(self, identity):
+        """Reload an existing track from its current path on disk."""
+        track = self.project.track(identity)
+        if track is not None:
+            self.relinkTrack(identity, QUrl.fromLocalFile(track.path))
 
     def _auto_bind_score(self, project, score):
         """Auto-bind vocal tracks to a newly loaded score and align offset/octave when curves exist."""
@@ -1036,8 +1203,7 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
                 self._say('这条备选录音正在使用，请先还原相应唱段。', error=True)
                 return
             project = self.project.update_track(identity, role=role)
-            if role != 'vocal':
-                project = replace(project, edits=tuple(row for row in project.edits if row.track != identity))
+            # Wave U2 (CM-6): preserve track edits when toggling role; non-vocal renders ignore them.
             if role in ('take', 'backing') and project.guide == identity:
                 updated = replace(project, guide='', tracks=())
                 project = replace(updated.add(project.tracks), rate=project.rate)

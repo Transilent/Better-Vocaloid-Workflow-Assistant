@@ -92,7 +92,7 @@ class SyllableGain:
 def apply_syllables(project, identity, rows):
     spans = tuple((row.first, row.last) for row in rows)
     cleared = clear_syllables(project, identity, spans)
-    edits = (*cleared.edits, *(row.edit(identity) for row in rows if row.db > 0.))
+    edits = (*cleared.edits, *(row.edit(identity) for row in rows if abs(row.db) > 1e-6))
     return replace(cleared, edits=tuple(sorted(edits, key=lambda row: (row.track, row.kind, row.start))))
 
 
@@ -202,9 +202,7 @@ def suggest_syllables(clip, spans, phones):
         a, b = shape[0][0], shape[-1][0]
         left, right = (round(t * recording.rate) - sample_first for t in (a, b))
         peak = float(np.max(np.abs(pcm[left:right]), initial=0.))
-        limit = floor(gain_limit(peak) * 2.) / 2.
-        if limit <= 0.:
-            continue
+        limit = max(0., floor(gain_limit(peak) * 2.) / 2.)
         gain = min(4., limit, max(0., round((target - level) * .8 * 2.) / 2.))
         rows.append(SyllableGain(label.rsplit('/', 1)[-1], a, b, level, limit, gain, shape))
     return tuple(rows)
@@ -226,7 +224,8 @@ def render_syllable_gains(audio, rate, edits, check, dry=None):
             peak = max(peak, float(np.max(np.abs(dry[start:end]), initial=0.)))
         limit = gain_limit(peak)
         db = np.interp(np.arange(start, end) / rate, *zip(*edit.points))
-        envelope = np.power(10., db * (min(1., limit / edit.value) / 20.))[:, None].astype(np.float32)
+        scale = min(1., limit / edit.value) if edit.value > 0. else 1.
+        envelope = np.power(10., db * (scale / 20.))[:, None].astype(np.float32)
         view *= envelope
         if dry is not None:
             dry[start:end] *= envelope

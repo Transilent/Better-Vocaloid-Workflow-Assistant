@@ -76,7 +76,7 @@ ColumnLayout {
             windowSpan = 0;
             return;
         }
-        const margin = Math.min(30000, windowSpan * .25);
+        const margin = Math.min(600000, windowSpan * .25);
         if (windowSpan === span && Math.abs(start - windowStart) <= margin)
             return;
         windowStart = start;
@@ -327,7 +327,7 @@ ColumnLayout {
                                 moved = true;
                                 root.draggingId = lane.identifier;
                                 const delta = root.clamp(dx / Math.max(1, width), -1, 1) * pressSpan;
-                                root.dragMs = Math.round(root.clamp(pressOffset + delta, -30000, 30000)) - pressOffset;
+                                root.dragMs = Math.round(root.clamp(pressOffset + delta, -600000, 600000)) - pressOffset;
                             }
                             onReleased: mouse => {
                                 if (moved && canDrag && root.draggingId === lane.identifier && pressPath === lane.row.path
@@ -403,8 +403,8 @@ ColumnLayout {
             unit: "ms"
             currentValue: root.active ? Math.round(root.active.offset * 1000
                 + (root.draggingId === root.active.id ? root.dragMs : 0)) : 0
-            minimum: -30000
-            maximum: 30000
+            minimum: -600000
+            maximum: 600000
             decimals: 0
             arrowStep: 10
             scopeKey: root.active ? root.lanes.indexOf(root.active) : -1

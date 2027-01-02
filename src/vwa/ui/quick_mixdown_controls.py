@@ -213,9 +213,15 @@ class QuickMixdownControlsMixin:
 
     @Slot(float)
     def setTargetLoudness(self, target):
-        if target not in (-14., -16.) or not self._ensure_entered():
+        if not self._ensure_entered():
             return
-        self._state.target_lufs = target
+        try:
+            value = float(target)
+        except (TypeError, ValueError):
+            return
+        if not (-24.0 <= value <= -6.0):
+            value = max(-24.0, min(-6.0, value))
+        self._state.target_lufs = round(value, 1)
         self._recompute_and_emit()
 
     @Slot(str, 'QVariant')
@@ -449,9 +455,11 @@ class QuickMixdownControlsMixin:
 
     @Slot(str, int)
     def resetStudioBand(self, identity, index):
+        from vwa.mixdown.mixdown_contract import MAX_EQ_BANDS
         from vwa.mixdown.mixdown_workspace_state import default_bands
-        if 0 <= index < 4:
-            self._adjust_studio_band(identity, index, default_bands()[index])
+        if 0 <= index < MAX_EQ_BANDS:
+            defaults = default_bands()
+            self._adjust_studio_band(identity, index, defaults[min(index, len(defaults) - 1)])
 
     def _adjust_studio_band(self, identity, index, fields):
         try:
@@ -505,7 +513,7 @@ class QuickMixdownControlsMixin:
 
     @Slot(QUrl, int, bool)
     def exportStudioMix(self, url, bits, keep):
-        if bits not in (16, 24) or self._active_kind:
+        if bits not in (16, 24, 32) or self._active_kind:
             return
         try:
             self._state.set_output(_local_url(url))
@@ -523,7 +531,7 @@ class QuickMixdownControlsMixin:
 
     @Slot()
     def openStudioDelivery(self):
-        if self._view.get('canRegister') and not self._view.get('canComposeVideo'):
+        if self._state.job and not self._registered_mix_id and self._view.get('canRegister'):
             self._compose_after_register = True
             self.registerMix()
         else:

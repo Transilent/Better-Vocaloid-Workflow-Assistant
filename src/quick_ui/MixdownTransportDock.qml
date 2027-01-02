@@ -74,13 +74,18 @@ RowLayout {
         onClicked: page.acousticQaLoader.ensure().open()
     }
     DawControls.Tool {
-        visible: !!page.view.result && !page.view.resultStale
+        visible: !!page.view.result
         glyph: "folder"; text: page.t("打开混音目录")
         onClicked: page.controller.openOutputFolder()
     }
     DawControls.Tool {
-        visible: !!page.view.result && !page.view.resultStale
+        visible: !!page.view.result
+        selected: !!page.view.resultStale
+        selectedTint: page.theme.warning
         text: page.t("送入 PV 制作"); trailingGlyph: "arrow_right"
+        helpText: page.view.resultStale
+            ? page.t("混音参数已改动，将交付上次导出的 WAV（可重新导出更新）。")
+            : page.t("送入 PV 制作")
         onClicked: page.controller.openStudioDelivery()
     }
     DawControls.Tool {

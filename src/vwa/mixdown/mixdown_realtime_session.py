@@ -13,6 +13,7 @@ if __package__ in (None, ""):
 
 from collections import deque
 import copy
+import logging
 import math
 import os
 import threading
@@ -21,6 +22,8 @@ from typing import Any
 
 from vwa.mixdown.mixdown_nodes import PEAK_CEILING
 from vwa.mixdown.mixdown_sources import AUDITION_SPECTRUM_INTERVAL_MS
+
+_LOG = logging.getLogger(__name__)
 
 
 TELEMETRY_SCHEMA = 'vwa.audio_mixdown.realtime-telemetry/v1'
@@ -144,6 +147,19 @@ class RealtimeAuditionSession:
         with self._lock:
             if self._closing.is_set() or self._done.is_set():
                 raise RealtimeSessionError('session is closed')
+            # Wave U2 (CM-3): coalesce parameters, seek, and volume so rapid UI edits never overflow the queue.
+            if kind in ('parameters', 'seek', 'volume'):
+                inherited_autoplay = None
+                if kind == 'seek' and value[1] is None:
+                    for old_kind, old_val, _ in reversed(self._commands):
+                        if old_kind == 'seek' and old_val[2] is not None:
+                            inherited_autoplay = old_val[2]
+                            break
+                self._commands = deque(row for row in self._commands if row[0] != kind)
+                if kind == 'seek' and inherited_autoplay is not None:
+                    value = (value[0], inherited_autoplay)
+            elif kind in ('play', 'pause') and len(self._commands) >= 48:
+                self._commands = deque(row for row in self._commands if row[0] not in ('play', 'pause'))
             if len(self._commands) >= 64:
                 raise RealtimeSessionError('control queue is full')
             serial = None
@@ -160,10 +176,10 @@ class RealtimeAuditionSession:
         return serial
 
     def seek(self, frame, *, autoplay=None):
-        frame = int(frame)
-        if not 0 <= frame <= int(self._renderer.duration_frames):
-            raise ValueError('seek is outside the prepared song')
-        return self._enqueue('seek', (frame, autoplay), serial_kind='seek')
+        # Wave U2 (CM-3): clamp out-of-range seek targets cleanly instead of tearing down the live session.
+        duration = max(0, int(self._renderer.duration_frames))
+        clamped = max(0, min(duration, int(frame)))
+        return self._enqueue('seek', (clamped, autoplay), serial_kind='seek')
 
     def set_parameters(self, request):
         value = copy.deepcopy(dict(request))
@@ -437,11 +453,11 @@ class RealtimeAuditionSession:
                 native = dict(self._output.snapshot())
                 if native.get('device_error'):
                     raise RealtimeSessionError(str(native['device_error']))
-                if str(native.get('backend', '')).startswith('wasapi') and 'callback_count' in native:
+                if actual_playing and str(native.get('backend', '')).startswith('wasapi') and 'callback_count' in native:
                     current_count = int(native['callback_count'])
                     if current_count != callback_count:
                         callback_count, callback_at = current_count, time.perf_counter()
-                    elif time.perf_counter() - callback_at > 2.0:
+                    elif time.perf_counter() - callback_at > 3.5:
                         raise RealtimeSessionError('WASAPI output callback stopped responding')
                 if not intent and actual_playing:
                     self._output.set_playing(False)
@@ -519,9 +535,29 @@ class RealtimeAuditionSession:
                             self._telemetry_blocks.append(telemetry)
                     if pending.shape != (count, int(self._renderer.channels)):
                         raise RealtimeSessionError('renderer returned an invalid PCM shape')
+                    # Bucket C invariant: always abort immediately on NaN / Inf samples.
+                    if not self._np.isfinite(pending).all():
+                        raise RealtimeSessionError('PCM contains non-finite samples; safe output ceiling aborted')
                     peak = float(self._np.max(self._np.abs(pending))) if count else 0.0
-                    if not self._np.isfinite(pending).all() or peak > PEAK_CEILING + 1e-6:
-                        raise RealtimeSessionError('PCM exceeds the safe output ceiling')
+                    if peak > PEAK_CEILING + 1e-6:
+                        # Wave U2 (CM-3): finite peaks > PEAK_CEILING (e.g. Chorus 0.98 at 100% vol)
+                        # are transparently soft-clipped + brickwall clamped instead of killing playback.
+                        _LOG.warning(
+                            'Realtime PCM peak %.4f exceeded safe ceiling %.4f; soft-clamping output.',
+                            peak, PEAK_CEILING,
+                        )
+                        if not pending.flags.writeable:
+                            pending = pending.copy()
+                        knee = PEAK_CEILING * 0.92
+                        headroom = PEAK_CEILING - knee
+                        abs_p = self._np.abs(pending)
+                        over = abs_p > knee
+                        if self._np.any(over):
+                            excess = (abs_p[over] - knee) / headroom
+                            shaped = knee + headroom * self._np.tanh(excess)
+                            pending[over] = self._np.sign(pending[over]) * shaped
+                        self._np.clip(pending, -PEAK_CEILING, PEAK_CEILING, out=pending)
+                        peak = float(self._np.max(self._np.abs(pending))) if count else 0.0
                     state['sample_peak'] = max(state.get('sample_peak', 0.0), peak)
                     state['block_peak'] = peak
                     if self.silent:
@@ -560,6 +596,8 @@ class RealtimeAuditionSession:
                     self._output.set_playing(True)
                     actual_playing = True
                     prefilling = False
+                    callback_count = int(native['callback_count']) if 'callback_count' in native else None
+                    callback_at = time.perf_counter()
                 drained = queued == 0 or int(native.get('media_frame', 0)) >= int(self._renderer.duration_frames)
                 if actual_playing and at_end and pending is None and drained:
                     self._output.set_playing(False)

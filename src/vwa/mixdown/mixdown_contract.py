@@ -14,7 +14,7 @@ from typing import Any
 EQ_BAND_TYPES = ("highpass", "lowshelf", "bell", "highshelf")
 DEFAULT_DEESS_STRENGTH = 0.45
 MAX_OFFSET_SECONDS = 6.0 * 60.0 * 60.0
-MAX_EQ_BANDS = 4
+MAX_EQ_BANDS = 8
 REVERB_PROFILES = ("small", "natural", "wide")
 MIN_PAN, MAX_PAN = -1.0, 1.0
 MIN_REVERB_SEND, MAX_REVERB_SEND = 0.0, 1.0
@@ -67,9 +67,9 @@ def normalize_eq_bands(value: Any) -> list[dict[str, Any]] | None:
     if value is None:
         return None
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-        raise ValueError('eq_bands must be a list of at most four bands')
+        raise ValueError(f'eq_bands must be a list of at most {MAX_EQ_BANDS} bands')
     if len(value) > MAX_EQ_BANDS:
-        raise ValueError('eq_bands must contain at most four bands')
+        raise ValueError(f'eq_bands must contain at most {MAX_EQ_BANDS} bands')
     bands = []
     for index, item in enumerate(value):
         prefix = f'eq_bands[{index}]'

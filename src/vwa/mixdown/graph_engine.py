@@ -37,11 +37,30 @@ def _monitor_gain(request):
     return 10.0 ** (trim / 20.0)
 
 
+class _BypassLimiter:
+    """Mastering-headroom passthrough used only when offline export disables the export limiter."""
+
+    latency_frames = 0
+
+    def reset(self):
+        pass
+
+    def process(self, block):
+        return np.ascontiguousarray(block, dtype=np.float32)
+
+    def finish(self):
+        return np.empty((0, 2), dtype=np.float32)
+
+    def close(self):
+        pass
+
+
 class MixGraph:
     OUTPUT_STAGE = 'post_limiter'
 
     def __init__(self, request, cache_dir, *, ffmpeg=None,
-                 renderer_factory=None, **runtime):
+                 renderer_factory=None, export_limiter_enabled: bool = True,
+                 export_limiter_ceiling_dbtp: float | None = None, **runtime):
         self._lock = threading.RLock()
         self._closed = False
         self._volume = 1.0
@@ -54,12 +73,17 @@ class MixGraph:
         self.sample_rate = int(self._pre.sample_rate)
         self.channels = int(self._pre.channels)
         try:
-            backend = getattr(self._pre, "_pedalboard", None)
-            make_limiter = getattr(backend, "make_limiter", None)
-            if callable(make_limiter):
-                self._limiter = make_limiter(self.sample_rate, self.channels)
+            if not export_limiter_enabled:
+                self._limiter = _BypassLimiter()
+            elif export_limiter_ceiling_dbtp is not None and abs(float(export_limiter_ceiling_dbtp) - (-1.0)) > 1e-6:
+                self._limiter = PeakGuard(self.sample_rate, ceiling_dbtp=float(export_limiter_ceiling_dbtp))
             else:
-                self._limiter = PeakGuard(self.sample_rate)
+                backend = getattr(self._pre, "_pedalboard", None)
+                make_limiter = getattr(backend, "make_limiter", None)
+                if callable(make_limiter):
+                    self._limiter = make_limiter(self.sample_rate, self.channels)
+                else:
+                    self._limiter = PeakGuard(self.sample_rate)
         except Exception:
             self._pre.close()
             raise

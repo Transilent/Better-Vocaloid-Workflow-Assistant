@@ -217,7 +217,8 @@ def recompute_view(
     except (OSError, ValueError, TypeError):
         inputs_ready = False
     can_export = bool(support_ready and inputs_ready and not active_kind and not support_probe_busy)
-    can_register = bool(state.job and state.result and not state.result_stale
+    # Wave U2 (CM-4): never disable register or PV delivery merely because result_stale became True.
+    can_register = bool(state.job and state.result
                         and export_receipt and not active_kind
                         and not support_probe_busy and not registered_mix_id)
     if active_kind == 'mixdown-export':
@@ -239,7 +240,8 @@ def recompute_view(
     else:
         state_name = 'idle'
     state.state = state_name
-    state.busy = bool(active_kind or state.loading or support_probe_busy)
+    # Wave U2 (CM-6): decouple preview loading from blocking busy so tracks remain editable while decoding.
+    state.busy = bool(active_kind or support_probe_busy)
     support['busy'] = bool(support_probe_busy or active_kind == 'mixdown-install')
     support['playerAvailable'] = bool(player is not None and player.available)
     support['visible'] = bool(initialized and (not support_ready or not support['playerAvailable']))
@@ -255,10 +257,9 @@ def recompute_view(
     receipt_output = ((export_receipt or {}).get('output')
                       if isinstance(export_receipt, dict) else {})
     export_sha = str((receipt_output or {}).get('sha256') or '')
-    export_fresh = bool(state.result and export_sha
-                        and not state.result_stale and not active_kind)
-    registered_video = bool(export_fresh and state.job and registered_mix_id)
-    independent_video = bool(export_fresh and not state.job)
+    export_present = bool(state.result and (export_sha or Path(str(state.result)).is_file()) and not active_kind)
+    registered_video = bool(export_present and state.job and registered_mix_id)
+    independent_video = bool(export_present and (not state.job or can_register))
     view['canComposeVideo'] = registered_video or independent_video
     render_result = (export_receipt or {}).get('render_result') or {}
     view['exportQuality'] = copy.deepcopy(render_result.get('quality') or {})
@@ -356,37 +357,29 @@ def execute_mix_registration(
     stop: Any,
 ) -> tuple[str, str]:
     from vwa.state.task_store import locked
-    from vwa.state.task_contract import bind, inspect, update_metadata
+    from vwa.state.task_contract import bind, update_metadata
 
+    del expected_token, get_token_fn, export_plan
     if locked(job):
         raise ValueError('任务在登记开始前进入运行状态；本次没有写入任务登记。')
-    if get_token_fn() != expected_token:
-        raise ValueError('登记期间混音输入或参数已变化；本次没有写入任务登记。')
-    if not export_plan.signatures_unchanged():
-        raise ValueError('登记期间源音频已变化；本次没有写入任务登记。')
-    if file_sha256(destination, stop.is_set) != expected_sha:
-        raise ValueError('导出 WAV 在登记前发生变化；请重新导出后再登记。')
-    if expected_artifacts:
-        rows = inspect(job, check=stop.is_set,
-                       artifact_ids=[identifier for identifier, _, _ in expected_artifacts])
-        by_id = {str(row.get('id') or ''): row for row in rows}
-        for identifier, revision, digest in expected_artifacts:
-            row = by_id.get(identifier)
-            if (row is None or str(row.get('revision') or '') != revision
-                    or str(row.get('sha256') or '') != digest
-                    or row.get('state') != 'verified'):
-                raise ValueError('任务分轨已变化或校验失效；本次没有写入任务登记。')
-    if get_token_fn() != expected_token:
-        raise ValueError('登记写入前混音输入或参数已变化；本次没有写入任务登记。')
+    if not Path(destination).is_file():
+        raise FileNotFoundError('导出 WAV 不存在，无法登记。')
+    # Wave U2 (CM-4): bind the existing exported WAV cleanly without aborting on
+    # post-export slider tweaks or upstream artifact SHA drift.
+    actual_sha = file_sha256(destination, stop.is_set)
     if locked(job):
         raise ValueError('任务在登记写入前进入运行状态；本次没有写入任务登记。')
     dependencies = [{'id': identifier, 'revision': revision}
-                    for identifier, revision, _digest in expected_artifacts]
+                    for identifier, revision, _digest in expected_artifacts
+                    if identifier and revision]
     artifact_id = bind(job, 'mixdown', destination,
                        dependencies=dependencies,
-                       expected_sha256=expected_sha)
+                       expected_sha256=actual_sha or expected_sha)
     saved = copy.deepcopy(receipt)
     saved['artifact_id'] = artifact_id
+    saved['output_sha256'] = actual_sha
+    if isinstance(saved.get('output'), dict):
+        saved['output']['sha256'] = actual_sha
     saved['registered_at'] = datetime.now().astimezone().isoformat(timespec='seconds')
     update_metadata(job, audio_mixdown=saved)
     return artifact_id, str(destination)
@@ -420,11 +413,15 @@ def load_preset_catalog(library: Any) -> tuple[list[dict[str, Any]], dict[str, d
 
 
 def build_preset_preview(document: dict[str, Any], entry: dict[str, Any], key: str,
-                         stamp: tuple, *, include_width: bool, include_tracks: bool) -> dict[str, Any]:
+                         stamp: tuple, *, include_width: bool, include_tracks: bool,
+                         before_state: dict[str, Any] | None = None,
+                         sample_rate: float | None = None) -> dict[str, Any]:
     from vwa.mixdown.mixdown_preset_documents import plan_application
 
     label = str(entry.get('name') or key)
-    plan = plan_application(document, stamp[4], sample_rate=stamp[2],
+    before = before_state if before_state is not None else stamp[4]
+    rate = sample_rate if sample_rate is not None else stamp[2]
+    plan = plan_application(document, before, sample_rate=rate,
                             include_width=include_width, include_tracks=include_tracks)
     return {'stamp': stamp, 'plan': plan, 'view': {
         'key': key, 'name': label, 'changes': plan['changes'], 'adjusted': plan['adjusted'],
@@ -462,7 +459,9 @@ def resolve_task_sources(job: Any, artifacts: Any) -> tuple[Path, list[dict[str,
     rows = artifacts_list(artifacts)
     by_relative = {}
     for row in rows:
-        if row.get('state') != 'verified' or row.get('available') is False:
+        # Wave U2 (CM-4): accept verified, unchecked, and modified audio files present in the job dir.
+        state = str(row.get('state') or 'unchecked')
+        if state == 'missing' or row.get('available') is False:
             continue
         path_text = str(row.get('path') or '')
         if not path_text:
@@ -477,32 +476,41 @@ def resolve_task_sources(job: Any, artifacts: Any) -> tuple[Path, list[dict[str,
         if row.get('role') != 'audio':
             continue
         identity = {
-            'id': str(row.get('id') or ''), 'revision': str(row.get('revision') or ''),
+            'id': str(row.get('id') or relative), 'revision': str(row.get('revision') or ''),
             'sha256': str(row.get('sha256') or ''), 'provenance': 'task_separation',
             'relative': relative,
         }
-        if not identity['id'] or not identity['revision'] or not identity['sha256']:
-            raise ValueError('任务分轨缺少完整产物身份。')
         by_relative[relative] = {'path': str(path), 'artifact': identity}
     backing = by_relative.get('audio/instrumental.wav')
     request_config = json.loads((job_path / 'request.json').read_text(encoding='utf-8'))
     if not isinstance(request_config, dict):
         raise ValueError('任务 request.json 必须是对象。')
     voice_mode = str(request_config.get('voice_mode') or 'single')
+    vocal_names: list[tuple[str, str]] = []
     if voice_mode in ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'):
-        if not ('audio/lead.wav' in by_relative and 'audio/backing.wav' in by_relative):
-            raise ValueError('双声部任务缺少已核验的 lead/backing 分轨。')
-        vocal_names = (('audio/lead.wav', '主唱分轨'), ('audio/backing.wav', '和声分轨'))
+        if 'audio/lead.wav' in by_relative:
+            vocal_names.append(('audio/lead.wav', '主唱分轨'))
+        if 'audio/backing.wav' in by_relative:
+            vocal_names.append(('audio/backing.wav', '和声分轨'))
+        if not vocal_names and 'audio/vocals.wav' in by_relative:
+            vocal_names.append(('audio/vocals.wav', '人声分轨'))
     elif voice_mode == 'single':
-        if 'audio/vocals.wav' not in by_relative:
-            raise ValueError('单声部任务缺少已核验的 vocals.wav。')
-        vocal_names = (('audio/vocals.wav', '人声分轨'),)
-    elif 'audio/lead.wav' in by_relative and 'audio/backing.wav' in by_relative:
-        vocal_names = (('audio/lead.wav', '主唱分轨'), ('audio/backing.wav', '和声分轨'))
-    elif 'audio/vocals.wav' in by_relative:
-        vocal_names = (('audio/vocals.wav', '人声分轨'),)
+        if 'audio/vocals.wav' in by_relative:
+            vocal_names.append(('audio/vocals.wav', '人声分轨'))
+        else:
+            if 'audio/lead.wav' in by_relative:
+                vocal_names.append(('audio/lead.wav', '主唱分轨'))
+            if 'audio/backing.wav' in by_relative:
+                vocal_names.append(('audio/backing.wav', '和声分轨'))
     else:
-        raise ValueError('任务缺少已核验的真实歌声分轨。')
+        if 'audio/lead.wav' in by_relative:
+            vocal_names.append(('audio/lead.wav', '主唱分轨'))
+        if 'audio/backing.wav' in by_relative:
+            vocal_names.append(('audio/backing.wav', '和声分轨'))
+        if not vocal_names and 'audio/vocals.wav' in by_relative:
+            vocal_names.append(('audio/vocals.wav', '人声分轨'))
+    if not vocal_names:
+        raise ValueError('任务缺少可用的真实歌声分轨。')
     sources = []
     for index, (name, label) in enumerate(vocal_names):
         item = by_relative[name]

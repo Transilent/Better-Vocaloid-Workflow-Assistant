@@ -12,7 +12,7 @@ from vwa.mixdown.mixdown_metering import (
     measure_file as measure_file,
 )
 
-MAX_COMPARE_MS = 30_000
+MAX_COMPARE_MS = 600_000
 
 
 def compare_range(before, after, start_ms, end_ms, cache_dir, cancel=None, *, work_dir=None):
@@ -25,7 +25,7 @@ def compare_range(before, after, start_ms, end_ms, cache_dir, cancel=None, *, wo
     del work_dir  # Retained for signature compatibility; measurement runs strictly in memory.
     if not (type(start_ms) is int and type(end_ms) is int
             and start_ms >= 0 and 0 < end_ms - start_ms <= MAX_COMPARE_MS):
-        raise ValueError('响度匹配需要有效的试听范围，最长 30 秒。')
+        raise ValueError('响度匹配需要有效的试听范围，最长 600 秒。')
 
     ffmpeg = _ffmpeg_executable()
     with ExitStack() as resources:

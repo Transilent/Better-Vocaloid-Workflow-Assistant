@@ -32,8 +32,11 @@ class MediaStatus:
     InvalidMedia = 8
 
 
+_NATIVE_OUTPUT_CACHE: dict[str, tuple[tuple[int, int, int, int], Path | None]] = {}
+
+
 def native_output_path(root=None, environment=None):
-    """Resolve an explicit developer DLL or a built component with its digest."""
+    """Resolve an explicit developer DLL or a built component with its digest (stat-cached)."""
     env = os.environ if environment is None else environment
     explicit = env.get('VWA_MIXDOWN_NATIVE_DLL', '')
     if explicit:
@@ -43,12 +46,21 @@ def native_output_path(root=None, environment=None):
     if root.name == 'src':
         root = root.parent
     directory = root / 'components/native-audio'
+    manifest_path = directory / 'native-audio.json'
+    path = directory / 'vwa_native_output.dll'
     try:
-        manifest = json.loads((directory / 'native-audio.json').read_text(encoding='utf-8-sig'))
-        path = directory / 'vwa_native_output.dll'
+        m_stat = manifest_path.stat()
+        d_stat = path.stat()
+        stamp = (m_stat.st_size, m_stat.st_mtime_ns, d_stat.st_size, d_stat.st_mtime_ns)
+        cache_key = str(path)
+        cached = _NATIVE_OUTPUT_CACHE.get(cache_key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        if manifest.get('dll_sha256', '').lower() == digest:
-            return path
+        result = path if manifest.get('dll_sha256', '').lower() == digest else None
+        _NATIVE_OUTPUT_CACHE[cache_key] = (stamp, result)
+        return result
     except (OSError, ValueError, AttributeError):
         pass
     return None
@@ -151,6 +163,9 @@ class RealtimePreviewPlayerCore:
                 # is retained in the remaining queue.
                 self._commands = deque(row for row in self._commands
                                        if not (row[0] == kind and row[2] == gen))
+            elif kind in ('play', 'pause') and len(self._commands) >= 48:
+                self._commands = deque(row for row in self._commands
+                                       if not (row[0] in ('play', 'pause') and row[2] == gen))
             if len(self._commands) >= 64:
                 self._messages.put(('error', gen, '连续试听控制队列已满'))
                 return False

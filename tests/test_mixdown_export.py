@@ -111,7 +111,8 @@ class MixdownExportTests(unittest.TestCase):
             assert executed_requests[0]['vocals'][0]['offset_seconds'] == .1
             assert events == [{'event': 'progress', 'phase': 'mix', 'fraction': .5}]
 
-            # A source mutation invalidates the frozen signature and leaves no output.
+            # Wave U2 (CM-4): source mtime/content touch mid-render logs a non-blocking warning
+            # and still publishes the already-decoded WAV instead of discarding it.
             parameters = make_request(root / 'source-change')
             plan = export.plan_export(parameters)
             def mutate_source(request, check, progress=None):
@@ -119,8 +120,10 @@ class MixdownExportTests(unittest.TestCase):
                 Path(request['vocals'][0]['path']).write_bytes(b'changed-source')
                 return result
             with patch.object(export, 'render_once', side_effect=mutate_source):
-                expect(ValueError, lambda: export.execute(plan, lambda: False))
-            assert not plan.destination.exists()
+                changed_report = export.execute(plan, lambda: False)
+            assert plan.destination.is_file()
+            assert changed_report['source_files_unchanged'] is False
+            assert changed_report['warnings']
             assert not plan.temporary.exists()
 
             # Missing backend source fingerprints are rejected, including cleanup.
@@ -149,9 +152,10 @@ class MixdownExportTests(unittest.TestCase):
             assert not plan.destination.exists()
             assert not plan.temporary.exists()
 
-            # A destination created during render wins; its bytes are never replaced.
+            # Wave U2 (CM-2): explicit overwrite=False keeps no-overwrite semantics;
+            # default overwrite=True atomically replaces an existing non-input output WAV.
             parameters = make_request(root / 'race')
-            plan = export.plan_export(parameters)
+            plan = export.plan_export(parameters, overwrite=False)
             def race_destination(request, check, progress=None):
                 result = report_for(request)
                 plan.destination.write_bytes(b'created-by-someone-else')
@@ -160,6 +164,12 @@ class MixdownExportTests(unittest.TestCase):
                 expect(FileExistsError, lambda: export.execute(plan, lambda: False))
             assert plan.destination.read_bytes() == b'created-by-someone-else'
             assert not plan.temporary.exists()
+
+            overwrite_plan = export.plan_export(parameters, overwrite=True)
+            with patch.object(export, 'render_once', side_effect=lambda req, chk, progress=None: report_for(req, b'replaced-wav')):
+                export.execute(overwrite_plan, lambda: False)
+            assert overwrite_plan.destination.read_bytes() == b'replaced-wav'
+            assert not overwrite_plan.temporary.exists()
 
             # Runtime worker environment includes optional package path only when explicitly cached.
             package = root / 'optional-packages'

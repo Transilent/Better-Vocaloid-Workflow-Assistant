@@ -340,6 +340,8 @@ class _Settings:
     uses_v3: bool = True
     bypass_processing: bool = False
     bit_depth: int = 24
+    export_limiter_enabled: bool = True
+    export_limiter_ceiling_dbtp: float = -1.0
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -418,7 +420,7 @@ def _eq_bands_value(request: Mapping[str, Any]) -> tuple[_EqBand, ...] | None:
         return None
     raw = request["eq_bands"]
     if not isinstance(raw, list):
-        raise ValueError("eq_bands 必须是包含 0–4 个 EQ 段对象的列表。")
+        raise ValueError(f"eq_bands 必须是包含 0–{EQ_BANDS_MAX} 个 EQ 段对象的列表。")
     if len(raw) > EQ_BANDS_MAX:
         raise ValueError(f"eq_bands 最多包含 {EQ_BANDS_MAX} 段。")
     bands: list[_EqBand] = []
@@ -582,7 +584,7 @@ def _vocal_tracks(request: Mapping[str, Any]) -> tuple[_VocalTrack, ...]:
     ),)
 
 
-def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings:
+def _settings(request: Mapping[str, Any], *, validate_output=False, overwrite: bool | None = None) -> _Settings:
     if not isinstance(request, Mapping):
         raise TypeError("render 的 request 必须是字典。")
 
@@ -604,7 +606,8 @@ def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings
             raise FileNotFoundError(f"找不到{label}文件：{source}")
         if validate_output and _normal_path(output_path) == _normal_path(source):
             raise ValueError("混音输出不能与任一人声或伴奏源文件重叠。")
-    if validate_output and os.path.lexists(output_path):
+    allow_overwrite = bool(request.get("overwrite", True)) if overwrite is None else bool(overwrite)
+    if validate_output and not allow_overwrite and os.path.lexists(output_path):
         raise FileExistsError(f"输出文件已经存在，为避免覆盖已拒绝：{output_path}")
 
     instrumental_db = _finite_number(request, "instrumental_db", -120.0, 24.0)
@@ -636,9 +639,18 @@ def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings
     preview_start = _optional_seconds(request, "preview_start_seconds", positive=False)
     preview_duration = _optional_seconds(request, "preview_duration_seconds", positive=True)
     bypass = _boolean_value(request, "bypass_processing", False)
-    bit_depth = request.get("bit_depth", 24)
-    if type(bit_depth) is not int or bit_depth not in (16, 24):
-        raise ValueError("请选择 16 位或 24 位 WAV。")
+    raw_bit_depth = request.get("bit_depth", 24)
+    if isinstance(raw_bit_depth, str) and raw_bit_depth.strip().lower() in ("float32", "32", "32f"):
+        bit_depth = 32
+    elif type(raw_bit_depth) is int and raw_bit_depth in (16, 24, 32):
+        bit_depth = raw_bit_depth
+    else:
+        raise ValueError("请选择 16 位、24 位或 32 位浮点 WAV。")
+    export_limiter_enabled = _boolean_value(request, "export_limiter_enabled", True)
+    export_limiter_ceiling_dbtp = _optional_number(
+        request, "export_limiter_ceiling_dbtp", -1.0, -6.0, 0.0,
+        label="export_limiter_ceiling_dbtp",
+    )
     backing_bands = request.get("instrumental_eq_bands")
     backing = _VocalTrack(
         path=instrumental_path, gain_db=instrumental_db,
@@ -675,6 +687,8 @@ def _settings(request: Mapping[str, Any], *, validate_output=False) -> _Settings
         width=width,
         bypass_processing=bypass,
         bit_depth=bit_depth,
+        export_limiter_enabled=export_limiter_enabled,
+        export_limiter_ceiling_dbtp=export_limiter_ceiling_dbtp,
     )
 
 
@@ -708,7 +722,8 @@ _MCP_REQUEST_KEYS = frozenset({
     "eq_bands", "eq_low_cut_hz", "eq_presence_db", "compression_strength",
     "reverb_mix", "reverb_enabled", "reverb_profile", "reverb_predelay_ms",
     "width", "preview_start_seconds", "preview_duration_seconds",
-    "bypass_processing", "bit_depth",
+    "bypass_processing", "bit_depth", "overwrite",
+    "export_limiter_enabled", "export_limiter_ceiling_dbtp",
 })
 _MCP_VOCAL_KEYS = frozenset({
     "path", "gain_db", "offset_seconds", "mute", "solo", "pan",
