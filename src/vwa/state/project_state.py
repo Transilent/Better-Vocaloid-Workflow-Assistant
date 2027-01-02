@@ -48,6 +48,8 @@ STAGES = {
                  'pv_clip_enabled': False, 'pv_clip_mode': 'alternate', 'pv_clip_sustain': 'exact',
                  'pv_clip_flip_on_note': True, 'handoff_include_clip_timeline': False,
                  'pv_clip_source_1': '', 'pv_clip_source_2': '', 'pv_clip_source_3': '', 'pv_clip_source_4': '',
+                 'pv_pianoroll_enabled': False, 'pv_pianoroll_layout': 'scroll', 'pv_pianoroll_show_f0': True,
+                 'pv_pianoroll_score_path': '', 'pv_midivisualizer_path': '', 'handoff_include_pianoroll_overlay': False,
                  'pv_sprite_enabled': False, 'pv_sprite_preset': 'hajimi_bounce',
                  'pv_sprite_closed_path': '', 'pv_sprite_open_path': '',
                  'pv_sprite_high_path': '', 'pv_sprite_blink_path': '',
@@ -62,6 +64,7 @@ STAGES = {
 _PATH_FIELDS = {'path', 'file', 'source_audio', 'input_file', 'audio', 'source_path', 'output',
                 'project', 'retained_project', 'reference_calibration', 'last_pack_dir',
                 'pv_clip_source_1', 'pv_clip_source_2', 'pv_clip_source_3', 'pv_clip_source_4',
+                'pv_pianoroll_score_path', 'pv_midivisualizer_path',
                 'pv_sprite_closed_path', 'pv_sprite_open_path', 'pv_sprite_high_path', 'pv_sprite_blink_path',
                 'pv_still_image', 'last_export_paths', 'projects', 'stems', 'imported_stems'}
 from vwa.formats.conversion_registry import PROJECT_PRIMARY_SUFFIXES as PREPARATION_SCORE_SUFFIXES

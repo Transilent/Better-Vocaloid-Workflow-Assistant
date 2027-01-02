@@ -390,6 +390,10 @@
       "source": "src/quick_ui/DeliveryPage.qml"
     },
     {
+      "file": "src/quick_ui/DeliveryPianoRollOptions.qml",
+      "source": "src/quick_ui/DeliveryPianoRollOptions.qml"
+    },
+    {
       "file": "src/quick_ui/DeliveryPreviewCard.qml",
       "source": "src/quick_ui/DeliveryPreviewCard.qml"
     },
@@ -1380,6 +1384,14 @@
     {
       "file": "src/vwa/delivery/pv_lyrics.py",
       "source": "src/vwa/delivery/pv_lyrics.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_midivisualizer.py",
+      "source": "src/vwa/delivery/pv_midivisualizer.py"
+    },
+    {
+      "file": "src/vwa/delivery/pv_pianoroll.py",
+      "source": "src/vwa/delivery/pv_pianoroll.py"
     },
     {
       "file": "src/vwa/delivery/pv_sections.py",

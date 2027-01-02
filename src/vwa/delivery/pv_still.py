@@ -182,17 +182,17 @@ def run_rgba_stream(cmd, frames, *, width, height, fps, count, progress, cancel,
             iterator = iter(frames)
             for i in range(count):
                 if cancel and cancel():
-                    raise InterruptedError('Sprite render cancelled')
+                    raise InterruptedError('RGBA render cancelled')
                 frame = next(iterator, None)
                 if frame is None:
-                    raise ValueError('Incomplete sprite stream')
+                    raise ValueError('Incomplete RGBA stream')
                 data = memoryview(frame)
                 if (data.nbytes != width * height * 4 or data.format != 'B'
                         or data.shape not in ((height, width, 4), (data.nbytes,))):
                     raise ValueError('Invalid RGBA frame')
                 proc.stdin.write(data if data.c_contiguous else data.tobytes())
                 if progress and (i % max(1, fps // 5) == 0 or i + 1 == count):
-                    progress(dict(phase=phase, message='Sprite', media_seconds=(i + 1) / fps,
+                    progress(dict(phase=phase, message='RGBA', media_seconds=(i + 1) / fps,
                                   duration=count / fps))
             proc.stdin.close()
             proc.wait(timeout=90)
@@ -200,7 +200,7 @@ def run_rgba_stream(cmd, frames, *, width, height, fps, count, progress, cancel,
             proc.kill()
             proc.wait()
             if not proc.returncode:
-                raise RuntimeError('FFmpeg closed the sprite input early')
+                raise RuntimeError('FFmpeg closed the RGBA input early')
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -208,12 +208,12 @@ def run_rgba_stream(cmd, frames, *, width, height, fps, count, progress, cancel,
         if proc.returncode:
             errors.seek(max(0, errors.tell() - 1000))
             detail = errors.read().decode('utf8', 'replace').strip()
-            raise RuntimeError(f'FFmpeg sprite render failed: {detail or proc.returncode}')
+            raise RuntimeError(f'FFmpeg RGBA render failed: {detail or proc.returncode}')
 
 
 def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, audio_visual='none',
                              start_frame=None, end_frame=None, subtle_zoom=False, ass_file=None,
-                             offset_frames=0, frame_count=None, sprite=False, clips=False):
+                             offset_frames=0, frame_count=None, sprite=False, clips=False, silent=False):
     target_fps = int(fps)
     if target_fps <= 0:
         raise ValueError('Invalid frame rate')
@@ -246,9 +246,10 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
         cur = '[zoomed]'
 
     if sprite:
-        filters.append(f'{cur}[2:v]overlay=alpha=straight:shortest=1[character]')
+        filters.append(f'{cur}[{1 if silent else 2}:v]overlay=alpha=straight:shortest=1[character]')
         cur = '[character]'
-    filters.insert(0, audio)
+    if not silent:
+        filters.insert(0, audio)
     if audio_visual != 'none':
         visual = {'waveform': 'showwaves', 'spectrum': 'showfreqs'}[audio_visual]
         mode = 'cline' if visual == 'showwaves' else 'bar'
@@ -264,7 +265,7 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
         escaped = _escape_ffmpeg_filter_path(Path(ass_file))
         filters.append(f"{cur}setpts=PTS+{offset_frames},ass='{escaped}',setpts=PTS-STARTPTS[subbed]")
         cur = '[subbed]'
-    if offset_frames:
+    if offset_frames and not silent:
         filters[0] = audio.replace('[a_out]', '[full_audio]')
         filters.append(f'[full_audio]atrim=start={offset_frames / target_fps},asetpts=PTS-STARTPTS[a_out]')
     filters.append(f'{cur}null[v_out]')
@@ -272,8 +273,8 @@ def build_still_filter_graph(*, width=1920, height=1080, duration=1., fps=30, au
 
 
 def render_still_pv(
-    image_path: str | Path,
-    audio_path: str | Path,
+    image_path: str | Path | None,
+    audio_path: str | Path | None,
     output_path: str | Path,
     *,
     aspect: str = '16:9',
@@ -287,6 +288,8 @@ def render_still_pv(
     sample_rate: int | None = None,
     fps: int = 30,
     sprite_frames=None,
+    piano_frames=None,
+    silent_clock=None,
     clip_input=None,
     preview_kind: str | None = None,
     timestamp_seconds: float = 0.0,
@@ -296,23 +299,27 @@ def render_still_pv(
 ) -> dict[str, Any]:
     """Render a polished 1080p still-image PV MP4 with blurred backdrop, optional ASS lyrics & waveform."""
     img = Path(image_path).expanduser().resolve() if image_path else None
-    aud = Path(audio_path).expanduser().resolve()
+    silent = silent_clock is not None and piano_frames is not None and audio_path is None
+    aud = None if silent else Path(audio_path).expanduser().resolve()
+    stream = piano_frames or sprite_frames
     out = Path(output_path).expanduser().resolve()
-    if ((img is None and sprite_frames is None and clip_input is None) or
+    if ((img is None and stream is None and clip_input is None) or
             (img and (not img.is_file() or img.suffix.lower() not in IMAGE_EXTENSIONS))):
         raise ValueError('请选择有效的 PNG / JPG / WebP 曲绘图片。')
-    if not aud.is_file():
+    if not silent and not aud.is_file():
         raise ValueError('请选择有效的成品混音音频文件。')
     if aspect not in ASPECT_DIMENSIONS:
         raise ValueError('画幅仅支持 16:9 或 9:16。')
 
+    if silent:
+        audio_visual = 'none'
     if audio_visual is None:
         audio_visual = 'waveform' if spectrum_bar else 'none'
     aspect = resolve_template_config(template, aspect=aspect, audio_visual=audio_visual)['aspect']
     width, height = ASPECT_DIMENSIONS[aspect]
     ffmpeg = str(ffmpeg_path or load_config()['ffmpeg'])
-    if start_frame is not None or end_frame is not None:
-        native = probe_sample_clock(aud)
+    if silent or start_frame is not None or end_frame is not None:
+        native = (silent_clock.sample_rate, silent_clock.duration_frames) if silent else probe_sample_clock(aud)
         if not native or sample_rate not in (None, native[0]):
             raise ValueError('A matching native audio clock is required')
         sample_rate, length = native
@@ -326,12 +333,12 @@ def render_still_pv(
 
     from vwa.state.storage import require_free_space
     out.parent.mkdir(parents=True, exist_ok=True)
-    require_free_space(out.parent, max(256 * 1024**2, aud.stat().st_size * 2 + 128 * 1024**2), '生成一图流 PV')
+    require_free_space(out.parent, max(256 * 1024**2, (aud.stat().st_size if aud else 0) * 2 + 128 * 1024**2), '生成一图流 PV')
 
     frame = preview_kind == 'frame'
     encoder_name, encoder_flags = ('png', ['-c:v', 'png']) if frame else detect_h264_encoder(ffmpeg)
     # Use static low input fps when no zoom/spectrum/subtitles; full fps when animated/subtitled
-    animated = bool(clip_input or sprite_frames or subtle_zoom or audio_visual != 'none' or ass_text)
+    animated = bool(clip_input or stream or subtle_zoom or audio_visual != 'none' or ass_text)
     target_fps = int(fps) if animated else 24
 
     full_duration = duration
@@ -365,25 +372,27 @@ def render_still_pv(
             background = clip_input(tmp, width, height, target_fps, offset, count, ffmpeg)
         filter_graph = build_still_filter_graph(
             width=width, height=height, duration=full_duration, fps=target_fps, audio_visual=audio_visual,
-            offset_frames=offset, frame_count=count, sprite=sprite_frames is not None, clips=bool(clip_input),
+            offset_frames=offset, frame_count=count, sprite=stream is not None, clips=bool(clip_input), silent=silent,
             start_frame=start_frame, end_frame=end_frame, subtle_zoom=subtle_zoom, ass_file=ass_file)
-        if frame:
+        if frame and not silent:
             filter_graph += ';[a_out]anullsink'
         output_flags = ['-frames:v', '1', '-an', '-update', '1'] if frame else [
             '-map', '[a_out]', '-r', str(target_fps), '-c:a', 'aac', '-b:a', '320k',
             '-ar', str(sample_rate or 44100), '-t', f'{duration:.6f}', '-shortest', '-movflags', '+faststart']
+        if silent and not frame:
+            output_flags = ['-an', '-frames:v', str(count), '-r', str(target_fps), '-movflags', '+faststart']
         cmd = [
             ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-            '-filter_complex_threads', '4', *background, '-i', str(aud),
-            *(rgba_input(width, height, target_fps) if sprite_frames else []),
+            '-filter_complex_threads', '4', *background, *([] if silent else ['-i', str(aud)]),
+            *(rgba_input(width, height, target_fps) if stream else []),
             '-filter_complex', filter_graph,
             '-map', '[v_out]', *encoder_flags, *output_flags,
             '-progress', 'pipe:1',
             str(pending),
         ]
         try:
-            if sprite_frames:
-                frames = sprite_frames(width, height, target_fps, offset, count, ffmpeg)
+            if stream:
+                frames = stream(width, height, target_fps, offset, count, ffmpeg)
                 run_rgba_stream(cmd, frames, width=width, height=height, fps=target_fps, count=count,
                                 progress=progress, cancel=cancel, phase='muxing')
             else:
@@ -397,7 +406,7 @@ def render_still_pv(
             creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
             check = subprocess.run(
                 [ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-i', str(pending),
-                 '-map', '0:v:0', *([] if frame else ['-map', '0:a:0']), '-f', 'null', '-'],
+                 '-map', '0:v:0', *([] if frame or silent else ['-map', '0:a:0']), '-f', 'null', '-'],
                 capture_output=True, text=True, encoding='utf-8', errors='replace',
                 timeout=max(60, int(duration * 2)), creationflags=creationflags,
             )
@@ -411,7 +420,7 @@ def render_still_pv(
 
     receipt = {
         'version': 1,
-        'video_policy': 'clip_pv' if clip_input else 'sprite_pv' if sprite_frames else 'still_image_pv',
+        'video_policy': 'pianoroll_pv' if piano_frames else 'clip_pv' if clip_input else 'sprite_pv' if sprite_frames else 'still_image_pv',
         'output': str(out),
         'sha256': file_hash(out),
         'encoder': encoder_name,

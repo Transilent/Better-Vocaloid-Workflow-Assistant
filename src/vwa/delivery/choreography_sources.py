@@ -91,7 +91,9 @@ def _notes(path, clock, mapping):
         if row['end_seconds'] is None or row['note_id'] in seen:
             continue
         onset = _frame(clock, mapping, row['onset_seconds'])
-        end = min(clock.duration_frames, _frame(clock, mapping, row['end_seconds']))
+        end = _frame(clock, mapping, row['end_seconds'])
+        if mapping.method != 'score_clock':
+            end = min(clock.duration_frames, end)
         if max(0, onset) < end:
             notes.append(NoteSpan(max(0, onset), end, row['note_id'], row['track_index'], row['pitch'],
                                   mapping.id, row.get('channel'), row.get('velocity'), row.get('lyric'), onset < 0))
@@ -192,39 +194,36 @@ def cues_for_rendered_mix(job_dir, mix_audio_path, cues):
             for line in _lines(cues, 'syllable', 'score', 'und', clock, mapping)]
 
 
-def build_song_choreography(job_dir, *, mix_audio_path, lyrics_source=None, cover_path=None,
+def build_song_choreography(job_dir, *, mix_audio_path=None, lyrics_source=None, cover_path=None,
                             video_offset_ms=None, mix_receipt=None, score_path=None) -> SongChoreographyIR:
     root = Path(job_dir).resolve()
-    mix = Path(mix_audio_path).resolve()
     warnings = []
-    native = probe_sample_clock(mix)
-    if native:
-        rate, frames = native
-    else:
-        from vwa.app.common import load_config
+    if mix_audio_path is None:
         rate = 48000
-        frames = seconds_to_frames(probe_audio_duration(str(load_config()['ffmpeg']), mix), rate)
-        warnings.append('Estimated duration on a 48 kHz decoded clock.')
-    assets = {'mix': _asset(root, mix)}
+        verified = True
+        assets = {}
+        clock = MixClock(rate, 0)
+        mapping = TimeMapEntry('score_to_mix', 'score', 'mix_pcm', rate, confidence=1.0,
+                               status='verified', method='score_clock')
+    else:
+        mix = Path(mix_audio_path).resolve()
+        native = probe_sample_clock(mix)
+        if native:
+            rate, frames = native
+        else:
+            from vwa.app.common import load_config
+            rate = 48000
+            frames = seconds_to_frames(probe_audio_duration(str(load_config()['ffmpeg']), mix), rate)
+            warnings.append('Estimated duration on a 48 kHz decoded clock.')
+        assets = {'mix': _asset(root, mix)}
+        begin = _origin(root, mix_receipt, assets['mix']['sha256'], rate, frames, warnings)
+        verified = native is not None and begin is not None
+        clock = MixClock(rate, frames, begin or 0)
+        mapping = TimeMapEntry('score_to_mix', 'score', 'mix_pcm', rate, offset_frames=-clock.render_start_frame,
+                               confidence=1.0 if verified else 0.0, status='verified' if verified else 'unresolved',
+                               method='mix_receipt' if verified else 'external_mix')
     if cover_path:
         assets['cover'] = _asset(root, Path(cover_path).resolve())
-    begin = _origin(root, mix_receipt, assets['mix']['sha256'], rate, frames, warnings)
-    verified = native is not None and begin is not None
-    clock = MixClock(rate, frames, begin or 0)
-    mapping = TimeMapEntry('score_to_mix', 'score', 'mix_pcm', rate, offset_frames=-clock.render_start_frame,
-                           confidence=1.0 if verified else 0.0, status='verified' if verified else 'unresolved',
-                           method='mix_receipt' if verified else 'external_mix')
-    maps = [mapping]
-    if video_offset_ms is not None:
-        maps.append(TimeMapEntry('mix_to_video', 'mix_pcm', 'video', rate,
-                                 offset_frames=scale_frames(video_offset_ms, rate, 1000),
-                                 confidence=1.0, status='confirmed', method='delivery.offset_ms'))
-    report, features, activity = _metadata(root / 'midi/lead', warnings, clock, mapping)
-    pitch = features.get('pitch')
-    if pitch and verified:
-        coverage = pitch['frames'] * pitch['time_step']
-        if coverage + .1 < (clock.render_start_frame + frames) / rate:
-            warnings.append('Pitch data does not cover the entire mix selection.')
     notes = []
     selected_score = None
     candidates = [Path(score_path).resolve()] if score_path else score_candidates(root, lyrics_source)
@@ -240,6 +239,21 @@ def build_song_choreography(job_dir, *, mix_audio_path, lyrics_source=None, cove
             if score_path:
                 raise
             warnings.append('Skipped unreadable score.')
+    if mix_audio_path is None:
+        if not notes:
+            raise ValueError('A readable score with notes is required without a mix')
+        frames = clock.duration_frames = max(n.end for n in notes) + rate
+    maps = [mapping]
+    if video_offset_ms is not None:
+        maps.append(TimeMapEntry('mix_to_video', 'mix_pcm', 'video', rate,
+                                 offset_frames=scale_frames(video_offset_ms, rate, 1000),
+                                 confidence=1.0, status='confirmed', method='delivery.offset_ms'))
+    report, features, activity = _metadata(root / 'midi/lead', warnings, clock, mapping)
+    pitch = features.get('pitch')
+    if pitch and verified and mix_audio_path is not None:
+        coverage = pitch['frames'] * pitch['time_step']
+        if coverage + .1 < (clock.render_start_frame + frames) / rate:
+            warnings.append('Pitch data does not cover the entire mix selection.')
     try:
         path, cues, timing = choose_lyric_source(root, lyrics_source, report, warnings)
     except ValueError:
@@ -261,3 +275,29 @@ def build_song_choreography(job_dir, *, mix_audio_path, lyrics_source=None, cove
                              notes=notes, vocal_activity=activity)
     ir.validate()
     return ir
+
+
+def load_aligned_pitch_curve(job_dir, ir):
+    """Return range-local seconds, MIDI pitch and voicing. Slicing already shifts the map."""
+    if not job_dir:
+        return None
+    mapping = next((m for m in ir.maps if m.id == 'score_to_mix'), None)
+    path = Path(job_dir) / 'midi/lead/lead.pitch.npz'
+    if mapping is None or not path.is_file():
+        return None
+    try:
+        import numpy as np
+        from vwa.analysis.pitch_accuracy import load_pitch
+        data = load_pitch(path)
+        if data.schema not in (1, 2) or not data.midi_pitch.size:
+            return None
+        rate = ir.clock.sample_rate
+        source = np.rint(np.arange(data.midi_pitch.size) * data.time_step_seconds * mapping.source_rate)
+        frames = mapping.offset_frames + np.rint(source * rate * mapping.scale_num /
+                                                  (mapping.source_rate * mapping.scale_den))
+        left, right = frames.searchsorted([0, ir.clock.duration_frames])
+        if left < right:
+            return frames[left:right] / rate, data.midi_pitch[left:right], data.voiced_mask[left:right]
+    except (*_READ_ERRORS, ImportError, AttributeError):
+        return None
+    return None

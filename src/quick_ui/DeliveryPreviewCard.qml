@@ -31,7 +31,8 @@ ColumnLayout {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             visible: frame.status !== Image.Ready
-            text: page.draft.pv_clip_enabled ? qsTr("选择视频片段和混音后刷新预览。") : qsTr("选择曲绘和混音后，可按成片设置预览。")
+            text: page.draft.pv_pianoroll_enabled ? qsTr("选择乐谱即可预览，无混音时导出静音视频。")
+                : page.draft.pv_clip_enabled ? qsTr("选择视频片段和混音后刷新预览。") : qsTr("选择曲绘和混音后，可按成片设置预览。")
         }
     }
     Flow {

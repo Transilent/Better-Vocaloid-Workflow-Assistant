@@ -46,6 +46,11 @@ UiCard {
                     Layout.fillWidth: true
                     visible: page.handoff || page.pvMode === "still"
                 }
+                DeliveryPianoRollOptions {
+                    page: videoPanel.page
+                    Layout.fillWidth: true
+                    visible: page.handoff || page.pvMode === "still"
+                }
                 DeliveryLyricOptions {
                     page: videoPanel.page
                     Layout.fillWidth: true
@@ -398,7 +403,8 @@ UiCard {
                             objectName: "deliveryExportStillPv"
                             leadingGlyph: "nav_video"
                             primary: true
-                            text: page.draft.pv_clip_enabled ? qsTr("生成切片 PV") : qsTr("一键生成一图流 PV")
+                            text: page.draft.pv_pianoroll_enabled ? qsTr("生成音高卷帘 PV")
+                                : page.draft.pv_clip_enabled ? qsTr("生成切片 PV") : qsTr("一键生成一图流 PV")
                             enabled: page.canStillPv
                             onClicked: page.draft.job ? page.controller.exportStillPv("") : stillOutputFile.open()
                         }

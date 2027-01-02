@@ -16,7 +16,9 @@ from vwa.delivery.handoff_ae import build_ae_composition
 from vwa.delivery.handoff_alpha import render_alpha_overlay
 from vwa.delivery.handoff_jianying import build_jianying_draft
 from vwa.delivery.handoff_otio import build_otio_timeline
-from vwa.delivery.choreography_sources import build_song_choreography
+from vwa.delivery.choreography_sources import build_song_choreography, load_aligned_pitch_curve
+from vwa.delivery.pv_pianoroll import PianoRollConfig, render_pianoroll_overlay
+from vwa.delivery.pv_midivisualizer import write_notes_midi
 from vwa.delivery.pv_clip_render import probed_sources
 from vwa.delivery.pv_clip_slicer import ClipSliceConfig, ClipSource, build_clip_plan, clip_events_summary
 from vwa.delivery.pv_sprite import SpriteConfig
@@ -36,7 +38,7 @@ Notes.csv lists PCM and video frames. Track indices are zero-based, filenames an
 VWA Notes guide nulls hold Pitch, Velocity (-1 if unknown), Flip and Duration (seconds) at each onset.
 Purple OTIO markers show note onsets. Chords share one trigger. Sustains from before the cut stay in CSV.
 AviUtl2 + AutoZWJ users can import Lyrics.lrc onto a styled template object.
-Stems are muted. Enable the lyric overlay only after hiding the editable text. Keep lyrics above the sprite.
+Stems are muted. Enable the lyric overlay only after hiding the editable text. Layer order from bottom to top is sprite, piano roll, lyrics.
 Open timeline/Song.otio in a compatible editor. Check stem mutes before playback.
 Import PNGs as a sequence from frame 000000 using the manifest frame rate.
 Jianying drafts are experimental. Keep the original pack and relink media if needed.
@@ -121,7 +123,8 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                        jizura_ae_path=None, ffmpeg_path=None, progress=None,
                        sprite_config: SpriteConfig | None = None, include_sprite_overlay: bool = False,
                        clip_sources: Sequence[ClipSource] | None = None, clip_config: ClipSliceConfig | None = None,
-                       include_clip_timeline: bool = False):
+                       include_clip_timeline: bool = False, score_path=None,
+                       pianoroll_config: PianoRollConfig | None = None, include_pianoroll_overlay: bool = False):
     """Return the final directory after validating all staged payloads."""
     def check():
         if cancel and cancel():
@@ -134,7 +137,8 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
     mix = Path(mix_audio_path).resolve()
     root = Path(job_dir).resolve() if job_dir else mix.parent
     parent = Path(output_dir) if output_dir else root / 'delivery/handoff'
-    ir = ir or build_song_choreography(root, mix_audio_path=mix, lyrics_source=lyrics_source)
+    ir = ir or build_song_choreography(root, mix_audio_path=mix, lyrics_source=lyrics_source,
+                                        score_path=score_path)
     if ir.assets['mix']['sha256'] != file_hash(mix, check=check):
         raise ValueError('Choreography belongs to another mix')
     rate = ir.clock.sample_rate
@@ -227,6 +231,9 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
             asset = write(f'markers/{name}.csv', text, 'markers')
             if name == 'Notes':
                 assets['score'] = asset
+        if include_pianoroll_overlay and clip.notes:
+            write_notes_midi(clip.notes, rate, path('markers/Notes.mid'))
+            record('markers/Notes.mid', 'midi')
         # Rebase references and exclude unconstrained diagnostic metadata from external projects.
         clip = replace(clip, assets=assets, warnings=warnings,
                        lyrics=[replace(line, source=assets['lyrics']['path']) for line in clip.lyrics],
@@ -241,6 +248,13 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                 overlays.append(render_sprite_overlay(stage, clip, replace(sprite_config, **sprites),
                                                        vocal_audio_path=aligned_vocal(stems, ir.clock),
                                                        mix_audio_path=mix, audio_offset_samples=left, **options))
+            if include_pianoroll_overlay:
+                roll_config = pianoroll_config or PianoRollConfig()
+                curve = load_aligned_pitch_curve(root, clip) if roll_config.show_f0 else None
+                if clip.notes or (curve is not None and curve[2].any()):
+                    overlays.append(render_pianoroll_overlay(stage, clip, roll_config, pitch_curve=curve, **options))
+                else:
+                    warnings.append('Skipped piano roll without notes or voiced pitch.')
             if cues:
                 alpha = render_alpha_overlay(stage, ass, duration_seconds=duration, **options)
                 overlays.append(dict(alpha, role='lyrics_overlay'))

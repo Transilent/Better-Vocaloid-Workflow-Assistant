@@ -188,7 +188,7 @@ _SCRIPT = r"""(function () {
         if (d.overlays) {
             for (i = 0; i < d.overlays.length; i++) {
                 var overlay = d.overlays[i];
-                asset(overlay.path, overlay.role === "sprite_overlay" ? artwork : lyrics, false, true);
+                asset(overlay.path, overlay.role === "lyrics_overlay" ? lyrics : artwork, false, true);
             }
         } else asset(d.overlay, lyrics, false, true);
         for (i = 0; i < d.note_tracks.length; i++) addNoteController(d.note_tracks[i]);

@@ -10,6 +10,7 @@ UiCard {
     readonly property var presets: ["none", "prores_4444", "png_sequence"]
     readonly property bool overlay: presets.indexOf(page.draft.handoff_alpha_preset) > 0
     readonly property bool cuts: !!page.draft.clip_ready && !!page.draft.handoff_include_clip_timeline
+    readonly property bool roll: overlay && !!page.draft.pianoroll_ready && !!page.draft.handoff_include_pianoroll_overlay
     readonly property bool sprite: overlay && !!page.draft.sprite_ready && !!page.draft.handoff_include_sprite_overlay
     objectName: "deliveryHandoffPanel"
     theme: page.theme
@@ -89,6 +90,14 @@ UiCard {
                     }
                     DeliveryControls.Heading { text: qsTr("透明叠加层") }
                     UiCheckBox {
+                        objectName: "deliveryHandoffPianoRoll"
+                        theme: page.theme
+                        enabled: !page.busy && panel.overlay && !!page.draft.pianoroll_ready
+                        checked: panel.roll
+                        text: qsTr("包含透明音高钢琴卷帘叠层")
+                        onToggled: page.controller.edit("handoff_include_pianoroll_overlay", checked)
+                    }
+                    UiCheckBox {
                         objectName: "deliveryHandoffSprite"
                         theme: page.theme
                         enabled: !page.busy && panel.overlay && !!page.draft.sprite_ready
@@ -136,6 +145,9 @@ UiCard {
                             + (page.draft.handoff_include_otio ? "timeline/Song.otio\n" : "")
                             + (page.draft.sprite_ready && (page.draft.pv_sprite_enabled || page.draft.handoff_include_sprite_overlay)
                                 ? "artwork/sprites/\n" : "")
+                            + (panel.roll ? (page.draft.handoff_alpha_preset === "prores_4444"
+                                ? "overlays/PianoRoll-4444.mov\n" : "overlays/png/PianoRoll_000000.png …\n") : "")
+                            + (panel.roll && page.draft.pianoroll_score ? "markers/Notes.mid\n" : "")
                             + (panel.sprite ? (page.draft.handoff_alpha_preset === "prores_4444"
                                 ? "overlays/Sprite-4444.mov\n" : "overlays/png/Sprite_000000.png …\n") : "")
                             + (page.draft.pv_effective_lyrics && page.draft.handoff_alpha_preset === "prores_4444" ? "overlays/Lyrics-4444.mov\n" : "")

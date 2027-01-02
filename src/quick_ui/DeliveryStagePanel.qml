@@ -38,6 +38,11 @@ UiCard {
                     text: qsTr("音符切片")
                 }
                 UiBadge {
+                    objectName: "deliveryPianoRollBadge"
+                    visible: !!stage.draft.pv_pianoroll_enabled && !!stage.draft.pianoroll_ready
+                    text: qsTr("音高卷帘")
+                }
+                UiBadge {
                     objectName: "deliverySpriteBadge"
                     visible: !!stage.draft.pv_sprite_enabled && !!stage.draft.sprite_ready
                     text: qsTr("动态立绘")

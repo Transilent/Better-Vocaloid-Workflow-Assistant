@@ -137,7 +137,7 @@ class SongChoreographyIR:
                  and type(c.sample_rate) is int and c.sample_rate > 0
                  and type(c.duration_frames) is int and c.duration_frames >= 0
                  and type(c.render_start_frame) is int, 'clock')
-        _require(isinstance(self.assets, dict) and 'mix' in self.assets
+        _require(isinstance(self.assets, dict) and ('mix' in self.assets or 'score' in self.assets)
                  and self.assets.keys() <= {'mix', 'cover', 'lyrics', 'score'}, 'assets')
         for asset in self.assets.values():
             _require(isinstance(asset, dict) and set(asset) == {'path', 'sha256'}
@@ -157,6 +157,11 @@ class SongChoreographyIR:
                      and _unit(entry.confidence)
                      and entry.status in ('verified', 'confirmed', 'estimated', 'unresolved'), 'time map')
             maps[entry.id] = entry
+        if 'mix' not in self.assets:
+            score = maps.get('score_to_mix')
+            _require(score and score.method == 'score_clock' and score.status == 'verified'
+                     and score.from_domain == 'score' and score.to_domain == c.domain
+                     and score.source_rate == c.sample_rate == 48000, 'score clock')
         for line in _spans(self.lyrics, LyricLine, 0, c.duration_frames):
             _require(all(_text(v) for v in (line.text, line.map_id, line.source, line.language))
                      and line.map_id in maps and maps[line.map_id].to_domain == c.domain
