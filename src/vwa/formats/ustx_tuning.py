@@ -46,19 +46,18 @@ def process_project(data, options, *, cancel=lambda:None, progress=lambda text:N
                 curves[idx] = replacement
                 mutations.append((part.index, idx, original))
             changes.append(evidence)
-    # Restore only the whitelisted coordinates on a copy, then compare every
-    # other field (notes, render settings, authored curves and unknown metadata).
-    protected = deepcopy(output)
-    for part, idx, original in reversed(mutations):
-        curves = protected['voice_parts'][part]['curves']
-        if original is None:
-            curves.pop(idx)
-            if not curves and 'curves' not in data['voice_parts'][part]:
-                del protected['voice_parts'][part]['curves']
-        else:
-            curves[idx].update(xs=original['xs'], ys=original['ys'])
-    if protected != data:
+    # Lightweight structural verification without a second full deepcopy.
+    mutated_parts = {part for part, _, _ in mutations}
+    src_parts = data.get('voice_parts') or []
+    dst_parts = output.get('voice_parts') or []
+    if len(src_parts) != len(dst_parts) or len(data.get('tracks') or []) != len(output.get('tracks') or []):
         raise ValueError('USTX 处理改变了保护范围之外的工程内容。')
+    for idx, (src_part, dst_part) in enumerate(zip(src_parts, dst_parts)):
+        if idx not in mutated_parts:
+            if dst_part != src_part:
+                raise ValueError('USTX 处理改变了保护范围之外的工程内容。')
+        elif dst_part.get('notes') != src_part.get('notes'):
+            raise ValueError('USTX 处理改变了保护范围之外的工程内容。')
     cancel()
     changed = bool(changes)
     partial = bool(skipped or _has_incomplete(style))

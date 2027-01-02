@@ -147,11 +147,6 @@ Rectangle {
             page.inspectorOpen = true
             inspectorPane.focusReview(page.controller.reviewActiveId)
         }
-        function onAcepRedirectRequested(targetPath, fileName) {
-            acepRedirectDialog.targetPath = targetPath
-            acepRedirectDialog.fileName = fileName
-            acepRedirectDialog.open()
-        }
     }
     readonly property bool referencePanel: controller.studioPanelMode === "reference"
     readonly property bool referenceActive: controller.studioModeKey === "reference"
@@ -456,7 +451,7 @@ Rectangle {
 
     readonly property bool textFocus: !!(Window.activeFocusItem && (Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit))
     readonly property bool shortcutReady: page.visible && !page.textFocus
-        && !VwaTheme.hasActiveOverlay && !lyrics.opened && !acepRedirectDialog.opened && !(keyboard && keyboard.shortcutRecording)
+        && !VwaTheme.hasActiveOverlay && !lyrics.opened && !(keyboard && keyboard.shortcutRecording)
     Shortcut { sequence: "A"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.selectedNotes.length > 0; onActivated: directory.action("snap") }
     Shortcut { sequence: "Q"; enabled: !VwaTheme.hasActiveModal && page.shortcutReady && !page.workspaceTab && roll.scoreEditable && !page.view.busy; onActivated: page.quantizeOpen ? page.closeQuantize() : page.openQuantize() }
     Shortcut { sequences: page.shortcut("tuning_undo", ["Ctrl+Z"]); enabled: !VwaTheme.hasActiveModal && page.shortcutReady && undoAction.enabled; onActivated: undoAction.trigger() }
@@ -526,46 +521,6 @@ Rectangle {
         title: page.t("选择参考原唱")
         nameFilters: [page.t("音频") + " (*.wav *.mp3 *.flac)"]
         onChosen: f => page.controller.setStudioReference(f)
-    }
-    UiDialog {
-        id: acepRedirectDialog
-        objectName: "tuningAcepRedirectDialog"
-        property string targetPath: ""
-        property string fileName: ""
-        theme: page.theme
-        width: Math.min(500, page.width - 32)
-        title: page.t("ACEP 需保存在原工程目录")
-        contentItem: ColumnLayout {
-            spacing: 10
-            DawControls.Small {
-                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
-                color: page.theme.text
-                text: page.t("ACEP 工程依赖原目录的 Samples 与音频引用，不能直接保存到其他文件夹。")
-            }
-            DawControls.Small {
-                Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone
-                text: acepRedirectDialog.targetPath
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Item { Layout.fillWidth: true }
-                DawControls.Button {
-                    text: page.t("取消")
-                    onClicked: acepRedirectDialog.close()
-                }
-                DawControls.Button {
-                    objectName: "tuningAcepRedirectConfirm"
-                    primary: true
-                    enabled: !page.view.busy
-                    text: page.t("一键改存到原工程目录")
-                    onClicked: {
-                        const target = acepRedirectDialog.targetPath
-                        acepRedirectDialog.close()
-                        if (target) page.controller.exportStudioProjectPath(target)
-                    }
-                }
-            }
-        }
     }
     VwaFileDialog {
         id: destination

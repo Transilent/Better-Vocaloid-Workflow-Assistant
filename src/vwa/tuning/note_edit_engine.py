@@ -214,7 +214,10 @@ class NoteEditEngine:
                 self.groups[pid] = g
                 for key, (owner, n) in self.notes.items():
                     if owner == pid:
-                        self.notes[key] = (pid, memo[id(n)])
+                        copied = memo[id(n)]
+                        self.notes[key] = (pid, copied)
+                        if id(n) in self.origins:
+                            self.origins[id(copied)] = self.origins[id(n)]
             elif self.policy.shared_scope == "linked":
                 if self.policy.respect_explicit_locks and any(
                     explicit_lock_violated(
@@ -711,14 +714,30 @@ class NoteEditEngine:
                         visible = [(x, y) for x, y in zip(raw[::2], raw[1::2]) if lo <= x < hi]
                         hidden = [(x, y) for x, y in zip(original[::2], original[1::2]) if x < lo or x >= hi]
                         lane["points"] = [v for pair in sorted(visible + hidden) for v in pair]
-            end = -1
+            source = self.score.payloads[self.score.placements[pid].metadata["group_payload_ref"]]
+            orig_spans = {i: self.span(orig) for i, orig in enumerate(source.get("notes", ()))}
+            active = []
             seen = set()
             for n in notes:
                 a, b = self.span(n)
                 validate_note_patch(dict(onset=a, duration=b - a, pitch=n[self.pitch]))
-                if a < end:
+                curr_idx = self.origins.get(id(n))
+                next_active = []
+                for prev_n, prev_a, prev_b in active:
+                    if prev_b <= a:
+                        continue
+                    next_active.append((prev_n, prev_a, prev_b))
+                    curr_ov = min(prev_b, b) - max(prev_a, a)
+                    prev_idx = self.origins.get(id(prev_n))
+                    if prev_idx is not None and curr_idx is not None and prev_idx in orig_spans and curr_idx in orig_spans:
+                        oa, ob = orig_spans[prev_idx]
+                        ca, cb = orig_spans[curr_idx]
+                        orig_ov = min(ob, cb) - max(oa, ca)
+                        if orig_ov > 0 and curr_ov <= orig_ov:
+                            continue
                     raise Boundary("HOST_OVERLAP", target_id=pid)
-                end = b
+                next_active.append((n, a, b))
+                active = next_active
                 key = n.get("id", n.get("uuid"))
                 if key is not None and key in seen:
                     raise Boundary("AMBIGUOUS_TARGET")

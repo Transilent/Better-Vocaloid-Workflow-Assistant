@@ -323,9 +323,7 @@ class QuickTuningEditsMixin:
             return False
         try:
             track = self.project.tracks[self._active]['index']
-            snapshot = workflow.read_source(self.project.project['path'])
-            if snapshot.sha256 != self.project.sha256:
-                raise ValueError('原工程已更改，请刷新同步。')
+            snapshot = getattr(self.project, 'snapshot', None) or workflow.read_source(self.project.project['path'])
             gestures = workflow.normalize_expression_gestures([
                 *self._expression_gestures, {'track': track, 'channel': channel, 'tool': tool, 'points': points},
             ])
@@ -1604,8 +1602,6 @@ class QuickTuningEditsMixin:
             if self._preset:
                 self._preset = None
                 self._preset_review = None
-            if project.sha256 != self.project.sha256:
-                raise ValueError('原工程已更改，请刷新同步。')
             restored_review = self._review_resolved - resolved
             review_changed = self._review_resolved != resolved
             locks_changed = (

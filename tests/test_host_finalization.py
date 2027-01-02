@@ -193,7 +193,10 @@ class WaveFourHostFinalizerTests(unittest.TestCase):
         self.assertFalse(res['curve_density_ok'])
         self.assertEqual(res['unresolved_high_reviews'], 1)
         codes = {b['code'] for b in res['blockers']}
-        self.assertIn('DENSE_CURVES', codes)
+        warning_codes = {w['code'] for w in res['warnings']}
+        # Wave T3 (B7): dense curves are downgraded from blockers to advisory warnings.
+        self.assertNotIn('DENSE_CURVES', codes)
+        self.assertIn('DENSE_CURVES', warning_codes)
         self.assertIn('UNRESOLVED_HIGH_REVIEWS', codes)
         self.assertEqual(len(res['stripped_tracks']), 1)
         parsed = json.loads(Path(res['file']).read_text(encoding='utf-8').rstrip('\x00'))
@@ -205,8 +208,10 @@ class WaveFourHostFinalizerTests(unittest.TestCase):
         _write_wav(self.job / 'exports/voices.wavparts/instrumental.wav', amplitude=0.2)
 
         dry = self._call(source='exports/voices.vsqx', dry_run=True)
-        self.assertFalse(dry['host_ready'])
+        # Wave T3 (B7): default placeholder voicebanks are advisory warnings, not blockers.
+        self.assertTrue(dry['host_ready'])
         self.assertEqual(dry['missing_bindings'][0]['reason'], 'default_placeholder')
+        self.assertIn('MISSING_VOICEBANK_BINDING', {w['code'] for w in dry['warnings']})
 
         res = self._call(
             source='exports/voices.vsqx',

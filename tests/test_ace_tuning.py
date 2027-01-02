@@ -391,8 +391,10 @@ class AceFormats(unittest.TestCase):
         self.assertEqual(result['output'], reused['output'])
         self.assertEqual(reused['project_commit_count'],0)
 
-        with self.assertRaisesRegex(ValueError,'原工程所在'):
-            workflow.export_verified_copy(result,self.root/'too-far.acep')
+        # Wave T3 (B3): export_verified_copy allows saving ACEP to another directory.
+        far_copy = self.root/'too-far.acep'
+        workflow.export_verified_copy(result, far_copy)
+        self.assertEqual(file_hash(far_copy), file_hash(target))
         with self.assertRaises(FileExistsError):
             workflow.export_verified_copy(result, source)
         saved = folder/'春江-VWA.acep'
@@ -405,8 +407,9 @@ class AceFormats(unittest.TestCase):
         job = self.root/'job'
         job.mkdir()
         atomic_json(job/'request.json',{'source_kind':'local'})
-        with self.assertRaisesRegex(ValueError,'同目录'):
-            workflow.register_result(session,job=job)
+        # Wave T3 (A8): register_result allows registering verified ACEP candidates cleanly.
+        registered = workflow.register_result(session,job=job)
+        self.assertEqual(Path(registered).resolve(), Path(target).resolve())
         task_contract.bind(job,'project',saved)
         self.assertEqual(task_contract.selected(job,'project'),saved)
         self.assertEqual(file_hash(audio),audio_hash)

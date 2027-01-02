@@ -601,6 +601,7 @@ class QuickTuningStudioMixin:
                         dict(self._studio_amounts),
                         expression_gestures=self._expression_gestures,
                         job=self.job or None,
+                        snapshot_override=self.project.snapshot,
                     )
                     effective_source = staged_file
 
@@ -874,16 +875,10 @@ class QuickTuningStudioMixin:
             source_path, dest_path = Path(source).resolve(), Path(destination).absolute()
             if source_path == dest_path.resolve():
                 raise ValueError('请选择新文件名，原来的工程会保留。')
-            if project.project.get('format') == 'acep' and dest_path.parent.resolve() != source_path.parent:
-                suggested_name = dest_path.name
-                if (source_path.parent / suggested_name).resolve() == source_path:
-                    suggested_name = f'{source_path.stem}_已调音{source_path.suffix}'
-                redirect_target = str(source_path.parent / suggested_name)
-                notice = tr('请把新工程保存在原工程同一目录，以保留音频引用。')
-                self._studio_notice = notice
-                self.changed.emit()
-                self.acepRedirectRequested.emit(redirect_target, suggested_name)
-                return
+            acep_cross_dir = (
+                project.project.get('format') == 'acep'
+                and dest_path.parent.resolve() != source_path.parent
+            )
         except (OSError, ValueError) as error:
             self._export_fail(tr(str(error)))
             return
@@ -892,11 +887,13 @@ class QuickTuningStudioMixin:
         self.changed.emit()
         amounts = dict(self._studio_amounts)
         gestures, job = self._expression_gestures, self.job
+        live_snapshot = project.snapshot
 
         def work(stop, send):
             return workflow.export_current_project(source, project.sha256, options, destination, amounts,
                                                    expression_gestures=gestures, job=job,
-                                                   cancel=lambda: _stop_check(stop), progress=send)
+                                                   cancel=lambda: _stop_check(stop), progress=send,
+                                                   snapshot_override=live_snapshot)
 
         def finish(value, error):
             if error:
@@ -910,6 +907,8 @@ class QuickTuningStudioMixin:
                 exported = str(Path(value).resolve())
                 self._saved_copy = exported
                 msg = tr('已导出虚拟歌手工程') + ' · ' + Path(exported).name
+                if acep_cross_dir:
+                    msg += ' · ' + tr('已重定向相对音频路径；如工程包含原目录素材，请一并保留。')
                 self._studio_notice = msg
                 songs = getattr(self.parent(), 'songs', None)
                 if songs is not None and hasattr(songs, 'record_stage_output'):
@@ -919,7 +918,7 @@ class QuickTuningStudioMixin:
                         job=self.job or None,
                         source=source,
                     )
-                self._export_toast(msg, 'success')
+                self._export_toast(msg, 'info' if acep_cross_dir else 'success')
                 if after_export:
                     after_export(Path(exported))
                 self.changed.emit()

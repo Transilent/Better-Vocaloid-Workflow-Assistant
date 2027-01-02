@@ -143,16 +143,18 @@ class TuningExportRootCauseTests(unittest.TestCase):
         self._wait_for(app, lambda: tuning.project is not None and not tuning.worker.kind)
         self.assertEqual(Path(tuning.suggestedProjectExportFolder().toLocalFile()).resolve(), src_dir.resolve())
 
-        # Exporting ACEP into another directory triggers the one-click redirect signal.
-        tuning.exportStudioProject(QUrl.fromLocalFile(str(other_dir / 'custom_copy.acep')))
-        self.assertEqual(len(redirects), 1)
-        redirect_target, redirect_name = redirects[0]
-        self.assertEqual(Path(redirect_target).parent.resolve(), src_dir.resolve())
-        self.assertEqual(redirect_name, 'custom_copy.acep')
+        # Wave T3 (B3): Exporting ACEP into another directory succeeds cleanly with an advisory toast instead of blocking.
+        cross_dest = other_dir / 'custom_copy.acep'
+        tuning.exportStudioProject(QUrl.fromLocalFile(str(cross_dest)))
+        self._wait_for(app, lambda: not tuning.worker.kind and cross_dest.is_file())
+        self.assertEqual(len(redirects), 0)
+        self.assertTrue(any(kind == 'info' for _, kind in parent.toasts), parent.toasts)
+        parent.toasts.clear()
 
-        # One-click confirm exports directly into original directory and pushes success toast.
-        tuning.exportStudioProjectPath(redirect_target)
-        self._wait_for(app, lambda: not tuning.worker.kind and Path(redirect_target).is_file())
+        # Exporting into the same directory still succeeds with a success toast.
+        same_dest = src_dir / 'custom_copy.acep'
+        tuning.exportStudioProjectPath(str(same_dest))
+        self._wait_for(app, lambda: not tuning.worker.kind and same_dest.is_file())
         self.assertTrue(any(kind == 'success' for _, kind in parent.toasts), parent.toasts)
 
 

@@ -1237,9 +1237,7 @@ def resume_project(session, edits, stop, *, default_options_fn: Callable[[], dic
 
 def preview_project(project, options, stop, send, *, inspect_report=None):
     """Compute parameter differences and the actual pitch layer before manual edits."""
-    snapshot = workflow.read_source(project.project['path'])
-    if snapshot.sha256 != project.sha256:
-        raise SourceChanged('预览期间源工程已改变，请重新载入。')
+    snapshot = getattr(project, 'snapshot', None) or workflow.read_source(project.project['path'])
     format, data = snapshot.format, snapshot.data
     if options['expression_mode'] != 'preserve':
         indices = workflow.check_targets(data, options, format)

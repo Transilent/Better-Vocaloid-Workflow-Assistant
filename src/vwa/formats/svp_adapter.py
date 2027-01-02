@@ -302,6 +302,11 @@ def project_data(path):
 
 
 def encode(output, raw):
+    if not raw:
+        version = output.get('version') if isinstance(output, dict) else None
+        if type(version) is int and version >= SV2_MIN:
+            return fast_json_dumps_bytes(output, indent=False)
+        return fast_json_dumps_bytes(output, indent=True)
     original = decode(raw)
     if output == original:
         return raw

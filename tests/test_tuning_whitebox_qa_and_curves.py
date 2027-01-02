@@ -207,8 +207,10 @@ class TuningWhiteboxQaAndCurvesTests(unittest.TestCase):
 
         readiness = tuning.inspectHostReadiness()
         self.assertTrue(readiness['checked'])
-        self.assertFalse(readiness['host_ready'])
+        # Wave T3 (B7): unbound default voicebanks are downgraded from blockers to advisory warnings.
+        self.assertTrue(readiness['host_ready'])
         self.assertGreaterEqual(len(readiness['missing_bindings']), 1)
+        self.assertTrue(any(w.get('code') == 'MISSING_VOICEBANK_BINDING' for w in readiness['warnings']))
         self.assertTrue(any(w.get('code') == 'EMPTY_VOCAL_TRACK' for w in readiness['warnings']))
 
         ok = tuning.exportHostPortablePack(QUrl.fromLocalFile(str(out_dir)), 'Asterian', True)

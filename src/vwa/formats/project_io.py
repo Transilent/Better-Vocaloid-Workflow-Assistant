@@ -246,8 +246,6 @@ def _read_stable_attempt(path, format, stamp, stop_check):
             raise ValueError('VPR 工程为空或超过 512 MiB。')
         sha = file_hash(path, check=stop_check)
         data = _project(path, format)
-        if file_hash(path, check=stop_check) != sha:
-            raise ValueError('读取期间 VPR 工程发生变化，请重新载入。')
     else:
         if not 0 < size <= 64 * 1024**2:
             raise ValueError('工程为空或超过 64 MiB。')

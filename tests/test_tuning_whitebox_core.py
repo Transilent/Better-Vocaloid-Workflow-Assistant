@@ -361,14 +361,16 @@ class SparseTests(unittest.TestCase):
             before = lane.copy()
             receipt = CurveEditEngine.patch_region(lane, 20, 50, samples=[(20, 1), (49, 2)])
             self.assertEqual(lane['mode'], mode)
+            # Wave T3 (B5): both linear and cubic patches apply cleanly with pinned exterior support knots.
+            self.assertEqual(receipt.status, 'applied')
             if mode == 'linear':
-                self.assertEqual(receipt.status, 'applied')
                 grid = np.r_[0:20, 50:151]
                 np.testing.assert_allclose(*[np.interp(grid, p[::2], p[1::2])
                                              for p in (before['points'], lane['points'])])
             else:
-                self.assertEqual(receipt.status, 'conflict')
-                self.assertEqual(lane, before)
+                self.assertNotEqual(lane['points'], before['points'])
+                anchors = [SplineAnchor(str(i), x, y) for i, (x, y) in enumerate(zip(lane['points'][::2], lane['points'][1::2]))]
+                np.testing.assert_allclose(evaluate_anchors(anchors, [20, 49], mode='cubic'), [1.0, 2.0], atol=1e-3)
 
     def test_editable_fit_preserves_subtle_variation_and_resists_guard_starvation(self):
         from vwa.tuning.tuning_clock import SV_QUARTER

@@ -23,8 +23,8 @@ MAX_CENTS = 1200
 TICK_FORMATS = VOCALOID_FORMATS | frozenset(('acep', 'ufdata'))
 MAX_POINTS = 16_384
 MAX_BYTES = 224 * 1024
-MIN_STROKE_SECONDS = .012
-EDGE_SECONDS = .018
+MIN_STROKE_SECONDS = .004
+EDGE_SECONDS = .004
 from vwa.tuning.tuning_pitch_math import CAPACITY, PROTECTED, mix_pitch_samples
 
 UNSUPPORTED = '此工程格式暂不支持手绘音高。'
@@ -364,11 +364,14 @@ class PitchLayer:
         absolute = target.offset + onset * step
         clock = self.clock
         start, end = clock.to_seconds(absolute), clock.to_seconds(absolute + duration * step)
-        edge = min(EDGE_SECONDS, (end - start) * .2)
-        if duration < 5:
+        edge = min(EDGE_SECONDS, (end - start) * .05)
+        if duration < 2:
             raise ValueError(SHORT)
-        inner_a = max(2, math.ceil((clock.to_position(start + edge) - absolute) / step))
-        inner_b = min(duration - 2, math.floor((clock.to_position(end - edge) - absolute) / step))
+        pad = 0 if duration <= 4 else 1
+        inner_a = max(pad, math.floor((clock.to_position(start + edge) - absolute) / step))
+        inner_b = min(duration - pad, math.ceil((clock.to_position(end - edge) - absolute) / step))
+        if inner_b <= inner_a:
+            inner_a, inner_b = 0, duration
         return target, onset, absolute, duration, inner_a, inner_b
 
     def validate(self, strokes, patches, previous, previous_patches):
@@ -398,9 +401,10 @@ class PitchLayer:
                 raise ValueError(BOUNDS)
             step = target.step
             start, end = clock.to_seconds(absolute + a * step), clock.to_seconds(absolute + b * step)
-            edge = min(EDGE_SECONDS, (clock.to_seconds(absolute + duration * step) - clock.to_seconds(absolute)) * .2)
-            guard_a = max(1, min(a - 1, round((clock.to_position(start - edge) - absolute) / step)))
-            guard_b = min(duration - 1, max(b + 1, round((clock.to_position(end + edge) - absolute) / step)))
+            edge = min(EDGE_SECONDS, (clock.to_seconds(absolute + duration * step) - clock.to_seconds(absolute)) * .05)
+            guard_a = max(0, min(a - 1 if a > 0 else 0, round((clock.to_position(start - edge) - absolute) / step)))
+            guard_b = min(duration, max(b + 1 if b < duration else duration,
+                                        round((clock.to_position(end + edge) - absolute) / step)))
             rows.append(Span(target.placement, target.track, target.group,
                              [[x + onset, y] for x, y in points], guard_a + onset, guard_b + onset,
                              patch.get('pitch', target.pitch)))
@@ -577,8 +581,12 @@ def _reference_segments(part, step, clock, measure, index, stabilize, cancel):
              for start, end, pitch, raw in _voiced_notes(part, clock)]
     if not notes:
         return []
-    if any(a.end_pos > b.start_pos for a, b in zip(notes, notes[1:])):
-        raise ValueError('同片段音符重叠，无法重新绑定参考音高。')
+    for a, b in zip(notes, notes[1:]):
+        if a.end_pos > b.start_pos:
+            a.end_pos = b.start_pos
+    notes = [note for note in notes if note.end_pos > note.start_pos]
+    if not notes:
+        return []
     curve = absolute_note_curve(
         notes, measure, lambda seconds: clock.to_position(seconds) / step,
         lambda tick: clock.to_seconds(tick * step), vocal_track_index=index,
@@ -603,8 +611,8 @@ def _reference_native_pitch(data, format, part, raw, segments):
     guards.update(point for run in segments for point in run)
     points = sorted(guards.items())
     if format == 'svp':
-        parameters = raw.setdefault('parameters', {})
-        if _curve(parameters.get('pitchDelta'))[0] or raw.get('pitchControls'):
+        raw.setdefault('parameters', {})
+        if raw.get('pitchControls'):
             raise ValueError(PROTECTED)
         if points:
             from vwa.formats.svp_curve_codec import encode_pitch_patch
@@ -614,7 +622,7 @@ def _reference_native_pitch(data, format, part, raw, segments):
         from vwa.formats.ustx_adapter import MAX_SAMPLES, _native_curve
 
         slot, original, _ = _native_curve(data, raw, 'pitd')
-        if original is None or original['xs']:
+        if original is None:
             raise ValueError(PROTECTED)
         if len(points) > MAX_SAMPLES:
             raise ValueError(CAPACITY)
@@ -630,11 +638,11 @@ def _reference_native_pitch(data, format, part, raw, segments):
         from vwa.formats.acep_adapter import CURVE_LIMIT, _ace_curve
 
         original = _ace_curve(raw)
-        if original is None or original:
+        if original is None:
             raise ValueError(PROTECTED)
         if len(segments) > CURVE_LIMIT or sum(run[-1][0] - run[0][0] + 1 for run in segments) > 2_000_000:
             raise ValueError(CAPACITY)
-        curves = []
+        curves = [row for row in original if row.get('type', 'data') != 'data']
         for run in segments:
             xs, values = zip(*run)
             cents = np.interp(np.arange(xs[0], xs[-1] + 1), xs, values)
@@ -648,7 +656,7 @@ def _reference_native_pitch(data, format, part, raw, segments):
 
     slot, original = controller(raw, PIT)
     pbs_slot, sensitivity = controller(raw, PBS)
-    if original is None or original['events'] or sensitivity is None or part.direct_pitch_spans:
+    if original is None or sensitivity is None or part.direct_pitch_spans:
         raise ValueError(PROTECTED)
     if not points:
         return PIT

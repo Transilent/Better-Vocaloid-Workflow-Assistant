@@ -1,8 +1,11 @@
 """Phrase selection and orchestration for the tuning workspace."""
 from dataclasses import replace
+import logging
 from pathlib import Path
 import re
 from types import SimpleNamespace
+
+_LOG = logging.getLogger(__name__)
 
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
@@ -931,8 +934,10 @@ class PhraseDirectory(QObject):
         from vwa.tuning.tuning_workflow import export_current_project
 
         owner = self.tuning
-        if not owner._can_edit_regions() or not owner._flush_draft() or not self.previewHarmony(options).get('note_count'):
+        if not owner._can_edit_regions() or not self.previewHarmony(options).get('note_count'):
             return False
+        if not owner._flush_draft():
+            _LOG.warning('Draft cache flush failed before generateHarmony; continuing with live in-memory state')
         project, job, artifact = owner.project, owner.job, owner.artifact
         source = Path(owner._display_source or project.snapshot.path)
         path = source.with_name(f'{source.stem}-Harmony-{uuid4().hex[:8]}{source.suffix}')
@@ -954,7 +959,8 @@ class PhraseDirectory(QObject):
                 snap = project.snapshot
                 if export:
                     export_current_project(source, project.sha256, export, base, amounts,
-                                           expression_gestures=gestures, job=job, progress=send)
+                                           expression_gestures=gestures, job=job, progress=send,
+                                           snapshot_override=project.snapshot)
                     snap = read_source(base)
                 notes = sorted(snap.score.tracks[index].notes, key=lambda n: n.start_tick)
                 if len(notes) != len(positions):

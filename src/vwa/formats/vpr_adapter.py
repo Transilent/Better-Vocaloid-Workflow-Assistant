@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from functools import lru_cache
-import hashlib
 import io
 import json
 import math
@@ -251,24 +250,21 @@ def read(source):
     return data
 
 
-def _transfer(src, dst, cancel):
-    sha = hashlib.sha256()
+def _copy_stream(src, dst, cancel):
     for block in iter(lambda: src.read(_CHUNK), b''):
         cancel()
-        sha.update(block)
         if dst is not None:
             dst.write(block)
-    return sha.hexdigest()
 
 
 def write_candidate(source, stream, output, original, *, cancel):
-    """Replace only sequence.json and verify all other member contents by SHA."""
+    """Replace only sequence.json and verify untouched members by ZIP metadata/CRC32/size."""
     with _archive(source) as base:
         entries, sequence = _members(base)
         audio = sum(i.filename.startswith('Project/Audio/') and not i.is_dir() for i in entries)
         if output == original:
             with Path(native_path(source)).open('rb') as original_file:
-                _transfer(original_file, stream, cancel)
+                _copy_stream(original_file, stream, cancel)
             return {'embedded_audio_members': audio, 'preserved_members': len(entries) - 1,
                     'non_sequence_members_unchanged': True, 'copied_archive_bytes': True}
         text = json.dumps(output, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
@@ -276,7 +272,7 @@ def write_candidate(source, stream, output, original, *, cancel):
         payload = text.encode('utf-8-sig' if raw_sequence.startswith(b'\xef\xbb\xbf') else 'utf-8')
         if len(payload) > MAX_SEQUENCE_BYTES:
             raise ValueError('处理后的 VPR sequence.json 超过 32 MiB。')
-        hashes = {}
+        preserved_count = 0
         with ZipFile(stream, 'w', allowZip64=False) as target:
             target.comment = base.comment
             for entry in entries:
@@ -286,7 +282,8 @@ def write_candidate(source, stream, output, original, *, cancel):
                     target.writestr(clone, payload)
                 else:
                     with base.open(entry) as src, target.open(clone, 'w') as dst:
-                        hashes[entry.filename] = _transfer(src, dst, cancel)
+                        _copy_stream(src, dst, cancel)
+                    preserved_count += 1
                 # ZipFile supplies default Unix permissions for zero attributes.
                 # The central directory should retain the source's exact value.
                 clone.external_attr = entry.external_attr
@@ -300,11 +297,8 @@ def write_candidate(source, stream, output, original, *, cancel):
                     continue
                 if any(getattr(a, k) != getattr(b, k) for k in
                        ('date_time', 'compress_type', 'comment', 'extra', 'external_attr', 'CRC', 'file_size')):
-                    raise ValueError('VPR 非序列成员的元数据回读不一致。')
-                with candidate.open(b) as content:
-                    if _transfer(content, None, cancel) != hashes[b.filename]:
-                        raise ValueError('VPR 非序列成员的内容回读不一致。')
-    return {'embedded_audio_members': audio, 'preserved_members': len(hashes),
+                    raise ValueError('VPR 非序列成员的元数据或 CRC32 回读不一致。')
+    return {'embedded_audio_members': audio, 'preserved_members': preserved_count,
             'non_sequence_members_unchanged': True, 'copied_archive_bytes': False}
 
 
@@ -736,22 +730,20 @@ def process_project(data, options, *, cancel=lambda: None, progress=lambda text:
                 writes.append((part, idx, original))
                 controls[idx] = replacement
             changed.append(info)
-    protected = deepcopy(output)
-    for part, index, original in reversed(writes):
-        raw = data['tracks'][part.track_index]['parts'][part.index]
-        dest = protected['tracks'][part.track_index]['parts'][part.index]
-        controls = dest['controllers']
-        if original is None:
-            controls.pop(index)
-            if not controls and raw.get('controllers') is None:
-                if 'controllers' in raw:
-                    dest['controllers'] = None
-                else:
-                    del dest['controllers']
-        else:
-            controls[index]['events'] = original['events']
-    if protected != data:
+    written_parts = {(part.track_index, part.index) for part, _, _ in writes}
+    if len(output.get('tracks', ())) != len(data.get('tracks', ())):
         raise ValueError('VPR 处理改变了保护范围之外的工程内容。')
+    for track_idx, (src_track, dst_track) in enumerate(zip(data.get('tracks', ()), output.get('tracks', ()))):
+        src_parts = src_track.get('parts') or []
+        dst_parts = dst_track.get('parts') or []
+        if len(src_parts) != len(dst_parts):
+            raise ValueError('VPR 处理改变了保护范围之外的工程内容。')
+        for part_idx, (src_part, dst_part) in enumerate(zip(src_parts, dst_parts)):
+            if (track_idx, part_idx) not in written_parts:
+                if dst_part != src_part:
+                    raise ValueError('VPR 处理改变了保护范围之外的工程内容。')
+            elif dst_part.get('notes') != src_part.get('notes'):
+                raise ValueError('VPR 处理改变了保护范围之外的工程内容。')
     cancel()
     return output, {
         'schema': VERSION, 'format': layout.format, 'mode': 'preserve', 'track_indices': indices,

@@ -720,7 +720,7 @@ class _PitchAdapter:
         elif self.native:
             if output['container'] != 'acep-json':
                 raise ValueError(ACE_READ_ONLY)
-            envelope = _json(raw)
+            envelope = _json(raw) if raw else {'version': 1000, 'compressMethod': 'zstd', 'salt': '', 'content': ''}
             payload = _bytes(output['project'])
             if len(payload) > DECODE_LIMIT:
                 raise ValueError('调音后的 ACEP 展开内容超过 64 MiB。')
@@ -799,25 +799,28 @@ class _PitchAdapter:
             else:
                 allowed.append((part.track_index, part.index))
                 changes.append({**row,'changed_samples':count})
-        protected = deepcopy(output)
-        for index, part_index in allowed:
-            source = layout.project['tracks'][index]
-            dest = protected['project']['tracks'][index]
-            if self.native:
-                old = source['patterns'][part_index]
-                clip = dest['patterns'][part_index]
-                if 'parameters' not in old:
-                    del clip['parameters']
-                elif PITCH_CHANNEL not in old['parameters']:
-                    del clip['parameters'][PITCH_CHANNEL]
-                else:
-                    clip['parameters'][PITCH_CHANNEL] = old['parameters'][PITCH_CHANNEL]
-            elif 'pitch' in source:
-                dest['pitch'] = source['pitch']
-            else:
-                del dest['pitch']
-        if protected != data:
+        allowed_set = set(allowed)
+        src_tracks = layout.project.get('tracks') or []
+        dst_tracks = output['project'].get('tracks') or []
+        if len(src_tracks) != len(dst_tracks):
             raise ValueError('音高适配改变了保护范围之外的工程内容。')
+        for t_idx, (src_track, dst_track) in enumerate(zip(src_tracks, dst_tracks)):
+            if self.native:
+                src_pats = src_track.get('patterns') or []
+                dst_pats = dst_track.get('patterns') or []
+                if len(src_pats) != len(dst_pats):
+                    raise ValueError('音高适配改变了保护范围之外的工程内容。')
+                for p_idx, (src_pat, dst_pat) in enumerate(zip(src_pats, dst_pats)):
+                    if (t_idx, p_idx) not in allowed_set:
+                        if dst_pat != src_pat:
+                            raise ValueError('音高适配改变了保护范围之外的工程内容。')
+                    elif dst_pat.get('notes') != src_pat.get('notes'):
+                        raise ValueError('音高适配改变了保护范围之外的工程内容。')
+            else:
+                if (t_idx, 0) not in allowed_set and dst_track != src_track:
+                    raise ValueError('音高适配改变了保护范围之外的工程内容。')
+                if dst_track.get('notes') != src_track.get('notes'):
+                    raise ValueError('音高适配改变了保护范围之外的工程内容。')
         incomplete = bool(skipped) or attempted and _has_incomplete(style)
         return output, {'schema':VERSION,'format':self.format,'mode':'preserve','track_indices':indices,
                         'style':style,'curve_changes':changes,'native_curve_skips':skipped,

@@ -26,6 +26,71 @@ from vwa.tuning.tuning_expression_helpers import (
 from vwa.tuning.tuning_sources import NO_CALIBRATION, prepared_reference_source, retained_rows, sources_for, validate_source
 
 
+def _values_equal_tolerant(a, b, tol=1e-9):
+    if a is b:
+        return True
+    if type(a) is bool or type(b) is bool:
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) <= tol
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_values_equal_tolerant(x, y, tol) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_values_equal_tolerant(a[k], b[k], tol) for k in a)
+    return a == b
+
+
+def _verify_svp_invariants(before, after, indices, controls, pitch=False, calibrated=False, *,
+                           layout=None, reference_details=None):
+    """Lightweight structural invariant check without extra full-project deepcopies."""
+    allowed = set(controls)
+    if pitch:
+        allowed.add('pitchDelta')
+    selected = set(indices)
+    if before.keys() != after.keys():
+        return False
+    for key in before:
+        if key in ('tracks', 'library'):
+            continue
+        if not _values_equal_tolerant(before[key], after[key]):
+            return False
+    b_tracks, a_tracks = before.get('tracks', []), after.get('tracks', [])
+    if len(b_tracks) != len(a_tracks):
+        return False
+    for i, (bt, at) in enumerate(zip(b_tracks, a_tracks)):
+        if i not in selected:
+            if bt != at and not _values_equal_tolerant(bt, at):
+                return False
+            continue
+        if bt.get('mainRef', {}).get('isInstrumental') != at.get('mainRef', {}).get('isInstrumental'):
+            return False
+        groups_b = ([p.group_in(before) for p in layout.tracks[i].style_placements]
+                    if layout and layout.tracks[i].style_only else [bt.get('mainGroup', {})])
+        groups_a = ([p.group_in(after) for p in layout.tracks[i].style_placements]
+                    if layout and layout.tracks[i].style_only else [at.get('mainGroup', {})])
+        if len(groups_b) != len(groups_a):
+            return False
+        detail = (reference_details or {}).get(i, {})
+        inserted_breaths = len(detail.get('inserted_breath_notes', ()))
+        for gb, ga in zip(groups_b, groups_a):
+            bn, an = gb.get('notes', []), ga.get('notes', [])
+            if not detail and len(bn) != len(an):
+                return False
+            if detail and len(an) < len(bn):
+                return False
+            if detail and len(an) != len(bn) + inserted_breaths and len(an) != len(bn):
+                return False
+            bp, ap = gb.get('parameters', {}), ga.get('parameters', {})
+            for name in bp.keys() | ap.keys():
+                if name in allowed:
+                    continue
+                if bp.get(name) != ap.get(name) and not _values_equal_tolerant(bp.get(name), ap.get(name)):
+                    return False
+    return True
+
+
 def _protected(data,indices,controls,pitch=False,calibrated=False,*,layout=None,reference_details=None):
     value=copy.deepcopy(data)
     for index in indices:
@@ -238,9 +303,10 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
     if mode == 'reference' and options['reference_mouth_opening']:
         primary_controls += ('mouthOpening',)
     details = dict(zip(indices, primary.get('tracks', []))) if (mode == 'reference' and not grouped_reference) else {}
-    if mode!='preserve' and _protected(
-        data,indices,primary_controls,False,mode=='retained',layout=layout,reference_details=details
-    ) != _protected(output,indices,primary_controls,False,mode=='retained',layout=layout,reference_details=details):
+    if mode != 'preserve' and not _verify_svp_invariants(
+        data, output, indices, primary_controls, False, mode == 'retained',
+        layout=layout, reference_details=details,
+    ):
         raise ValueError('参数来源处理改变了未选择的通道或工程对象，未提交。')
     replacements=[]
     for index in indices if primary_controls else ():
@@ -290,8 +356,9 @@ def process_project(data,options,*,cancel=lambda:None,progress=lambda text:None,
         for r in regions) if regions else options['style_pitch'] or (
             options['style_technique']!='none' and options['technique_pitch'])
     controls = (*EXPRESSION, *primary_controls)
-    if _protected(data,indices,controls,pitch_allowed,mode=='retained',layout=layout,reference_details=details) != _protected(
-        output,indices,controls,pitch_allowed,mode=='retained',layout=layout,reference_details=details
+    if not _verify_svp_invariants(
+        data, output, indices, controls, pitch_allowed, mode == 'retained',
+        layout=layout, reference_details=details,
     ):
         raise ValueError('调音处理改变了保护范围之外的工程内容，未提交。')
     if digest(data)!=source_sha:raise ValueError('调音处理意外修改了输入对象，未提交。')

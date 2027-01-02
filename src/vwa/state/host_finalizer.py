@@ -830,9 +830,10 @@ def finalize_host_project(
         if total_vocal_notes == 0:
             blockers.append({'code': 'EMPTY_SCORE', 'message': '工程中没有任何演唱音符。'})
         for item in host_check['missing_bindings']:
-            blockers.append({
+            warnings.append({
                 'code': 'MISSING_VOICEBANK_BINDING',
                 'track_index': item['track_index'],
+                'reason': item['reason'],
                 'message': f"轨道 {item['track_name']} 未确认声库绑定（{item['reason']}）。",
                 'hint': item['hint'],
             })
@@ -848,10 +849,10 @@ def finalize_host_project(
         if not curve_density_ok:
             dense_lanes = [f"t{r['track_index']}:{r['parameter']}({r['pts_per_note']} pts/note)"
                            for r in curve_density if r['dense_warning']]
-            blockers.append({
+            warnings.append({
                 'code': 'DENSE_CURVES',
                 'message': f'以下曲线密度超过 {max_pts_per_note} 点/音符：{", ".join(dense_lanes)}',
-                'hint': '请先执行 edit_curves(decimate_curve) 或以 expression_density="editable" 重导。',
+                'hint': '建议执行 edit_curves(decimate_curve) 或以 expression_density="editable" 简化曲线。',
             })
         if unresolved_high_reviews > 0:
             blockers.append({

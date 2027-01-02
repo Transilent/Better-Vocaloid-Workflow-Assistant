@@ -372,27 +372,139 @@ def _populated(format, raw):
     return bool(raw)
 
 
-def _retained_curve(format, name, current, prior):
+def _retained_curve(format, name, current, prior, *, offset_shift_ticks=0, max_tick=None):
     if format in ('vpr', 'vprx', 'vsqx'):
         from vwa.formats.vpr_adapter import CONTROLLERS, MAX_EVENTS
         from vwa.formats.vocaloid_pitch import step_values
+        prior_events = prior['events']
+        if offset_shift_ticks or max_tick is not None:
+            shifted = []
+            for event in prior_events:
+                pos = event['pos'] + offset_shift_ticks
+                if pos < 0 or (max_tick is not None and pos > max_tick):
+                    continue
+                shifted.append({'pos': pos, 'value': event['value']})
+            prior_events = shifted
+            if not prior_events:
+                return current
         # Preserve destination XML/controller anchors and their metadata. Old
         # anchors become redundant steps with the exact source value.
-        positions = sorted({event['pos'] for entry in (current, prior) for event in entry['events']})
+        positions = sorted({event['pos'] for entry in (current, {'events': prior_events}) for event in entry['events']})
         if len(positions) > MAX_EVENTS:
             raise ValueError('沿用后的控制曲线超过格式容量。')
-        values = step_values(positions, prior['events'], CONTROLLERS[name][0])
+        values = step_values(positions, prior_events, CONTROLLERS[name][0])
         return {**current, 'events': [{'pos': tick, 'value': value} for tick, value in zip(positions, values.tolist())]}
     if format == 'ustx':
+        if offset_shift_ticks:
+            pairs = [(x + offset_shift_ticks, y) for x, y in zip(prior['xs'], prior['ys'])
+                     if x + offset_shift_ticks >= 0 and (max_tick is None or x + offset_shift_ticks <= max_tick)]
+            if not pairs:
+                return current
+            return {**current, 'xs': [x for x, _ in pairs], 'ys': [y for _, y in pairs]}
         return {**current, 'xs': prior['xs'].copy(), 'ys': prior['ys'].copy()}
+    if format == 'acep' and offset_shift_ticks:
+        shifted = []
+        for row in deepcopy(prior):
+            if row.get('type', 'data') == 'data':
+                new_off = row['offset'] + offset_shift_ticks
+                if new_off < 0:
+                    trim = -new_off
+                    if trim >= len(row['values']):
+                        continue
+                    row['values'] = row['values'][trim:]
+                    new_off = 0
+                row['offset'] = new_off
+            shifted.append(row)
+        return shifted or deepcopy(current)
     return deepcopy(prior)
+
+
+def _fuzzy_note_match_count(target_part, prior_part, target_clock, prior_clock):
+    """Score time-overlap + pitch/lyric similarity between two parts."""
+    t_notes = [
+        (target_clock.to_seconds(n.start), target_clock.to_seconds(n.end), n.pitch,
+         str(n.data.get('lyrics') or '').strip().casefold())
+        for n in target_part.notes if n.end > n.start
+    ]
+    p_notes = [
+        (prior_clock.to_seconds(n.start), prior_clock.to_seconds(n.end), n.pitch,
+         str(n.data.get('lyrics') or '').strip().casefold())
+        for n in prior_part.notes if n.end > n.start
+    ]
+    if not t_notes or not p_notes:
+        return 0
+    candidates = []
+    for ti, (ta, tb, tp, tl) in enumerate(t_notes):
+        for pi, (pa, pb, pp, pl) in enumerate(p_notes):
+            overlap = min(tb, pb) - max(ta, pa)
+            onset_gap = abs(ta - pa)
+            if overlap <= 0.0 and onset_gap > 0.15:
+                continue
+            pitch_diff = abs((tp or 0) - (pp or 0))
+            if pitch_diff > 12:
+                continue
+            union = max(tb, pb) - min(ta, pa)
+            iou = max(0.0, overlap / union) if union > 0 else 0.0
+            score = iou + (0.25 if pitch_diff == 0 else max(0.0, 0.2 * (1.0 - pitch_diff / 12.0)))
+            if tl and pl and tl == pl:
+                score += 0.2
+            elif onset_gap <= 0.05:
+                score += 0.1
+            if score > 0.1:
+                candidates.append((score, ti, pi))
+    candidates.sort(reverse=True)
+    used_t, used_p = set(), set()
+    matched = 0
+    for _, ti, pi in candidates:
+        if ti in used_t or pi in used_p:
+            continue
+        used_t.add(ti)
+        used_p.add(pi)
+        matched += 1
+    return matched
+
+
+def _match_retained_parts(target_track, prior_track, layout_clock, prior_clock):
+    """Match target style placements to prior placements: exact first, fuzzy fallback."""
+    target = {p.key: p for p in target_track.style_placements}
+    earlier = {p.key: p for p in prior_track.placements}
+    exact = (
+        bool(target)
+        and target_track.raw_count == prior_track.raw_count
+        and set(target) == set(earlier)
+        and len(target) == len(target_track.placements)
+        and all(_part_signature(p, layout_clock.step) == _part_signature(earlier[key], prior_clock.step)
+                for key, p in target.items())
+    )
+    if exact:
+        return [(key, p, earlier[key]) for key, p in target.items()], 'exact', target_track.note_count
+    if not target or not earlier:
+        return [], 'fuzzy', 0
+    matched_pairs = []
+    total_matched = 0
+    for key, part in target.items():
+        best_prior = None
+        best_count = 0
+        if key in earlier:
+            count = _fuzzy_note_match_count(part, earlier[key], layout_clock, prior_clock)
+            if count > 0:
+                best_prior, best_count = earlier[key], count
+        if best_prior is None:
+            for candidate in earlier.values():
+                count = _fuzzy_note_match_count(part, candidate, layout_clock, prior_clock)
+                if count > best_count:
+                    best_prior, best_count = candidate, count
+        if best_prior is not None and best_count > 0:
+            matched_pairs.append((key, part, best_prior))
+            total_matched += best_count
+    return matched_pairs, 'fuzzy', total_matched
 
 
 def _retained(source, output, format, layout, indices, options, *, cancel, progress):
     from vwa.formats.project_io import read_source, score_layout
 
-    if options['retained_match_policy'] != 'exact':
-        raise ValueError('当前格式的沿用参数需要音符、片段和时间轴完全匹配。')
+    if options['retained_match_policy'] not in ('exact', 'fuzzy', 'legacy'):
+        raise ValueError('当前格式的沿用参数需要有效的对齐策略。')
     snapshots, changes, reports = {}, [], []
     for row in retained_rows(options, indices):
         cancel()
@@ -414,11 +526,8 @@ def _retained(source, output, format, layout, indices, options, *, cancel, progr
         if prior >= len(vocals):
             raise ValueError('原参数工程的演唱轨索引无效。')
         a, b = layout.tracks[index], vocals[prior]
-        target = {p.key: p for p in a.style_placements}
-        earlier = {p.key: p for p in b.placements}
-        if (a.raw_count != b.raw_count or set(target) != set(earlier) or not target or len(target) != len(a.placements)
-                or any(_part_signature(p, layout.clock.step) != _part_signature(earlier[key], old.clock.step)
-                       for key, p in target.items())):
+        matched_pairs, match_policy, matched_notes = _match_retained_parts(a, b, layout.clock, old.clock)
+        if not matched_pairs:
             raise ValueError('沿用参数需要源轨和目标轨的音符及片段完整对应。')
         if format == 'vsqx':
             before = old.sequence
@@ -426,9 +535,12 @@ def _retained(source, output, format, layout, indices, options, *, cancel, progr
         channels = RETAINED_CHANNELS[format]
         if format == 'vpr' and all_standard_vpr(source['tracks'], [index]) and all_standard_vpr(before['tracks'], [b.index]):
             channels += ('breathiness',)
-        for key, part in target.items():
+        for key, part, prior_part in matched_pairs:
+            step = getattr(part, 'step', layout.clock.step)
+            offset_shift = (prior_part.offset - part.offset) // step if step else 0
+            max_tick = getattr(part, 'length', None)
             for name in channels:
-                _, curve, reason = _curve(before, format, earlier[key], name)
+                _, curve, reason = _curve(before, format, prior_part, name)
                 if reason:
                     raise ValueError('原参数工程包含无法安全复制的曲线。')
                 if not _populated(format, curve):
@@ -437,14 +549,18 @@ def _retained(source, output, format, layout, indices, options, *, cancel, progr
                 if reason:
                     raise ValueError('目标轨道有无法安全替换的原生曲线。')
                 transferred += 1
-                replacement = _retained_curve(format, name, current, curve)
+                replacement = _retained_curve(
+                    format, name, current, curve,
+                    offset_shift_ticks=offset_shift,
+                    max_tick=max_tick,
+                )
                 if current != replacement:
                     _put(output, format, part, name, idx, replacement)
                     changes.append({'track_index': index, 'group_placement': key, 'parameter': name})
         if not transferred:
             raise ValueError('来源工程没有此格式可沿用的演唱曲线。')
-        reports.append({'track_index': index, 'source_track_index': b.index, 'matched_notes': a.note_count,
-                        'curves': transferred, 'match_policy': 'exact'})
+        reports.append({'track_index': index, 'source_track_index': b.index, 'matched_notes': matched_notes,
+                        'curves': transferred, 'match_policy': match_policy})
     return changes, [], {'mode': 'retained', 'status': 'applied' if changes else 'unchanged',
                          'tracks': reports, 'new_fit': False}
 

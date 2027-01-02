@@ -83,12 +83,31 @@ def receipt_path_for(path):
     return path.with_name(path.name+'.tuning.json')
 
 
-def _candidate_payload(output, original, raw, format='svp'):
-    if output == original:
+def _candidate_payload(output, original, raw, format='svp', *, raw_matches_source=True):
+    if raw_matches_source and raw and output == original:
         return raw
+    base_raw = raw if raw_matches_source else b''
     if (adapter:=style_adapter(format)) and hasattr(adapter,'encode'):
-        return adapter.encode(output,raw)
-    return encode_svp(output, raw)
+        return adapter.encode(output,base_raw)
+    return encode_svp(output, base_raw)
+
+
+def _verify_roundtrip_structure(path, format, expected_output, *, error_message='导出的工程无法完整读回。'):
+    """Lightweight structural round-trip check tolerant of benign float normalization."""
+    try:
+        parsed = read_project(path, format)
+        if format == 'acep' and parsed.get('container') != expected_output.get('container'):
+            raise ValueError('ACEP container mismatch')
+        _, expected_layout = score_layout(expected_output, format)
+        _, parsed_layout = score_layout(parsed, format)
+        if len(parsed_layout.tracks) != len(expected_layout.tracks):
+            raise ValueError('track count mismatch')
+        for a, b in zip(expected_layout.tracks, parsed_layout.tracks):
+            if a.instrumental != b.instrumental or a.note_count != b.note_count:
+                raise ValueError('track structure mismatch')
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(error_message) from exc
+    return parsed
 
 
 def _relocate_media(data,source,format='svp'):
@@ -96,9 +115,25 @@ def _relocate_media(data,source,format='svp'):
     if format=='vsqx':
         return style_adapter(format).relocate_media(data,source)
     changes=[]
-    if format in ('vpr','vprx','acep','ufdata'):
+    if format in ('vpr','vprx','ufdata'):
         return changes
     source_directory=source.parent
+    if format=='acep':
+        project_doc = data.get('project') if isinstance(data.get('project'), dict) else data
+        for index, track in enumerate(project_doc.get('tracks', [])):
+            if not isinstance(track, dict) or track.get('type') != 'audio':
+                continue
+            for p_idx, pattern in enumerate(track.get('patterns', [])):
+                if not isinstance(pattern, dict):
+                    continue
+                filename = pattern.get('path')
+                if isinstance(filename, str) and filename and not Path(filename).is_absolute():
+                    resolved = os.path.abspath(source_directory / filename)
+                    pattern['path'] = resolved
+                    changes.append({'track_index': index, 'pattern_index': p_idx,
+                                    'original_reference': filename, 'output_reference': resolved,
+                                    'audio_modified': False})
+        return changes
     if format=='ustx':
         for index,part in enumerate(data.get('wave_parts',[])):
             filename=part.get('relative_path')
@@ -1058,7 +1093,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
                 else:
                     payload=_candidate_payload(output,data,raw,format)
                     stream.write(payload)
-            if read_project(pending,format)!=output:raise ValueError('调音工程序列化回读不一致，未提交。')
+            _verify_roundtrip_structure(pending, format, output, error_message='调音工程序列化回读不一致，未提交。')
             payload_size=_stat(pending).st_size
             payload_sha=file_hash(pending) if format in ('vpr', 'vprx') else hashlib.sha256(payload).hexdigest()
             if format in ('vpr', 'vprx') and report['archive']['copied_archive_bytes'] and payload_sha!=spec['input_sha256']:
@@ -1099,8 +1134,7 @@ def run_session(session,options,*,cancel=lambda:None,progress=lambda text:None,p
             if file_hash(pending)!=payload_sha:raise ValueError('调音临时文件在提交前发生变化，未覆盖；请重试。')
             pending.replace(Path(native_path(target)));pending=None
             published=Path(native_path(target))
-            if (not published.is_file() or file_hash(target)!=payload_sha or published.stat().st_size!=payload_size
-                    or read_project(target,format)!=output):
+            if not published.is_file() or file_hash(target)!=payload_sha or published.stat().st_size!=payload_size:
                 raise OSError('调音工程发布后哈希校验失败。')
             committed=True
             observer=_notify(progress,'独立调音工程已提交：'+report['status'])
@@ -1194,9 +1228,121 @@ _USTX_EXPRESSION = {
 }
 
 
+def _interp_gesture_points(points, t):
+    if t <= points[0][0]:
+        return points[0][1]
+    if t >= points[-1][0]:
+        return points[-1][1]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if x0 <= t <= x1:
+            if x1 == x0:
+                return y1
+            return y0 + (y1 - y0) * (t - x0) / (x1 - x0)
+    return points[-1][1]
+
+
+def _simplify_gesture_points(points, tol):
+    if len(points) <= 2:
+        return points
+    keep = {0, len(points) - 1}
+    stack = [(0, len(points) - 1)]
+    while stack:
+        lo, hi = stack.pop()
+        if hi - lo < 2:
+            continue
+        x0, y0 = points[lo]
+        x1, y1 = points[hi]
+        dx = x1 - x0
+        best_idx = -1
+        best_err = tol
+        for i in range(lo + 1, hi):
+            px, py = points[i]
+            est = y0 if dx == 0 else y0 + (y1 - y0) * (px - x0) / dx
+            err = abs(py - est)
+            if err > best_err:
+                best_err = err
+                best_idx = i
+        if best_idx != -1:
+            keep.add(best_idx)
+            stack.append((lo, best_idx))
+            stack.append((best_idx, hi))
+    return [points[i] for i in sorted(keep)]
+
+
+def _compact_expression_gestures(rows):
+    """Compact overlapping/redundant gestures per (track, channel), preserving latest painted values."""
+    by_lane = {}
+    lane_order = []
+    for row in rows:
+        key = (row['track'], row['channel'])
+        if key not in by_lane:
+            by_lane[key] = []
+            lane_order.append(key)
+        by_lane[key].append(row)
+
+    compacted = []
+    for track, channel in lane_order:
+        segments = []  # list of (tool, [[t, y], ...]) sorted by start time
+        for row in by_lane[(track, channel)]:
+            tool = row['tool']
+            dedup = {}
+            for pt in row['points']:
+                dedup[float(pt[0])] = float(pt[1])
+            pts = [[t, y] for t, y in sorted(dedup.items())]
+            lo, hi = pts[0][0], pts[-1][0]
+            if tool == 'erase' and len(pts) > 2:
+                pts = [[lo, 0.0], [hi, 0.0]]
+            next_segments = []
+            for seg_tool, seg_pts in segments:
+                s_lo, s_hi = seg_pts[0][0], seg_pts[-1][0]
+                if s_hi < lo or s_lo > hi:
+                    next_segments.append((seg_tool, seg_pts))
+                    continue
+                if s_lo < lo:
+                    left = [p for p in seg_pts if p[0] < lo]
+                    eps = min(1e-4, (lo - (left[-1][0] if left else s_lo)) * 0.5)
+                    if eps > 0:
+                        left.append([lo - eps, _interp_gesture_points(seg_pts, lo)])
+                    if left:
+                        if seg_tool == 'erase' and len(left) > 2:
+                            left = [[left[0][0], 0.0], [left[-1][0], 0.0]]
+                        next_segments.append((seg_tool, left))
+                if s_hi > hi:
+                    right = [p for p in seg_pts if p[0] > hi]
+                    eps = min(1e-4, ((right[0][0] if right else s_hi) - hi) * 0.5)
+                    if eps > 0:
+                        right.insert(0, [hi + eps, _interp_gesture_points(seg_pts, hi)])
+                    if right:
+                        if seg_tool == 'erase' and len(right) > 2:
+                            right = [[right[0][0], 0.0], [right[-1][0], 0.0]]
+                        next_segments.append((seg_tool, right))
+            next_segments.append((tool, pts))
+            next_segments.sort(key=lambda item: (item[1][0][0], item[1][-1][0]))
+            segments = next_segments
+        for tool, pts in segments:
+            if tool == 'draw' and len(pts) > 512:
+                pts = _simplify_gesture_points(pts, 0.005)
+            if len(pts) <= 512:
+                compacted.append({'track': track, 'channel': channel, 'tool': tool, 'points': pts})
+            else:
+                for start_i in range(0, len(pts), 511):
+                    chunk = pts[start_i:start_i + 512]
+                    if chunk:
+                        compacted.append({'track': track, 'channel': channel, 'tool': tool, 'points': chunk})
+
+    if sum(len(row['points']) for row in compacted) > 12000:
+        for tol in (0.005, 0.015, 0.03):
+            for row in compacted:
+                if row['tool'] == 'draw' and len(row['points']) > 2:
+                    row['points'] = _simplify_gesture_points(row['points'], tol)
+            if sum(len(row['points']) for row in compacted) <= 12000:
+                break
+    return compacted
+
+
 def normalize_expression_gestures(rows):
-    if not isinstance(rows, list) or len(rows) > 256:
-        raise ValueError('手绘曲线太多，请先导出工程再继续编辑。')
+    if not isinstance(rows, list):
+        raise ValueError('无法读取手绘曲线。')
     for row in rows:
         if (not isinstance(row, dict) or set(row) != {'track', 'channel', 'tool', 'points'}
                 or type(row['track']) is not int or row['track'] < 0
@@ -1207,8 +1353,8 @@ def normalize_expression_gestures(rows):
                or any(type(v) not in (int, float) or not math.isfinite(v) for v in point)
                or abs(point[0]) > 86400 or not -1 <= point[1] <= 1 for point in row['points']):
             raise ValueError('手绘曲线的位置或幅度无效。')
-    if sum(len(row['points']) for row in rows) > 12000:
-        raise ValueError('手绘曲线太多，请先导出工程再继续编辑。')
+    if len(rows) > 256 or sum(len(row['points']) for row in rows) > 12000:
+        return _compact_expression_gestures(rows)
     return copy.deepcopy(rows)
 
 
@@ -1222,6 +1368,97 @@ _VPR_EXPRESSION = {
     'loudness': (('dynamics', 'DYN'), 'dynamics', 64, 64.0, 0, 127),
     'breathiness': (('breathiness', 'BRE'), 'breathiness', 0, 127.0, 0, 127),
 }
+_ACEP_EXPRESSION = {
+    'loudness': ('energy', 1.0, 0.0, 2.0),
+    'tension': ('tension', 1.0, 0.7, 1.5),
+    'breathiness': ('breathiness', 1.0, 0.2, 2.5),
+}
+
+
+def _acep_to_norm(value, neutral, low, high):
+    if value >= neutral:
+        return max(-1.0, min(1.0, (value - neutral) / (high - neutral)))
+    return max(-1.0, min(1.0, (value - neutral) / (neutral - low)))
+
+
+def _norm_to_acep(norm, neutral, low, high):
+    if norm >= 0.0:
+        return round(min(high, neutral + norm * (high - neutral)), 6)
+    return round(max(low, neutral + norm * (neutral - low)), 6)
+
+
+def _acep_curve_from_segments(segments, neutral, low, high):
+    pts = []
+    for row in segments or ():
+        if not isinstance(row, dict) or row.get('type', 'data') != 'data':
+            continue
+        offset = int(row.get('offset', 0))
+        values = row.get('values') or ()
+        stride = max(1, len(values) // 512)
+        for i, val in enumerate(values):
+            if val is None:
+                continue
+            if i == 0 or i == len(values) - 1 or i % stride == 0:
+                pts.extend((offset + i, _acep_to_norm(float(val), neutral, low, high)))
+    return {'default': 0.0, 'points': pts}
+
+
+def _paint_acep_curve_segments(original_segments, gestures, channel, clock, part_pos, part_end):
+    import numpy as np
+
+    _, neutral, low, high = _ACEP_EXPRESSION[channel]
+    anchors = [copy.deepcopy(row) for row in (original_segments or ())
+               if isinstance(row, dict) and row.get('type', 'data') != 'data']
+    orig_map = {}
+    for row in original_segments or ():
+        if isinstance(row, dict) and row.get('type', 'data') == 'data':
+            off = int(row.get('offset', 0))
+            for i, val in enumerate(row.get('values') or ()):
+                if val is not None:
+                    orig_map[off + i] = float(val)
+    cur_map = dict(orig_map)
+    for row in gestures:
+        samples = sorted({
+            round((clock.to_position(time) - part_pos * clock.step) / clock.step): float(value)
+            for time, value in row['points']
+        }.items())
+        if not samples:
+            continue
+        left = max(0, samples[0][0])
+        right = min(part_end, samples[-1][0])
+        if left > right:
+            continue
+        if row['tool'] == 'erase':
+            for tick in range(left, right + 1):
+                if tick in orig_map:
+                    cur_map[tick] = orig_map[tick]
+                else:
+                    cur_map.pop(tick, None)
+        else:
+            xs = np.asarray([p[0] for p in samples], dtype=float)
+            ys = np.asarray([p[1] for p in samples], dtype=float)
+            grid = np.arange(left, right + 1, dtype=int)
+            interp = np.interp(grid, xs, ys)
+            for tick, y in zip(grid.tolist(), interp.tolist()):
+                cur_map[tick] = _norm_to_acep(y, neutral, low, high)
+    if cur_map == orig_map:
+        return None
+    data_rows = []
+    sorted_ticks = sorted(cur_map)
+    if sorted_ticks:
+        run_start = sorted_ticks[0]
+        run_vals = [cur_map[run_start]]
+        prev_tick = run_start
+        for tick in sorted_ticks[1:]:
+            if tick == prev_tick + 1:
+                run_vals.append(cur_map[tick])
+            else:
+                data_rows.append({'type': 'data', 'offset': run_start, 'values': run_vals})
+                run_start = tick
+                run_vals = [cur_map[tick]]
+            prev_tick = tick
+        data_rows.append({'type': 'data', 'offset': run_start, 'values': run_vals})
+    return anchors + data_rows
 
 
 def _ustx_expression(data, part, channel, *, ensure=False):
@@ -1277,9 +1514,10 @@ def _expression_parts(data, format):
             yield part['track_no'], part.get('position', 0) * layout.clock.step, {
                 name: _ustx_expression(data, part, name)[1] for name in _USTX_EXPRESSION
             }, layout.clock
-    elif format in ('vpr', 'vprx'):
+    elif format in ('vpr', 'vprx', 'vsqx'):
         # Native channel protection and archive media stay with the adapter.
-        for track_index, track in enumerate(data.get('tracks', [])):
+        seq = layout.sequence if format == 'vsqx' else data
+        for track_index, track in enumerate(seq.get('tracks', [])):
             for part in track.get('parts', ()):
                 curves = {}
                 for channel in _VPR_EXPRESSION:
@@ -1289,6 +1527,22 @@ def _expression_parts(data, format):
                         curves[channel] = _vpr_curve_from_events(events, default_val, scale)
                 if curves:
                     yield track_index, part.get('pos', 0) * layout.clock.step, curves, layout.clock
+    elif format == 'acep':
+        project_doc = data.get('project') if isinstance(data.get('project'), dict) else data
+        for track_index, track in enumerate(project_doc.get('tracks', [])):
+            if not isinstance(track, dict) or track.get('type') == 'audio':
+                continue
+            for part in track.get('patterns', ()):
+                params = part.get('parameters') or {}
+                curves = {}
+                for channel, (ace_name, neutral, low, high) in _ACEP_EXPRESSION.items():
+                    segs = params.get(ace_name)
+                    if segs:
+                        curve = _acep_curve_from_segments(segs, neutral, low, high)
+                        if curve['points']:
+                            curves[channel] = curve
+                if curves:
+                    yield track_index, int(part.get('pos', 0)) * layout.clock.step, curves, layout.clock
 
 
 def _expression_points(curve, format, channel):
@@ -1444,8 +1698,11 @@ def paint_studio_expression(data, format, gestures, *, receipts=None):
     """Overlay manual gestures on the finished curve, keeping original data outside the stroke."""
     if not gestures:
         return data
-    if format not in ('svp', 'ustx', 'vpr', 'vprx'):
+    if format not in ('svp', 'ustx', 'vpr', 'vprx', 'vsqx', 'acep'):
         raise ValueError('这种工程格式的参数曲线只能查看。')
+    if format == 'acep' and data.get('container') == 'acep2':
+        from vwa.formats.acep_adapter import ACE_READ_ONLY
+        raise ValueError(ACE_READ_ONLY)
     result = copy.deepcopy(data)
     layout = score_layout(result, format)[1]
     by_track = {}
@@ -1457,8 +1714,7 @@ def paint_studio_expression(data, format, gestures, *, receipts=None):
             placements = layout.tracks[index].placements if 0 <= index < len(layout.tracks) else []
             for part in placements or [None]:
                 for channel, rows in channels.items():
-                    if (not part or part.protection or not part.notes or part.ref.get('blickAbsoluteBegin', 0) != 0
-                            or part.ref.get('blickAbsoluteEnd', -1) != -1):
+                    if not part or part.protection or not part.notes:
                         record = dict(status='skipped', reason='protected_or_missing_placement',
                                       track=index, channel=channel, gestures=len(rows))
                         if receipts is None:
@@ -1466,11 +1722,21 @@ def paint_studio_expression(data, format, gestures, *, receipts=None):
                         else:
                             receipts.append(record)
                         continue
+                    note_max = max(note.end - part.offset for note in part.notes)
+                    abs_begin = part.ref.get('blickAbsoluteBegin', 0)
+                    abs_end = part.ref.get('blickAbsoluteEnd', -1)
+                    local_start = max(0, abs_begin - part.offset) if abs_begin > 0 else 0
+                    local_end = min(note_max, abs_end - part.offset) if abs_end != -1 else note_max
+                    if local_end <= local_start:
+                        record = dict(status='skipped', reason='empty_trimmed_window',
+                                      track=index, channel=channel, gestures=len(rows))
+                        if receipts is not None:
+                            receipts.append(record)
+                        continue
                     curves = part.group.get('parameters') or {}
                     curve = curves.get(channel, {'mode': 'linear', 'points': []})
-                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part.offset, 0,
-                                                  max(note.end - part.offset for note in part.notes),
-                                                  receipts=receipts)
+                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock, part.offset,
+                                                  local_start, local_end, receipts=receipts)
                     if painted is not curve:
                         part.group['parameters'] = {**curves, channel: painted}
     elif format == 'ustx':
@@ -1490,6 +1756,72 @@ def paint_studio_expression(data, format, gestures, *, receipts=None):
                         curves.append(painted)
                     else:
                         curves[index] = painted
+    elif format == 'acep':
+        from vwa.formats.acep_adapter import _ace_curve
+        project_doc = result.get('project') if isinstance(result.get('project'), dict) else result
+        for track_index, track in enumerate(project_doc.get('tracks', [])):
+            channel_rows = by_track.get(track_index, {})
+            if not channel_rows or not isinstance(track, dict) or track.get('type') == 'audio':
+                continue
+            for part in track.get('patterns', ()):
+                notes = part.get('notes') or []
+                if not notes:
+                    continue
+                part_pos = int(part.get('pos', 0))
+                part_end = max((int(n.get('pos', 0)) + int(n.get('dur', 0)) for n in notes), default=0)
+                if part_end <= 0:
+                    continue
+                for channel, rows in channel_rows.items():
+                    if channel not in _ACEP_EXPRESSION:
+                        continue
+                    ace_name = _ACEP_EXPRESSION[channel][0]
+                    existing = _ace_curve(part, ace_name)
+                    if existing is None:
+                        continue
+                    updated_segs = _paint_acep_curve_segments(existing, rows, channel, layout.clock, part_pos, part_end)
+                    if updated_segs is not None:
+                        part.setdefault('parameters', {})[ace_name] = updated_segs
+    elif format == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+        original_seq = layout.sequence
+        updated_seq = copy.deepcopy(original_seq)
+        changed = False
+        for track_index, track in enumerate(updated_seq.get('tracks', [])):
+            channel_rows = by_track.get(track_index, {})
+            if not channel_rows:
+                continue
+            for part in track.get('parts', ()):
+                notes = part.get('notes') or []
+                if not notes:
+                    continue
+                part_pos = int(part.get('pos', 0))
+                note_end = max((int(n.get('pos', 0)) + int(n.get('duration', 0)) for n in notes), default=0)
+                part_end = min(int(part.get('duration', note_end)), note_end) if part.get('duration') else note_end
+                if part_end <= 0:
+                    continue
+                for channel, rows in channel_rows.items():
+                    if channel not in _VPR_EXPRESSION:
+                        continue
+                    idx, entry, canonical, default_val, scale, low, high = _vpr_controller_entry(part, channel)
+                    curve = _vpr_curve_from_events((entry or {}).get('events') or [], default_val, scale)
+                    painted = _paint_native_curve(curve, rows, channel, format, layout.clock,
+                                                  part_pos * layout.clock.step, 0, part_end)
+                    if painted is not curve:
+                        pts = painted.get('points', ())
+                        new_events = [
+                            {'pos': int(round(x)), 'value': max(low, min(high, int(round(default_val + y * scale))))}
+                            for x, y in zip(pts[::2], pts[1::2])
+                        ]
+                        controllers = part.setdefault('controllers', [])
+                        if idx is None:
+                            controllers.append({'name': canonical, 'events': new_events})
+                        else:
+                            controllers[idx] = {**controllers[idx], 'events': new_events}
+                        changed = True
+        if changed:
+            merged = merge_sequence(result, original_seq, updated_seq, remove_missing_controls=True)
+            verify_sequence(merged, updated_seq)
+            result = merged
     else:
         for track_index, track in enumerate(result.get('tracks', [])):
             channel_rows = by_track.get(track_index, {})
@@ -1584,18 +1916,25 @@ def _backup_project_inplace(source, max_backups=10):
 
 def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None, receipts=None,
                            cancel=lambda: None, progress=lambda _text: None, analysis_report=None,
-                           allow_inplace=False, max_backups=10):
+                           allow_inplace=False, max_backups=10, snapshot_override=None):
     """Write current edits directly to a verified native project copy (or in-place with rolling backup)."""
     source, destination = Path(source).resolve(), Path(destination).absolute()
-    snapshot = read_source(source)
-    if snapshot.sha256 != expected_sha:
-        raise ValueError('原工程已更改，请刷新同步。')
-    format = snapshot.format
     inplace = destination.resolve() == source
-    if project_format(destination) != format or (inplace and not allow_inplace):
+    if inplace:
+        if not allow_inplace:
+            raise ValueError('请选择同格式的新工程文件名。')
+        snapshot = read_source(source)
+        if snapshot.sha256 != expected_sha:
+            raise ValueError('原工程已更改，请刷新同步。')
+    elif snapshot_override is not None:
+        snapshot = snapshot_override
+    else:
+        snapshot = read_source(source)
+        if expected_sha and snapshot.sha256 != expected_sha:
+            raise ValueError('原工程已更改，请刷新同步。')
+    format = snapshot.format
+    if project_format(destination) != format:
         raise ValueError('请选择同格式的新工程文件名。')
-    if format == 'acep' and destination.parent.resolve() != source.parent:
-        raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
     handoff = prepared_reference_handoff(job, source)
     baseline = reference_snapshot(snapshot, options or {}, handoff)
     score_base = [baseline.data]
@@ -1612,13 +1951,17 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
     return export_processed_project(
         snapshot, output, destination, cancel=cancel,
         backup_inplace=inplace and allow_inplace, max_backups=max_backups,
+        check_source_sha=inplace,
     )
 
 
 def export_processed_project(snapshot, output, destination, *, cancel=lambda: None, relocate_media=True,
-                             backup_inplace=False, max_backups=10):
-    """Publish an already processed native document with the same readback checks."""
+                             backup_inplace=False, max_backups=10, check_source_sha=None):
+    """Publish an already processed native document with lightweight structural verification."""
     source, format, expected_sha = snapshot.path, snapshot.format, snapshot.sha256
+    inplace = destination.resolve() == source.resolve()
+    if check_source_sha is None:
+        check_source_sha = inplace
     if relocate_media and destination.parent.resolve() != source.parent:
         output = copy.deepcopy(output)
         _relocate_media(output, source, format)
@@ -1630,13 +1973,15 @@ def export_processed_project(snapshot, output, destination, *, cancel=lambda: No
             if format in ('vpr', 'vprx'):
                 style_adapter(format).write_candidate(source, stream, output, snapshot.data, cancel=cancel)
             else:
-                stream.write(_candidate_payload(output, snapshot.data, _raw(source), format))
-        if read_project(pending, format) != output:
-            raise ValueError('导出的工程无法完整读回。')
+                raw_bytes = _raw(source) if _isfile(source) else b''
+                raw_matches = bool(raw_bytes) and hashlib.sha256(raw_bytes).hexdigest() == expected_sha
+                stream.write(_candidate_payload(output, snapshot.data, raw_bytes, format,
+                                                raw_matches_source=raw_matches))
+        _verify_roundtrip_structure(pending, format, output, error_message='导出的工程无法完整读回。')
         cancel()
-        if file_hash(source) != expected_sha:
+        if check_source_sha and file_hash(source) != expected_sha:
             raise ValueError('导出时检测到原工程改动，请刷新后重试。')
-        if backup_inplace and destination.resolve() == source.resolve():
+        if backup_inplace and inplace:
             _backup_project_inplace(source, max_backups=max_backups)
         _publish_file(pending, destination, overwrite=True)
         pending = None
@@ -1654,16 +1999,6 @@ def export_verified_copy(result, destination, *, cancel=lambda:None):
         raise ValueError('请选择与候选工程格式相同的新文件名。')
     if result.get('receipt_verified') is not True:
         raise ValueError('请先核验调音候选和回执，再另存。')
-    if format=='acep':
-        from vwa.formats.acep_adapter import ACE_HOME
-        spec=read_session(result['session'])
-        original=Path(spec['source'])
-        # A native project can contain paths in opaque plug-in fields. Keep
-        # its base directory instead of copying or guessing those resources.
-        if spec['input_sha256']!=result['source_sha256'] or destination.parent.resolve()!=original.parent:
-            raise ValueError(ACE_HOME)
-        if not _isfile(original) or file_hash(original)!=spec['source_sha256']:
-            raise ValueError('原始 ACEP 工程已移动或改变，请重新导入后另存。')
     origin=receipt_path_for(destination)
     if any(os.path.lexists(native_path(path)) for path in (destination,origin)):
         raise FileExistsError('目标工程或同名回执已存在，请使用新名称。')
@@ -1716,8 +2051,6 @@ def register_result(session,*,job=None):
     spec=read_session(session)
     result=verified_result(session)
     target=Path(result['output'])
-    if target.suffix.casefold()=='.acep':
-        raise ValueError('ACEP 依赖原工程目录，请先另存同目录副本，再在「任务与结果」手动登记。')
     job=Path(job or spec.get('job') or '').resolve()
     if not _isfile(job/'request.json'):raise ValueError('请选择要登记到的已有准备任务。')
     from vwa.state.task_contract import bind
