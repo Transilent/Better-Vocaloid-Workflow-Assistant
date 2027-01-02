@@ -344,6 +344,14 @@ ColumnLayout {
                     enabled: videoInput.enabled && videoInput.canPaste
                     onClicked: videoInput.paste()
                 }
+                PreparationControls.Action {
+                    objectName: "preparationDownloadSettings"
+                    quiet: true
+                    enabled: !page.locked
+                    text: page.t("下载设置…")
+                    helpText: page.t("配置 B 站登录状态、连接超时、重试次数，或查找并复用同 BV 已下载原视频。")
+                    onClicked: page.sourceDialogLoader.ensure().openPane("download")
+                }
             }
             RowLayout {
                 Layout.fillWidth: true

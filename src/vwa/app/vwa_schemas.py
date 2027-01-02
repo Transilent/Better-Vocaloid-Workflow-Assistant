@@ -84,6 +84,9 @@ def _build_models():
         voice_mode: str = "dual"
         imported_stems: Any = None
         midi_steps: int = Field(default=8, ge=1, le=256)
+        midi_quantize_grid: Literal["off", "1/4", "1/8", "1/16", "1/32", "1/64"] = "off"
+        midi_quantize_mode: Literal["smart", "simple", "bayes", "dp"] = "smart"
+        midi_quantize_simplicity: float = Field(default=2.5, ge=0.0, le=6.0)
         backing_lyrics: str = ""
         backing_fill_from_lead: bool = False
         remember: bool = True
@@ -91,6 +94,7 @@ def _build_models():
         roformer_device: str = "auto"
         zh_lyric_mode: str = "hanzi"
         yue_lyric_mode: str = "hanzi"
+        ja_lyric_mode: str = "romaji"
         workflow_graph: Any = None
         separation_device: str | None = None
         midi_device: str | None = None

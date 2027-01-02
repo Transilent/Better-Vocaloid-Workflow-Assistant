@@ -126,7 +126,7 @@ def preparation_request(request: Mapping[str, Any], enabled_stages: Iterable[str
             reqs.append(Requirement(asr_cid, stage='midi'))
             if lang == 'ja':
                 reqs.append(Requirement('kashi_g2p', stage='midi'))
-        if request.get('dereverb_for_analysis', True):
+        if request.get('analysis_dereverb', True):
             reqs.append(Requirement('dereverb_foxjoy', stage='midi', kind='optional'))
     if 'exports' in stages:
         if injecting:

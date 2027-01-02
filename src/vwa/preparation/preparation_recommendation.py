@@ -227,17 +227,6 @@ def recommend(draft, language, priority, resources, catalog):
     }
 
 
-def probe_recommendation(draft, language, priority, preference, check):
-    resources = local_resources(draft, preference)
-    _language, core, lyric = _plan_inputs(draft, language)
-    alternate = None
-    if draft.voice_mode != 'import':
-        core.append('builtin')
-        alternate = _preferred_roformer_candidate(resources)
-    rows = component_operations.preparation_catalog((*core, *lyric), alternate=alternate, check=check)
-    return resources, recommend(draft, language, priority, resources, rows)
-
-
 def _preferred_roformer_candidate(resources):
     """Select the ideal modern RoFormer ONNX component (Duality+KARA2) for this machine."""
     if resources.preference == 'cpu':

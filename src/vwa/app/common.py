@@ -487,6 +487,8 @@ def legacy_midi_signature(job, request, voice):
         data['zh_lyric_mode'] = request['zh_lyric_mode']
     if request['language'] == 'yue' and 'yue_lyric_mode' in request:
         data['yue_lyric_mode'] = request['yue_lyric_mode']
+    if request['language'] == 'ja' and 'ja_lyric_mode' in request:
+        data['ja_lyric_mode'] = request['ja_lyric_mode']
     if request.get('bpm') is not None:
         from vwa.formats.music_timing import effective_bpm
         data['bpm'] = effective_bpm(request)
@@ -650,10 +652,20 @@ def inference_inputs(job, request, voice):
             'lead_midi': file_hash(lead_midi_file) if lead_midi_file.is_file() else None,
             'lead_quality': file_hash(lead_quality_file) if lead_quality_file.is_file() else None,
         }
+    from vwa.formats.music_timing import resolve_midi_quantization
+    q_step, q_mode, q_grid, q_simplicity = resolve_midi_quantization(request)
+    if q_step > 0:
+        if q_mode == 'smart':
+            midi_quant = {'mode': 'smart', 'simplicity': q_simplicity}
+        else:
+            midi_quant = {'grid': q_grid, 'step': q_step, 'mode': q_mode}
+    else:
+        midi_quant = None
     return {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'audio': audio_hash,
             **({'analysis_audio': analysis_audio_hash} if analysis_audio_hash else {}),
             **({'cross_voice': cross_voice} if cross_voice else {}),
             **({'backing_fill_from_lead': backing_fill} if backing_fill else {}),
+            **({'midi_quantization': midi_quant} if midi_quant else {}),
             'worker_code': {'schema': MIDI_SIGNATURE_SCHEMA_VERSION, 'worker_version': MIDI_WORKER_VERSION},
             **({'pitch_adapter': MIDI_PITCH_ADAPTER_VERSION} if analyze_pitch and (backend / 'backend-version.json').is_file() else {}),
             **({'transcription_adapter': MIDI_TRANSCRIPTION_ADAPTER_VERSION}

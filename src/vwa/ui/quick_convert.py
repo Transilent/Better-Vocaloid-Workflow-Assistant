@@ -378,10 +378,6 @@ class QuickConvert(QObject):
             self.changed.emit()
 
     @Slot()
-    def returnToWorkspace(self):
-        self.parent().returnFromConversion()
-
-    @Slot()
     def saveOriginalCopy(self):
         if self._closed or self.worker.kind or not self._copy_source:
             return

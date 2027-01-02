@@ -343,6 +343,12 @@
                     "pinyin"
                   ]
                 },
+                "ja_lyric_mode": {
+                  "enum": [
+                    "romaji",
+                    "kana"
+                  ]
+                },
                 "voice_mode": {
                   "enum": [
                     "single",
@@ -374,6 +380,27 @@
                     "v1",
                     "v2"
                   ]
+                },
+                "midi_quantize_grid": {
+                  "enum": [
+                    "off",
+                    "1/4",
+                    "1/8",
+                    "1/16",
+                    "1/32",
+                    "1/64"
+                  ]
+                },
+                "midi_quantize_mode": {
+                  "enum": [
+                    "smart",
+                    "simple"
+                  ]
+                },
+                "midi_quantize_simplicity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 6
                 },
                 "alignment_engine": {
                   "enum": [

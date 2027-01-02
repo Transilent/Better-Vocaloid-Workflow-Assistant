@@ -255,7 +255,7 @@ def export_job(job, request):
             continue
         folder = job / 'subtitles'
         folder.mkdir(exist_ok=True)
-        for format in ('srt', 'vtt'):
+        for format in ('srt', 'vtt', 'lrc'):
             path = folder / (voice+'.'+format)
             path.write_text(render(cues, format), encoding='utf-8')
             outputs.append(path.relative_to(job).as_posix())

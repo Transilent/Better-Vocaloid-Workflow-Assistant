@@ -99,6 +99,14 @@ def lyric_output_mode(request, get_setting):
             return mode
         return {'汉字': 'hanzi', '粤拼': 'jyutping'}.get(
             get_setting('lyric_output_mode_yue', '汉字'), 'hanzi')
+    if language == 'ja':
+        if 'ja_lyric_mode' in request:
+            mode = request['ja_lyric_mode']
+            if mode not in ('romaji', 'kana'):
+                raise ValueError('任务中的日语歌词格式无效，请重新建立任务。')
+            return mode
+        return {'罗马音': 'romaji', '假名': 'kana'}.get(
+            get_setting('lyric_output_mode_ja', '罗马音'), 'romaji')
     default = '汉字' if language == 'zh' else '罗马音'
     return {'汉字': 'hanzi', '拼音': 'pinyin', '罗马音': 'romaji', '假名': 'kana'}.get(
         get_setting('lyric_output_mode_' + language, default), 'auto')

@@ -3,6 +3,79 @@ import math
 
 DEFAULT_BPM = 120.
 MIN_BPM, MAX_BPM = 20., 400.
+MIDI_QUANTIZE_GRIDS = ('off', '1/4', '1/8', '1/16', '1/32', '1/64')
+MIDI_QUANTIZE_MODES = ('smart', 'simple')
+DEFAULT_MIDI_QUANTIZE_MODE = 'smart'
+DEFAULT_MIDI_QUANTIZE_SIMPLICITY = 2.5
+MIN_MIDI_QUANTIZE_SIMPLICITY, MAX_MIDI_QUANTIZE_SIMPLICITY = 0.0, 6.0
+MIDI_QUANTIZE_SIMPLICITY_PRESETS = {
+    'natural': 1.5,
+    'standard': 2.5,
+    'clean': 4.0,
+}
+_LEGACY_MIDI_QUANTIZE_MODE_ALIASES = {
+    'bayes': 'smart',
+    'dp': 'smart',
+}
+MIDI_QUANTIZE_STEP_TICKS = {
+    'off': 0,
+    '1/4': 480,
+    '1/8': 240,
+    '1/16': 120,
+    '1/32': 60,
+    '1/64': 30,
+}
+
+
+def normalize_midi_quantize_mode(value, *, default=DEFAULT_MIDI_QUANTIZE_MODE, allow_legacy=True):
+    """Normalize quantization mode, mapping legacy 'bayes'/'dp' safely to 'smart'."""
+    if value is None:
+        return default
+    mode = str(value).strip().lower()
+    if not mode:
+        return default
+    if allow_legacy and mode in _LEGACY_MIDI_QUANTIZE_MODE_ALIASES:
+        return _LEGACY_MIDI_QUANTIZE_MODE_ALIASES[mode]
+    return mode
+
+
+def validate_midi_quantize_simplicity(value):
+    """Validate smart-quantization simplicity strength in [0.0, 6.0] (or preset name)."""
+    if value is None:
+        return DEFAULT_MIDI_QUANTIZE_SIMPLICITY
+    if isinstance(value, str):
+        key = value.strip().lower()
+        if key in MIDI_QUANTIZE_SIMPLICITY_PRESETS:
+            return MIDI_QUANTIZE_SIMPLICITY_PRESETS[key]
+        raise ValueError('MIDI 量化简洁度应为 0–6 之间的有限数值。')
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or not MIN_MIDI_QUANTIZE_SIMPLICITY <= float(value) <= MAX_MIDI_QUANTIZE_SIMPLICITY):
+        raise ValueError('MIDI 量化简洁度应为 0–6 之间的有限数值。')
+    return float(value)
+
+
+def resolve_midi_quantization(request):
+    """Return (step_ticks, mode, grid, simplicity) safe to pass to vocal2midi2 PipelineConfig.
+
+    When grid is 'off', always forces step=0, mode='simple', simplicity=0.0.
+    Legacy modes ('bayes', 'dp') map safely to 'smart' rather than falling back to 'simple'.
+    """
+    req = request or {}
+    grid = str(req.get('midi_quantize_grid') or 'off').strip()
+    if grid not in MIDI_QUANTIZE_STEP_TICKS or grid == 'off':
+        return 0, 'simple', 'off', 0.0
+    mode = normalize_midi_quantize_mode(req.get('midi_quantize_mode'), default=DEFAULT_MIDI_QUANTIZE_MODE, allow_legacy=True)
+    if mode not in MIDI_QUANTIZE_MODES:
+        mode = DEFAULT_MIDI_QUANTIZE_MODE
+    if mode == 'smart':
+        try:
+            simplicity = validate_midi_quantize_simplicity(req.get('midi_quantize_simplicity'))
+        except ValueError:
+            simplicity = DEFAULT_MIDI_QUANTIZE_SIMPLICITY
+    else:
+        simplicity = 0.0
+    return MIDI_QUANTIZE_STEP_TICKS[grid], mode, grid, simplicity
 
 
 def validate_bpm(value):

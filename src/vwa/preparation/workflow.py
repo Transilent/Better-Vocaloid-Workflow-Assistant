@@ -10,6 +10,16 @@ from vwa.preparation.separation_artifacts import DEFAULT_PARTITION_POLICY, PARTI
 from vwa.tuning import style_catalog
 from vwa.tuning.harmony_generator import AUTO_HARMONY_MODES
 from vwa.tuning.tuning_expression_helpers import REFERENCE_DETAIL_DEFAULTS, REFERENCE_DETAIL_FLAGS, reference_detail_options
+from vwa.formats.music_timing import (
+    DEFAULT_MIDI_QUANTIZE_MODE,
+    DEFAULT_MIDI_QUANTIZE_SIMPLICITY,
+    MIDI_QUANTIZE_GRIDS,
+    MIDI_QUANTIZE_MODES,
+    MIDI_QUANTIZE_STEP_TICKS as MIDI_QUANTIZE_STEP_TICKS,
+    normalize_midi_quantize_mode,
+    resolve_midi_quantization as resolve_midi_quantization,
+    validate_midi_quantize_simplicity,
+)
 from vwa.preparation.workflow_graph import default_graph, validate_graph
 
 EXPRESSION_TIERS = ('notes_only', 'pitch_only', 'full_reference')
@@ -62,7 +72,10 @@ def requires_world(options):
 
 
 DEFAULT_OPTIONS = {'language': 'zh', 'recognize_lyrics': True, 'zh_lyric_mode': 'hanzi', 'yue_lyric_mode': 'hanzi',
+                   'ja_lyric_mode': 'romaji',
                    'backing_fill_from_lead': False,
+                   'midi_quantize_grid': 'off', 'midi_quantize_mode': DEFAULT_MIDI_QUANTIZE_MODE,
+                   'midi_quantize_simplicity': DEFAULT_MIDI_QUANTIZE_SIMPLICITY,
                    'voice_mode': 'dual', 'midi_steps': 8, 'bpm':None, 'roformer_device': 'auto', 'separation_flow':'cascade',
                    'analysis_dereverb': True, 'partition_policy': DEFAULT_PARTITION_POLICY, 'suppress_shared_notes': True,
                    'separation_device': 'dml', 'midi_device': 'dml', 'midi_backend':DEFAULT_MIDI_BACKEND,
@@ -98,8 +111,13 @@ def validate_options(options):
             result[key] = bool(result[kind + '_formats'])
         if type(result[key]) is not bool:
             raise ValueError('导出开关必须为开启或关闭。')
+    result['midi_quantize_mode'] = normalize_midi_quantize_mode(
+        result.get('midi_quantize_mode'), default=DEFAULT_MIDI_QUANTIZE_MODE, allow_legacy=True,
+    )
+    result['midi_quantize_simplicity'] = validate_midi_quantize_simplicity(result.get('midi_quantize_simplicity'))
     choices = {'language': LANGUAGES, 'voice_mode': ('dual', 'single', 'import', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
-               'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'), 'midi_steps': (8, 16, 32),
+               'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'),
+               'ja_lyric_mode': ('romaji', 'kana'), 'midi_steps': (8, 16, 32),
                'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'),
                'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml')}
     choices.update(partition_policy=PARTITION_POLICIES)
@@ -108,6 +126,7 @@ def validate_options(options):
     choices.update(reference_mode=('local','netease'),subtitles_mode=('midi','netease'))
     choices.update(separation_flow=('cascade','independent'),
                    svp_version=SVP_VERSIONS, wav_bit_depth=WAV_BIT_DEPTHS, auto_harmony_mode=AUTO_HARMONY_MODES,
+                   midi_quantize_grid=MIDI_QUANTIZE_GRIDS, midi_quantize_mode=MIDI_QUANTIZE_MODES,
                    performance_style=tuple(PRESETS),
                    style_scope=('lead','all_vocals'))
     if any(result[key] not in values for key, values in choices.items()) or type(result['recognize_lyrics']) is not bool or type(result['analysis_dereverb']) is not bool or type(result['backing_fill_from_lead']) is not bool:

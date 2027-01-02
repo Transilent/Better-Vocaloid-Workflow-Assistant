@@ -233,6 +233,42 @@ class Part:
                 'mainGroup': {'notes': [n.data for n in self.notes], 'parameters': {}}}
 
 
+_JA_ROMAJI_MORA_RE = re.compile(
+    r'^(?:[aiueon]|(?:sh|ch|ts|[kgsztdnhbpmyrwjf])y?[aiueo])$'
+)
+
+
+def _ustx_romaji_default_phonemizer_notice(tracks, voice_parts):
+    """Detect unbound OpenUtau tracks whose Japanese romaji lyrics may render silent under DefaultPhonemizer."""
+    by_track = {}
+    for part in voice_parts:
+        notes = part.get('notes')
+        if isinstance(notes, list):
+            by_track.setdefault(part.get('track_no'), []).extend(notes)
+    for idx, track in enumerate(tracks):
+        if str(track.get('singer') or '').strip():
+            continue
+        phonemizer = str(track.get('phonemizer') or '').strip()
+        if phonemizer and phonemizer != 'OpenUtau.Core.DefaultPhonemizer':
+            continue
+        lyrics = [
+            str(n.get('lyric') or '').strip().lower()
+            for n in by_track.get(idx, ())
+            if isinstance(n, dict) and str(n.get('lyric') or '').strip() not in ('', '-', '+', 'r', 'br')
+        ]
+        if len(lyrics) < 6:
+            continue
+        romaji = [w for w in lyrics if _JA_ROMAJI_MORA_RE.fullmatch(w)]
+        distinct_multi = {w for w in romaji if len(w) >= 2}
+        if len(romaji) / len(lyrics) >= 0.7 and len(distinct_multi) >= 2:
+            return (
+                '提示：该 USTX 工程使用罗马音歌词且未指定声库/音素器。'
+                '在 OpenUtau 中导入日语平假名声库时，请切换支持罗马音的 Phonemizer，'
+                '或在准备页改用“假名（平假名）”导出，否则可能显示正常但渲染静音。'
+            )
+    return ''
+
+
 class Layout:
     """Place voice parts on actual tracks. Wave parts never become note targets."""
 
@@ -285,6 +321,8 @@ class Layout:
                     row.issues['track.ustx_overlap'] = '此轨包含重叠音符，当前只读。'
                     break
                 latest = end
+        if notice := _ustx_romaji_default_phonemizer_notice(tracks, voice):
+            self.notice = notice
 
     @staticmethod
     def _tempo(data):

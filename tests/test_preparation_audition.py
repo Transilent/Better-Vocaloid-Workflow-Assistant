@@ -21,7 +21,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from vwa.mixdown.mixdown_metering import StreamingMeter
 from vwa.preparation import preparation_commands as prep, workflow
-from vwa.preparation import separation_ablation as bench, separation_audition as audition
+from tools import separation_ablation as bench
+from vwa.preparation import separation_audition as audition
 
 
 class AuditionTests(unittest.TestCase):

@@ -40,7 +40,7 @@ STAGES = {
                  'delivery_task': 'render', 'pv_template': 'classic', 'pv_lyric_style': 'karaoke',
                  'pv_audio_visual': 'waveform', 'pv_range_mode': 'full', 'pv_range_start_frame': 0,
                  'pv_range_end_frame': None, 'pv_translation_path': '', 'pv_director_enabled': False,
-                 'pv_flash_enabled': False, 'pv_jizura_restore_mode': 'auto', 'handoff_target': 'universal',
+                 'pv_flash_enabled': False, 'pv_jizura_restore_mode': 'auto',
                  'handoff_include_ae': True, 'handoff_include_otio': True,
                  'handoff_alpha_preset': 'none', 'handoff_alpha_fps': 30, 'handoff_include_jianying': False,
                  'handoff_include_stems': False, 'handoff_include_cover': True, 'last_handoff_path': '',

@@ -569,13 +569,22 @@ def _request_summary(row):
     steps = request.get('midi_steps', 8)
     if type(steps) is not int or steps <= 0:
         steps = 8
+    from vwa.formats.music_timing import resolve_midi_quantization
+    q_step, q_mode, q_grid, q_simplicity = resolve_midi_quantization(request)
+    if q_step > 0:
+        if q_mode == 'smart':
+            q_text = f' · {tr("智能量化")} ({q_simplicity:g})'
+        else:
+            q_text = f' · {tr("网格量化")} {q_grid}'
+    else:
+        q_text = ''
     tools = request.get('tools') if isinstance(request.get('tools'), dict) else {}
     separation_device = _text(tools.get('separation_device')) or 'dml'
     midi_device = _text(tools.get('midi_device')) or 'dml'
     created = _text(request.get('created_at')).replace('T', ' ')[:19]
     values = [
         ('来源', source),
-        ('处理方案', tr(MODE_LABELS.get(mode, mode)) + ' · ' + str(steps) + tr(' 步')),
+        ('处理方案', tr(MODE_LABELS.get(mode, mode)) + ' · ' + str(steps) + tr(' 步') + q_text),
         ('语言', tr(language)),
         ('设备', tr('分离 ') + DEVICE_LABELS.get(separation_device, separation_device)
          + tr(' / MIDI ') + DEVICE_LABELS.get(midi_device, midi_device)),

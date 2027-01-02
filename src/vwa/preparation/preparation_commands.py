@@ -32,9 +32,12 @@ _CHOICES = {
     'separator_model': ('dual', 'roformer', 'roformer_onnx', 'duality', 'duality_karaoke'),
     'target': ('separation', 'midi', 'subtitles'),
     'language': LANGUAGES, 'zh_lyric_mode': ('hanzi', 'pinyin'), 'yue_lyric_mode': ('hanzi', 'jyutping'),
+    'ja_lyric_mode': ('romaji', 'kana'),
     'roformer_device': ('auto', 'cpu', 'cuda', 'webgpu'), 'separation_flow': ('cascade', 'independent'),
     'separation_device': ('cpu', 'dml'), 'midi_device': ('cpu', 'dml'),
     'midi_steps': (8, 16, 32),
+    'midi_quantize_grid': workflow.MIDI_QUANTIZE_GRIDS,
+    'midi_quantize_mode': workflow.MIDI_QUANTIZE_MODES,
     'reference_mode': ('local', 'netease'),
 }
 _TEXT = {'score_path': 4096, 'source': 4096, 'lyrics': 65536, 'backing_lyrics': 65536, 'bpm': 24, 'output_directory': 4096,
@@ -53,7 +56,8 @@ _FIELDS = {'preparation_mode': 'transcribe', 'score_path': '', 'injection_densit
            'lyrics_lookup': '', 'advanced_expanded': False}
 _PERSIST_OPTION_KEYS = (
     'partition_policy', 'suppress_shared_notes',
-    'language', 'recognize_lyrics', 'backing_fill_from_lead', 'zh_lyric_mode', 'yue_lyric_mode', 'midi_steps', 'midi_backend',
+    'language', 'recognize_lyrics', 'backing_fill_from_lead', 'zh_lyric_mode', 'yue_lyric_mode', 'ja_lyric_mode',
+    'midi_steps', 'midi_quantize_grid', 'midi_quantize_mode', 'midi_quantize_simplicity', 'midi_backend',
     'alignment_engine', 'separation_flow', 'separation_device', 'midi_device',
     'roformer_device', 'dml_adapter', 'cpu_threads', 'bpm', 'project_formats', 'svp_version', 'auto_harmony_mode',
     'audio_formats', 'wav_bit_depth', 'project_export_enabled', 'audio_export_enabled', 'export_pitch', 'analysis_dereverb',
@@ -136,6 +140,8 @@ def apply_preset(draft, payload):
     preset_options = deepcopy(payload['options'])
     preset_options.setdefault('wav_bit_depth', 'float32')
     preset_options.setdefault('auto_harmony_mode', 'none')
+    preset_options.setdefault('ja_lyric_mode', 'romaji')
+    preset_options.setdefault('midi_quantize_simplicity', workflow.DEFAULT_MIDI_QUANTIZE_SIMPLICITY)
     values = {**draft.preferences(), **preset_options, **workflow.expression_options(preset_options)}
     if preset_options.get('voice_mode') == 'single' and 'single_separator' not in preset_options:
         values.pop('single_separator', None)
@@ -280,9 +286,13 @@ class PreparationDraft:
                        recommended_devices=frozenset())
 
     def edit(self, name, value):
+        if name == 'midi_steps' and isinstance(value, float) and value.is_integer():
+            value = int(value)
         if name in _CHOICES:
             if isinstance(value, bool) or value not in _CHOICES[name]:
                 raise ValueError('选项无效。')
+        elif name == 'midi_quantize_simplicity':
+            value = workflow.validate_midi_quantize_simplicity(value)
         elif name in _TEXT:
             if not isinstance(value, str) or len(value) > _TEXT[name]:
                 raise ValueError('输入文本过长或格式无效。')
@@ -684,7 +694,9 @@ def _job_arguments(draft):
     if injection:
         execution.update(injection=injection, audio_formats=['wav'], wav_bit_depth='float32', audio_export_enabled=True,
                          expression_tier='pitch_only', reference_mode='local', analysis_dereverb=False,
-                         backing_fill_from_lead=False)
+                         backing_fill_from_lead=False, midi_quantize_grid='off',
+                         midi_quantize_mode=workflow.DEFAULT_MIDI_QUANTIZE_MODE,
+                         midi_quantize_simplicity=workflow.DEFAULT_MIDI_QUANTIZE_SIMPLICITY)
     single_sep = 'duality' if draft.separator_model == 'duality_karaoke' else draft.separator_model
     return dict(
         lyrics='' if injection else data['lyrics'], backing_lyrics='' if injection else data['backing_lyrics'],

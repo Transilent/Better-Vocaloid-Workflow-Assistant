@@ -23,7 +23,7 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-from vwa.app.common import ROOT, BV_PATTERN, PausedError, atomic_json, cancelled, clean_lyrics, extract_bv, fingerprint, load_config, resolve_component_path, resolve_tools, completed_voice, file_hash, app_path, saved_path, remember_job, validate_job_root
+from vwa.app.common import ROOT, BV_PATTERN, PausedError, atomic_json, cancelled, clean_lyrics, extract_bv, load_config, resolve_component_path, resolve_tools, completed_voice, file_hash, app_path, saved_path, remember_job, validate_job_root
 from vwa.state.project_state import read_preparation_status, save_preparation_status, update_project
 from vwa.app.common import direct_urlopen, native_path
 from vwa.app.common import cancellation_requested
@@ -62,6 +62,7 @@ def create_job_from_spec(spec):
 def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, parent=None,
                voice_mode="dual", imported_stems=None, midi_steps=8, backing_lyrics="", remember=True,
                local_music=None, roformer_device='auto', zh_lyric_mode='hanzi', yue_lyric_mode='hanzi',
+               ja_lyric_mode='romaji',
                workflow_graph=None, separation_device=None, midi_device=None,
                midi_backend=None, alignment_engine=None, project_formats=None,
                audio_formats=None, export_pitch=None, include_instrumental=True, lyric_reference=None,
@@ -76,7 +77,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
                stabilize_pitch_intonation=True, reference_phoneme_timing=False, reference_mouth_opening=False,
                reference_auto_breath=False, svp_version='sv1_compat', analysis_dereverb=True,
                partition_policy=None, suppress_shared_notes=None, backing_reference=None, injection=None,
-               auto_harmony_mode='none', wav_bit_depth='float32', backing_fill_from_lead=False):
+               auto_harmony_mode='none', wav_bit_depth='float32', backing_fill_from_lead=False,
+               midi_quantize_grid='off', midi_quantize_mode='smart', midi_quantize_simplicity=2.5):
     if single_separator is not None and (voice_mode != "single" or single_separator not in ("roformer", "roformer_onnx", "duality")):
         raise ValueError("所选分离引擎无法用于当前人声输出。")
     if type(analysis_dereverb) is not bool:
@@ -109,11 +111,20 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
     projects=list(project_formats or [])
     audios=list(['wav'] if audio_formats is None else audio_formats)
     validate_options(projects,audios)
-    from vwa.preparation.workflow import AUTO_HARMONY_MODES, WAV_BIT_DEPTHS
+    from vwa.preparation.workflow import (
+        AUTO_HARMONY_MODES, MIDI_QUANTIZE_GRIDS, MIDI_QUANTIZE_MODES, WAV_BIT_DEPTHS,
+        normalize_midi_quantize_mode, validate_midi_quantize_simplicity,
+    )
     if wav_bit_depth not in WAV_BIT_DEPTHS:
         raise ValueError('Invalid WAV bit depth')
     if auto_harmony_mode not in AUTO_HARMONY_MODES:
         raise ValueError('Invalid automatic harmony mode')
+    if midi_quantize_grid not in MIDI_QUANTIZE_GRIDS:
+        raise ValueError('MIDI 量化精度无效。')
+    midi_quantize_mode = normalize_midi_quantize_mode(midi_quantize_mode, allow_legacy=True)
+    if midi_quantize_mode not in MIDI_QUANTIZE_MODES:
+        raise ValueError('MIDI 量化算法无效。')
+    midi_quantize_simplicity = validate_midi_quantize_simplicity(midi_quantize_simplicity)
     if svp_version not in ('sv1_compat', 'sv2_native'):
         raise ValueError('SVP 导出版本无效。')
     for value in (project_export_enabled, audio_export_enabled):
@@ -204,6 +215,8 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         raise ValueError('中文歌词格式请选择汉字或拼音。')
     if yue_lyric_mode not in ('hanzi', 'jyutping'):
         raise ValueError('粤语歌词格式请选择汉字或粤拼。')
+    if ja_lyric_mode not in ('romaji', 'kana'):
+        raise ValueError('日语歌词格式请选择罗马音或假名。')
     if midi_steps not in (8, 16, 32):
         raise ValueError("MIDI 推理步数应为 8、16 或 32。")
     if roformer_device not in ('auto', 'cpu', 'cuda', 'webgpu'):
@@ -266,6 +279,7 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         'backing_lyric_lines': clean_lyrics(backing_lyrics, preserve_lines=True, language=language).splitlines(),
         "zh_lyric_mode": zh_lyric_mode,
         **({"yue_lyric_mode": yue_lyric_mode} if language == "yue" else {}),
+        **({"ja_lyric_mode": ja_lyric_mode} if language == "ja" else {}),
         "recognize_lyrics": bool(recognize_lyrics), "tools": tools,
         'created_at': dt.datetime.now().astimezone().isoformat(),
         **({'workflow_graph': workflow_graph} if workflow_graph is not None else {}),
@@ -277,6 +291,9 @@ def create_job(source="", lyrics="", language="zh", recognize_lyrics=True, paren
         **({'reference_calibration':saved_path(reference_calibration)} if reference_calibration else {}),
         "midi_steps": int(midi_steps), "bpm": bpm, "backing_lyrics": clean_lyrics(backing_lyrics, language=language),
         **({'backing_fill_from_lead': True} if backing_fill_from_lead else {}),
+        **({'midi_quantize_grid': midi_quantize_grid, 'midi_quantize_mode': midi_quantize_mode,
+            **({'midi_quantize_simplicity': midi_quantize_simplicity} if midi_quantize_mode == 'smart' else {})}
+           if midi_quantize_grid != 'off' else {}),
         'auto_harmony_mode': auto_harmony_mode,
         'project_formats':projects,'svp_version':svp_version,'audio_formats':audios,'wav_bit_depth':wav_bit_depth,'export_pitch':bool(export_pitch),
         'project_export_enabled':bool(projects),'audio_export_enabled':bool(audios),
@@ -931,58 +948,6 @@ def _read_sep_checkpoints(job):
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
-
-
-def _valid_sep_checkpoint(job, checkpoints, key, signature, files, source_frames):
-    entry = checkpoints.get(key)
-    if not isinstance(entry, dict) or entry.get("signature") != signature:
-        return False
-    hashes = entry.get("sha256")
-    if not isinstance(hashes, dict):
-        return False
-    for name in files:
-        path = Path(job) / "audio" / name
-        if not path.is_file() or path.stat().st_size <= 0:
-            return False
-        try:
-            if check_audio(path).frames != source_frames:
-                return False
-        except Exception:
-            return False
-        if hashes.get(name) != file_hash(path):
-            return False
-    return True
-
-
-def _save_sep_checkpoint(job, checkpoints, key, signature, files, report_payload):
-    checkpoints[key] = {
-        "signature": signature,
-        "sha256": {name: file_hash(Path(job) / "audio" / name) for name in files},
-        "report": copy.deepcopy(report_payload),
-        "saved_at": time.time(),
-    }
-    atomic_json(Path(job) / "separation-checkpoints.json", checkpoints)
-
-
-def _sep_pass1_signature(source_sha, config):
-    return fingerprint({
-        "source_sha": source_sha,
-        "mdx_model": str(Path(config["mdx_model"]).name),
-        "mdx_metadata": str(Path(config["mdx_metadata"]).name),
-        "mdx_overlap": float(config.get("mdx_overlap", 0.5)),
-        "mdx_denoise": bool(config.get("mdx_denoise", True)),
-    })
-
-
-def _sep_pass2_signature(vocals_sha, mode, request, config):
-    return fingerprint({
-        "vocals_sha": vocals_sha,
-        "mode": mode,
-        "single_separator": request.get("single_separator") or "",
-        "separation_flow": request.get("separation_flow", "cascade"),
-        "chorus_model": str(Path(config.get("chorus_model", "")).name) if config.get("chorus_model") else "",
-        "chorus_metadata": str(Path(config.get("chorus_metadata", "")).name) if config.get("chorus_metadata") else "",
-    })
 
 
 def _separation_diagnostics(job, request, report):
@@ -2044,6 +2009,7 @@ def main():
     parser.add_argument('--output-dir', help='Parent directory for a new task; defaults to the application jobs folder')
     parser.add_argument('--zh-lyric-mode', choices=('hanzi', 'pinyin'), default='hanzi')
     parser.add_argument('--yue-lyric-mode', choices=('hanzi', 'jyutping'), default='hanzi')
+    parser.add_argument('--ja-lyric-mode', choices=('romaji', 'kana'), default='romaji')
     parser.add_argument("--voice-mode", choices=("single", "dual", "import", "roformer", "roformer_onnx", "duality", "duality_karaoke"), default="dual")
     parser.add_argument('--roformer-device', choices=('auto', 'cpu', 'cuda', 'webgpu'), default='auto')
     parser.add_argument('--separation-flow', choices=('cascade','independent'), default='cascade')
@@ -2108,6 +2074,7 @@ def main():
                              separation_flow=args.separation_flow,reference_calibration=args.calibration_profile,
                              zh_lyric_mode=args.zh_lyric_mode,
                              yue_lyric_mode=args.yue_lyric_mode,
+                             ja_lyric_mode=args.ja_lyric_mode,
                              parent=args.output_dir,
                              local_music=args.audio_file,
                              midi_backend=args.midi_backend,project_formats=args.project_formats,

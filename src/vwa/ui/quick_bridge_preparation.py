@@ -74,16 +74,27 @@ class QuickBridgePreparationMixin:
         identity = self._audition_identity = self._audition_input()
         source, model, options, mode = identity
         policy = self.state.draft.fields['partition_policy']
-        self._audition.update(state='running', startSec=start_sec, durationSec=duration_sec, stems={},
-                              partitionPolicy=policy, timings={}, message=tr('正在分离试听片段…'), error='')
+        auto_locate = start_sec < 0
+        self._audition.update(state='running', startSec=max(0.0, start_sec), durationSec=duration_sec, stems={},
+                              partitionPolicy=policy, timings={},
+                              message=tr('正在自动定位人声段并分离试听…') if auto_locate else tr('正在分离试听片段…'),
+                              error='')
         self.separationAuditionChanged.emit()
 
         def work(stop, _send):
-            from vwa.preparation.separation_audition import run_separation_audition
+            from vwa.preparation.separation_audition import run_separation_audition, suggest_audition_window
             if not source or mode in ('single', 'import'):
                 raise ValueError(tr('请先选择本地音乐。'))
-            return run_separation_audition(source, start_sec, duration_sec, separator_model=model,
-                                           partition_policy=policy, options=options)
+            effective_start = start_sec
+            auto_selected = False
+            if effective_start < 0:
+                suggested = suggest_audition_window(source, duration_sec)
+                effective_start = float(suggested['start_sec'])
+                auto_selected = True
+            result = run_separation_audition(source, effective_start, duration_sec, separator_model=model,
+                                             partition_policy=policy, options=options)
+            result['auto_selected'] = auto_selected
+            return result
 
         def finish(result, error):
             if identity != self._audition_identity:
@@ -92,9 +103,11 @@ class QuickBridgePreparationMixin:
                 self._audition.update(state='error', error=str(error), message='')
             else:
                 window = result['window']
+                msg = (tr('自动定位人声段 {0}s · 已匹配响度', f"{window['start_sec']:.1f}")
+                       if result.get('auto_selected') else tr('已匹配响度'))
                 self._audition.update(state='ready', stems=result['stems'], timings=result['timings'],
                                       startSec=window['start_sec'], durationSec=window['duration_sec'],
-                                      message=tr('已匹配响度'))
+                                      message=msg)
             self.separationAuditionChanged.emit()
 
         if not self._work.start('separation-audition', work, finish, route='processing'):

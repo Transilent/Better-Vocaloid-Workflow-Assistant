@@ -344,6 +344,8 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
         seg_setting=settings.get("seg_thresh"),
         est_setting=settings.get("est_thresh"),
     )
+    from vwa.formats.music_timing import resolve_midi_quantization
+    q_step, q_mode, q_grid, q_simplicity = resolve_midi_quantization(request)
     config_values = dict(
         audio_path=str(analysis_audio),
         output_filename=voice + ".wav", output_dir=pending,
@@ -356,7 +358,7 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
         output_lyrics=recognize_lyrics, output_pitch_curve=bool(request.get('export_pitch') and request.get('project_formats')),
         slicing_method='smart' if (root/'backend-version.json').is_file() else '智能切片', slice_min_sec=value("slice_min_sec", 5.0),
         slice_max_sec=value("slice_max_sec", 10.0), tempo=tempo,
-        quantization_step=0, quantization_mode="simple", pitch_format="name",
+        quantization_step=q_step, quantization_mode=q_mode, quant_simplicity=q_simplicity, pitch_format="name",
         round_pitch=value("round_pitch", True),
         seg_threshold=seg_threshold, seg_radius=value("seg_rad", 0.02),
         est_threshold=est_threshold, batch_size=value("batch_size", 1),
@@ -375,7 +377,12 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
     cfg=PipelineConfig(**{key:value for key,value in config_values.items() if key in inspect.signature(PipelineConfig).parameters})
     cancelled(job)
     if not silent_backing:
-        print(f"开始提取 {voice}：GAME 推理 {nsteps} 步。", flush=True)
+        if q_step > 0 and q_mode == 'smart':
+            print(f"开始提取 {voice}：GAME 推理 {nsteps} 步，MIDI 智能音乐量化（规整度 {q_simplicity:g}，BPM={tempo:g}）。", flush=True)
+        elif q_step > 0:
+            print(f"开始提取 {voice}：GAME 推理 {nsteps} 步，MIDI 严格网格量化 {q_grid}（BPM={tempo:g}）。", flush=True)
+        else:
+            print(f"开始提取 {voice}：GAME 推理 {nsteps} 步。", flush=True)
     print('[VWA Progress] '+json.dumps({'voice':voice,'detail':'音符 / 歌词提取','done':0,'total':1}), flush=True)
     import logging
     warnings=[]
@@ -507,8 +514,24 @@ def run(job, voice="vocals", asr_session=None, *, device_override=None, silent_b
         "tempo": tempo, "tempo_source": tempo_analysis['tempo_source'],
         'tempo_analysis': tempo_analysis,
         'dry_vocal_health': separation.get('dry_vocal_health'),
-        "quantization": "disabled",
-        "note": "BPM 用于换算节拍位置；保留音符的实际时间和开头静音，不拉伸音频。",
+        "quantization": (
+            "disabled"
+            if q_step == 0
+            else (
+                {"mode": "smart", "simplicity": q_simplicity, "step_ticks": q_step}
+                if q_mode == "smart"
+                else {"grid": q_grid, "step_ticks": q_step, "mode": q_mode}
+            )
+        ),
+        "note": (
+            f"BPM 用于换算节拍位置；已启用智能音乐量化（规整度 {q_simplicity:g}），不拉伸音频。"
+            if q_step > 0 and q_mode == "smart"
+            else (
+                f"BPM 用于换算节拍位置；已按 {q_grid} 严格网格量化音符起止时间，不拉伸音频。"
+                if q_step > 0
+                else "BPM 用于换算节拍位置；保留音符的实际时间和开头静音，不拉伸音频。"
+            )
+        ),
     })
     if silent_backing:
         report['backing_status'] = 'silent_skipped'

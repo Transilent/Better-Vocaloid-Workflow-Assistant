@@ -42,6 +42,96 @@ PreparationControls.Group {
                     }
                 }
                 PreparationControls.Setting {
+                    objectName: "preparationMidiStepsRow"
+                    visible: page.projectMode
+                    title: page.t("扒谱推理步数")
+                    helpText: page.t("步数越高音符细节越精细，但推理耗时相应增加；一般歌曲推荐 8 步或 16 步。")
+                    action: PreparationControls.Choice {
+                        objectName: "preparationMidiSteps"
+                        fieldLabel: page.t("扒谱推理步数")
+                        enabled: !page.locked
+                        implicitWidth: 260
+                        model: [{label: page.t("快速（8 步）"), value: 8},
+                                {label: page.t("标准（16 步）"), value: 16},
+                                {label: page.t("精细（32 步）"), value: 32}]
+                        currentIndex: page.indexOf(model, Number(page.draft.midi_steps || 8))
+                        onActivated: page.set("midi_steps", currentValue)
+                    }
+                }
+                PreparationControls.Setting {
+                    objectName: "preparationMidiQuantizeModeRow"
+                    visible: page.projectMode
+                    title: page.t("MIDI 音符量化")
+                    helpText: page.t("按 BPM 节拍规整扒谱音符起止时间；默认关闭以保留原唱真实节奏与开头静音。")
+                    action: PreparationControls.Choice {
+                        objectName: "preparationMidiQuantizeMode"
+                        fieldLabel: page.t("MIDI 音符量化")
+                        enabled: !page.locked
+                        implicitWidth: 290
+                        model: [{label: page.t("不量化（默认，保留真实节奏）"), value: "off"},
+                                {label: page.t("音乐智能量化（推荐，按拍点自然规整）"), value: "smart"},
+                                {label: page.t("严格网格对齐（按指定时值）"), value: "simple"}]
+                        currentIndex: {
+                            const active = (page.draft.midi_quantize_grid || "off") === "off"
+                                ? "off"
+                                : ((page.draft.midi_quantize_mode || "smart") === "simple" ? "simple" : "smart")
+                            return page.indexOf(model, active)
+                        }
+                        onActivated: {
+                            if (currentValue === "off") {
+                                page.set("midi_quantize_grid", "off")
+                            } else {
+                                page.set("midi_quantize_mode", currentValue)
+                                if ((page.draft.midi_quantize_grid || "off") === "off")
+                                    page.set("midi_quantize_grid", "1/16")
+                            }
+                        }
+                    }
+                }
+                PreparationControls.Setting {
+                    objectName: "preparationMidiQuantizeSimplicityRow"
+                    visible: page.projectMode
+                        && (page.draft.midi_quantize_grid || "off") !== "off"
+                        && (page.draft.midi_quantize_mode || "smart") !== "simple"
+                    title: page.t("规整程度")
+                    helpText: page.t("控制音乐智能量化向强拍与规整时值靠拢的力度；轻微更贴近原唱呼吸感，规整更贴近乐谱。")
+                    action: PreparationControls.Choice {
+                        objectName: "preparationMidiQuantizeSimplicity"
+                        fieldLabel: page.t("规整程度")
+                        enabled: !page.locked
+                        implicitWidth: 290
+                        model: [{label: page.t("轻微（保留人声微摆，1.5）"), value: 1.5},
+                                {label: page.t("标准（均衡推荐，2.5）"), value: 2.5},
+                                {label: page.t("规整（强力靠齐拍点，4.0）"), value: 4.0}]
+                        currentIndex: {
+                            const s = Number(page.draft.midi_quantize_simplicity ?? 2.5)
+                            return s <= 2.0 ? 0 : (s >= 3.25 ? 2 : 1)
+                        }
+                        onActivated: page.set("midi_quantize_simplicity", currentValue)
+                    }
+                }
+                PreparationControls.Setting {
+                    objectName: "preparationMidiQuantizeGridRow"
+                    visible: page.projectMode
+                        && (page.draft.midi_quantize_grid || "off") !== "off"
+                        && (page.draft.midi_quantize_mode || "smart") === "simple"
+                    title: page.t("网格时值")
+                    helpText: page.t("严格网格对齐将每个音符的起止时间直接吸附到所选时值的最近拍点。")
+                    action: PreparationControls.Choice {
+                        objectName: "preparationMidiQuantizeGrid"
+                        fieldLabel: page.t("网格时值")
+                        enabled: !page.locked
+                        implicitWidth: 290
+                        model: [{label: page.t("1/4 音符（1 拍）"), value: "1/4"},
+                                {label: page.t("1/8 音符（半拍）"), value: "1/8"},
+                                {label: page.t("1/16 音符（1/4 拍，推荐）"), value: "1/16"},
+                                {label: page.t("1/32 音符（1/8 拍）"), value: "1/32"},
+                                {label: page.t("1/64 音符（1/16 拍）"), value: "1/64"}]
+                        currentIndex: page.indexOf(model, page.draft.midi_quantize_grid || "1/16")
+                        onActivated: page.set("midi_quantize_grid", currentValue)
+                    }
+                }
+                PreparationControls.Setting {
                     visible: !page.importing && page.draft.voice_mode !== "single"
                         && ["roformer", "roformer_onnx"].includes(page.draft.separator_model)
                     title: page.t("独立主唱精修")
@@ -94,9 +184,9 @@ PreparationControls.Group {
                             id: auditionStart
                             objectName: "preparationAuditionStart"
                             theme: page.theme
-                            implicitWidth: 114
-                            placeholderText: page.t("起点（秒）")
-                            Accessible.name: placeholderText
+                            implicitWidth: 126
+                            placeholderText: page.t("留空自动定位")
+                            Accessible.name: page.t("试听起点（秒，留空自动定位人声段）")
                             validator: RegularExpressionValidator { regularExpression: /[0-9]+([.][0-9]+)?/ }
                             enabled: !page.locked
                         }
@@ -105,7 +195,8 @@ PreparationControls.Group {
                             leadingGlyph: "headphones"
                             text: page.t("15 秒试听分离")
                             enabled: !page.locked && (!auditionStart.text || auditionStart.acceptableInput)
-                            onClicked: page.controller.runSeparationAudition(Number(auditionStart.text), 15)
+                            onClicked: page.controller.runSeparationAudition(
+                                auditionStart.text.trim() === "" ? -1 : Number(auditionStart.text), 15)
                         }
                     }
                     Flow {
@@ -168,12 +259,15 @@ PreparationControls.Group {
                     visible: !page.injecting
                     title: page.t("分轨导出格式")
                     action: RowLayout {
-                        implicitWidth: 155
+                        objectName: "preparationAudioFormats"
+                        implicitWidth: 230
                         Repeater {
-                            model: ["wav", "flac"]
+                            model: ["wav", "flac", "mp3"]
                             delegate: PreparationControls.Action {
                                 required property string modelData
+                                objectName: "preparationAudioFormat_" + modelData
                                 text: modelData.toUpperCase()
+                                helpText: modelData === "mp3" ? page.t("MP3 为有损压缩格式，适合快速分享。") : ""
                                 enabled: !page.locked
                                 checkable: true
                                 checked: (page.draft.audio_formats || []).includes(modelData)
@@ -196,6 +290,20 @@ PreparationControls.Group {
                                 {label: page.t("16-bit PCM（兼容 CeVIO / VOCALOID）"), value: "pcm16"}]
                         currentIndex: page.indexOf(model, page.draft.wav_bit_depth || "float32")
                         onActivated: page.set("wav_bit_depth", currentValue)
+                    }
+                }
+                PreparationControls.Setting {
+                    objectName: "preparationIncludeInstrumentalRow"
+                    visible: page.projectMode
+                    title: page.t("工程内附带伴奏轨")
+                    helpText: page.t("导出虚拟歌手工程时自动附带伴奏音轨，便于编辑器内直接对照试听。")
+                    action: UiCheckBox {
+                        objectName: "preparationIncludeInstrumental"
+                        theme: page.theme
+                        Accessible.name: page.t("工程内附带伴奏轨")
+                        enabled: !page.locked
+                        checked: page.draft.include_instrumental ?? true
+                        onToggled: page.set("include_instrumental", checked)
                     }
                 }
                 PreparationControls.Setting {

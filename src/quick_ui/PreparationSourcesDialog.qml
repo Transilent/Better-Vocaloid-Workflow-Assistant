@@ -11,7 +11,6 @@ UiInspectorDrawer {
     }
     objectName: "preparationSourcesDialog"
     required property QtObject controller
-    signal componentsRequested()
     signal lyricQuerySubmitted(string query)
     property string pane: "lyrics"
     property string selectedSong: ""
@@ -19,7 +18,7 @@ UiInspectorDrawer {
     readonly property var view: controller.view
     readonly property var network: view.network
 
-    title: ({lyrics:dialog.vwaTr("核对网易云版本"), download:dialog.vwaTr("B站下载与账号"), check:dialog.vwaTr("检查准备组件")})[pane]
+    title: ({lyrics:dialog.vwaTr("核对网易云版本"), download:dialog.vwaTr("B站下载与账号")})[pane]
     preferredWidth: 640
 
     function openPane(name, initialQuery) {
@@ -31,8 +30,6 @@ UiInspectorDrawer {
             submitLyrics()
         else if (name === "download")
             controller.refreshDownloadSettings()
-        else if (name === "check")
-            controller.checkComponents()
     }
     onOpened: if (pane === "lyrics" && keyword.enabled) keyword.forceActiveFocus()
 
@@ -209,20 +206,6 @@ UiInspectorDrawer {
             }
             Item { Layout.fillHeight: true }
         }
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: visible
-            visible: dialog.pane === "check"
-            Repeater {
-                model: dialog.view.issues
-                delegate: Body {
-                    required property string modelData
-                    text: modelData
-                    color: dialog.theme.attention
-                }
-            }
-            Item { Layout.fillHeight: true }
-        }
         Body {
             visible: !!dialog.view.message
             color: dialog.theme.text
@@ -245,12 +228,6 @@ UiInspectorDrawer {
                 enabled: !dialog.view.busy && dialog.view.canApply
                     && (!dialog.selectedSong || dialog.selectedSong === dialog.view.previewId)
                 onClicked: { if (dialog.controller.applyLyrics()) dialog.close() }
-            }
-            UiButton {
-                theme: dialog.theme
-                text: dialog.vwaTr("打开模型与组件")
-                visible: dialog.pane === "check" && dialog.view.issues.length > 0
-                onClicked: { dialog.close(); dialog.componentsRequested() }
             }
         }
     }

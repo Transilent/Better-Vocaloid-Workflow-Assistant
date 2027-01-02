@@ -23,9 +23,7 @@ class QuickPreparationSources(QObject):
     def __init__(self, owner, worker):
         super().__init__(owner)
         self.owner, self.worker = owner, worker
-        self._songs, self._downloads, self._issues = [], [], []
-        self._checked_draft_revision = None
-        self._check_error = ''
+        self._songs, self._downloads = [], []
         self._reference = None
         self._reference_revision = None
         self._checked_bv = self._selected_job = self._selected_bv = ''
@@ -42,7 +40,6 @@ class QuickPreparationSources(QObject):
         owner.songs.changed.connect(self._check_local_lrc)
         self._recommendation = {}
         self._recommendation_request = None
-        self._recommendation_ready = None
         self._recommendation_cards = {}
         self._recommendation_probe_cache = {}
         self._pending_card_language = None
@@ -119,7 +116,7 @@ class QuickPreparationSources(QObject):
         return self._recommendation
 
     def _on_draft_changed_for_recommendation(self):
-        # Keep open 3-card picker live-synced if a card probe is active; otherwise clear stale single-plan cache.
+        # Keep open 3-card picker live-synced if a card probe is active; otherwise clear stale cache.
         if self._recommendation.get('cardsMode') and self.owner.route == 'processing':
             self._request_cards(self.draft.fields.get('language', 'zh'))
         else:
@@ -130,12 +127,10 @@ class QuickPreparationSources(QObject):
         self._recommendation_probe_cache = {}
         self._pending_card_language = None
         self._card_worker.cancel()
-        if self._recommendation or self._recommendation_request or self._recommendation_ready or self._recommendation_cards:
-            if self._recommendation_request is not None and self.worker.kind == 'preparation-recommendation':
-                self.worker.cancel()
+        if self._recommendation or self._recommendation_request or self._recommendation_cards:
             self._recommendation = {}
             self._recommendation_cards = {}
-            self._recommendation_request = self._recommendation_ready = None
+            self._recommendation_request = None
             self.recommendationChanged.emit()
 
     @Slot(str)
@@ -331,83 +326,6 @@ class QuickPreparationSources(QObject):
             'cards': cards_out,
         }
 
-    @Slot(str, str)
-    def recommendPreparation(self, language, priority):
-        if self.owner.workBusy or self.owner.route != 'processing':
-            return
-        self.clearRecommendation()
-        token, draft = object(), self.draft
-        self._recommendation_request = token
-        self._recommendation = {'busy': True}
-        self.recommendationChanged.emit()
-        preference = load_config(False).get('gpu_backend', 'auto')
-
-        def finish(result, error):
-            if token is not self._recommendation_request or draft is not self.draft:
-                return
-            self._recommendation_request = None
-            if error is not None:
-                self._recommendation = {'error': tr('暂时无法核对本机组件和硬件。')}
-            else:
-                resources, plan = result
-                self._recommendation = self._recommendation_view(draft, resources, plan)
-                if plan['can_apply']:
-                    self._recommendation_ready = (draft, plan['changes'])
-            self.recommendationChanged.emit()
-
-        self.worker.start('preparation-recommendation',
-                          lambda stop, _send: preparation_recommendation.probe_recommendation(
-                              draft, language, priority, preference, stop.is_set), finish)
-
-    def _recommendation_view(self, draft, resources, plan):
-        labels = {'language': '演唱语言', 'recognize_lyrics': '识别歌词', 'separator_model': '分离模型',
-                  'midi_device': '扒谱设备', 'separation_device': '分离设备', 'roformer_device': '分离设备'}
-        values = {'dual': 'Karaoke 2', 'duality': 'Mel-Band RoFormer 三轨',
-                  'duality_karaoke': '双段精修和声', 'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
-                  'cpu': 'CPU', 'dml': 'DirectML', 'cuda': 'CUDA', 'webgpu': 'WebGPU', False: '关闭',
-                  **{key: profile.label for key, profile in PROFILES.items()}}
-        # Show the changes against the effective execution configuration, including global preferences.
-        current = preparation.configured_hardware(draft, {'gpu_backend': resources.preference}).view
-        changes = [tr('{0}改为 {1}', tr(labels[name]), tr(values[value]))
-                   for name, value in plan['changes'].items() if value != current[name]]
-        alternate = dict(plan['alternative'])
-        if alternate:
-            alternate['title'] = tr(alternate['title'])
-            alternate['condition'] = tr(alternate['condition'])
-            alternate['device'] = values[alternate['device']]
-            if not alternate['installed']:
-                alternate['downloadLabel'] = tr('下载约 {0}，需预留 {1} 空间。',
-                                                format_size(alternate['download']), format_size(alternate['reserve']))
-        def capacity(value):
-            return tr('未知') if value is None else format_size(value)
-
-        separator = plan['separator']
-        name = {'builtin': 'Karaoke 2', 'duality': 'Mel-Band RoFormer 三轨',
-                'duality_kara2': 'Mel-Band RoFormer 三轨', 'duality_karaoke': '双段精修和声',
-                'roformer': 'BS-RoFormer', 'roformer_onnx': 'BS-RoFormer ONNX',
-                '': '使用导入的分轨'}[separator]
-        return {
-            'name': tr(name), 'changes': changes, 'reasons': [tr(reason) for reason in plan['reasons']],
-            'canApply': plan['can_apply'], 'missing': [tr(title) for title in plan['missing']],
-            'missingLyrics': [tr(title) for title in plan['missing_lyrics']], 'alternative': alternate,
-            'resources': tr('可用内存 {0} · 专用显存 {1} · 输出盘可用 {2} · 安装盘可用 {3}',
-                            capacity(resources.ram), capacity(resources.vram), capacity(resources.output_free),
-                            capacity(resources.install_free)),
-        }
-
-    @Slot(result=bool)
-    def applyRecommendation(self):
-        if self._recommendation_ready is None or self.owner.workBusy or self.owner.route != 'processing':
-            return False
-        draft, changes = self._recommendation_ready
-        if draft is not self.draft:
-            self.clearRecommendation()
-            return False
-        updated = preparation.apply_recommendation(draft, changes)
-        self.owner._update_draft(lambda: self.owner.state.set_draft(updated))
-        self.clearRecommendation()
-        return True
-
     def reusable_job(self):
         if self._selected_job:
             try:
@@ -420,20 +338,13 @@ class QuickPreparationSources(QObject):
     @Property('QVariantMap', notify=changed)
     def view(self):
         reference = self._reference
-        current_check = self._checked_draft_revision == self.draft.revision
-        issues = self._issues if current_check else []
-        check_state = ('checking' if self.worker.kind == 'preparation-source-check' else
-                       'unchecked' if not current_check else 'error' if self._check_error else
-                       'issues' if issues else 'passed')
         return {'busy': bool(self.worker.kind), 'songs': self._songs, 'downloads': self._downloads,
                 'preview': reference.display_text if reference else '',
                 'previewId': reference.origin.get('song_id', '') if reference else '',
                 'canApply': bool(reference and self._reference_revision == self._lyric_revision()),
                 'selectedDownload': Path(self.reusable_job()).name if self.reusable_job() else '',
                 'sourcePreview': self._source_preview,
-                'message': self._message, 'issues': issues, 'network': self._network,
-                'componentCheck': {'state': check_state, 'issues': issues,
-                                   'error': self._check_error if current_check else ''},
+                'message': self._message, 'network': self._network,
                 'networkLoaded': self._network_loaded, 'login': self._login}
 
     def _start(self, kind, label, work, accept):
@@ -515,36 +426,8 @@ class QuickPreparationSources(QObject):
         self.changed.emit()
         return True
 
-    @Slot()
-    def checkComponents(self):
-        if self.worker.kind:
-            return
-        draft = self.draft
-        self._checked_draft_revision = None
-        self._check_error = ''
-        self._issues = []
-        self._message = '正在检查所选组件…'
-
-        def finish(issues, error):
-            if self.draft.revision != draft.revision:
-                self._message = '准备选择已变化，请重新检查。'
-            else:
-                self._checked_draft_revision = draft.revision
-                if error is not None:
-                    self._check_error = self._message = str(error)[:1000] or type(error).__name__
-                else:
-                    self._issues = issues
-                    self._message = ('请处理当前选择的问题后继续。' if issues
-                                     else '当前所选的可选组件检查通过。')
-            self.changed.emit()
-
-        self.worker.start('preparation-source-check',
-                          lambda _stop, _send: preparation.selected_component_issues(draft), finish)
-
     def invalidate_component_check(self):
-        if self._checked_draft_revision is not None:
-            self._checked_draft_revision = None
-            self.changed.emit()
+        pass
 
     @Slot()
     def refreshDownloadSettings(self):

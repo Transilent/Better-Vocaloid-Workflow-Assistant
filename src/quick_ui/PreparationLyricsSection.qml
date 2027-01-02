@@ -45,7 +45,7 @@ PreparationControls.Group {
         title: page.t("歌词选项")
         helpText: page.t("填写参考歌词时按词对齐，留空则自动识别写入。")
         action: RowLayout {
-            implicitWidth: 360
+            implicitWidth: 390
             PreparationControls.Toggle {
                 theme: page.theme
                 helpText: page.t("根据参考歌词对齐，留空时自动识别。")
@@ -57,30 +57,54 @@ PreparationControls.Group {
             PreparationControls.Choice {
                 fieldLabel: page.t("歌词语言")
                 Layout.fillWidth: true
-                Layout.preferredWidth: 128
+                Layout.preferredWidth: 122
                 enabled: !page.locked && page.draft.recognize_lyrics
                 model: page.controller.preparationLanguages
                 currentIndex: page.indexOf(model, page.draft.language)
                 onActivated: page.set("language", currentValue)
             }
             PreparationControls.Choice {
-                fieldLabel: page.draft.language === "yue" ? page.t("粤语歌词格式") : page.t("中文歌词格式")
+                objectName: "preparationLyricMode"
+                fieldLabel: page.draft.language === "yue" ? page.t("粤语歌词格式")
+                    : page.draft.language === "ja" ? page.t("日语歌词格式")
+                    : page.t("中文歌词格式")
                 Layout.fillWidth: true
-                Layout.preferredWidth: 110
+                Layout.preferredWidth: 138
                 enabled: !page.locked && page.draft.recognize_lyrics
-                    && (page.draft.language === "zh" || page.draft.language === "yue")
+                    && (page.draft.language === "zh" || page.draft.language === "yue" || page.draft.language === "ja")
                 model: page.draft.language === "yue"
                     ? page.options(["汉字", "粤拼"], ["hanzi", "jyutping"])
-                    : page.options(["汉字", "拼音"], ["hanzi", "pinyin"])
+                    : page.draft.language === "ja"
+                        ? page.options(["罗马音（默认）", "假名（平假名）"], ["romaji", "kana"])
+                        : page.options(["汉字", "拼音"], ["hanzi", "pinyin"])
                 currentIndex: page.indexOf(
                     model,
-                    page.draft.language === "yue" ? page.draft.yue_lyric_mode : page.draft.zh_lyric_mode
+                    page.draft.language === "yue" ? page.draft.yue_lyric_mode
+                        : page.draft.language === "ja" ? (page.draft.ja_lyric_mode || "romaji")
+                        : page.draft.zh_lyric_mode
                 )
                 onActivated: page.set(
-                    page.draft.language === "yue" ? "yue_lyric_mode" : "zh_lyric_mode",
+                    page.draft.language === "yue" ? "yue_lyric_mode"
+                        : page.draft.language === "ja" ? "ja_lyric_mode"
+                        : "zh_lyric_mode",
                     currentValue
                 )
             }
+        }
+    }
+    PreparationControls.Setting {
+        objectName: "preparationUstxJaKanaHint"
+        visible: page.projectMode && !!page.draft.recognize_lyrics
+            && page.draft.language === "ja"
+            && (page.draft.ja_lyric_mode || "romaji") === "romaji"
+            && (page.draft.project_formats || []).indexOf("ustx") >= 0
+        title: page.t("OpenUtau 日语声库建议使用假名（平假名）")
+        helpText: page.t("多数 OpenUtau 日语声库需平假名歌词；罗马音配合默认音素器会显示正常但渲染静音。")
+        action: PreparationControls.Action {
+            objectName: "preparationSwitchJaKanaButton"
+            enabled: !page.locked
+            text: page.t("切换为假名")
+            onClicked: page.set("ja_lyric_mode", "kana")
         }
     }
     PreparationControls.Setting {
