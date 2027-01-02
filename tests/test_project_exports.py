@@ -682,18 +682,19 @@ class ProjectExportsTests(unittest.TestCase):
             assert sum(n['lyrics'] == 'br' for n in read_source(source).data['tracks'][0]['mainGroup']['notes']) == 2
             export_job(job, {**request, 'dynamics_strength': .8})
 
-            # Existing written curves remain readable when the immutable baseline is
-            # missing. Reference edits must stop before they can reuse those curves.
+            # Wave T1 (A3): When the prepared clean base is missing or the source was
+            # edited externally, Reference Mode must NOT trap the user in
+            # PREPARED_BASE_UNAVAILABLE — it overwrites only the requested expression
+            # channels directly on the current snapshot while preserving external
+            # track metadata (e.g. singer database) and notes.
             remap_source = read_source(source)
             base.unlink()
             unavailable = job / 'exports/no-base.svp'
-            try:
-                tuning_workflow.export_current_project(source, remap_source.sha256, options, unavailable, amounts, job=job)
-            except ValueError as error:
-                assert str(error) == tuning_workflow.PREPARED_BASE_UNAVAILABLE
-            else:
-                raise AssertionError('Prepared expression was remapped without its verified clean base')
-            assert not unavailable.exists()
+            tuning_workflow.export_current_project(source, remap_source.sha256, options, unavailable, amounts, job=job)
+            assert unavailable.is_file()
+            remapped_doc = project_data(unavailable)
+            assert remapped_doc['tracks'][0]['mainGroup']['parameters']['loudness']['points']
+            unavailable.unlink()
             base.write_bytes(earlier_base_bytes)
 
             notes_result = export_job(job, {**request, 'project_formats': ['ustx'], 'expression_tier': 'notes_only'})

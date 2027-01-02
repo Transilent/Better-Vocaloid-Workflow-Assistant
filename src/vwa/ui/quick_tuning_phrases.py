@@ -852,33 +852,49 @@ class PhraseDirectory(QObject):
         if host == 'folder':
             self._open(host, Path(owner.lastExportPath or owner._display_source))
             return
-        # Hand off a fresh verified copy, even when an older export exists.
-        from uuid import uuid4
-        source = Path(owner._display_source)
-        path = source.with_name(f'{source.stem}-VWA-{uuid4().hex[:8]}{source.suffix}')
-        owner.exportStudioProject(QUrl.fromLocalFile(str(path)), after_export=lambda target: self._open(host, target))
+        source = Path(owner._display_source or owner.project.project['path']).resolve()
+        if owner._has_unsaved_local_edits():
+            owner.saveStudioProjectInPlace(after_save=lambda target: self._open(host, target))
+            return
+        self._open(host, source)
 
     def _open(self, host, source):
         owner = self.tuning
 
         def work(stop, send):
+            from vwa.app.vwa_io import replace_file
             from vwa.formats.project_convert_service import convert_project_file
+            from vwa.state.project_state import song_writes
+            from vwa.tuning import tuning_workflow as workflow
+
+            source_path = Path(source).resolve()
             if host == 'folder':
-                return source.parent
+                return source_path.parent
             if host == 'tlpx':
                 from vwa.formats import tunelab_bridge
-                from uuid import uuid4
-                path = tunelab_bridge.ensure_tlpx_project(source, source.with_name(f'{source.stem}-{uuid4().hex[:6]}.tlpx'))
+                target = source_path.with_name(f'{source_path.stem}.tlpx')
+                if target.is_file() and target.resolve() != source_path:
+                    workflow._backup_project_inplace(target)
+                with song_writes.writing(target):
+                    path = tunelab_bridge.ensure_tlpx_project(source_path, target)
                 from vwa.app.common import load_config
                 configured = str(load_config(False).get('tunelab_executable') or '')
                 result = tunelab_bridge.open_project(path, configured_path=configured)
                 if result.get('message'):
                     raise ValueError(result['message'])
                 return None
-            if source.suffix.lower() == '.' + host:
-                return source
-            receipt = convert_project_file(source, host, source.parent, cancel=stop.is_set)
-            return Path(receipt['outputs'][0]['path'])
+            if source_path.suffix.lower() == '.' + host:
+                return source_path
+            target = source_path.with_name(f'{source_path.stem}.{host}')
+            receipt = convert_project_file(source_path, host, source_path.parent, cancel=stop.is_set)
+            produced = Path(receipt['outputs'][0]['path']).resolve()
+            if produced != target.resolve():
+                if target.is_file():
+                    workflow._backup_project_inplace(target)
+                with song_writes.writing(target):
+                    replace_file(produced, target)
+                return target
+            return produced
 
         def finish(path):
             owner.state = 'ready'

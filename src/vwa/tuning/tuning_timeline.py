@@ -795,6 +795,90 @@ def normalize_timeline_draft(input_sha256, data):
     return result
 
 
+def rebind_draft_for_project(project, data):
+    """Carry over compatible style regions, options, and studio amounts after an external SHA change."""
+    if (not isinstance(data, dict) or data.get('schema_version') != 2
+            or not hasattr(project, 'region') or not hasattr(project, 'editable')):
+        return None
+    editable_ids = set(project.editable)
+    by_track_index = {row['index']: key for key, row in project.tracks.items() if key in editable_ids}
+    rebound_regions = []
+    for row in data.get('regions') or ():
+        if not isinstance(row, dict) or not isinstance(row.get('recipe'), dict):
+            continue
+        recipe = row['recipe']
+        track_id = row.get('track_id')
+        if track_id not in editable_ids:
+            track_id = by_track_index.get(recipe.get('track_index'))
+        if not track_id or track_id not in editable_ids:
+            continue
+        start, end = recipe.get('start'), recipe.get('end')
+        if not (_finite_number(start) and _finite_number(end)) or float(end) <= float(start):
+            continue
+        lo = max(project.minimum, float(start))
+        hi = min(project.maximum, float(end))
+        if hi <= lo:
+            continue
+        brush = {key: deepcopy(value) for key, value in recipe.items()
+                 if key not in ('start', 'end', 'track_index')}
+        try:
+            candidate = project.region(track_id, lo, hi, brush, identity=row.get('id'))
+            if candidate is None:
+                continue
+            rebound_regions = project.overlay_regions(rebound_regions, [candidate])
+        except (ValueError, KeyError, TypeError):
+            continue
+    kept_ids = {row['id'] for row in rebound_regions}
+
+    raw_options = data.get('options') if isinstance(data.get('options'), dict) else {}
+    cleaned_options = {
+        key: deepcopy(value) for key, value in raw_options.items()
+        if key not in EDITOR_OPTION_KEYS and key != 'style_regions'
+    }
+    if isinstance(cleaned_options.get('track_indices'), list):
+        filtered_indices = [idx for idx in cleaned_options['track_indices'] if idx in by_track_index]
+        cleaned_options['track_indices'] = filtered_indices or None
+    if isinstance(cleaned_options.get('reference_sources'), list):
+        cleaned_options['reference_sources'] = [
+            row for row in cleaned_options['reference_sources']
+            if isinstance(row, dict) and row.get('track_index') in by_track_index
+        ]
+    try:
+        normalized_options = draft_options(cleaned_options)
+    except (ValueError, TypeError, KeyError):
+        normalized_options = draft_options({})
+
+    candidate_doc = {
+        'schema_version': 2,
+        'input_sha256': project.sha256,
+        'regions': rebound_regions,
+        'options': normalized_options,
+        'preset': None,
+        'confirmed': bool(data.get('confirmed', False)),
+    }
+    studio = data.get('studio')
+    if isinstance(studio, dict):
+        amounts = studio.get('amounts')
+        if isinstance(amounts, dict):
+            valid_amounts = {}
+            for channel in ('loudness', 'tension', 'breathiness', 'voicing'):
+                val = amounts.get(channel)
+                if _finite_number(val):
+                    valid_amounts[channel] = max(0.0, min(1.0, float(val)))
+            if {'loudness', 'tension', 'breathiness'} <= valid_amounts.keys():
+                muted = studio.get('muted_regions') or ()
+                candidate_doc['studio'] = {
+                    'amounts': valid_amounts,
+                    'muted_regions': sorted(kept_ids.intersection(k for k in muted if isinstance(k, str))),
+                }
+    try:
+        normalized = normalize_timeline_draft(project.sha256, candidate_doc)
+        project.verify_regions(normalized['regions'])
+        return normalized
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
 class TuningState:
     """Keep song drafts with their song and independent drafts in recovery."""
 
@@ -809,6 +893,46 @@ class TuningState:
         identity = hashlib.sha256(str(Path(source).resolve()).casefold().encode()).hexdigest()[:24]
         return self.root / 'cache/recovery/tuning' / identity
 
+    @staticmethod
+    def _same_path(first, second):
+        if not first or not second:
+            return False
+        try:
+            return str(Path(first).resolve()).casefold() == str(Path(second).resolve()).casefold()
+        except OSError:
+            return False
+
+    def _read_recovery_fallback(self, project, source):
+        from vwa.tuning.preset_documents import read_regular_bytes
+
+        rec_dir = self._recovery_dir(source)
+        if not rec_dir.is_dir():
+            return None
+        candidates = []
+        latest = rec_dir / 'latest.json'
+        if latest.is_file():
+            candidates.append(latest)
+        try:
+            others = [
+                p for p in rec_dir.iterdir()
+                if p.is_file() and p.suffix == '.json' and p.name != 'latest.json'
+            ]
+            others.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
+            candidates.extend(others[:3])
+        except OSError:
+            pass
+        for candidate in candidates:
+            try:
+                raw = read_regular_bytes(candidate, limit=1024**2)
+                doc = json.loads(raw.decode('utf-8-sig'))
+            except (OSError, ValueError):
+                continue
+            rebound = rebind_draft_for_project(project, doc)
+            if rebound is not None:
+                return {'exists': True, 'data': rebound, 'revision': digest(rebound),
+                        'path': str(candidate), 'migrated_from_sha': doc.get('input_sha256')}
+        return None
+
     def read(self, project, job='', *, source=None):
         identity = project.sha256
         source = source or project.project['path']
@@ -819,14 +943,31 @@ class TuningState:
                 return cached
             song = song_directory(source, self._jobs_dir())
         path = song / PROJECT_FILE
+        song_editor_fallback = None
         if path.is_file():
             tuning = resolve_paths(song, read_project(song)['tuning'])
             data = tuning.get('editor')
             if data and data.get('input_sha256') == identity:
                 return {'exists': True, 'data': normalize_timeline_draft(identity, data),
                         'revision': digest(data), 'path': str(path)}
-        return read_tuning_edits(self.root / 'cache/style-region-drafts/v2', identity,
-                                 normalize=normalize_timeline_draft)
+            if (isinstance(data, dict) and data.get('schema_version') == 2
+                    and self._same_path(tuning.get('active_project_path'), source)):
+                song_editor_fallback = (data, path)
+        v2 = read_tuning_edits(self.root / 'cache/style-region-drafts/v2', identity,
+                               normalize=normalize_timeline_draft)
+        if v2['exists']:
+            return v2
+        # Cross-SHA carry-over: keep compatible style regions & studio amounts after external edits.
+        if song_editor_fallback is not None:
+            raw_data, doc_path = song_editor_fallback
+            rebound = rebind_draft_for_project(project, raw_data)
+            if rebound is not None:
+                return {'exists': True, 'data': rebound, 'revision': digest(rebound),
+                        'path': str(doc_path), 'migrated_from_sha': raw_data.get('input_sha256')}
+        recovered = self._read_recovery_fallback(project, source)
+        if recovered is not None:
+            return recovered
+        return v2
 
     def legacy(self, identity):
         return read_tuning_edits(self.root / 'cache/style-region-drafts', identity)
@@ -836,8 +977,10 @@ class TuningState:
         song = existing_song_directory(source, job=job)
         data = normalize_timeline_draft(project.sha256, data)
         if song is None:
-            path = self._recovery_dir(source) / (_require_sha256(project.sha256) + '.json')
+            rec_dir = self._recovery_dir(source)
+            path = rec_dir / (_require_sha256(project.sha256) + '.json')
             atomic_json(path, data)
+            atomic_json(rec_dir / 'latest.json', data)
             return self.read(project, source=source)
         options = data['options']
         refs = options.get('reference_sources', [])

@@ -114,6 +114,15 @@ Rectangle {
             }
         }
         DawControls.Button {
+            objectName: "tuningSave"
+            visible: page.hasProject && !page.reviewOpen
+            enabled: page.hasProject && !page.view.busy
+            leadingGlyph: "save"
+            text: page.t("保存")
+            helpText: page.withKey("保存当前工程（自动备份原文件）", "tuning_save", ["Ctrl+S"])
+            onClicked: page.controller.saveStudioProjectInPlace()
+        }
+        DawControls.Button {
             objectName: "tuningExport"
             visible: page.hasProject && !page.reviewOpen
             enabled: page.hasProject && !page.view.busy

@@ -282,6 +282,7 @@ Rectangle {
     }
 
     Shortcut { sequences: page.shortcut("tuning_open", ["Ctrl+O"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible; onActivated: projectPicker.open() }
+    Shortcut { sequences: page.shortcut("tuning_save", ["Ctrl+S"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject && !page.view.busy; onActivated: page.controller.saveStudioProjectInPlace() }
     Shortcut { sequences: page.shortcut("tuning_export", ["Ctrl+E"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject && !page.view.busy; onActivated: page.exportProject() }
     Shortcut { sequences: page.shortcut("tuning_lyrics", ["Ctrl+L"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject; onActivated: { page.workspaceTab = 0; page.controller.setReviewPanelOpen(false); lyrics.open() } }
     Shortcut { sequences: page.shortcut("tuning_find", ["Ctrl+F"]); enabled: !VwaTheme.hasActiveModal && !VwaTheme.hasActiveOverlay && page.visible && page.hasProject; onActivated: page.search() }

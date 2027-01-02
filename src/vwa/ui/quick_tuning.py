@@ -245,6 +245,10 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._editor_retry.setSingleShot(True)
         self._editor_retry.setInterval(75)
         self._editor_retry.timeout.connect(lambda: self._editor_saved(''))
+        self._editor_debounce = QTimer(self)
+        self._editor_debounce.setSingleShot(True)
+        self._editor_debounce.setInterval(150)
+        self._editor_debounce.timeout.connect(self._handle_external_editor_change)
         from vwa.ui.quick_work import WorkerLane
 
         self._curve_worker = WorkerLane(self, 'tuning-curves', needs_scipy=True)
@@ -1353,10 +1357,6 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
                                              **self._prepared_reference.get('options', {})})
             self._portable_preferences_imported = False
         self._studio_reference, self._studio_notice = '', ''
-        if self._prepared_reference.get('applied') and self._prepared_reference.get('base_verified') is False:
-            if self._options.get('expression_mode') == 'reference':
-                self._options = engine.settings({**self._options, 'expression_mode': 'preserve', 'reference_sources': []})
-            self._studio_notice = tr('检测到原工程已在外部编辑或准备底稿不可核验，导出时将自动保留当前工程已有唱腔。')
         self._reference_points = []
         self._studio_plot, self._studio_expression = {}, {}
         self._visual_note_cache.clear()
@@ -1904,6 +1904,7 @@ class QuickTuning(QuickTuningStudioMixin, QuickTuningReviewMixin, QuickTuningEdi
         self._viewport_settle.stop()
         self._selection_notify.stop()
         self._editor_retry.stop()
+        self._editor_debounce.stop()
         self._curve_timer.stop()
         self._reclaim_unwritten_draft()
         if self._flush_draft():

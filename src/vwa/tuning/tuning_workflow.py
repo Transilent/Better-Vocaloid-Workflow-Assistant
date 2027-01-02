@@ -21,6 +21,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -313,7 +314,7 @@ def _reference_base(handoff, options, sha256):
         return None, {}
     base = handoff['base']
     if not base or handoff['source_sha256'] != sha256 or not _isfile(base[0]) or file_hash(base[0]) != base[1]:
-        raise ValueError(PREPARED_BASE_UNAVAILABLE)
+        return None, {}
     return base, applied
 
 
@@ -323,11 +324,124 @@ def _reference_inputs(snapshot, options, handoff, for_score_edits):
     edited_pitch = _prepared_edited_pitch(handoff, options, for_score_edits=for_score_edits, snapshot=snapshot)
     if not base and not pitch and not edited_pitch:
         return None, applied, pitch, edited_pitch
-    baseline = base or handoff['base']
-    clean = read_source(baseline[0])
-    if clean.sha256 != baseline[1] or snapshot.sha256 != handoff['source_sha256']:
-        raise ValueError(PREPARED_BASE_UNAVAILABLE)
+    baseline = base or handoff.get('base')
+    if not baseline or snapshot.sha256 != handoff.get('source_sha256'):
+        return None, {}, {}, set()
+    try:
+        clean = read_source(baseline[0])
+    except (OSError, ValueError):
+        return None, {}, {}, set()
+    if clean.sha256 != baseline[1]:
+        return None, {}, {}, set()
     return clean, applied, pitch, edited_pitch
+
+
+def _requested_native_reference_channels(format, options):
+    channels = set()
+    if format == 'ustx':
+        if options.get('reference_dynamics'):
+            channels.update(('dyn', 'ene'))
+        if options.get('reference_tension'):
+            channels.add('tenc')
+        if options.get('reference_breathiness'):
+            channels.add('brec')
+        if options.get('reference_voicing'):
+            channels.add('voic')
+        if options.get('reference_phoneme_timing'):
+            channels.add('velc')
+    elif format in ('vpr', 'vprx'):
+        if options.get('reference_dynamics'):
+            channels.update(('DYN', 'dynamics'))
+        if options.get('reference_breathiness'):
+            channels.update(('BRE', 'breathiness'))
+    elif format == 'vsqx':
+        if options.get('reference_dynamics'):
+            channels.add('dynamics')
+        if options.get('reference_breathiness'):
+            channels.add('breathiness')
+    elif format == 'acep':
+        if options.get('reference_dynamics'):
+            channels.add('energy')
+        if options.get('reference_tension'):
+            channels.add('tension')
+        if options.get('reference_breathiness'):
+            channels.add('breathiness')
+        if options.get('reference_falsetto'):
+            channels.add('falsetto')
+    return channels
+
+
+def _clear_requested_native_channels(snapshot, options):
+    """Clear only the requested reference channels so additive native writers overwrite cleanly."""
+    if options.get('expression_mode') != 'reference' or options.get('dynamics_strength', .6) <= 0:
+        return snapshot
+    fmt = snapshot.format
+    if fmt not in ('ustx', 'vpr', 'vprx', 'vsqx', 'acep'):
+        return snapshot
+    requested = _requested_native_reference_channels(fmt, options)
+    if not requested:
+        return snapshot
+    indices = options.get('track_indices')
+    if indices is None:
+        indices = [row['track_index'] for row in options.get('reference_sources', ())]
+    selected = set(indices)
+    if not selected:
+        return snapshot
+    if fmt == 'vsqx':
+        from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
+        _, layout = score_layout(snapshot.data, fmt)
+        original = layout.sequence
+        updated = copy.deepcopy(original)
+        changed = False
+        for index in sorted(selected):
+            if not 0 <= index < len(updated.get('tracks', [])):
+                continue
+            for part in updated['tracks'][index].get('parts', ()):
+                controllers = part.get('controllers') or []
+                kept = [row for row in controllers if row.get('name') not in requested]
+                if len(kept) != len(controllers):
+                    part['controllers'] = kept
+                    changed = True
+        if not changed:
+            return snapshot
+        output = merge_sequence(snapshot.data, original, updated, remove_missing_controls=True)
+        verify_sequence(output, updated)
+        return replace(snapshot, data=output)
+    output = copy.deepcopy(snapshot.data) if fmt == 'ustx' else copy_project_data(snapshot.data)
+    changed = False
+    if fmt == 'ustx':
+        for part in output.get('voice_parts', ()):
+            if part.get('track_no') not in selected:
+                continue
+            curves = part.get('curves')
+            if isinstance(curves, list):
+                kept = [row for row in curves if not (isinstance(row, dict) and row.get('abbr') in requested)]
+                if len(kept) != len(curves):
+                    part['curves'] = kept
+                    changed = True
+    elif fmt in ('vpr', 'vprx'):
+        for index in sorted(selected):
+            if not 0 <= index < len(output.get('tracks', [])):
+                continue
+            for part in output['tracks'][index].get('parts', ()):
+                controllers = part.get('controllers')
+                if isinstance(controllers, list):
+                    kept = [row for row in controllers if not (isinstance(row, dict) and row.get('name') in requested)]
+                    if len(kept) != len(controllers):
+                        part['controllers'] = kept
+                        changed = True
+    elif fmt == 'acep':
+        for index in sorted(selected):
+            if not 0 <= index < len(output.get('tracks', [])):
+                continue
+            for part in output['tracks'][index].get('patterns', ()):
+                params = part.get('parameters')
+                if isinstance(params, dict):
+                    for name in list(requested):
+                        if name in params:
+                            params.pop(name, None)
+                            changed = True
+    return replace(snapshot, data=output) if changed else snapshot
 
 
 def reference_score_geometry(snapshot, options, handoff):
@@ -346,6 +460,8 @@ def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
     """Restore the generated expression channels while preserving measured pitch and score identity."""
     clean, applied, pitch, edited_pitch = _reference_inputs(snapshot, options, handoff, for_score_edits)
     if clean is None:
+        if not for_score_edits and handoff and handoff.get('applied'):
+            return _clear_requested_native_channels(snapshot, options or {})
         return snapshot
     if snapshot.format == 'vsqx':
         from vwa.formats.vsqx_adapter import merge_sequence, verify_sequence
@@ -397,8 +513,8 @@ def reference_snapshot(snapshot, options, handoff, *, for_score_edits=False):
 
 def _prepared_pitch_inputs(handoff, options):
     base = handoff.get('base') if handoff else None
-    if (not base or base[0].suffix != '.svp' or options.get('expression_mode') != 'reference'
-            or options.get('note_edits')):
+    if (not base or not handoff.get('base_verified') or base[0].suffix != '.svp'
+            or options.get('expression_mode') != 'reference' or options.get('note_edits')):
         return {}
     if options.get('stabilize_pitch_intonation', True) == handoff.get('options', {}).get('stabilize_pitch_intonation', True):
         return {}
@@ -647,23 +763,26 @@ def _run_dependencies(options,binding,format='svp', *, handoff=None, input_sha25
     rebound = _prepared_edited_pitch(handoff, options, snapshot=score_snapshot)
     if _geometry_edits(options.get('note_edits')) and (options['expression_mode'] == 'reference' or rebound):
         if rebound:
-            path, expected = handoff['base']
-            if file_hash(path) != expected:
-                raise ValueError(PREPARED_BASE_UNAVAILABLE)
-            result['reference_pitch_base'] = expected
-        measured = {}
-        sources = (options['reference_sources'] if options['expression_mode'] == 'reference'
-                   else [handoff['sources'][index] for index in sorted(rebound)])
-        for reference in sources:
-            measure = reference_pitch_measure(reference, handoff or {}, cancel)
-            sha = getattr(measure, 'source_sha256', None)
-            if sha is None:
-                fingerprint = hashlib.sha256(measure.midi_pitch.tobytes())
-                fingerprint.update(measure.voiced_mask.tobytes())
-                fingerprint.update(str(measure.time_step_seconds).encode())
-                sha = fingerprint.hexdigest()
-            measured[str(reference['track_index'])] = sha
-        result['reference_pitch'] = measured
+            base = handoff.get('base') if handoff else None
+            if (base and _isfile(base[0]) and file_hash(base[0]) == base[1]
+                    and input_sha256 == handoff.get('source_sha256')):
+                result['reference_pitch_base'] = base[1]
+            else:
+                rebound = set()
+        if options['expression_mode'] == 'reference' or rebound:
+            measured = {}
+            sources = (options['reference_sources'] if options['expression_mode'] == 'reference'
+                       else [handoff['sources'][index] for index in sorted(rebound)])
+            for reference in sources:
+                measure = reference_pitch_measure(reference, handoff or {}, cancel)
+                sha = getattr(measure, 'source_sha256', None)
+                if sha is None:
+                    fingerprint = hashlib.sha256(measure.midi_pitch.tobytes())
+                    fingerprint.update(measure.voiced_mask.tobytes())
+                    fingerprint.update(str(measure.time_step_seconds).encode())
+                    sha = fingerprint.hexdigest()
+                measured[str(reference['track_index'])] = sha
+            result['reference_pitch'] = measured
     if binding is not None:result['preset']=preset_dependency(binding)
     return result
 
@@ -1404,15 +1523,76 @@ def paint_studio_expression(data, format, gestures, *, receipts=None):
     return result
 
 
+_BACKUP_STAMP_RE = re.compile(r'^\d{8}-\d{6}(?:-\d+)?(?:-\d+)?$')
+
+
+def _backup_project_inplace(source, max_backups=10):
+    """Create a rolling backup under `.vwa-backups/` before an in-place overwrite."""
+    from vwa.app.vwa_io import replace_file
+
+    source = Path(source).resolve()
+    if not _isfile(source):
+        return None
+    backup_dir = source.parent / '.vwa-backups'
+    Path(native_path(backup_dir)).mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    backup = backup_dir / f'{source.stem}-{stamp}{source.suffix}'
+    counter = 1
+    while _exists(backup):
+        backup = backup_dir / f'{source.stem}-{stamp}-{counter}{source.suffix}'
+        counter += 1
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=native_path(backup_dir), prefix='.vwa-bak-',
+                                          suffix='.pending', delete=False) as stream:
+            pending = Path(stream.name)
+            with Path(native_path(source)).open('rb') as reader:
+                shutil.copyfileobj(reader, stream, length=1024**2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        replace_file(pending, backup)
+        pending = None
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+    if max_backups is not None and max_backups >= 1:
+        prefix = f'{source.stem}-'
+        suffix = source.suffix
+        matching = []
+        try:
+            for candidate in Path(native_path(backup_dir)).iterdir():
+                name = candidate.name
+                if not candidate.is_file() or not name.startswith(prefix) or not name.endswith(suffix):
+                    continue
+                middle = name[len(prefix):len(name) - len(suffix) if suffix else len(name)]
+                if _BACKUP_STAMP_RE.fullmatch(middle):
+                    try:
+                        mtime_ns = candidate.stat().st_mtime_ns
+                    except OSError:
+                        mtime_ns = 0
+                    matching.append((mtime_ns, name, candidate))
+        except OSError:
+            matching = []
+        matching.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        for _, _, stale in matching[max_backups:]:
+            try:
+                stale.unlink(missing_ok=True)
+            except OSError:
+                pass
+    return str(backup)
+
+
 def export_current_project(source, expected_sha, options, destination, amounts, *, expression_gestures=(), job=None, receipts=None,
-                           cancel=lambda: None, progress=lambda _text: None, analysis_report=None):
-    """Write current edits directly to a verified native project copy."""
+                           cancel=lambda: None, progress=lambda _text: None, analysis_report=None,
+                           allow_inplace=False, max_backups=10):
+    """Write current edits directly to a verified native project copy (or in-place with rolling backup)."""
     source, destination = Path(source).resolve(), Path(destination).absolute()
     snapshot = read_source(source)
     if snapshot.sha256 != expected_sha:
         raise ValueError('原工程已更改，请刷新同步。')
     format = snapshot.format
-    if project_format(destination) != format or destination.resolve() == source:
+    inplace = destination.resolve() == source
+    if project_format(destination) != format or (inplace and not allow_inplace):
         raise ValueError('请选择同格式的新工程文件名。')
     if format == 'acep' and destination.parent.resolve() != source.parent:
         raise ValueError('请把新工程保存在原工程同一目录，以保留音频引用。')
@@ -1429,10 +1609,14 @@ def export_current_project(source, expected_sha, options, destination, amounts, 
         analysis_report.update(report)
     output = blend_studio_expression(score_base[0], output, format, studio_blend_amounts(options, amounts))
     output = paint_studio_expression(output, format, expression_gestures, receipts=receipts)
-    return export_processed_project(snapshot, output, destination, cancel=cancel)
+    return export_processed_project(
+        snapshot, output, destination, cancel=cancel,
+        backup_inplace=inplace and allow_inplace, max_backups=max_backups,
+    )
 
 
-def export_processed_project(snapshot, output, destination, *, cancel=lambda: None, relocate_media=True):
+def export_processed_project(snapshot, output, destination, *, cancel=lambda: None, relocate_media=True,
+                             backup_inplace=False, max_backups=10):
     """Publish an already processed native document with the same readback checks."""
     source, format, expected_sha = snapshot.path, snapshot.format, snapshot.sha256
     if relocate_media and destination.parent.resolve() != source.parent:
@@ -1452,7 +1636,10 @@ def export_processed_project(snapshot, output, destination, *, cancel=lambda: No
         cancel()
         if file_hash(source) != expected_sha:
             raise ValueError('导出时检测到原工程改动，请刷新后重试。')
+        if backup_inplace and destination.resolve() == source.resolve():
+            _backup_project_inplace(source, max_backups=max_backups)
         _publish_file(pending, destination, overwrite=True)
+        pending = None
         return str(destination)
     finally:
         if pending is not None:

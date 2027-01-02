@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import subprocess
 from threading import Lock
+import time
 from typing import Any
 
 from vwa.app.common import app_path, file_hash, load_config, native_path
@@ -234,7 +235,10 @@ def read_project(path, format=None):
     return read_source(path).data
 
 
-def _read_stable_source(path, format, stamp, stop_check):
+_READ_RETRY_DELAYS = (0.08, 0.16, 0.32)
+
+
+def _read_stable_attempt(path, format, stamp, stop_check):
     size = stamp[1]
     if format in ('vpr', 'vprx'):
         limit = style_adapter(format).MAX_FILE_BYTES
@@ -258,6 +262,34 @@ def _read_stable_source(path, format, stamp, stop_check):
     return sha, data
 
 
+def _read_stable_source_with_stamp(path, format, stamp, stop_check):
+    current_stamp = stamp
+    last_exc = None
+    for attempt in range(len(_READ_RETRY_DELAYS) + 1):
+        if stop_check is not None and stop_check():
+            raise InterruptedError(str(path))
+        try:
+            if attempt > 0:
+                current_stamp = _source_stamp(_stat(path))
+            sha, data = _read_stable_attempt(path, format, current_stamp, stop_check)
+            return sha, data, current_stamp
+        except InterruptedError:
+            raise
+        except (PermissionError, FileNotFoundError, ValueError) as exc:
+            if isinstance(exc, ValueError) and '超过' in str(exc):
+                raise
+            last_exc = exc
+            if attempt >= len(_READ_RETRY_DELAYS):
+                raise
+            time.sleep(_READ_RETRY_DELAYS[attempt])
+    raise last_exc
+
+
+def _read_stable_source(path, format, stamp, stop_check):
+    sha, data, _ = _read_stable_source_with_stamp(path, format, stamp, stop_check)
+    return sha, data
+
+
 def read_source(path, *, stop_check=None):
     """Read a stable project view and give each caller its own mutable payload."""
     path = Path(path).resolve()
@@ -277,33 +309,36 @@ def read_source(path, *, stop_check=None):
             leader = future is None
             if leader:
                 future = _source_pending[pending_key] = Future()
+    final_stamp = stamp
     if leader:
         try:
             # A caller's cancellation must not poison an uncancelled waiter.
-            result = _read_stable_source(path, format, stamp, stop_check)
+            sha, data, final_stamp = _read_stable_source_with_stamp(path, format, stamp, stop_check)
+            result = (sha, data)
         except BaseException as exc:
             with _source_lock:
                 if _source_pending.get(pending_key) is future:
                     _source_pending.pop(pending_key)
             future.set_exception(exc)
             raise
+        final_key = (str(path), *final_stamp[:2])
         with _source_lock:
             if _source_pending.get(pending_key) is future:
                 _source_pending.pop(pending_key)
                 for previous in tuple(_source_cache):
-                    if previous != key and previous[0] == key[0]:
+                    if previous != final_key and previous[0] == final_key[0]:
                         del _source_cache[previous]
-                _source_cache[key] = stamp, result
-                _source_cache.move_to_end(key)
+                _source_cache[final_key] = final_stamp, result
+                _source_cache.move_to_end(final_key)
                 if len(_source_cache) > _SOURCE_CACHE_SIZE:
                     _source_cache.popitem(last=False)
-        future.set_result(result)
+        future.set_result((result, final_stamp))
     elif future is not None:
         while True:
             if stop_check is not None and stop_check():
                 raise InterruptedError(str(path))
             try:
-                result = future.result(timeout=.1 if stop_check is not None else None)
+                result, final_stamp = future.result(timeout=.1 if stop_check is not None else None)
                 break
             except TimeoutError:
                 continue
@@ -319,7 +354,7 @@ def read_source(path, *, stop_check=None):
         raise InterruptedError(str(path))
     sha, data = result
     cloned = copy_project_data(data) if format in ('svp', 'vsqx', 'vpr', 'vprx', 'acep', 'ufdata') else copy.deepcopy(data)
-    return SourceSnapshot(path, format, sha, stamp[1], cloned)
+    return SourceSnapshot(path, format, sha, final_stamp[1], cloned)
 
 
 def score_project(data, format, *, source_path=None) -> ScoreProject:

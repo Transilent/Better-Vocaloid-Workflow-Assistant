@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from time import monotonic
 from PySide6.QtCore import QTimer, QUrl, Slot
+from vwa.app.common import file_hash
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 from vwa.tuning import style_catalog
@@ -13,7 +14,9 @@ from vwa.tuning.preset_documents import freeze_recipe
 from vwa.tuning import tuning_engine as engine
 from vwa.tuning.tuning_execution import editor_options
 from vwa.tuning.tuning_timeline import (
+    ProjectNotes,
     read_json_file as _read_json_file,
+    rebind_draft_for_project,
     stop_check as _stop_check,
 )
 from vwa.tuning import tuning_workflow as workflow
@@ -369,6 +372,8 @@ class QuickTuningStudioMixin:
 
     def _watch_editor(self):
         self._editor_retry.stop()
+        if hasattr(self, '_editor_debounce'):
+            self._editor_debounce.stop()
         for path in self._editor_watch.files() + self._editor_watch.directories():
             self._editor_watch.removePath(path)
         if not self._display_source or not Path(self._display_source).is_file():
@@ -378,8 +383,15 @@ class QuickTuningStudioMixin:
         self._editor_stamp = song_writes.stamp(source)
         self._editor_watch.addPaths([str(source), str(source.parent)])
 
+    def _has_unsaved_local_edits(self):
+        return bool(
+            (self.project and self.project.has_score_changes)
+            or self._expression_gestures
+            or self._dirty
+        )
+
     def _editor_saved(self, path):
-        if not self._display_source:
+        if not self._display_source or getattr(self, '_closed', False):
             return
         source = Path(self._display_source)
         stamp = song_writes.stamp(source)
@@ -392,7 +404,45 @@ class QuickTuningStudioMixin:
             self._editor_retry.start()
         elif internal:
             self._editor_stamp = stamp
-        elif not self._external_changed:
+        else:
+            self._editor_debounce.start()
+
+    def _handle_external_editor_change(self):
+        if not self._display_source or getattr(self, '_closed', False):
+            return
+        source = Path(self._display_source)
+        stamp = song_writes.stamp(source)
+        if stamp is None or stamp == self._editor_stamp:
+            return
+        internal = song_writes.internal_change(source, stamp)
+        if internal is None:
+            self._editor_retry.start()
+            return
+        if internal:
+            self._editor_stamp = stamp
+            return
+        if (self.project and not self.worker.kind and not self._editing_blocked
+                and not self._has_unsaved_local_edits()):
+            prev_left, prev_span, prev_active = self._left, self._span, self._active
+
+            def _after_auto_reload():
+                if self.project:
+                    if prev_active in self.project.tracks:
+                        self._active = prev_active
+                    span = min(prev_span, max(1.0, self.project.maximum - self.project.minimum))
+                    upper = max(self.project.minimum, self.project.maximum - span)
+                    self._left = max(self.project.minimum, min(upper, prev_left))
+                    self._span = span
+                    self._update_notes()
+                    self.viewportChanged.emit()
+                msg = tr('已自动同步外部编辑器改动')
+                self._studio_notice = msg
+                self._export_toast(msg, 'info')
+                self.changed.emit()
+
+            self._load(self._display_source, self.job, after_load=_after_auto_reload)
+            return
+        if not self._external_changed:
             self._external_changed = True
             self.externalChangeChanged.emit()
 
@@ -516,8 +566,7 @@ class QuickTuningStudioMixin:
             self._export_fail(tr('当前有任务正在进行，请等待完成后再打包。'))
             return False
         if not self._flush_draft():
-            self._export_fail(tr('自动保存尚未完成，请稍后重试打包。'))
-            return False
+            _LOG.warning('Draft cache flush failed before portable pack export; continuing with live in-memory state')
 
         import tempfile
         dest_dir = Path(folder_url.toLocalFile()).resolve()
@@ -610,9 +659,7 @@ class QuickTuningStudioMixin:
         if options['expression_mode'] == 'reference':
             bindings = {**self._reference_bindings(), **{row['track_index']: row for row in options['reference_sources']}}
             bound_indices = [index for index in indices if index in bindings]
-            if not bound_indices or self._prepared_base_unavailable(bound_indices):
-                if bound_indices and self._prepared_base_unavailable(bound_indices):
-                    self._studio_notice = tr('检测到原工程已在外部编辑或准备底稿不可核验，已自动保留当前工程已有唱腔。')
+            if not bound_indices:
                 options.update(expression_mode='preserve', **dict.fromkeys(_REFERENCE_FLAGS, False))
                 options['reference_sources'] = []
             else:
@@ -636,17 +683,8 @@ class QuickTuningStudioMixin:
         options['dynamics_strength'] = self._studio_amounts['loudness']
         return editor_options(options)
 
-    def _prepared_base_unavailable(self, indices):
-        handoff = self._prepared_reference
-        if not handoff or handoff.get('base_verified', True):
-            return False
-        applied = handoff.get('applied') or {}
-        return any(applied.get(index) for index in indices)
-
     def _apply_review_reference_options(self, options, indices):
         if not options.get('note_edits') or options['expression_mode'] != 'preserve':
-            return
-        if self._prepared_base_unavailable(indices):
             return
         tracks = self.project.project.get('review_reference_tracks', ())
         if not self.project.edit_track_indices().intersection(tracks):
@@ -676,6 +714,138 @@ class QuickTuningStudioMixin:
         self.changed.emit()
         self._export_toast(text, 'warning')
 
+    @Slot(result=bool)
+    def saveStudioProjectInPlace(self, *, after_save=None):
+        """Save current edits directly back to the opened project with a rolling backup."""
+        if not self.project:
+            self._export_fail(tr('请先载入调音工程。'))
+            return False
+        if self.worker.kind:
+            _LOG.info('In-place save deferred because worker is busy: %s', self.worker.kind)
+            self._export_fail(tr('当前有任务正在进行，请等待完成后再保存。'))
+            return False
+        if not self._flush_draft():
+            _LOG.warning('Draft cache flush failed before in-place save; continuing with live in-memory state')
+        try:
+            project = self.project
+            source = str(self._display_source or project.project['path'])
+            source_path = Path(source).resolve()
+            if (self._external_changed or not source_path.is_file()
+                    or file_hash(source_path) != project.sha256):
+                if not self._external_changed:
+                    self._external_changed = True
+                    self.externalChangeChanged.emit()
+                self._export_fail(tr('原工程已在外部软件修改，未覆盖原文件。请先刷新同步，或点击「导出工程」另存副本。'))
+                return False
+            options = self._studio_options()
+        except (OSError, ValueError) as error:
+            self._export_fail(tr(str(error)))
+            return False
+
+        self._studio_notice = tr('正在保存虚拟歌手工程…')
+        self.changed.emit()
+        amounts = dict(self._studio_amounts)
+        gestures, job = list(self._expression_gestures), self.job
+        prior_draft = self._draft()
+        has_review = bool(self._review_items)
+
+        def work(stop, send):
+            cancel = lambda: _stop_check(stop)
+            with song_writes.writing(source_path):
+                saved_path = workflow.export_current_project(
+                    str(source_path), project.sha256, options, str(source_path), amounts,
+                    expression_gestures=gestures, job=job or None,
+                    cancel=cancel, progress=send, allow_inplace=True,
+                )
+            fresh = ProjectNotes.load(
+                saved_path, review_job=job if has_review else '',
+                stop_check=stop.is_set, allow_curve_edits=True,
+            )
+            fresh.negotiation_receipt = getattr(project, 'negotiation_receipt', None)
+            indices = [fresh.tracks[key]['index'] for key in fresh.editable]
+            handoff = workflow.prepared_reference_handoff(job, saved_path, indices)
+            return Path(saved_path).resolve(), fresh, handoff
+
+        def finish(value, error):
+            if error:
+                _LOG.warning('In-place project save failed: %s', error)
+                if isinstance(error, ValueError) and str(error).strip():
+                    msg = tr(str(error))
+                else:
+                    msg = tr('未能保存虚拟歌手工程。请确认文件未被独占锁定，或使用「导出工程」另存副本。')
+                self._export_fail(msg)
+                return
+            saved_path, fresh, handoff = value
+            self.project = fresh
+            self._prepared_reference = handoff or {}
+            self._display_source = str(saved_path)
+            self._saved_copy = str(saved_path)
+            self._expression_gestures = []
+            rebound = rebind_draft_for_project(fresh, prior_draft)
+            if rebound is not None:
+                self._regions = list(rebound['regions'])
+                muted = (rebound.get('studio') or {}).get('muted_regions', ())
+                self._muted_regions = set(muted)
+            else:
+                self._regions = []
+                self._muted_regions = set()
+            if self._active not in fresh.tracks:
+                self._active = next(iter(fresh.editable), next(iter(fresh.tracks)))
+            self._selected = [key for key in self._selected if key in fresh.editable] or list(fresh.editable[:1])
+            self._selected_notes = ()
+            self._selected_region = ''
+            self._native_locked_notes = (
+                frozenset(fresh.score_editor.locked_ids) if fresh.score_editor else frozenset()
+            )
+            self._history.clear()
+            self._autosave.cancel()
+            self._dirty = False
+            self._draft_conflict = None
+            self._draft_review = None
+            self._clear_recovery_marker(self._owned_recovery_marker)
+            self._plan, self._summary = None, ''
+            self._visual_note_cache.clear()
+            self.clearNoteGhost()
+            self._studio_prepared = None
+            self._plot_cache = (None, {})
+            self._external_changed = False
+            self.externalChangeChanged.emit()
+            self._editor_stamp = song_writes.stamp(saved_path)
+            if str(saved_path) not in self._editor_watch.files() and saved_path.is_file():
+                self._editor_watch.addPath(str(saved_path))
+            try:
+                saved_draft = self._drafts.write(fresh, self._draft(), self.job, source=str(saved_path))
+                self._draft_revision = saved_draft.get('revision')
+            except (OSError, ValueError):
+                _LOG.warning('Could not update draft metadata after in-place save', exc_info=True)
+            songs = getattr(self.parent(), 'songs', None)
+            if songs is not None and hasattr(songs, 'record_stage_output'):
+                songs.record_stage_output(
+                    'tuning',
+                    {'last_export_path': str(saved_path), 'active_project_path': str(saved_path)},
+                    job=self.job or None,
+                    source=str(saved_path),
+                )
+            msg = tr('已保存工程') + ' · ' + saved_path.name
+            self._studio_notice = msg
+            self._export_toast(msg, 'success')
+            self.tracksChanged.emit()
+            self.regionsChanged.emit()
+            self._update_notes()
+            self._refresh_studio_reference()
+            self.editingIssuesChanged.emit()
+            self._refresh_review_from_draft()
+            self.editStatusChanged.emit()
+            self.changed.emit()
+            if after_save:
+                after_save(saved_path)
+
+        if not self.worker.start('tuning-saving', work, finish):
+            self._studio_notice = tr('当前有其他调音操作正在进行，请稍后再保存。')
+            self.changed.emit()
+            return False
+        return True
+
     @Slot(str)
     def exportStudioProjectPath(self, path):
         if not path:
@@ -696,9 +866,7 @@ class QuickTuningStudioMixin:
             self._export_fail(tr('当前有任务正在进行，请等待完成后再导出。'))
             return
         if not self._flush_draft():
-            _LOG.warning('Project export blocked because draft flush returned False')
-            self._export_fail(tr('自动保存尚未完成，请稍后重试导出。'))
-            return
+            _LOG.warning('Draft cache flush failed before export; continuing with live in-memory state')
         try:
             project, source = self.project, self._display_source
             options = self._studio_options()

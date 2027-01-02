@@ -34,6 +34,7 @@ _SHORTCUTS = {
     },
     '校对与快速调教': {
         'tuning_open': ('打开虚拟歌手工程', 'Ctrl+O'),
+        'tuning_save': ('保存虚拟歌手工程', 'Ctrl+S'),
         'tuning_export': ('导出虚拟歌手工程', 'Ctrl+E'),
         'tuning_lyrics': ('批量贴词', 'Ctrl+L'),
         'tuning_find': ('搜索歌词', 'Ctrl+F'),
