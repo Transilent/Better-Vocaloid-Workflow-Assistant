@@ -40,7 +40,6 @@ ColumnLayout {
                 SettingsControls.Action {
                     text: page.t("测试发声"); leadingGlyph: "play"
                     helpText: page.t("在当前输出设备上播放测试音。")
-                    enabled: !page.controller.workBusy
                     onClicked: page.controller.testAudioOutput()
                 }
             }
@@ -90,9 +89,20 @@ ColumnLayout {
         }
         SettingsControls.Setting {
             title: page.t("界面渲染方式")
-            detail: page.t("仅在画面闪烁或黑屏时修改，重启生效。")
-            action: SettingsControls.Choice { settingsPage: page; key: "render_backend"; model: page.options(["自动", "Direct3D 11", "OpenGL", "软件兼容渲染"],
+            detail: page.controller.renderFallbackActive
+                ? page.t("检测到多次启动渲染异常，当前已自动切换为软件兼容渲染。")
+                : page.t("仅在画面闪烁或黑屏时修改，重启生效。")
+            action: RowLayout {
+                spacing: 6
+                SettingsControls.Action {
+                    objectName: "settingsResetRenderFallbackButton"
+                    visible: !!page.controller.renderFallbackActive
+                    text: page.t("重试硬件加速")
+                    onClicked: page.controller.resetRenderFallback()
+                }
+                SettingsControls.Choice { settingsPage: page; key: "render_backend"; model: page.options(["自动", "Direct3D 11", "OpenGL", "软件兼容渲染"],
                                                                      ["auto", "d3d11", "opengl", "software"]) }
+            }
         }
     }
 }

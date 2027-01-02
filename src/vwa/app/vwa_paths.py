@@ -330,7 +330,7 @@ def is_windows_system_dir(path) -> bool:
             if value == folder or value.startswith(folder + '\\'):
                 return True
     return bool(
-        'appdata' in parts or (drive and parts == ['users']) or
+        (drive and parts == ['users']) or
         (drive and parts[0] in {
             'windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin',
             'system volume information', 'recovery', 'perflogs', 'msocache',

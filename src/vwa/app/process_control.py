@@ -350,10 +350,11 @@ def run_process(argv, job, label, cooperative=False, *, on_progress_line=None):
                             if text and not (on_progress_line is not None and on_progress_line(text)):
                                 print(text, flush=True)
                         break
-                    if cancellation_requested(job):
+                    if cancellation_requested(job) or is_app_closing():
                         stop_started = stop_started or time.monotonic()
-                        pausing_only = pause_requested(job) and not hard_cancellation_requested(job)
-                        grace_seconds = 60 if (cooperative and pausing_only) else 30
+                        closing = is_app_closing()
+                        pausing_only = pause_requested(job) and not hard_cancellation_requested(job) and not closing
+                        grace_seconds = 3 if closing else (60 if (cooperative and pausing_only) else 30)
                         if not cooperative or time.monotonic() - stop_started > grace_seconds:
                             if job_obj.assigned:
                                 job_obj.terminate(1)
@@ -361,6 +362,8 @@ def run_process(argv, job, label, cooperative=False, *, on_progress_line=None):
                                 terminate_tree(process)
                             process.wait(timeout=10)
                             cancelled(job)
+                            if closing:
+                                raise InterruptedError('应用正在退出，已终止后台子进程。')
                     time.sleep(0.2)
                 cancelled(job)
                 if code:

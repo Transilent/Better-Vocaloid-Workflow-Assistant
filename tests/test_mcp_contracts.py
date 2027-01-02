@@ -575,11 +575,12 @@ class ServerTests(unittest.TestCase):
         bad = self.call('chorus_ops', source='demo.vwachorus', action='nonexistent_action')
         self.assertTrue(bad['isError'])
         self.assertEqual(bad['structuredContent']['code'], 'invalid_input')
-        # Sandbox hardening: reject directory/root escape, init overwrite, existing render_clip output, malformed ops
+        # Sandbox hardening: reject directory/root escape, default init overwrite, existing render_clip output, malformed ops
+        # Wave U1 (I-7): explicit overwrite=True is now allowed on init; default overwrite=False still refuses.
         for bad_call, expected_code in (
             (dict(source='.', action='get_changes'), 'invalid_input'),
             (dict(source='.', action='checkpoint', args={'label': 'escape'}), 'invalid_input'),
-            (dict(source='demo.vwachorus', action='init', args={'overwrite': True}), 'invalid_input'),
+            (dict(source='demo.vwachorus', action='init', args={}), 'file_error'),
             (dict(source='demo.vwachorus', action='batch', args={'ops': ['bad']}), 'invalid_input'),
             (dict(source='demo.vwachorus', action='render_clip', args={'start': 0, 'end': 1, 'output': 'demo.vwachorus'}), 'file_error'),
         ):
@@ -761,8 +762,11 @@ class WaveThree(unittest.TestCase):
         for marker in (exe, self.root / 'src/vwa/mcp/server.py'):
             marker.parent.mkdir(parents=True)
             marker.touch()
-        with patch.dict(os.environ, VWA_DESKTOP_ROOT=str(self.root)):
+        # Wave U1 (I-7): explicit VWA_DESKTOP_ROOT pointing to a valid desktop install enables FULL tier.
+        with patch.dict(os.environ, VWA_DESKTOP_ROOT=str(self.root / 'absent')):
             self.assertEqual(tier.detect_runtime_tier(), tier.LIGHT)
+        with patch.dict(os.environ, VWA_DESKTOP_ROOT=str(self.root)):
+            self.assertEqual(tier.detect_runtime_tier(), tier.FULL)
             with patch.object(sys, 'executable', str(exe)):
                 self.assertEqual(tier.detect_runtime_tier(), tier.FULL)
             info = server.get_diagnostics(self.scope)

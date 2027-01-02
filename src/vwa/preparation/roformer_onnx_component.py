@@ -28,6 +28,7 @@ from vwa.app import component_health
 from vwa.preparation import ort_webgpu_runtime
 from vwa.preparation.download_sources import normalize_component_source, pinned_component_item
 from vwa.app.optional_components import (
+    cached_download_bytes,
     cancelled,
     download,
     extract_wheel,
@@ -116,14 +117,16 @@ def _metadata_check_tree(directory: Path, expected_precision: str | None = None)
     if expected_precision is not None and prec != expected_precision:
         raise ValueError('installed.json 与目标精度不匹配。')
     spec = manifest()
-    if receipt.get('manifest_sha256') != file_hash(MANIFEST):
-        raise ValueError('组件清单已更新，需重新验证或安装。')
     weight_item = spec['weights'][prec]
     config_item = spec['config']
+    source_shas = receipt.get('source_sha256') if isinstance(receipt.get('source_sha256'), dict) else {}
     for item in (weight_item, config_item):
         target = directory / item['name']
         if not target.is_file() or target.stat().st_size != item['bytes']:
             raise ValueError(f"缺少或大小不匹配：{item['name']}")
+        recorded_sha = source_shas.get(item['name'])
+        if isinstance(recorded_sha, str) and recorded_sha and recorded_sha.casefold() != str(item['sha256']).casefold():
+            raise ValueError(f"权重版本已更新：{item['name']}")
     shared = receipt.get('shared_runtime') is True
     if shared:
         ort_webgpu_runtime.require_ready(ort_webgpu_runtime.RUNTIME_ROOT)
@@ -377,7 +380,8 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
             ort_webgpu_runtime.install(progress=progress, check=check, source=source)
             items.remove(spec['runtime_wheel'])
         total = sum(item['bytes'] for item in items)
-        needed = int(spec['install_bytes'][prec]) + total + 512 * 1024**2
+        reusable = cached_download_bytes(owned / 'downloads', items)
+        needed = max(int(spec['install_bytes'][prec]) + total + 512 * 1024**2 - reusable, 64 * 1024**2)
         if shutil.disk_usage(owned).free < needed:
             raise OSError(f'安装空间不足，请至少预留 {needed / 10**9:.1f} GB。')
         stage = owned / f'staging-{prec}'
@@ -454,7 +458,6 @@ def install(precision: str = 'auto', progress=print, check=None, root=None,
             'probe': probed,
             'critical_files': critical,
             'shared_runtime': shared,
-            'manifest_sha256': file_hash(MANIFEST),
             'source_sha256': {item['name']: item['sha256'] for item in items},
         })
         if not _directory_ready(stage, prec):
@@ -578,7 +581,8 @@ def duality_install(progress=print, check=None, root=None, *, force: bool = Fals
         spec = duality_spec()
         items = spec['files']
         total = sum(item['bytes'] for item in items)
-        needed = int(spec.get('install_bytes', total)) + total + 256 * 1024**2
+        reusable = cached_download_bytes(locked_root / 'downloads', items)
+        needed = max(int(spec.get('install_bytes', total)) + total + 256 * 1024**2 - reusable, 64 * 1024**2)
         if shutil.disk_usage(locked_root).free < needed:
             raise OSError(f'磁盘空间不足，安装 Duality+KARA2 至少需要 {needed / 10**6:.0f} MB。')
         stage = locked_root / 'staging'

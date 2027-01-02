@@ -68,31 +68,7 @@ def _absolute_without_resolve(value):
     return Path(os.path.abspath(os.fspath(value)))
 
 
-def _ancestor_reparse_issue(path):
-    """Reject a reparse point at the leaf or any existing ancestor."""
-    current = _absolute_without_resolve(path)
-    while True:
-        try:
-            info = current.lstat()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            return {'code': 'ancestor_unreadable', 'message': str(exc), 'path': str(current)}
-        else:
-            if _is_reparse(info):
-                return {'code': 'reparse_point',
-                        'message': '路径本身或已存在祖先包含符号链接或重解析点。',
-                        'path': str(current)}
-        parent = current.parent
-        if parent == current:
-            return None
-        current = parent
-
-
 def _lstat_regular(path, max_bytes=None):
-    issue = _ancestor_reparse_issue(path)
-    if issue:
-        return _absolute_without_resolve(path), None, issue
     target = _absolute_without_resolve(path)
     try:
         info = target.lstat()
@@ -100,6 +76,10 @@ def _lstat_regular(path, max_bytes=None):
         return target, None, {'code': 'missing', 'message': '文件不存在。', 'path': str(target)}
     except OSError as exc:
         return target, None, {'code': 'unreadable', 'message': str(exc), 'path': str(target)}
+    if _is_reparse(info):
+        return target, info, {'code': 'reparse_point',
+                              'message': '路径包含符号链接或重解析点。',
+                              'path': str(target)}
     if not stat.S_ISREG(info.st_mode):
         return target, info, {'code': 'not_regular_file', 'message': '路径不是普通文件。',
                               'path': str(target)}
@@ -115,12 +95,9 @@ def _lstat_regular(path, max_bytes=None):
 
 
 def _lstat_directory(path):
-    issue = _ancestor_reparse_issue(path)
-    if issue:
-        return _absolute_without_resolve(path), None, issue
     target = _absolute_without_resolve(path)
     try:
-        info = target.lstat()
+        info = target.stat()
     except FileNotFoundError:
         return target, None, {'code': 'missing', 'message': '组件目录不存在。', 'path': str(target)}
     except OSError as exc:
@@ -132,7 +109,7 @@ def _lstat_directory(path):
 
 
 def component_lock_path(root):
-    """Validate the installer/inference sidecar without following a redirect."""
+    """Validate the installer/inference sidecar without following a leaf redirect."""
     path, _, issue = _lstat_regular(Path(root) / 'run.lock')
     if issue and issue['code'] != 'missing':
         raise PathBoundaryError(issue['code'], issue['path'], issue['message'])
@@ -154,16 +131,11 @@ def _relative_parts(value):
 def _root_state(directory):
     root = _absolute_without_resolve(directory)
     try:
-        info = root.lstat()
+        info = root.stat()
     except FileNotFoundError:
-        info = None
+        return root, None, (None, None)
     except OSError as exc:
         return root, None, ({'code': 'root_unreadable', 'message': str(exc), 'path': str(root)}, None)
-    issue = _ancestor_reparse_issue(root)
-    if issue:
-        return root, None, (issue, None)
-    if info is None:
-        return root, None, (None, None)
     if not stat.S_ISDIR(info.st_mode):
         return root, None, ({'code': 'root_not_directory', 'message': '组件目录不是普通目录。',
                              'path': str(root)}, None)
@@ -347,6 +319,7 @@ def inspect_component(directory, manifest_path, *, full=False, progress=None, ch
                                      'path': str(receipt_path)})
             receipt = None
 
+    source_shas = {}
     if receipt is not None:
         report['runtime'] = receipt.get('runtime')
         report['probe'] = receipt.get('probe')
@@ -358,19 +331,9 @@ def inspect_component(directory, manifest_path, *, full=False, progress=None, ch
             report['errors'].append({'code': 'receipt_probe_missing',
                                      'message': '安装记录缺少环境探针结果。',
                                      'path': 'installed.json'})
-        recorded_manifest = _expected_sha(receipt.get('manifest_sha256'))
-        if recorded_manifest is None:
-            report['errors'].append({'code': 'receipt_manifest_sha256_missing',
-                                     'message': '安装记录缺少有效清单 SHA-256。',
-                                     'path': 'installed.json'})
-        elif recorded_manifest != report['manifest_sha256']:
-            report['errors'].append({
-                'code': 'manifest_sha256_mismatch',
-                'message': '安装记录与当前组件清单版本不一致。',
-                'path': 'installed.json',
-                'recorded': recorded_manifest,
-                'actual': report['manifest_sha256'],
-            })
+        raw_sources = receipt.get('source_sha256')
+        if isinstance(raw_sources, dict):
+            source_shas = raw_sources
 
     weights = spec.get('weights')
     if not isinstance(weights, list):
@@ -429,6 +392,17 @@ def inspect_component(directory, manifest_path, *, full=False, progress=None, ch
                     'reason': 'expected_sha256_missing',
                     'message': '缺少可信的预期 SHA-256，不能确认内容完整。',
                 })
+            elif kind == 'weight' and isinstance(relative, str) and relative in source_shas:
+                recorded_asset_sha = _expected_sha(source_shas.get(relative))
+                if recorded_asset_sha is not None and recorded_asset_sha != expected_sha:
+                    record['metadata_bad'] = True
+                    report['errors'].append({
+                        'code': 'asset_sha256_mismatch',
+                        'message': '已安装权重版本与当前清单不匹配。',
+                        'path': relative,
+                        'recorded': recorded_asset_sha,
+                        'actual': expected_sha,
+                    })
 
     report['progress']['total_hash_bytes'] = sum(
         record['expected']['bytes'] or 0 for record in records

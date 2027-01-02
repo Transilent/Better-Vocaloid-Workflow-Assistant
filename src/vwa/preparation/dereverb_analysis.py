@@ -172,7 +172,10 @@ def install(progress=print, check=None, root=None, *, force: bool = False, sourc
             return status(owned)
         items = (MODEL_SPEC, META_SPEC)
         total = sum(i['bytes'] for i in items)
-        if shutil.disk_usage(owned).free < total * 3 + 128 * 1024**2:
+        from vwa.app.optional_components import cached_download_bytes
+        reusable = cached_download_bytes(owned / 'downloads', items)
+        needed = max(total * 3 + 128 * 1024**2 - reusable, 64 * 1024**2)
+        if shutil.disk_usage(owned).free < needed:
             raise OSError('磁盘空间不足，安装 FoxJoy 去混响模型至少需要 350 MB 空间。')
         stage = owned / 'staging'
         backup = owned / 'previous'

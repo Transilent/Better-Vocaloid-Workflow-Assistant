@@ -464,45 +464,30 @@ ApplicationWindow {
 
                 // Pending ready-to-install update banner
                 UiSurface {
-                    id: pendingUpdateBanner
-                    objectName: "shellPendingUpdateBanner"
+                    id: pendingUpdateBanner; objectName: "shellPendingUpdateBanner"
                     readonly property var up: window.controller.shellUpdateBanner
                     readonly property bool active: !window.stageTool && !!up.pending_banner_visible
-                    visible: active
-                    Layout.fillWidth: true
+                    visible: active; Layout.fillWidth: true; theme: window.tokens; tier: "elevated"; radius: 0; showShadow: false
                     implicitHeight: active ? pendingUpdateRow.implicitHeight + Math.round(14 * theme.scale) : 0
-                    theme: window.tokens
-                    tier: "elevated"
-                    radius: 0
-                    showShadow: false
                     Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; color: theme.success }
                     RowLayout {
-                        id: pendingUpdateRow
-                        anchors.fill: parent
-                        anchors.leftMargin: Math.round(14 * theme.scale)
-                        anchors.rightMargin: Math.round(14 * theme.scale)
+                        id: pendingUpdateRow; anchors.fill: parent
+                        anchors.leftMargin: Math.round(14 * theme.scale); anchors.rightMargin: Math.round(14 * theme.scale)
                         spacing: Math.round(10 * theme.scale)
                         UiStatusDot { theme: window.tokens; state: "ready" }
                         UiText {
-                            Layout.fillWidth: true
-                            theme: window.tokens
-                            font.pixelSize: theme.fontSm
-                            elide: Text.ElideRight
+                            Layout.fillWidth: true; theme: window.tokens; font.pixelSize: theme.fontSm; elide: Text.ElideRight
                             text: window.t("新版本 v{0} 更新已准备就绪").replace("{0}", String(pendingUpdateBanner.up.pending_version || pendingUpdateBanner.up.version || "").replace(/^v/, ""))
                         }
                         UiButton {
-                            objectName: "pendingUpdateInstallButton"
-                            theme: window.tokens; primary: true
+                            objectName: "pendingUpdateInstallButton"; theme: window.tokens; primary: true
                             enabled: !!pendingUpdateBanner.up.pending_banner_visible && !pendingUpdateBanner.up.work_busy
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.t("立即重启并安装")
+                            implicitHeight: Math.round(28 * theme.scale); text: window.t("立即重启并安装")
                             onClicked: window.controller.support.applyUpdate()
                         }
                         UiButton {
-                            objectName: "pendingUpdateLaterButton"
-                            theme: window.tokens; quiet: true
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.t("稍后")
+                            objectName: "pendingUpdateLaterButton"; theme: window.tokens; quiet: true
+                            implicitHeight: Math.round(28 * theme.scale); text: window.t("稍后")
                             onClicked: window.controller.support.dismissPendingBanner()
                         }
                     }
@@ -510,49 +495,64 @@ ApplicationWindow {
 
                 // Large resumable background update banner
                 UiSurface {
-                    id: largeUpdateBanner
-                    objectName: "shellLargeUpdateBanner"
+                    id: largeUpdateBanner; objectName: "shellLargeUpdateBanner"
                     property bool dismissed: false
                     readonly property var up: window.controller.shellUpdateBanner
                     readonly property bool active: !window.stageTool && !pendingUpdateBanner.active
                         && !dismissed && !!up.large_update_available && up.silent_download_state !== "downloading"
-                    visible: active
-                    Layout.fillWidth: true
+                    visible: active; Layout.fillWidth: true; theme: window.tokens; tier: "elevated"; radius: 0; showShadow: false
                     implicitHeight: active ? largeUpdateRow.implicitHeight + Math.round(14 * theme.scale) : 0
-                    theme: window.tokens
-                    tier: "elevated"
-                    radius: 0
-                    showShadow: false
                     Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; color: theme.warning }
                     RowLayout {
-                        id: largeUpdateRow
-                        anchors.fill: parent
-                        anchors.leftMargin: Math.round(14 * theme.scale)
-                        anchors.rightMargin: Math.round(14 * theme.scale)
+                        id: largeUpdateRow; anchors.fill: parent
+                        anchors.leftMargin: Math.round(14 * theme.scale); anchors.rightMargin: Math.round(14 * theme.scale)
                         spacing: Math.round(10 * theme.scale)
                         UiStatusDot { theme: window.tokens; state: "warning" }
                         UiText {
-                            Layout.fillWidth: true
-                            theme: window.tokens
-                            font.pixelSize: theme.fontSm
-                            elide: Text.ElideRight
+                            Layout.fillWidth: true; theme: window.tokens; font.pixelSize: theme.fontSm; elide: Text.ElideRight
                             text: window.t("发现较大体积更新 v{0}（{1}），可开启后台断点续传下载")
                                 .replace("{0}", String(largeUpdateBanner.up.version || "").replace(/^v/, ""))
                                 .replace("{1}", String(largeUpdateBanner.up.large_update_size || ""))
                         }
                         UiButton {
-                            objectName: "largeUpdateDownloadButton"
-                            theme: window.tokens; primary: true
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.t("后台下载")
+                            objectName: "largeUpdateDownloadButton"; theme: window.tokens; primary: true
+                            implicitHeight: Math.round(28 * theme.scale); text: window.t("后台下载")
                             onClicked: { largeUpdateBanner.dismissed = true; window.controller.support.startBackgroundUpdateDownload() }
                         }
                         UiButton {
-                            objectName: "largeUpdateLaterButton"
-                            theme: window.tokens; quiet: true
-                            implicitHeight: Math.round(28 * theme.scale)
-                            text: window.t("稍后")
+                            objectName: "largeUpdateLaterButton"; theme: window.tokens; quiet: true
+                            implicitHeight: Math.round(28 * theme.scale); text: window.t("稍后")
                             onClicked: largeUpdateBanner.dismissed = true
+                        }
+                    }
+                }
+
+                // Auto software-rendering fallback notice with one-click hardware acceleration reset
+                UiSurface {
+                    id: renderFallbackBanner; objectName: "shellRenderFallbackBanner"
+                    readonly property var up: window.controller.shellUpdateBanner
+                    readonly property bool active: !window.stageTool && !!up.render_fallback_active
+                    visible: active; Layout.fillWidth: true; theme: window.tokens; tier: "elevated"; radius: 0; showShadow: false
+                    implicitHeight: active ? renderFallbackRow.implicitHeight + Math.round(14 * theme.scale) : 0
+                    Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; color: theme.warning }
+                    RowLayout {
+                        id: renderFallbackRow; anchors.fill: parent
+                        anchors.leftMargin: Math.round(14 * theme.scale); anchors.rightMargin: Math.round(14 * theme.scale)
+                        spacing: Math.round(10 * theme.scale)
+                        UiStatusDot { theme: window.tokens; state: "warning" }
+                        UiText {
+                            Layout.fillWidth: true; theme: window.tokens; font.pixelSize: theme.fontSm; elide: Text.ElideRight
+                            text: window.t("检测到多次启动渲染异常，当前已自动切换为软件兼容渲染。")
+                        }
+                        UiButton {
+                            objectName: "renderFallbackResetButton"; theme: window.tokens; primary: true
+                            implicitHeight: Math.round(28 * theme.scale); text: window.t("重试硬件加速")
+                            onClicked: window.controller.support.resetRenderFallback()
+                        }
+                        UiButton {
+                            objectName: "renderFallbackDismissButton"; theme: window.tokens; quiet: true
+                            implicitHeight: Math.round(28 * theme.scale); text: window.t("稍后")
+                            onClicked: window.controller.support.dismissRenderFallbackBanner()
                         }
                     }
                 }
@@ -1164,13 +1164,22 @@ ApplicationWindow {
         songPopover.close()
         stagePeekPopover.close()
         spotlight.close()
+        if (userManualLoader.item && userManualLoader.item.visible) userManualLoader.item.close()
+        if (shortcutSheet.item && shortcutSheet.item.visible) shortcutSheet.item.close()
+        if (diagnosticsLoader.item && diagnosticsLoader.item.visible) diagnosticsLoader.item.close()
+        if (window.controller.shellDiagnosticsOpen) window.controller.support.closeDiagnostics()
+        let closedAuxModal = false
+        if (yearRecapLoader.item && yearRecapLoader.item.visible) {
+            closedAuxModal = true
+            yearRecapLoader.item.close()
+        }
         const hadOnlyPageModals = VwaTheme.hasPageScopedModal && VwaTheme.activeModalCount === VwaTheme.activePageModalCount
         VwaTheme.closePageModalsRequested()
         if (!VwaTheme.hasActiveModal) {
             pendingExitConfirmation = false
             prompt.open()
-        } else if (hadOnlyPageModals) {
-            // One or more page-scoped modals are finishing their async exit transition;
+        } else if (hadOnlyPageModals || closedAuxModal) {
+            // One or more page-scoped/auxiliary modals are finishing their async exit transition;
             // re-enter window.close() as soon as activeModalCount drops to 0.
             pendingExitConfirmation = true
         } else {

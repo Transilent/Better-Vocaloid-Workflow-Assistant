@@ -132,6 +132,34 @@ def bundled_export_module(root, name):
                 sys.path.remove(path)
 
 
+_HELD_SIDECARS = threading.local()
+
+
+def _sidecar_held_map() -> dict[str, int]:
+    held = getattr(_HELD_SIDECARS, "held", None)
+    if held is None:
+        held = {}
+        _HELD_SIDECARS.held = held
+    return held
+
+
+def _parent_is_writable(path) -> bool:
+    parent = Path(os.path.abspath(os.fspath(path))).parent
+    try:
+        return parent.is_dir() and os.access(str(parent), os.W_OK)
+    except OSError:
+        return False
+
+
+def _is_transient_sidecar_error(error: OSError, path) -> bool:
+    winerror = getattr(error, "winerror", None)
+    if winerror in (32, 33):
+        return True
+    if winerror == 5 and _parent_is_writable(path):
+        return True
+    return False
+
+
 @contextmanager
 def exclusive_sidecar(path, *, create=True, blocking=False, timeout: float | None = 15.0,
                       cancel=lambda: None):
@@ -139,7 +167,23 @@ def exclusive_sidecar(path, *, create=True, blocking=False, timeout: float | Non
 
     Probes use create=False so listing jobs never creates or updates a lock.
     The sidecar stays in place after release: unlinking it can split ownership.
+    Same-thread nested acquisitions re-enter via a thread-local counter so
+    re-entrant writers never self-deadlock, while probe calls still see busy.
     """
+    lock_key = os.path.normcase(os.path.abspath(os.fspath(path)))
+    held = _sidecar_held_map()
+    if held.get(lock_key, 0) > 0:
+        if not create and not blocking:
+            raise SidecarBusy("Sidecar lock is held by current thread")
+        held[lock_key] += 1
+        try:
+            yield
+        finally:
+            held[lock_key] -= 1
+            if held[lock_key] <= 0:
+                held.pop(lock_key, None)
+        return
+
     if os.name == "nt":
         import msvcrt
 
@@ -168,13 +212,18 @@ def exclusive_sidecar(path, *, create=True, blocking=False, timeout: float | Non
             raise SidecarBusy(str(error)) from error
         time.sleep(min(0.05, remaining))
 
+    nonblocking_av_tries = 0
     while True:
         try:
             stream = open(native_path(path), "a+b" if create else "r+b")
             break
         except OSError as error:
-            if getattr(error, "winerror", None) not in (32, 33):
+            if not _is_transient_sidecar_error(error, path):
                 raise
+            if not blocking and create and getattr(error, "winerror", None) == 5 and nonblocking_av_tries < 4:
+                nonblocking_av_tries += 1
+                time.sleep(0.02 * nonblocking_av_tries)
+                continue
             retry(error)
     with stream:
         while True:
@@ -185,17 +234,21 @@ def exclusive_sidecar(path, *, create=True, blocking=False, timeout: float | Non
             except OSError as error:
                 winerror = getattr(error, "winerror", None)
                 if (
-                    winerror not in (32, 33) if winerror is not None else
+                    not _is_transient_sidecar_error(error, path) if winerror is not None else
                     error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK, errno.EWOULDBLOCK)
                 ):
                     raise
                 retry(error)
+        held[lock_key] = held.get(lock_key, 0) + 1
         try:
             if create and stream.seek(0, os.SEEK_END) == 0:
                 stream.write(b"0")
                 stream.flush()
             yield
         finally:
+            held[lock_key] = held.get(lock_key, 1) - 1
+            if held[lock_key] <= 0:
+                held.pop(lock_key, None)
             stream.seek(0)
             release(stream)
 

@@ -19,6 +19,10 @@ _PRIVATE_SUFFIXES = ('.localhost', '.local', '.internal', '.lan', '.home', '.cor
 def _safe_parts(path, *, redirect=False):
     if not isinstance(path, str) or not path.startswith('/') or path == '/':
         return None
+    if redirect:
+        path = re.sub(r'/+', '/', path)
+        if path == '/':
+            return []
     parts = path[1:].split('/')
     if any(not part for part in parts):
         return None
@@ -53,8 +57,8 @@ def public_mirror_url(url, *, base=False, redirect=False):
             or '@' in parsed.netloc or port not in (None, 443)):
         raise ValueError(message)
     path = parsed.path.removesuffix('/') if base else parsed.path
-    checked = path.removesuffix('/') if redirect else path
-    if ((checked and not _safe_parts(checked, redirect=redirect))
+    checked = re.sub(r'/+', '/', path).removesuffix('/') if redirect else path
+    if ((checked and _safe_parts(checked, redirect=redirect) is None)
             or (not checked and not (base or redirect)) or (not redirect and '%' in unquote(path))):
         raise ValueError(message)
     return urlunsplit(('https', parsed.netloc, path, parsed.query, ''))
@@ -139,7 +143,8 @@ def validate_public_redirect(location: str, newurl: str) -> str:
         raw_path = urlsplit(location).path
         if raw_path and raw_path != '/':
             absolute_path = raw_path if raw_path.startswith('/') else '/' + raw_path
-            if not _safe_parts(absolute_path.removesuffix('/'), redirect=True):
+            normalized = re.sub(r'/+', '/', absolute_path).removesuffix('/')
+            if normalized and _safe_parts(normalized, redirect=True) is None:
                 raise ValueError()
         return public_mirror_url(newurl, redirect=True)
     except ValueError:
@@ -210,8 +215,9 @@ def _open_with_options(request, timeout, *, mode, url, public_download, on_redir
     proxies = None if mode == 'system' else {}
     if mode == 'custom':
         if not url:
-            raise ValueError('请在设置中填写代理地址。')
-        proxies = dict.fromkeys(('http', 'https'), url)
+            proxies = {}
+        else:
+            proxies = dict.fromkeys(('http', 'https'), url)
     handlers = [urllib.request.ProxyHandler(proxies)]
     if ssl_context is not None:
         handlers.append(urllib.request.HTTPSHandler(context=ssl_context))

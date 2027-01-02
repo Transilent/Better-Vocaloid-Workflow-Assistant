@@ -2,6 +2,7 @@
 
 import json
 from functools import cached_property
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,16 +19,23 @@ from vwa.app import updater
 from vwa.app.updater_errors import classify_update_error, format_update_error, normalize_update_error_code
 
 
+_UI_SCALE_MIN = 75
+_UI_SCALE_MAX = 200
+_PROXY_SCHEMES = ('http', 'https', 'socks5', 'socks5h')
+
+
+def _max_cpu_threads() -> int:
+    return max(64, int(os.cpu_count() or 64))
+
+
 _CHOICES = {
     'theme': ('light', 'dark', 'system'),
     'material': ('auto', 'solid', 'glass'),
     'accent_palette': ('prism_frost', 'iris'),
-    'ui_scale': (100, 110, 115, 125, 130),
     'ui_language': ('zh-CN', 'en', 'ja'),
     'render_backend': ('auto', 'd3d11', 'opengl', 'software'),
     'network_proxy_mode': ('direct', 'system', 'custom'),
     'gpu_backend': ('auto', 'cuda', 'webgpu', 'dml', 'cpu'),
-    'cpu_threads': (0, 2, 4, 8, 12, 16),
     'alignment_engine': ('tifa',),
     'update_channel': ('stable', 'beta'),
     'download_workers': tuple(range(1, 9)),
@@ -218,9 +226,11 @@ class SettingsState:
         self.values['download_source'] = source if source in self.sources else self.sources[0]
         proxy_mode = config.get('network_proxy_mode', 'direct')
         self.values['network_proxy_mode'] = proxy_mode if proxy_mode in _CHOICES['network_proxy_mode'] else 'direct'
-        for key in ('gpu_backend', 'cpu_threads', 'alignment_engine', 'audio_buffer_profile'):
+        for key in ('gpu_backend', 'alignment_engine', 'audio_buffer_profile'):
             default_choice = 'balanced' if key == 'audio_buffer_profile' else _CHOICES[key][0]
             self.values[key] = config.get(key) if config.get(key) in _CHOICES[key] else default_choice
+        raw_threads = config.get('cpu_threads', 0)
+        self.values['cpu_threads'] = raw_threads if (type(raw_threads) is int and 0 <= raw_threads <= _max_cpu_threads()) else 0
         raw_adapter = config.get('dml_adapter', 'auto')
         if type(raw_adapter) is int and raw_adapter >= 0:
             self.values['dml_adapter'] = raw_adapter
@@ -479,6 +489,12 @@ class SettingsState:
         if name in _CHOICES:
             if isinstance(value, bool) or value not in _CHOICES[name]:
                 raise ValueError('设置选项无效。')
+        elif name == 'ui_scale':
+            if isinstance(value, bool) or type(value) is not int or not (_UI_SCALE_MIN <= value <= _UI_SCALE_MAX):
+                raise ValueError('界面缩放范围应为 75%–200%。')
+        elif name == 'cpu_threads':
+            if isinstance(value, bool) or type(value) is not int or not (0 <= value <= _max_cpu_threads()):
+                raise ValueError('CPU 线程数设置无效。')
         elif name in _BOOL:
             if type(value) is not bool:
                 raise ValueError('设置开关无效。')
@@ -488,12 +504,13 @@ class SettingsState:
                 raise ValueError('请选择本机目录。')
         elif name == 'proxy_url':
             value = str(value).strip()
-            parsed = urlsplit(value)
-            if value and (parsed.scheme not in ('http', 'https') or not parsed.hostname
-                          or parsed.username or parsed.password or parsed.query or parsed.fragment
-                          or parsed.path not in ('', '/')):
-                raise ValueError('请输入不含账号密码的 HTTP 或 HTTPS 代理地址。')
             if value:
+                if any(ord(ch) <= 32 or ord(ch) == 127 for ch in value):
+                    raise ValueError('代理地址不能包含空格或控制字符。')
+                parsed = urlsplit(value)
+                if (parsed.scheme.lower() not in _PROXY_SCHEMES or not parsed.hostname
+                        or parsed.query or parsed.fragment or parsed.path not in ('', '/')):
+                    raise ValueError('请输入有效的 HTTP / HTTPS / SOCKS5 代理地址。')
                 _ = parsed.port
         elif name == 'download_source':
             if value not in self.sources:

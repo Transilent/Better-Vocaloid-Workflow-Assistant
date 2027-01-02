@@ -99,9 +99,17 @@ def sequential_partial(item, folder):
     data = stage / 'data.part'
     with data.open('r+b') as stream: stream.truncate(prefix)
     partial = folder / (item['name'] + '.partial')
-    if partial.exists(): raise ValueError('存在其他下载缓存，请清理后重试。')
+    ensure_not_reparse(partial, '下载缓存不能是链接。')
+    if partial.exists():
+        if not partial.is_file():
+            raise ValueError('下载缓存不是普通文件。')
+        partial_size = partial.stat().st_size
+        if prefix > partial_size:
+            data.replace(partial)
+        shutil.rmtree(stage, ignore_errors=True)
+        return
     data.replace(partial)
-    shutil.rmtree(stage)
+    shutil.rmtree(stage, ignore_errors=True)
 
 
 def download(item, folder, progress, check=None, source='auto', workers=4,

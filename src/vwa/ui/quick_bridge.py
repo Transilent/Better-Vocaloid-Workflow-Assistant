@@ -28,7 +28,8 @@ from vwa.ui.quick_work import DeferredPreferenceWrites, SHUTDOWN_TIMEOUT, Worker
 from vwa.state.workspace_controller import WorkspaceController
 from vwa.state.workspace_settings import ShellAccelerator, component_source_preferences
 from vwa.state.ui_state import save_ui_state
-from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, strip_extended_prefix
+from vwa.app.process_control import set_app_closing
+from vwa.app.vwa_paths import effective_data_root, effective_jobs_root, environment_value, strip_extended_prefix
 from vwa.preparation import workflow
 
 
@@ -377,7 +378,8 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     @Property('QVariantMap', notify=shellUpdateBannerChanged)
     def shellUpdateBanner(self):
         support = self.loaded_panel('support')
-        return {**support.startup, 'work_busy': support.workBusy} if support is not None else {}
+        if support is None: return {'render_fallback_active': True} if environment_value('VWA_RENDER_FALLBACK') == '1' else {}
+        return {**support.startup, 'work_busy': support.workBusy, 'render_fallback_active': support.renderFallbackActive}
 
     def _sync_component_mirror(self):
         source = self._support.settings.get('download_source', 'auto')
@@ -1628,11 +1630,12 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     def safeSaveAndClose(self):
         """Save all active workspace drafts/projects, cleanly stop running work, and exit."""
         if not self._save_all_and_flush(notify=False):
-            self._exit_when_idle = False
-            self._pending_update_apply = False
+            self._exit_when_idle = self._pending_update_apply = False
+            set_app_closing(False)
             self.pushToast(tr('保存失败，未关闭窗口，请检查文件权限或磁盘空间。'), 'error')
             return False
         self._exit_when_idle = True
+        set_app_closing(True)
         # Cooperatively pause preparation if running so work is resumable on next launch
         if self.preparationBusy:
             self.pausePreparation()
@@ -1672,12 +1675,13 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
     @Slot()
     def cancelPendingExit(self):
         """Clear sticky exit-when-idle intent after user cancels an exit confirmation."""
-        self._exit_when_idle = False
-        self._pending_update_apply = False
+        self._exit_when_idle = self._pending_update_apply = False
+        set_app_closing(False)
 
     @Slot()
     def cancelAndClose(self):
         self._exit_when_idle = True
+        set_app_closing(True)
         self.cancelOperation()
         self.cancelPreparation()
         if (support := self.loaded_panel('support')) is not None:
@@ -1695,7 +1699,6 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
             return False
         self._closed = True
         self._warm_cancel.set()
-        from vwa.app.process_control import set_app_closing
         set_app_closing(True)
         self.stopSeparationAudition()
         self._audition_player.cleanup()

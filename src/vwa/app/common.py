@@ -25,7 +25,7 @@ from vwa.app.vwa_paths import (
     environment_value,
     is_device_or_drive_relative,
     is_drive_root,
-    is_link_reparse,
+    is_link_reparse as is_link_reparse,
     is_unc_path,
     is_windows_system_dir,
     legacy_tool_paths,
@@ -83,18 +83,6 @@ _SKIPPED_JOB_DIRS = frozenset({
 _JOB_MARKERS = ('request.json', 'project.vwa.json')
 
 
-def _has_reparse_ancestor(path: Path) -> bool:
-    for candidate in (path, *path.parents):
-        native = native_path(candidate)
-        try:
-            info = os.lstat(native)
-        except FileNotFoundError:
-            continue
-        if is_link_reparse(info, native):
-            return True
-    return False
-
-
 def _legacy_install_roots() -> list[Path]:
     roots = []
     manifest_legacy = dependency_manifest().get('legacy_application_root')
@@ -137,30 +125,56 @@ def _is_task_folder(directory):
     return any(os.path.isfile(native_path(directory / name)) for name in _JOB_MARKERS)
 
 
+def _is_malformed_unc(raw: str) -> bool:
+    if not is_unc_path(raw):
+        return False
+    cleaned = strip_extended_prefix(raw).replace('/', '\\').lstrip('\\')
+    parts = [part for part in cleaned.split('\\') if part]
+    return len(parts) < 2
+
+
 def validate_job_root(value, *, allow_single_job=False) -> Path:
     """Validate that a folder is safe to use as a custom task storage root."""
     if value is None:
         value = output_directory()
     raw = str(value if value is not None else '').strip().strip('"').strip()
-    if is_drive_root(raw) or is_unc_path(raw) or is_windows_system_dir(raw):
-        raise ValueError('任务目录不能是磁盘根目录、系统目录或网络位置。')
+    if is_device_or_drive_relative(raw) or _is_malformed_unc(raw):
+        raise ValueError('请选择使用完整路径的有效任务文件夹。')
+    if is_drive_root(raw) or is_windows_system_dir(raw):
+        raise ValueError('任务目录不能是磁盘根目录或系统目录。')
     directory = _job_path(value)
-    if is_drive_root(directory) or is_unc_path(directory) or is_windows_system_dir(directory):
-        raise ValueError('任务目录不能是磁盘根目录、系统目录或网络位置。')
-    for protected_root in dict.fromkeys((ROOT, effective_data_root(ROOT), effective_components_root(ROOT))):
-        if directory == protected_root:
-            raise ValueError('不能将程序根目录直接设为任务目录，请选择独立文件夹。')
-        if directory.is_relative_to(protected_root):
-            rel = directory.relative_to(protected_root)
-            if rel.parts[0].casefold() in _FORBIDDEN_JOB_ROOT_DIRS or rel.parts[0].casefold() == 'components-data':
-                raise ValueError('不能将程序内部目录设为任务保存位置，请选择独立文件夹。')
-    for legacy_root in _legacy_install_roots():
-        if legacy_root != ROOT and directory.is_relative_to(legacy_root):
-            raise ValueError('不能将旧版只读安装目录设为任务保存位置，请选择独立文件夹。')
-    if _has_reparse_ancestor(directory):
-        raise ValueError('任务目录不能使用符号链接或目录联接，请选择普通本地文件夹。')
+    if is_drive_root(directory) or is_windows_system_dir(directory):
+        raise ValueError('任务目录不能是磁盘根目录或系统目录。')
     try:
-        info = os.lstat(native_path(directory))
+        resolved = Path(os.path.realpath(os.fspath(directory)))
+    except OSError:
+        resolved = directory
+    if is_drive_root(resolved) or is_windows_system_dir(resolved):
+        raise ValueError('任务目录不能指向磁盘根目录或系统目录。')
+    candidates = (directory, resolved)
+    for protected_root in dict.fromkeys((ROOT, effective_data_root(ROOT), effective_components_root(ROOT))):
+        try:
+            protected_resolved = Path(os.path.realpath(os.fspath(protected_root)))
+        except OSError:
+            protected_resolved = protected_root
+        for base in dict.fromkeys((protected_root, protected_resolved)):
+            for cand in candidates:
+                if cand == base:
+                    raise ValueError('不能将程序根目录直接设为任务目录，请选择独立文件夹。')
+                if cand.is_relative_to(base):
+                    rel = cand.relative_to(base)
+                    if rel.parts[0].casefold() in _FORBIDDEN_JOB_ROOT_DIRS or rel.parts[0].casefold() == 'components-data':
+                        raise ValueError('不能将程序内部目录设为任务保存位置，请选择独立文件夹。')
+    for legacy_root in _legacy_install_roots():
+        try:
+            legacy_resolved = Path(os.path.realpath(os.fspath(legacy_root)))
+        except OSError:
+            legacy_resolved = legacy_root
+        for base in dict.fromkeys((legacy_root, legacy_resolved)):
+            if base != ROOT and any(cand.is_relative_to(base) for cand in candidates):
+                raise ValueError('不能将旧版只读安装目录设为任务保存位置，请选择独立文件夹。')
+    try:
+        info = os.stat(native_path(directory))
     except FileNotFoundError:
         return directory
     if not stat.S_ISDIR(info.st_mode):
@@ -240,8 +254,8 @@ def _scan_job_root(directory, check=None, max_entries=2000):
                 if entry.name.casefold() in _SKIPPED_JOB_DIRS:
                     continue
                 try:
-                    info = entry.stat(follow_symlinks=False)
-                    if stat.S_ISDIR(info.st_mode) and not is_link_reparse(info, entry.path):
+                    info = entry.stat(follow_symlinks=True)
+                    if stat.S_ISDIR(info.st_mode):
                         folder = directory / entry.name
                         if _is_task_folder(folder):
                             yield folder

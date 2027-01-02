@@ -77,9 +77,11 @@ def _get_session(mode: str, proxy_url: str):
             session.proxies = {}
         elif mode == 'custom':
             if not proxy_url:
-                raise ValueError('请在设置中填写代理地址。')
-            session.trust_env = False
-            session.proxies = {'http': proxy_url, 'https': proxy_url}
+                session.trust_env = False
+                session.proxies = {}
+            else:
+                session.trust_env = False
+                session.proxies = {'http': proxy_url, 'https': proxy_url}
         _SESSIONS[key] = session
         return session
 
@@ -162,7 +164,7 @@ def pooled_urlopen(
 
     mode, proxy_url = vwa_net._proxy_preferences() if allow_system_proxy else ('direct', '')
     if mode == 'custom' and not proxy_url:
-        raise ValueError('请在设置中填写代理地址。')
+        mode, proxy_url = 'direct', ''
     session = _get_session(mode, proxy_url)
     url, method, headers, data = _unpack_request(request)
     # Preserve exact wire bytes unless the caller explicitly requests compression.
@@ -170,22 +172,74 @@ def pooled_urlopen(
     if not any(k.lower() == 'accept-encoding' for k in req_headers):
         req_headers['Accept-Encoding'] = 'identity'
     proxies = {'http': None, 'https': None} if mode == 'direct' else None
+    verify: bool | str = True
+
+    def _send(target_url, req_method, req_data):
+        nonlocal proxies, verify
+        try:
+            return session.request(
+                req_method,
+                target_url,
+                headers=req_headers,
+                data=req_data,
+                timeout=timeout,
+                stream=True,
+                allow_redirects=False,
+                proxies=proxies,
+                verify=verify,
+            )
+        except requests.exceptions.SSLError as ssl_exc:
+            cafile = vwa_net._certifi_cafile()
+            if cafile and verify is True:
+                verify = cafile
+                try:
+                    return session.request(
+                        req_method,
+                        target_url,
+                        headers=req_headers,
+                        data=req_data,
+                        timeout=timeout,
+                        stream=True,
+                        allow_redirects=False,
+                        proxies=proxies,
+                        verify=verify,
+                    )
+                except requests.exceptions.SSLError:
+                    if mode == 'system' and proxies is None:
+                        proxies = {'http': None, 'https': None}
+                        return session.request(
+                            req_method,
+                            target_url,
+                            headers=req_headers,
+                            data=req_data,
+                            timeout=timeout,
+                            stream=True,
+                            allow_redirects=False,
+                            proxies=proxies,
+                            verify=verify,
+                        )
+                    raise
+            if mode == 'system' and proxies is None:
+                proxies = {'http': None, 'https': None}
+                return session.request(
+                    req_method,
+                    target_url,
+                    headers=req_headers,
+                    data=req_data,
+                    timeout=timeout,
+                    stream=True,
+                    allow_redirects=False,
+                    proxies=proxies,
+                    verify=verify,
+                )
+            raise ssl_exc
 
     current_url = url
     current_method = method
     current_data = data
     for _hop in range(_MAX_REDIRECTS + 1):
         try:
-            resp = session.request(
-                current_method,
-                current_url,
-                headers=req_headers,
-                data=current_data,
-                timeout=timeout,
-                stream=True,
-                allow_redirects=False,
-                proxies=proxies,
-            )
+            resp = _send(current_url, current_method, current_data)
         except requests.exceptions.Timeout as exc:
             raise TimeoutError(str(exc)) from exc
         except requests.exceptions.RequestException as exc:

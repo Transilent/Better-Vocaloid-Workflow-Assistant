@@ -889,10 +889,91 @@ def running_application_pids(root):
     return found
 
 
+def _win_process_cmdline(pid):
+    """Best-effort read of a Windows process command line to distinguish MCP from Desktop."""
+    if os.name != 'nt' or not pid:
+        return ''
+    try:
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        ntdll = ctypes.WinDLL('ntdll', use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.ReadProcessMemory.argtypes = (
+            wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
+        )
+        kernel32.ReadProcessMemory.restype = wintypes.BOOL
+
+        class _PBI(ctypes.Structure):
+            _fields_ = [
+                ('ExitStatus', ctypes.c_void_p),
+                ('PebBaseAddress', ctypes.c_void_p),
+                ('AffinityMask', ctypes.c_void_p),
+                ('BasePriority', ctypes.c_void_p),
+                ('UniqueProcessId', ctypes.c_void_p),
+                ('InheritedFromUniqueProcessId', ctypes.c_void_p),
+            ]
+
+        class _UnicodeString(ctypes.Structure):
+            _fields_ = [
+                ('Length', wintypes.USHORT),
+                ('MaximumLength', wintypes.USHORT),
+                ('Buffer', ctypes.c_void_p),
+            ]
+
+        handle = kernel32.OpenProcess(0x0410, False, int(pid))
+        if not handle:
+            return ''
+        try:
+            pbi = _PBI()
+            ret_len = wintypes.ULONG(0)
+            if ntdll.NtQueryInformationProcess(handle, 0, ctypes.byref(pbi), ctypes.sizeof(pbi), ctypes.byref(ret_len)) != 0 or not pbi.PebBaseAddress:
+                return ''
+            ptr_size = ctypes.sizeof(ctypes.c_void_p)
+            peb_params_offset = 0x20 if ptr_size == 8 else 0x10
+            cmdline_offset = 0x70 if ptr_size == 8 else 0x40
+            params_ptr = ctypes.c_void_p(0)
+            read = ctypes.c_size_t(0)
+            if not kernel32.ReadProcessMemory(
+                handle, ctypes.c_void_p(int(pbi.PebBaseAddress) + peb_params_offset),
+                ctypes.byref(params_ptr), ptr_size, ctypes.byref(read),
+            ) or not params_ptr.value:
+                return ''
+            ustr = _UnicodeString()
+            if not kernel32.ReadProcessMemory(
+                handle, ctypes.c_void_p(int(params_ptr.value) + cmdline_offset),
+                ctypes.byref(ustr), ctypes.sizeof(ustr), ctypes.byref(read),
+            ) or not ustr.Buffer or not ustr.Length:
+                return ''
+            byte_len = min(int(ustr.Length), 65534)
+            buf = ctypes.create_string_buffer(byte_len)
+            if not kernel32.ReadProcessMemory(
+                handle, ctypes.c_void_p(int(ustr.Buffer)), buf, byte_len, ctypes.byref(read),
+            ):
+                return ''
+            return buf.raw[:read.value].decode('utf-16-le', errors='ignore')
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ''
+
+
+def _is_mcp_server_pid(pid):
+    cmdline = _win_process_cmdline(pid).casefold()
+    return any(tok in cmdline for tok in ('vwa.mcp.server', 'mcp/server.py', 'mcp\\server.py'))
+
+
 def installation_busy(root):
     """Read task/session locks; never stop a user's active process."""
     root = Path(root).resolve()
-    if running_application_pids(root): return '请先关闭此目录中已经打开的助手。'
+    pids = running_application_pids(root)
+    if pids:
+        mcp_pids = [pid for pid in pids if _is_mcp_server_pid(pid)]
+        desktop_pids = [pid for pid in pids if pid not in mcp_pids]
+        if desktop_pids:
+            return '请先关闭此目录中已经打开的助手。'
+        return '后台 VWA MCP 服务（vwa.mcp.server）正在占用程序目录，请先在 AI 客户端中断开或重启 MCP 服务后再安装更新。'
     def locked(directory):
         path = Path(directory)/'run.lock'
         if not path.exists(): return False

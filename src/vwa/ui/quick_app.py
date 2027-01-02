@@ -114,8 +114,20 @@ def _startup_probe_path(root=None) -> Path:
     return target.resolve() / 'cache/startup-probe.json'
 
 
+def _current_app_version() -> str:
+    try:
+        from vwa.app.vwa_io import installation_version_data
+        return str(installation_version_data(ROOT).get('version') or '').strip()
+    except (OSError, ValueError, TypeError):
+        return ''
+
+
+_GRAPHICS_PROBE_CRASH_WINDOW_SEC = 600
+_GRAPHICS_PROBE_CRASH_THRESHOLD = 2
+
+
 def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_mode: bool = False, appearance=None):
-    """Detect prior pre-first-frame crashes and auto-fallback to software Qt Quick rendering."""
+    """Detect repeated pre-first-frame crashes and auto-fallback to software Qt Quick rendering."""
     if appearance is None:
         from vwa.app.vwa_config import load_appearance
         appearance = load_appearance()
@@ -129,13 +141,32 @@ def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_
         os.environ.pop('VWA_RENDER_FALLBACK', None)
         return False, False
     probe = _startup_probe_path(root)
+    cur_version = _current_app_version()
+    now = time.time()
     auto_fallback = False
+    crash_count = 0
     try:
         if probe.is_file():
             prev = json.loads(probe.read_text(encoding='utf-8-sig'))
-            age = time.time() - float(prev.get('ts', 0))
+            age = now - float(prev.get('ts', 0))
             state = prev.get('state')
-            if (state == 'starting' and 0 <= age <= 3600) or state == 'fallback_confirmed':
+            prev_version = str(prev.get('app_version') or '').strip()
+            same_version = bool(prev_version) and prev_version == cur_version
+            if state == 'fallback_confirmed':
+                if same_version:
+                    auto_fallback = True
+                else:
+                    # App upgraded (or legacy unversioned probe): clear sticky fallback and re-probe GPU.
+                    _clear_graphics_probe(root)
+            elif state == 'starting' and 0 <= age <= _GRAPHICS_PROBE_CRASH_WINDOW_SEC and (
+                not prev_version or prev_version == cur_version
+            ):
+                prior_crashes = int(prev.get('crash_count', 0) or 0)
+                crash_count = prior_crashes + 1
+                if crash_count >= _GRAPHICS_PROBE_CRASH_THRESHOLD:
+                    auto_fallback = True
+            elif state == 'fallback_active' and 0 <= age <= _GRAPHICS_PROBE_CRASH_WINDOW_SEC and same_version:
+                crash_count = max(_GRAPHICS_PROBE_CRASH_THRESHOLD, int(prev.get('crash_count', 0) or 0))
                 auto_fallback = True
     except (OSError, ValueError, TypeError):
         pass
@@ -143,8 +174,10 @@ def _begin_graphics_probe(root=None, *, requested_software: bool = False, check_
         probe.parent.mkdir(parents=True, exist_ok=True)
         probe.write_text(json.dumps({
             'state': 'fallback_active' if auto_fallback else 'starting',
+            'crash_count': crash_count,
+            'app_version': cur_version,
             'pid': os.getpid(),
-            'ts': time.time(),
+            'ts': now,
         }), encoding='utf-8')
     except OSError:
         pass
@@ -162,6 +195,7 @@ def _mark_graphics_probe_ok(root=None, *, auto_fallback: bool = False):
             probe.parent.mkdir(parents=True, exist_ok=True)
             probe.write_text(json.dumps({
                 'state': 'fallback_confirmed',
+                'app_version': _current_app_version(),
                 'pid': os.getpid(),
                 'ts': time.time(),
             }), encoding='utf-8')
@@ -172,10 +206,8 @@ def _mark_graphics_probe_ok(root=None, *, auto_fallback: bool = False):
 
 
 def _clear_graphics_probe(root=None):
-    try:
-        _startup_probe_path(root).unlink(missing_ok=True)
-    except OSError:
-        pass
+    from vwa.ui.quick_runtime import clear_graphics_probe
+    clear_graphics_probe(effective_data_root(ROOT) if root is None else root)
 
 
 def _ensure_fresh_qml_disk_cache(root: Path, qt_version: str) -> None:

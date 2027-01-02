@@ -96,6 +96,8 @@ class SplitLayoutTests(unittest.TestCase):
         self.assertFalse(self.data.exists())
 
     def test_reparse_escape(self):
+        # Wave U1 (I-3): User junctions for data/components-data/jobs are allowed,
+        # while immutable code/maintenance roots (app / .vwa) still reject junctions/symlinks.
         outside = self.base / 'external'
         outside.mkdir()
         try:
@@ -104,6 +106,18 @@ class SplitLayoutTests(unittest.TestCase):
             if os.name != 'nt':
                 raise
             subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(self.data), str(outside)],
+                           check=True, capture_output=True)
+        resolved = resolve_layout_roots(self.app, {})
+        self.assertEqual(resolved.data_root, self.data)
+        maint = self.install / '.vwa'
+        outside_maint = self.base / 'external-maint'
+        outside_maint.mkdir()
+        try:
+            maint.symlink_to(outside_maint, target_is_directory=True)
+        except OSError:
+            if os.name != 'nt':
+                raise
+            subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(maint), str(outside_maint)],
                            check=True, capture_output=True)
         with self.assertRaises(ValueError):
             resolve_layout_roots(self.app, {})

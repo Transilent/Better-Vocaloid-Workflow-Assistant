@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from vwa.app.common import SidecarBusy, exclusive_sidecar, native_path
-from vwa.app.vwa_io import StatCache, atomic_write_bytes
+from vwa.app.vwa_io import StatCache, atomic_write_bytes, replace_file
 from vwa.tuning.preset_documents import (
     CONTRACTS, PREPARATION_KEYS,
     ID_PATTERN,
@@ -46,11 +46,11 @@ LOCK_FILENAME = "library.lock"
 DOCUMENTS_DIRECTORY = "documents"
 HISTORY_DIRECTORY = "history"
 
-MAX_INDEX_BYTES = 2 * 1024 * 1024
-MAX_LIBRARY_ENTRIES = 256
-MAX_LIBRARY_BYTES = 64 * 1024 * 1024
+MAX_INDEX_BYTES = 8 * 1024 * 1024
+MAX_LIBRARY_ENTRIES = 2048
+MAX_LIBRARY_BYTES = 256 * 1024 * 1024
 MAX_ALIAS_CHARACTERS = 80
-MAX_VERSION_BLOBS = 512
+MAX_VERSION_BLOBS = 4096
 
 PRESET_TYPES = frozenset(TYPES)
 _ID_PATTERN = re.compile(ID_PATTERN)
@@ -122,39 +122,67 @@ def _identity(info: os.stat_result) -> tuple[int, int, int]:
     return (int(info.st_dev), int(info.st_ino), int(stat.S_IFMT(info.st_mode)))
 
 
+def _stat_follow(path: Path) -> os.stat_result | None:
+    info = _lstat(path)
+    if info is None or not _is_reparse(path, info):
+        return info
+    try:
+        return os.stat(native_path(path))
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise _failure(
+            "library_io_error",
+            "无法检查预设库路径状态。",
+            reason=str(error),
+        ) from error
+
+
 @dataclass(frozen=True)
 class _PathGuard:
-    items: tuple[tuple[Path, tuple[int, int, int]], ...]
+    items: tuple[tuple[Path, tuple[int, int, int], bool], ...]
 
 
-def _guard_path(path: Path) -> _PathGuard:
-    """Inspect every existing component without resolving links."""
+def _guard_path(path: Path, *, boundary: Path | None = None) -> _PathGuard:
+    """Guard *path* identity; only inspect reparse points strictly below *boundary*."""
 
     path = _absolute_path(path)
-    parts = path.parts
-    current = Path(parts[0])
-    items: list[tuple[Path, tuple[int, int, int]]] = []
-    for part in parts:
-        if part == parts[0]:
-            continue
-        current = current / part
-        info = _lstat(current)
-        if info is None:
-            break
-        if _is_reparse(current, info):
-            raise _failure(
-                "library_unsafe_path",
-                "预设库路径包含符号链接、junction 或其他重解析点。",
-                path=str(current),
-            )
-        items.append((current, _identity(info)))
+    items: list[tuple[Path, tuple[int, int, int], bool]] = []
+    if boundary is not None:
+        base = _absolute_path(boundary)
+        base_info = _stat_follow(base)
+        if base_info is not None:
+            items.append((base, _identity(base_info), False))
+        try:
+            rel_parts = path.relative_to(base).parts
+        except ValueError:
+            rel_parts = ()
+        current = base
+        for part in rel_parts:
+            current = current / part
+            info = _lstat(current)
+            if info is None:
+                break
+            if _is_reparse(current, info):
+                raise _failure(
+                    "library_unsafe_path",
+                    "预设库内部路径包含符号链接、junction 或其他重解析点。",
+                    path=str(current),
+                )
+            items.append((current, _identity(info), True))
+        return _PathGuard(tuple(items))
+
+    # Root or user-chosen directory: allow mount points / OneDrive / user junctions above & at root.
+    info = _stat_follow(path)
+    if info is not None:
+        items.append((path, _identity(info), False))
     return _PathGuard(tuple(items))
 
 
 def _recheck_guard(guard: _PathGuard) -> None:
-    for path, expected_identity in guard.items:
-        info = _lstat(path)
-        if info is None or _is_reparse(path, info) or _identity(info) != expected_identity:
+    for path, expected_identity, check_reparse in guard.items:
+        info = _lstat(path) if check_reparse else _stat_follow(path)
+        if info is None or (check_reparse and _is_reparse(path, info)) or _identity(info) != expected_identity:
             raise _failure(
                 "library_unsafe_path",
                 "预设库路径在操作期间发生变化，已停止写入。",
@@ -647,7 +675,7 @@ class PresetStore:
 
     def _prepare_root(self) -> _PathGuard:
         guard = _guard_path(self.root)
-        info = _lstat(self.root)
+        info = _stat_follow(self.root)
         if info is None:
             try:
                 Path(native_path(self.root)).mkdir(parents=True, exist_ok=True)
@@ -659,7 +687,7 @@ class PresetStore:
                 ) from error
             _recheck_guard(guard)
             guard = _guard_path(self.root)
-        elif _is_reparse(self.root, info) or not stat.S_ISDIR(info.st_mode):
+        elif not stat.S_ISDIR(info.st_mode):
             raise _failure(
                 "library_unsafe_path",
                 "预设库根路径必须是安全的普通目录。",
@@ -786,7 +814,7 @@ class PresetStore:
         path = next((file for file in (canonical.with_suffix('.vwastyle'), canonical, legacy)
                      if _lstat(file) is not None), canonical)
         try:
-            _guard_path(path)
+            _guard_path(path, boundary=self.root)
             raw = read_regular_bytes(path, limit=MAX_DOCUMENT_BYTES)
         except (PresetError, OSError, ValueError) as error:
             raise _failure(
@@ -1016,7 +1044,7 @@ class PresetStore:
             for directory in paths:
                 if _lstat(directory) is None:
                     continue
-                _guard_path(directory)
+                _guard_path(directory, boundary=self.root)
                 with os.scandir(native_path(directory)) as entries:
                     names = [entry.name for entry in entries]
                 for name in names:
@@ -1093,11 +1121,11 @@ class PresetStore:
         identifier_directory = path.parent.parent
         version_directory = path.parent
         try:
-            guard = _guard_path(identifier_directory)
+            guard = _guard_path(identifier_directory, boundary=self.root)
             if _lstat(identifier_directory) is None:
                 Path(native_path(identifier_directory)).mkdir(parents=True, exist_ok=True)
             _recheck_guard(guard)
-            guard = _guard_path(version_directory)
+            guard = _guard_path(version_directory, boundary=self.root)
             if _lstat(version_directory) is None:
                 Path(native_path(version_directory)).mkdir(parents=True, exist_ok=True)
             _recheck_guard(guard)
@@ -1466,6 +1494,8 @@ class PresetStore:
         identifier: str,
         version: str,
         destination: Path | str,
+        *,
+        overwrite: bool = True,
     ) -> Path:
         if not _valid_identity(identifier, version):
             raise _failure(
@@ -1493,25 +1523,29 @@ class PresetStore:
 
         target = _absolute_path(destination)
         parent = target.parent
-        parent_info = _lstat(parent)
-        if (
-            parent_info is None
-            or _is_reparse(parent, parent_info)
-            or not stat.S_ISDIR(parent_info.st_mode)
-        ):
+        parent_info = _stat_follow(parent)
+        if parent_info is None or not stat.S_ISDIR(parent_info.st_mode):
             raise _failure(
                 "library_unsafe_path",
-                "导出目标父目录必须是已存在的安全普通目录。",
+                "导出目标父目录必须是已存在的目录。",
                 destination=str(target),
             )
-        if _lstat(target) is not None:
-            raise _failure(
-                "export_exists",
-                "导出目标已存在；不会覆盖。",
-                destination=str(target),
-            )
+        existing_info = _lstat(target)
+        if existing_info is not None:
+            if _is_reparse(target, existing_info) or not stat.S_ISREG(existing_info.st_mode):
+                raise _failure(
+                    "library_unsafe_path",
+                    "导出目标不是可覆盖的普通文件。",
+                    destination=str(target),
+                )
+            if not overwrite:
+                raise _failure(
+                    "export_exists",
+                    "导出目标已存在；不会覆盖。",
+                    destination=str(target),
+                )
         guard = _guard_path(parent)
-        leaf_before = _lstat(target)
+        leaf_before = existing_info
         name = None
         descriptor = None
         try:
@@ -1524,20 +1558,32 @@ class PresetStore:
                 stream.flush()
                 os.fsync(stream.fileno())
             _recheck_guard(guard)
-            if not _leaf_unchanged(target, leaf_before):
-                raise _failure(
-                    "export_exists",
-                    "导出目标在写入期间出现；不会覆盖。",
-                    destination=str(target),
-                )
-            try:
-                _publish_new(name, target)
-            except FileExistsError as error:
-                raise _failure(
-                    "export_exists",
-                    "导出目标已存在；不会覆盖。",
-                    destination=str(target),
-                ) from error
+            if overwrite:
+                current_leaf = _lstat(target)
+                if current_leaf is not None and (
+                    _is_reparse(target, current_leaf) or not stat.S_ISREG(current_leaf.st_mode)
+                ):
+                    raise _failure(
+                        "library_unsafe_path",
+                        "导出目标在写入期间变为非普通文件。",
+                        destination=str(target),
+                    )
+                replace_file(name, target)
+            else:
+                if not _leaf_unchanged(target, leaf_before):
+                    raise _failure(
+                        "export_exists",
+                        "导出目标在写入期间出现；不会覆盖。",
+                        destination=str(target),
+                    )
+                try:
+                    _publish_new(name, target)
+                except FileExistsError as error:
+                    raise _failure(
+                        "export_exists",
+                        "导出目标已存在；不会覆盖。",
+                        destination=str(target),
+                    ) from error
             _recheck_guard(guard)
             _regular_info(target, code="library_unsafe_path", label="导出文件")
             exported = _read_bytes(
@@ -1588,7 +1634,7 @@ class PresetStore:
                 "无法创建预设库历史目录。",
                 reason=str(error),
             ) from error
-        _guard_path(self.history_path)
+        _guard_path(self.history_path, boundary=self.root)
         suffix = "corrupt" if corrupt else "previous"
         destination = self.history_path / f"index-{_sha256(raw)}-{suffix}.json"
         if _lstat(destination) is None:

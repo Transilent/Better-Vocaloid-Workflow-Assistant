@@ -214,12 +214,161 @@ class _ApplicationLock:
         self.unlock()
 
 
+def clear_graphics_probe(root=None) -> None:
+    """Delete startup-probe.json so the next launch retries hardware rendering."""
+    from vwa import APP_ROOT
+    from vwa.app.vwa_paths import effective_data_root
+
+    target = effective_data_root(APP_ROOT) if root is None else Path(root)
+    try:
+        (target.resolve() / "cache/startup-probe.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def local_file_url(path):
     """Build a Qt local-file QUrl safely after stripping any Windows \\\\?\\ prefix."""
     from PySide6.QtCore import QUrl
     from vwa.app.vwa_paths import strip_extended_prefix
 
     return QUrl.fromLocalFile(strip_extended_prefix(path))
+
+
+def _win_process_cmdline(pid: int) -> str:
+    """Best-effort read of another Windows process's command line via PEB (returns '' on failure)."""
+    if os.name != "nt" or pid <= 0:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.ReadProcessMemory.argtypes = (
+            wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
+        )
+        kernel32.ReadProcessMemory.restype = wintypes.BOOL
+
+        class _PBI(ctypes.Structure):
+            _fields_ = [
+                ("ExitStatus", ctypes.c_void_p),
+                ("PebBaseAddress", ctypes.c_void_p),
+                ("AffinityMask", ctypes.c_void_p),
+                ("BasePriority", ctypes.c_void_p),
+                ("UniqueProcessId", ctypes.c_void_p),
+                ("InheritedFromUniqueProcessId", ctypes.c_void_p),
+            ]
+
+        class _UnicodeString(ctypes.Structure):
+            _fields_ = [
+                ("Length", wintypes.USHORT),
+                ("MaximumLength", wintypes.USHORT),
+                ("Buffer", ctypes.c_void_p),
+            ]
+
+        # PROCESS_QUERY_INFORMATION (0x0400) | PROCESS_VM_READ (0x0010)
+        handle = kernel32.OpenProcess(0x0410, False, int(pid))
+        if not handle:
+            return ""
+        try:
+            pbi = _PBI()
+            ret_len = wintypes.ULONG(0)
+            status = ntdll.NtQueryInformationProcess(handle, 0, ctypes.byref(pbi), ctypes.sizeof(pbi), ctypes.byref(ret_len))
+            if status != 0 or not pbi.PebBaseAddress:
+                return ""
+            ptr_size = ctypes.sizeof(ctypes.c_void_p)
+            peb_params_offset = 0x20 if ptr_size == 8 else 0x10
+            cmdline_offset = 0x70 if ptr_size == 8 else 0x40
+            params_ptr = ctypes.c_void_p(0)
+            read = ctypes.c_size_t(0)
+            if not kernel32.ReadProcessMemory(
+                handle, ctypes.c_void_p(int(pbi.PebBaseAddress) + peb_params_offset),
+                ctypes.byref(params_ptr), ptr_size, ctypes.byref(read),
+            ) or not params_ptr.value:
+                return ""
+            ustr = _UnicodeString()
+            if not kernel32.ReadProcessMemory(
+                handle, ctypes.c_void_p(int(params_ptr.value) + cmdline_offset),
+                ctypes.byref(ustr), ctypes.sizeof(ustr), ctypes.byref(read),
+            ) or not ustr.Buffer or not ustr.Length:
+                return ""
+            byte_len = min(int(ustr.Length), 65534)
+            buf = ctypes.create_string_buffer(byte_len)
+            if not kernel32.ReadProcessMemory(
+                handle, ctypes.c_void_p(int(ustr.Buffer)), buf, byte_len, ctypes.byref(read),
+            ):
+                return ""
+            return buf.raw[: read.value].decode("utf-16-le", errors="ignore")
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ""
+
+
+def _is_live_vwa_desktop_pid(pid: int, hostname: str = "") -> bool:
+    """Return True only if *pid* on this host is a live VWA desktop process (not recycled/MCP/foreign)."""
+    import socket
+
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    if hostname:
+        local_host = socket.gethostname()
+        if hostname.strip().casefold() != local_host.strip().casefold():
+            return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.QueryFullProcessImageNameW.argtypes = (
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+        )
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            exit_code = wintypes.DWORD(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) or exit_code.value != 259:
+                return False
+            buf = ctypes.create_unicode_buffer(32768)
+            size = wintypes.DWORD(len(buf))
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return False
+            exe_name = Path(buf.value).name.casefold()
+        finally:
+            kernel32.CloseHandle(handle)
+        if exe_name in ("vwa.exe", "bvwa.exe"):
+            return True
+        if exe_name in ("python.exe", "pythonw.exe"):
+            cmdline = _win_process_cmdline(pid).casefold()
+            if "vwa.mcp.server" in cmdline or "mcp/server.py" in cmdline or "mcp\\server.py" in cmdline:
+                return False
+            if cmdline and not any(tok in cmdline for tok in ("vwa", "launch.py", "quick_app")):
+                return False
+            return True
+        return False
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
 
 
 def acquire_application_lock(root, *, is_live_peer=None):
@@ -235,15 +384,24 @@ def acquire_application_lock(root, *, is_live_peer=None):
         lock = QLockFile(strip_extended_prefix(lock_file))
         lock.setStaleLockTime(0)
         if not lock.tryLock(0):
-            # Power loss can leave a 0-byte or truncated lock file where Qt's
-            # getLockInfo() fails and staleLockTime(0) never auto-reclaims it.
+            # Power loss, recycled PIDs, foreign hostnames, or background MCP servers
+            # can leave a VWA.lock that Qt's staleLockTime(0) never auto-reclaims.
             recovered = False
+            info_valid = False
+            lock_pid = 0
+            lock_host = ""
             try:
                 info = lock.getLockInfo()
-                info_valid = bool(info[0]) if isinstance(info, tuple) else bool(info)
+                if isinstance(info, tuple) and len(info) >= 3:
+                    info_valid = bool(info[0])
+                    lock_pid = int(info[1] or 0)
+                    lock_host = str(info[2] or "")
+                else:
+                    info_valid = bool(info)
             except Exception:
                 info_valid = False
-            if not info_valid:
+            owner_alive = info_valid and _is_live_vwa_desktop_pid(lock_pid, lock_host)
+            if not owner_alive:
                 live = False
                 if callable(is_live_peer):
                     try:
@@ -256,7 +414,7 @@ def acquire_application_lock(root, *, is_live_peer=None):
                     except (OSError, RuntimeError, AttributeError):
                         pass
                     try:
-                        if lock_file.is_file() and lock_file.stat().st_size == 0:
+                        if lock_file.is_file():
                             lock_file.unlink(missing_ok=True)
                     except OSError:
                         pass

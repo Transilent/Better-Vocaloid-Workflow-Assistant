@@ -1,13 +1,16 @@
 """Small all-or-restore transaction for a related set of output files."""
 from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
+import time
 import uuid
 
 
 STALE_OUTPUT_BACKUP = 'stale_output_backup'
 OUTPUT_COMMIT_ROLLBACK_FAILED = 'output_commit_rollback_failed'
 INVALID_STAGING_OUTPUT = 'invalid_staging_output'
+_RETRYABLE_WINERRORS = (5, 32, 33)
 
 
 class FileTransactionError(RuntimeError):
@@ -20,8 +23,21 @@ class FileTransactionError(RuntimeError):
         self.preserve_staging = preserve_staging
 
 
-def _backup_path(target):
-    return target.with_name(target.stem + '.previous' + target.suffix)
+def _backup_path(target, tx_tag: str = ''):
+    mid = f'.previous.{tx_tag}' if tx_tag else '.previous'
+    return target.with_name(target.stem + mid + target.suffix)
+
+
+def _retry_fs(operation, *args, attempts: int = 6, **kwargs):
+    for attempt in range(attempts):
+        try:
+            return operation(*args, **kwargs)
+        except OSError as error:
+            if (os.name != 'nt'
+                    or getattr(error, 'winerror', None) not in _RETRYABLE_WINERRORS
+                    or attempt + 1 >= attempts):
+                raise
+            time.sleep(min(0.02 * (attempt + 1), 0.1))
 
 
 def _identity(path):
@@ -57,16 +73,16 @@ def commit_file_pair(staging_paths, target_paths, *, backup_paths=None, validate
     """Publish every staged file or restore every previous target.
 
     ``backup_paths`` defaults to the historical ``.previous`` sidecar names.
-    When supplied, ``validate`` receives the published targets as a tuple and
-    must raise to reject the transaction. Backups remain in place until that
-    callback returns successfully. Staging files are removed after a successful
-    commit or rollback; they remain beside their backups when rollback itself
-    cannot be completed.
+    When live targets are already intact on disk, leftover ``.previous`` files
+    from transient AV locks are cleaned up automatically (or bypassed with a
+    per-transaction backup name) instead of locking out future commits.
     """
+    tx_id = uuid.uuid4().hex
     staging = [Path(path) for path in staging_paths]
     targets = [Path(path) for path in target_paths]
+    explicit_backups = backup_paths is not None
     backups = (([_backup_path(target) for target in targets])
-               if backup_paths is None else [Path(path) for path in backup_paths])
+               if not explicit_backups else [Path(path) for path in backup_paths])
     if len(staging) < 2 or len(staging) != len(targets) or len(targets) != len(backups):
         raise FileTransactionError(
             '多文件提交必须提供数量相同的至少两个暂存、目标与备份文件。',
@@ -106,7 +122,20 @@ def commit_file_pair(staging_paths, target_paths, *, backup_paths=None, validate
             '多文件提交的暂存或目标格式无效。', code=INVALID_STAGING_OUTPUT,
             details={'invalid_staging': invalid, 'invalid_targets': invalid_targets})
 
-    stale = [str(path) for path in backups if path.exists() or path.is_symlink()]
+    stale = []
+    for index, (target, backup) in enumerate(zip(targets, backups)):
+        if not (backup.exists() or backup.is_symlink()):
+            continue
+        live_intact = target.is_file() and not target.is_symlink() and target.stat().st_size > 0
+        if live_intact and not backup.is_symlink():
+            try:
+                _retry_fs(backup.unlink, missing_ok=True)
+                continue
+            except OSError:
+                if not explicit_backups:
+                    backups[index] = _backup_path(target, tx_id[:8])
+                    continue
+        stale.append(str(backup))
     if stale:
         raise FileTransactionError(
             '发现未清理的输出提交备份，已停止覆盖。', code=STALE_OUTPUT_BACKUP,
@@ -118,10 +147,10 @@ def commit_file_pair(staging_paths, target_paths, *, backup_paths=None, validate
     try:
         for target, backup in zip(targets, backups):
             if target.exists():
-                target.replace(backup)
+                _retry_fs(target.replace, backup)
                 moved_originals.append((target, backup))
         for source, target in zip(staging, targets):
-            source.replace(target)
+            _retry_fs(source.replace, target)
             published.append(target)
         if validate is not None:
             validate(tuple(targets))
@@ -134,13 +163,13 @@ def commit_file_pair(staging_paths, target_paths, *, backup_paths=None, validate
         for target in reversed(published):
             if target not in moved_targets:
                 try:
-                    target.unlink(missing_ok=True)
+                    _retry_fs(target.unlink, missing_ok=True)
                 except Exception as rollback:
                     rollback_errors.append({'target': str(target), 'error': str(rollback)})
         for target, backup in reversed(moved_originals):
             try:
                 if backup.exists():
-                    backup.replace(target)
+                    _retry_fs(backup.replace, target)
                 else:
                     rollback_errors.append({'target': str(target), 'backup': str(backup),
                                             'error': str(backup)})
@@ -161,7 +190,7 @@ def commit_file_pair(staging_paths, target_paths, *, backup_paths=None, validate
             commit_error.add_note(f'{rollback_error} {rollback_error.details}')
         for source in (() if rollback_errors else staging):
             try:
-                source.unlink(missing_ok=True)
+                _retry_fs(source.unlink, missing_ok=True)
             except OSError:
                 # The old targets are already restored; leave this staging file
                 # for the caller to inspect instead of hiding the commit error.
@@ -171,18 +200,18 @@ def commit_file_pair(staging_paths, target_paths, *, backup_paths=None, validate
     cleanup_errors = []
     for backup in backups:
         try:
-            backup.unlink(missing_ok=True)
+            _retry_fs(backup.unlink, missing_ok=True)
         except OSError as error:
             cleanup_errors.append({'path': str(backup), 'error': str(error)})
     staging_cleanup_errors = []
     for source in staging:
         try:
-            source.unlink(missing_ok=True)
+            _retry_fs(source.unlink, missing_ok=True)
         except OSError as error:
             staging_cleanup_errors.append({'path': str(source), 'error': str(error)})
     return {
         'schema': 1,
-        'transaction_id': uuid.uuid4().hex,
+        'transaction_id': tx_id,
         'completed_at': datetime.now(timezone.utc).isoformat(),
         'strategy': 'backup_then_replace_all',
         'files': committed_files,

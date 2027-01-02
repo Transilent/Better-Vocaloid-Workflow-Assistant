@@ -387,9 +387,6 @@ class QuickSongWorkspace(QObject):
         if bridge.preparationBusy:
             bridge.pushToast(tr('正在准备歌曲，请等当前准备结束或暂停后再切换歌曲。'), 'warning')
             return False
-        if bridge.workBusy:
-            bridge.pushToast(tr('请等当前后台任务结束后再切换歌曲。'), 'warning')
-            return False
         chorus = bridge.loaded_panel('chorus')
         if chorus is not None and chorus.worker.kind:
             bridge.pushToast(tr('请等当前修音处理结束后再切换歌曲。'), 'warning')
@@ -408,8 +405,17 @@ class QuickSongWorkspace(QObject):
     def switchSong(self, selected):
         if str(self._job) == selected:
             return True
-        if not self._can_switch() or selected not in {song['id'] for song in self._recent}:
+        if not self._can_switch():
             return False
+        known = {song['id'] for song in self._recent}
+        if selected not in known:
+            try:
+                target = Path(selected).resolve()
+                registered = {job.resolve() for job in job_directories()}
+                if target not in registered:
+                    return False
+            except (OSError, ValueError):
+                return False
         try:
             self._set_job(selected, persist=True)
             self.apply_to_page(self.bridge.route)

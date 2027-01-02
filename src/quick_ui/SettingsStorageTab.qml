@@ -117,8 +117,7 @@ ColumnLayout {
                 SettingsControls.Action {
                     leadingGlyph: "eraser"
                     text: page.t("一键清理临时缓存")
-                    enabled: !page.storage.busy && !page.workspace.workBusy && page.disposable.length > 0
-                    helpText: page.workspace.workBusy ? page.t("当前有任务正在运行，请等待完成后再清理缓存。") : ""
+                    enabled: !page.storage.busy && page.disposable.length > 0
                     onClicked: cleanDialog.open()
                 }
             }

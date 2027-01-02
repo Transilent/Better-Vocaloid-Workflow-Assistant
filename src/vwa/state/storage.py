@@ -214,16 +214,51 @@ def require_idle(*, jobs=None):
         raise ValueError('上传或登录窗口仍在使用缓存，请关闭这些窗口后再清理。')
 
 
-def clean(paths):
+def _target_locked(row, *, data_root: Path, comp_root: Path) -> bool:
+    """Scope lock checks strictly to the target cache entry instead of blocking globally."""
+    target = row['path'].resolve()
+    kind = row.get('kind')
+    if kind == 'temp':
+        return locked(target.parent)
+    if kind == 'component':
+        feat_dir = (data_root / 'cache/feature-downloads').resolve()
+        if target == feat_dir:
+            return target.is_dir() and any(locked(p) for p in target.iterdir() if p.is_dir())
+        return locked(target.parent)
+    if kind == 'cache':
+        previews = (data_root / 'cache/video-preview').resolve()
+        if target == previews or target.is_relative_to(previews):
+            return previews.is_dir() and any(locked(p) for p in previews.iterdir() if p.is_dir())
+        renders = (data_root / 'cache/video-mixdown').resolve()
+        if target == renders or target.is_relative_to(renders):
+            return renders.is_dir() and any(locked(p) for p in renders.iterdir() if p.is_dir())
+        updates = (data_root / 'cache/updates').resolve()
+        if target == updates or target.is_relative_to(updates):
+            return locked(updates)
+        if target == (data_root / 'cache/publish-preview.jpg').resolve():
+            profiles = data_root / 'cache/publish-browser'
+            return any(locked(profiles / platform) for platform in ('bilibili', 'xiaohongshu'))
+    if kind == 'publication':
+        profiles = data_root / 'cache/publish-browser'
+        return any(locked(profiles / platform) for platform in ('bilibili', 'xiaohongshu'))
+    return False
+
+
+def clean(paths, *, report: dict | None = None):
+    data_root = effective_data_root(ROOT)
+    comp_root = effective_components_root(ROOT)
     jobs = job_directories()
-    require_idle(jobs=jobs)
     allowed = {str(row['path'].resolve()): row for row in candidates(jobs=jobs)}
     checked = []
+    skipped_locked = 0
     for value in paths:
         key = str(Path(value).resolve())
         if key not in allowed:
             raise ValueError('清理目标已变化或不属于可清理缓存，请重新扫描。')
         row = allowed[key]
+        if _target_locked(row, data_root=data_root, comp_root=comp_root):
+            skipped_locked += 1
+            continue
         boundary = row['path'].parent
         checked_tree(row['path'], boundary)
         checked.append(row)
@@ -232,4 +267,8 @@ def clean(paths):
         if row['path'].is_dir(): rmtree_checked(row['path'])
         else: row['path'].unlink()
         count += row['bytes']
+    if isinstance(report, dict):
+        report['freed'] = count
+        report['cleaned'] = len(checked)
+        report['skipped_locked'] = skipped_locked
     return count

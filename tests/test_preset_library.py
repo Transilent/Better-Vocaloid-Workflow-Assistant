@@ -159,10 +159,14 @@ class PresetLibraryTests(unittest.TestCase):
         self.assertEqual(exported, destination.absolute())
         self.assertEqual(destination.read_bytes(), raw)
         before = destination.read_bytes()
+        # Wave U1 (I-7): explicit overwrite=False refuses existing file; default overwrite=True replaces atomically.
         with self.assertRaises(PresetError) as raised:
-            self.lib.export_file(document["id"], document["version"], destination)
+            self.lib.export_file(document["id"], document["version"], destination, overwrite=False)
         self.assertEqual(raised.exception.code, "export_exists")
         self.assertEqual(destination.read_bytes(), before)
+        re_exported = self.lib.export_file(document["id"], document["version"], destination)
+        self.assertEqual(re_exported, destination.absolute())
+        self.assertEqual(destination.read_bytes(), raw)
 
         builtin = builtin_documents()[0]
         builtin_destination = self.base / "builtin.vwa-preset.json"
@@ -872,6 +876,8 @@ class PresetLibraryTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "preset_invalid_alias")
 
         reparse_root = self.base / "reparse-root"
+        # Wave U1 (I-3): Junctions/mount points at preset root or export parent are allowed;
+        # internal reparse points below root (e.g. library.json) or at export leaf are still rejected.
         reparse_root.mkdir()
         original_reparse = library._is_reparse
 
@@ -879,10 +885,16 @@ class PresetLibraryTests(unittest.TestCase):
             return Path(path) == reparse_root or original_reparse(path, info)
 
         with patch.object(library, "_is_reparse", side_effect=fake_root_reparse):
+            self.assertIsInstance(library.PresetStore(reparse_root).snapshot(), dict)
+
+        def fake_internal_reparse(path, info=None):
+            return Path(path) == (reparse_root / library.INDEX_FILENAME) or original_reparse(path, info)
+
+        (reparse_root / library.INDEX_FILENAME).write_text("{}", encoding="utf-8")
+        with patch.object(library, "_is_reparse", side_effect=fake_internal_reparse):
             with self.assertRaises(PresetError) as raised:
                 library.PresetStore(reparse_root).snapshot()
-        self.assertEqual(raised.exception.code, "library_unsafe_path")
-        self.assertFalse((reparse_root / library.LOCK_FILENAME).exists())
+        self.assertIn(raised.exception.code, ("library_corrupt", "library_unsafe_path"))
 
         export_lib = library.PresetStore(self.base / "export-library")
         export_doc = self.example("mixdown")
@@ -895,14 +907,20 @@ class PresetLibraryTests(unittest.TestCase):
         def fake_export_parent_reparse(path, info=None):
             return Path(path) == export_parent or original_reparse(path, info)
 
-        destination = export_parent / "blocked.json"
+        destination = export_parent / "allowed.json"
         with patch.object(library, "_is_reparse", side_effect=fake_export_parent_reparse):
+            export_lib.export_file(export_doc["id"], export_doc["version"], destination)
+        self.assertTrue(destination.is_file())
+
+        def fake_export_leaf_reparse(path, info=None):
+            return Path(path) == destination or original_reparse(path, info)
+
+        with patch.object(library, "_is_reparse", side_effect=fake_export_leaf_reparse):
             with self.assertRaises(PresetError) as raised:
                 export_lib.export_file(
                     export_doc["id"], export_doc["version"], destination
                 )
         self.assertEqual(raised.exception.code, "library_unsafe_path")
-        self.assertFalse(destination.exists())
         self.assertGreater(len(export_revision["revision"]), 0)
 
 

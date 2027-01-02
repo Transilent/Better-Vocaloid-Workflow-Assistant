@@ -206,17 +206,17 @@ class ComponentHealthTests(unittest.TestCase):
                        for row in reparse['corrupted'])
             passed.append('reparse-point-rejected' if actual_link else 'reparse-point-rejected-simulated')
 
-            # A junction above current must be rejected even when current itself is ordinary.
+            # Wave U1 (I-3): Junctions/mount points above the component root or manifest
+            # must be allowed (OneDrive / mklink /J / mounted volumes), while internal links
+            # strictly below the component root remain rejected (tested above).
             root, manifest, spec = build_fixture(base / 'root-ancestor')
             redirect_parent = root.parent
             with patch.object(components, 'MANIFEST', manifest), parent_reparse_patch(redirect_parent):
                 root_ancestor = components.full_verify(root.parent)
-                assert not components.status(root.parent)['ready']
-            assert root_ancestor['errors'][0]['code'] == 'reparse_point'
-            assert root_ancestor['errors'][0]['path'] == str(redirect_parent.absolute())
-            passed.append('component-root-parent-reparse-rejected')
+                assert components.status(root.parent)['ready']
+            assert root_ancestor['verified']
+            passed.append('component-root-parent-reparse-allowed')
 
-            # A junction above the manifest must be rejected before opening the file.
             root, original_manifest, spec = build_fixture(base / 'manifest-ancestor')
             manifest_parent = base / 'manifest-parent'
             manifest_parent.mkdir()
@@ -224,10 +224,9 @@ class ComponentHealthTests(unittest.TestCase):
             shutil.copy2(original_manifest, manifest)
             with patch.object(components, 'MANIFEST', manifest), parent_reparse_patch(manifest_parent):
                 manifest_ancestor = components.full_verify(root.parent)
-                assert not components.status(root.parent)['ready']
-            assert manifest_ancestor['errors'][0]['code'] == 'reparse_point'
-            assert manifest_ancestor['errors'][0]['path'] == str(manifest_parent.absolute())
-            passed.append('manifest-parent-reparse-rejected')
+                assert components.status(root.parent)['ready']
+            assert manifest_ancestor['verified']
+            passed.append('manifest-parent-reparse-allowed')
 
             root, manifest, spec = build_fixture(base / 'manifest-budget')
             oversized_manifest = base / 'oversized-roformer.json'

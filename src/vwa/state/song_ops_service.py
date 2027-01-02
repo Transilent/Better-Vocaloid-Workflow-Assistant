@@ -394,14 +394,16 @@ def _reference(snap, stems, audio, params, asset):
     return output, report
 
 
-def _destination(job, folder, stem, suffix, explicit):
+def _destination(job, folder, stem, suffix, explicit, *, overwrite=False):
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     path = Path(explicit).absolute() if explicit else Path(job) / folder / f'{stem}-{stamp}{suffix}'
     if not path.resolve().is_relative_to(Path(job).resolve()):
         raise ValueError('Output must be inside the song directory.')
     if path.suffix.lower() != suffix.lower():
         raise ValueError('请使用对应的输出格式。')
-    if path.exists() or path.is_symlink():
+    if path.is_symlink() or path.is_dir():
+        raise ValueError('输出路径不能是目录或符号链接。')
+    if not overwrite and path.exists():
         raise FileExistsError(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path, path.with_name(f'.vwa-{uuid4().hex}{suffix}')

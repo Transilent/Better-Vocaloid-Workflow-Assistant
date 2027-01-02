@@ -18,7 +18,7 @@ from vwa.state.project_state import read_project, resolve_paths, update_project
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 SERVER_INFO = {'name': 'VWA', 'version': '4.3.3'}
-MAX_REQUEST_BYTES = 1024 * 1024
+MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
 class Scope:
@@ -66,19 +66,20 @@ class Scope:
             raise ValueError('请选择工程或交换目录中的文件。')
         return path
 
-    def new_file(self, value, job=None):
+    def new_file(self, value, job=None, *, overwrite=False):
         path = self.asset(value, job, fallback_exchange=False)
-        if path.exists() or path.is_symlink():
-            raise FileExistsError('目标已经存在，请指定新文件名。')
+        if path.is_symlink() or path.is_dir():
+            raise ValueError('输出目标不能是目录或符号链接。')
+        if not overwrite and path.exists():
+            raise FileExistsError('目标已经存在，请指定新文件名或传入 overwrite=true。')
         return path
 
 
 def get_project_summary(scope, *, project):
     folder = scope.job(project)
     data = read_project(folder)
-    return {'project': str(folder), 'title': data.get('title', folder.name),
-            'updated_at': data.get('updated_at', ''), 'source': data['source'],
-            **{name: data[name] for name in ('preparation', 'tuning', 'chorus', 'mixdown', 'delivery')}}
+    return {'project': str(folder), 'title': data.get('title', folder.name), 'updated_at': data.get('updated_at', ''),
+            'source': data['source'], **{name: data[name] for name in ('preparation', 'tuning', 'chorus', 'mixdown', 'delivery')}}
 
 
 def list_projects(scope, *, project=None):
@@ -87,12 +88,11 @@ def list_projects(scope, *, project=None):
     rows = []
     for path in scope.jobs():
         try:
-            project = read_project(path)
+            proj = read_project(path)
         except (OSError, ValueError):
             continue
-        rows.append({'project': str(path), 'title': project.get('title', path.name),
-                     'updated_at': project.get('updated_at', ''),
-                     'status': project['preparation']['status']})
+        rows.append({'project': str(path), 'title': proj.get('title', path.name),
+                     'updated_at': proj.get('updated_at', ''), 'status': proj['preparation']['status']})
     return {'projects': rows}
 
 
@@ -111,36 +111,34 @@ def convert_score_project(scope, *, source, target_format, output_dir=None, proj
     return convert_project_file(src, target_format, directory)
 
 
-def apply_tuning_style_and_export(scope, *, source, style, output, project=None, strength=.6):
+def apply_tuning_style_and_export(scope, *, source, style, output, project=None, strength=.6, overwrite=False):
     from vwa.formats.project_io import read_source
     from vwa.tuning.preset_documents import freeze_recipe
     from vwa.tuning.style_patch import recipe_has_pitch
     from vwa.tuning.tuning_workflow import export_current_project
-
     job = scope.job(project) if project else None
     src = scope.asset(source, job)
-    path = scope.new_file(output, job)
+    path = scope.new_file(output, job, overwrite=bool(overwrite))
     recipe = freeze_recipe(scope.asset(style, job).read_bytes())
     snapshot = read_source(src)
     file = export_current_project(src, snapshot.sha256,
                                   {'style_recipe': recipe, 'style_strength': strength,
                                    'style_pitch': recipe_has_pitch(recipe), 'expression_mode': 'preserve'},
-                                  path, dict.fromkeys(('loudness', 'tension', 'breathiness'), 1.))
-    if job:
-        update_project(job, {'tuning': {'active_project_path': file}})
+                                  path, dict.fromkeys(('loudness', 'tension', 'breathiness'), 1.),
+                                  allow_inplace=bool(overwrite))
+    if job: update_project(job, {'tuning': {'active_project_path': file}})
     return {'file': file}
 
 
 def analyze_and_correct_chorus(scope, *, source, output, project=None, layer='both',
-                               pitch_strength=.6, timing_strength=.6):
-    from vwa.app.vwa_io import resilient_tempdir
+                               pitch_strength=.6, timing_strength=.6, overwrite=False):
+    from vwa.app.vwa_io import replace_file, resilient_tempdir
     from vwa.chorus.chorus_project import ChorusProject
     from vwa.chorus.chorus_review_service import apply_auto_tune_result, run_auto_tune_work
-
     if layer not in ('pitch', 'timing', 'both') or not all(0 <= v <= 1 for v in (pitch_strength, timing_strength)):
         raise ValueError('请选择音高、节奏或两者，强度须在 0 到 1 之间。')
     job = scope.job(project) if project else None
-    path = scope.new_file(output, job)
+    path = scope.new_file(output, job, overwrite=bool(overwrite))
     current = ChorusProject.open(scope.asset(source, job))
     vocals = tuple(track for track in current.tracks if track.role == 'vocal')
     if not vocals or not current.score or not current.score.lanes:
@@ -154,33 +152,32 @@ def analyze_and_correct_chorus(scope, *, source, output, project=None, layer='bo
         )
         corrected, resolved, changed, message = apply_auto_tune_result(working, suggestions, aligned, kind=layer)
         staged = corrected.save(work / 'corrected.vwachorus')
-        # Reserve the new name atomically, preserving an existing file on retry.
-        if os.name == 'nt':
-            staged.rename(path)
-        else:
-            os.link(staged, path)
+        if overwrite: replace_file(staged, path)
+        elif os.name == 'nt': staged.rename(path)
+        else: os.link(staged, path)
     return {'file': str(path), 'changed': bool(changed), 'message': message,
             'review_remaining': sum(row.review for index, row in enumerate(suggestions) if index not in resolved)}
 
 
-def chorus_ops(scope, *, source, action, args=None, project=None):
+def chorus_ops(scope, *, source, action, args=None, project=None, overwrite=False):
     from vwa.chorus.chorus_agent_ops import dispatch_op
-
     if args is not None and not isinstance(args, dict):
         raise ValueError('args 必须是对象。')
     payload = dict(args or {})
-    if action == 'init' and payload.get('overwrite'):
-        raise ValueError('MCP 初始化修音工程请使用新文件名，不支持覆盖已有文件。')
+    allow_ow = bool(overwrite or payload.get('overwrite', False))
+    if action == 'init' and allow_ow:
+        payload['overwrite'] = True
     job = scope.job(project) if project else None
-    target = scope.new_file(source, job) if action == 'init' else scope.asset(source, job)
+    target = scope.new_file(source, job, overwrite=allow_ow) if action == 'init' else scope.asset(source, job)
     if target in (job, scope.exchange_root) or target.is_dir():
         raise ValueError('source 必须指向允许目录内的修音工程文件。')
     def resolve_fields(item, *, top_action=''):
         out = dict(item)
+        item_ow = bool(allow_ow or out.get('overwrite', False))
         for key in ('path', 'output', 'output_dir'):
             if out.get(key):
-                resolver = scope.new_file if (key == 'output' and top_action == 'render_clip') else scope.asset
-                out[key] = str(resolver(out[key], job))
+                out[key] = str(scope.new_file(out[key], job, overwrite=item_ow)
+                               if (key == 'output' and top_action == 'render_clip') else scope.asset(out[key], job))
         for key in ('ops', 'candidates'):
             if key in out and out[key] is not None:
                 children = out[key]
@@ -191,7 +188,9 @@ def chorus_ops(scope, *, source, action, args=None, project=None):
     return dispatch_op(target, action, resolve_fields(payload, top_action=action))
 
 
-def export_mixdown(scope, *, request, project=None, keep_audition=False):
+def export_mixdown(scope, *, request, project=None, keep_audition=False, overwrite=False):
+    from uuid import uuid4
+    from vwa.app.vwa_io import replace_file
     from vwa.mixdown.mixdown_export import render_wav
     from vwa.mixdown.mixdown_request import export_guard_warnings, mixdown_export_state, normalize_mcp_mixdown_request
 
@@ -199,11 +198,26 @@ def export_mixdown(scope, *, request, project=None, keep_audition=False):
     request = normalize_mcp_mixdown_request(request)
     if request.get('instrumental_path'):
         request['instrumental_path'] = str(scope.asset(request['instrumental_path'], job))
-    request['output_path'] = str(scope.new_file(request['output_path'], job))
+    final_output = scope.new_file(request['output_path'], job, overwrite=bool(overwrite))
     request['vocals'] = [{**row, 'path': str(scope.asset(row['path'], job))} for row in request['vocals']]
+    inputs = {Path(row['path']).resolve() for row in request['vocals']} | (
+        {Path(request['instrumental_path']).resolve()} if request.get('instrumental_path') else set())
+    if final_output.resolve() in inputs:
+        raise ValueError('导出目标不能覆盖输入音频文件。')
     if any(export_guard_warnings(request).values()) and not keep_audition:
         raise ValueError('混音正在独奏或对比原声。请恢复完整混音，或确认按当前试听导出。')
-    report = render_wav(request)
+    if overwrite and final_output.exists():
+        staged = final_output.with_name(f'.vwa-mix-{uuid4().hex}{final_output.suffix}')
+        try:
+            report = render_wav({**request, 'output_path': str(staged)})
+            replace_file(staged, final_output)
+        finally:
+            staged.unlink(missing_ok=True)
+        request['output_path'] = str(final_output)
+        if isinstance(report, dict): report['output_path'] = str(final_output)
+    else:
+        request['output_path'] = str(final_output)
+        report = render_wav(request)
     if job:
         update_project(job, {'mixdown': mixdown_export_state(request)}, replace=(('mixdown', 'request'),))
     return report
@@ -280,13 +294,12 @@ def song_ops(scope, *, action, project=None, args=None):
         return build_contact_sheet(**payload)
     if action == 'list_checkpoints':
         return {'checkpoints': song_commands.list_checkpoints(job, **payload)}
-    if action in (*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'inspect_song', 'inspect_tuning', 'compare_lyrics',
+    if action in (*EDIT_ACTIONS, *WHITEBOX_ACTIONS, 'inspect_tuning', 'compare_lyrics',
                   'apply_tuning', 'update_mixdown_and_render', 'inspect_mixdown'):
         for folder in ('exports', 'mixdown', 'audio', 'lyrics', 'tuning', 'exports/report.json',
                        'lyrics/reference_lyrics.json', 'lyrics/backing_reference_lyrics.json', 'tuning/render_diff_report.json'):
             scope.asset(folder, job)
-        if action != 'inspect_song':
-            payload['_asset'] = lambda path: scope.asset(path, job)
+        payload['_asset'] = lambda path: scope.asset(path, job)
     if action in EDIT_ACTIONS:
         return getattr(songs, action)(job, **payload)
     if action in WHITEBOX_ACTIONS:
@@ -319,10 +332,10 @@ TOOLS = (
     (convert_score_project, '将乐谱或虚拟歌手工程转换到另一种格式。',
      {**PROJECT, 'source': STRING, 'target_format': STRING, 'output_dir': STRING}, ['source', 'target_format']),
     (apply_tuning_style_and_export, '应用唱腔风格文件并导出新的虚拟歌手工程。',
-     {**PROJECT, 'source': STRING, 'style': STRING, 'output': STRING, 'strength': STRENGTH}, ['source', 'style', 'output']),
+     {**PROJECT, 'source': STRING, 'style': STRING, 'output': STRING, 'strength': STRENGTH, 'overwrite': BOOL}, ['source', 'style', 'output']),
     (analyze_and_correct_chorus, '按工程内参照乐谱修正音高或节奏，并保存新工程。',
      {**PROJECT, 'source': STRING, 'output': STRING, 'layer': {'enum': ['pitch', 'timing', 'both']},
-      'pitch_strength': STRENGTH, 'timing_strength': STRENGTH}, ['source', 'output']),
+      'pitch_strength': STRENGTH, 'timing_strength': STRENGTH, 'overwrite': BOOL}, ['source', 'output']),
     (chorus_ops, '精细操控修音工程（支持观测曲线/音符、DP 和声、区间移调、分句绑轨、检查点、对比报告、工单扫描、A/B 矩阵渲染与批量事务）。',
      {**PROJECT, 'source': STRING, 'action': {'enum': [
          'init', 'status', 'add_track', 'update_track', 'import_score', 'set_lane_binding', 'set_pitch_engine',
@@ -333,10 +346,10 @@ TOOLS = (
          'checkpoint', 'list_checkpoints', 'restore', 'undo', 'batch',
          'describe_capabilities', 'get_changes', 'scan_recordings', 'find_takes', 'select_take',
          'repair_region', 'detect_artifacts', 'measure_rendered', 'nudge_pitch', 'protect_region',
-     ]}, 'args': OBJECT}, ['source', 'action']),
+     ]}, 'args': OBJECT, 'overwrite': BOOL}, ['source', 'action']),
     (export_mixdown, '用混音工作台的处理链导出 WAV。request 使用原生混音参数。',
      {**PROJECT, 'request': {**OBJECT, 'required': ['output_path', 'vocals']},
-      'keep_audition': BOOL}, ['request']),
+      'keep_audition': BOOL, 'overwrite': BOOL}, ['request']),
     (package_delivery, '从工程的交付资料生成本地发布包。', PROJECT, ['project']),
     (get_diagnostics, '读取 VWA 版本和近期处理摘要。', {}, []),
     (song_ops, '检查、修改或撤销歌曲工程操作。',
@@ -450,11 +463,13 @@ def dispatch(scope, request):
 def serve(scope, reader, writer):
     while line := reader.readline(MAX_REQUEST_BYTES + 1):
         if len(line) > MAX_REQUEST_BYTES:
-            return
-        try:
-            response = dispatch(scope, json.loads(line.decode('utf-8')))
-        except (UnicodeError, json.JSONDecodeError, RecursionError):
-            response = rpc_error(None, -32700, 'Parse error')
+            while not line.endswith(b'\n') and (chunk := reader.readline(65536)): line = chunk
+            response = rpc_error(None, -32600, f'Request exceeds {MAX_REQUEST_BYTES} byte limit')
+        else:
+            try:
+                response = dispatch(scope, json.loads(line.decode('utf-8')))
+            except (UnicodeError, json.JSONDecodeError, RecursionError):
+                response = rpc_error(None, -32700, 'Parse error')
         if response is not None:
             writer.write(json.dumps(response, ensure_ascii=False, default=str, allow_nan=False) + '\n')
             writer.flush()

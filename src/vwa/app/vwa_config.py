@@ -195,11 +195,12 @@ def save_config_changes(changes, root=None):
     target = root / 'config.json'
     with exclusive_sidecar(root / 'config.json.lock', blocking=True):
         current, warnings, prior_version, _ = _cached_config(root)
-        if type(prior_version) is int and prior_version > CONFIG_SCHEMA_VERSION:
-            raise ValueError('高版本配置文件禁止在当前版本覆盖写入。')
         if any(w.startswith('config_parse_error:') for w in warnings):
             preserve_corrupt_file(target)
         stored = _canonical({**_canonical(current), **changes}, override_flat=True)
+        if type(prior_version) is int and prior_version > CONFIG_SCHEMA_VERSION:
+            # Preserve higher schema_version and unknown keys across Beta -> Stable rollback.
+            stored['schema_version'] = prior_version
         _clean_obsolete_fields(stored)
         _backup_config(target, prior_version)
         atomic_json(target, stored, backups=2)
@@ -359,10 +360,10 @@ def _cached_config(root):
 
 
 def _backup_config(path, prior_version):
-    if prior_version is None:
+    if prior_version is None or not path.is_file():
         return
     version = prior_version if type(prior_version) is int else 1
-    if version < CONFIG_SCHEMA_VERSION:
+    if version != CONFIG_SCHEMA_VERSION:
         backup = path.with_name(f'config.json.v{version}.bak')
         if not backup.exists():
             backup.write_bytes(path.read_bytes())
@@ -438,7 +439,7 @@ def normalize_appearance(values):
     result['ui_language'] = normalize_language(values.get('ui_language'))
     if values.get('theme') in CONFIG_CHOICES['theme']:
         result['theme'] = values['theme']
-    if type(values.get('ui_scale')) is int and values['ui_scale'] in (100, 110, 115, 125, 130):
+    if type(values.get('ui_scale')) is int and 75 <= values['ui_scale'] <= 200:
         result['ui_scale'] = values['ui_scale']
     if values.get('material') in ('auto', 'glass', 'solid'):
         result['material'] = values['material']

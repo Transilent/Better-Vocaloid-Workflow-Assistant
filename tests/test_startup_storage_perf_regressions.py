@@ -99,7 +99,9 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(vwa_paths.is_drive_root('D:/'))
         self.assertTrue(vwa_paths.is_windows_system_dir('C:/Users'))
         self.assertFalse(vwa_paths.is_windows_system_dir('C:/Users/producer/Songs'))
-        self.assertTrue(vwa_paths.is_windows_system_dir('C:/Users/producer/AppData/Local'))
+        # Wave U1 (I-3): 'appdata' substring no longer misclassified as OS system dir.
+        self.assertFalse(vwa_paths.is_windows_system_dir('D:/Projects/AppData/Songs'))
+        self.assertTrue(vwa_paths.is_windows_system_dir('C:/Windows/System32'))
         self.assertTrue(vwa_paths.is_unc_path(r'\\?\UNC\server\share'))
         for value in ('', 'C:foo', r'\\.\C:\folder', r'\\?\GLOBALROOT\Device'):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -107,7 +109,9 @@ class StorageTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Windows legacy root spelling')
     def test_unsafe_root_skipped_and_removable_without_resolve(self):
-        for value in ('C:/', 'D:/', 'C:/Windows/System32', r'\\host\share', self.root, self.root / 'tools'):
+        # Wave U1 (I-3): valid UNC/SMB share is allowed; malformed UNC, drive roots, system & internal dirs rejected.
+        self.assertEqual(common.validate_job_root(r'\\host\share'), Path(r'\\host\share'))
+        for value in ('C:/', 'D:/', 'C:/Windows/System32', r'\\host', r'\\.\C:\folder', self.root, self.root / 'tools'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 common.validate_job_root(value)
         vwa_config.save_config_changes({'output_directory': 'C:/', 'registered_job_roots': ['c:\\']}, self.root)
@@ -215,11 +219,25 @@ class StorageTests(unittest.TestCase):
         vwa_io.cleanup_stale_temp_files([self.root])
         self.assertFalse(stale.exists())
         self.assertTrue(fresh.exists() and other.exists())
+        # Wave U1 (I-5): same-thread nested exclusive_sidecar re-enters without deadlocking;
+        # cross-thread contention still respects timeout and raises SidecarBusy.
+        import threading
         with vwa_io.exclusive_sidecar(self.root / 'run.lock'):
+            with vwa_io.exclusive_sidecar(self.root / 'run.lock', blocking=True, timeout=0.05):
+                self.assertTrue(vwa_io.locked(self.root))
+            contend_error = []
             start = monotonic()
-            with self.assertRaises(vwa_io.SidecarBusy), \
-                    vwa_io.exclusive_sidecar(self.root / 'run.lock', blocking=True, timeout=0.05):
-                self.fail('acquired a held lock')
+            def contend():
+                try:
+                    with vwa_io.exclusive_sidecar(self.root / 'run.lock', blocking=True, timeout=0.05):
+                        contend_error.append(AssertionError('acquired a held lock'))
+                except Exception as exc:
+                    contend_error.append(exc)
+            worker = threading.Thread(target=contend)
+            worker.start()
+            worker.join(timeout=2.0)
+            self.assertEqual(len(contend_error), 1)
+            self.assertIsInstance(contend_error[0], vwa_io.SidecarBusy)
             self.assertLess(monotonic() - start, 0.5)
             self.assertTrue(vwa_io.locked(self.root))
         with patch.object(builtins, 'open', side_effect=PermissionError('read-only')):

@@ -229,6 +229,7 @@ class QuickSupport(QObject):
         from vwa.ui.quick_feedback import QuickFeedbackBridge
         self._feedback = QuickFeedbackBridge(self)
         self._issue_snapshot = None
+        self._render_fallback_dismissed = False
         self._storage_view = {
             'busy': False,
             'scanned': False,
@@ -281,6 +282,29 @@ class QuickSupport(QObject):
     def currentVersionDisplay(self):
         label = tr('内测版') if self.currentChannel == 'beta' else tr('正式版')
         return f'{self.version} · {label}'
+    @Property(bool, notify=startupChanged)
+    def renderFallbackActive(self):
+        return bool(environment_value('VWA_RENDER_FALLBACK') == '1' and not self._render_fallback_dismissed)
+
+    @Slot()
+    def resetRenderFallback(self):
+        from vwa.ui.quick_runtime import clear_graphics_probe
+        clear_graphics_probe(effective_data_root(ROOT))
+        self._render_fallback_dismissed = True
+        if self.state.values.get('render_backend') == 'software':
+            try:
+                self.state.save('render_backend', 'auto')
+            except (OSError, ValueError, TypeError):
+                pass
+        self.settingsChanged.emit()
+        self.startupChanged.emit()
+        self.owner.pushToast(tr('已重置图形加速检测，下次启动将重新尝试硬件加速。'), 'success')
+
+    @Slot()
+    def dismissRenderFallbackBanner(self):
+        self._render_fallback_dismissed = True
+        self.startupChanged.emit()
+
     @Property(bool, constant=True)
     def canApplyProgramUpdates(self): return self._can_apply_updates
     @Property(bool, notify=workChanged)
@@ -631,7 +655,9 @@ class QuickSupport(QObject):
         def work(stop, _send):
             if stop.is_set():
                 raise InterruptedError
-            return storage.clean(selected)
+            report = {}
+            freed = storage.clean(selected, report=report)
+            return {'freed': freed, 'skipped_locked': int(report.get('skipped_locked', 0))}
 
         if not self.worker.start('storage-clean', work, self._storage_cleaned):
             self._storage_failed(ValueError('缓存清理已在运行。'), '清理未开始：')
@@ -644,8 +670,16 @@ class QuickSupport(QObject):
         if error is not None:
             self._storage_failed(error, '清理未完成：')
             return
-        freed = int(value or 0)
+        if isinstance(value, dict):
+            freed = int(value.get('freed') or 0)
+            skipped_locked = int(value.get('skipped_locked') or 0)
+        else:
+            freed = int(value or 0)
+            skipped_locked = 0
         generation = int(self._storage_view.get('generation', 0)) + 1
+        message = f'清理完成，释放 {format_size(freed)}。可再次扫描核对剩余占用。'
+        if skipped_locked > 0:
+            message = f'清理完成，释放 {format_size(freed)}（已跳过 {skipped_locked} 项正在使用中的缓存）。'
         self._storage_view.update(
             busy=False,
             scanned=False,
@@ -654,7 +688,7 @@ class QuickSupport(QObject):
             free_label='',
             freed=freed,
             freed_label=format_size(freed),
-            message=f'清理完成，释放 {format_size(freed)}。可再次扫描核对剩余占用。',
+            message=message,
             error='',
             generation=generation,
         )
@@ -1234,13 +1268,15 @@ class QuickSupport(QObject):
 
     @Slot(str, 'QVariant')
     def setSetting(self, name, value):
-        if name in ('download_source', 'download_workers') and self._active_operation_names():
-            self.state.update.update(message='请等待当前操作结束后再修改下载设置。')
-            self.startupChanged.emit()
-            return
         try:
             persist = self._appearance_writes.schedule if name in ('theme', 'material', 'accent_palette', 'reduce_motion', 'show_chorus_workspace') else None
-            if self.state.save(name, value, persist=persist):
+            changed = self.state.save(name, value, persist=persist)
+            if name == 'render_backend' and value in ('auto', 'd3d11', 'opengl'):
+                from vwa.ui.quick_runtime import clear_graphics_probe
+                clear_graphics_probe(effective_data_root(ROOT))
+                self._render_fallback_dismissed = True
+                self.startupChanged.emit()
+            if changed:
                 if name == 'auto_restart_updates' and value is False and self.state.auto_restart_active:
                     self._restart_timer.stop()
                     self.state.defer_auto_restart('已关闭自动重启。')
@@ -1264,6 +1300,7 @@ class QuickSupport(QObject):
                     self.checkForUpdates()
         except (OSError, ValueError, TypeError) as exc:
             self._error(exc)
+            self.owner.pushToast(str(exc)[:240], 'warning')
 
     @Slot(QUrl)
     def chooseOutput(self, url):
@@ -1519,12 +1556,6 @@ class QuickSupport(QObject):
     def downloadUpdate(self):
         if not self.state.can_download_update():
             return
-        blockers = self._active_operation_names()
-        if blockers:
-            self.state.block_manual_restart(blockers)
-            self.state.update.update(message='请等待' + '、'.join(blockers) + '结束后再下载程序更新。')
-            self.startupChanged.emit()
-            return
         if not self.state.installed_quick_frontend():
             self.state.update.update(
                 update_state='available',
@@ -1595,7 +1626,7 @@ class QuickSupport(QObject):
     def _import_legacy_folder(self, folder):
         from vwa.app.data_migration import is_legacy_flat_root, migrate_legacy_data
         from vwa import DATA_ROOT
-        if self.storage_lane.kind or self._active_operation_names() or not folder.isLocalFile():
+        if self.storage_lane.kind or not folder.isLocalFile():
             return
         source, target = Path(folder.toLocalFile()).resolve(), Path(DATA_ROOT).resolve()
         if (source.is_relative_to(target) or target.is_relative_to(source)
@@ -1626,11 +1657,6 @@ class QuickSupport(QObject):
         if folder is not None:
             self._import_legacy_folder(folder)
             return
-        blockers = self._active_operation_names()
-        if blockers:
-            self.state.block_manual_restart(blockers)
-            self.state.update.update(message='请等待' + '、'.join(blockers) + '结束后再启动全量升级。')
-            self.startupChanged.emit(); return
         save_flush = getattr(self.owner, '_save_all_and_flush', None)
         if callable(save_flush):
             save_flush(notify=False)

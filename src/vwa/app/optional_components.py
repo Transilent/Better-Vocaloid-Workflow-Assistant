@@ -561,6 +561,34 @@ def probe(directory):
     print('COMPONENT_PROBE=' + json.dumps(result), flush=True)
 
 
+def cached_download_bytes(download_dir: Path, items) -> int:
+    """Count already-cached resumable bytes in *download_dir* for *items* (capped per item)."""
+    folder = Path(download_dir)
+    if not folder.is_dir():
+        return 0
+    reusable = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get('name')
+        limit = item.get('bytes')
+        if not isinstance(name, str) or not name or type(limit) is not int or limit <= 0:
+            continue
+        item_cached = 0
+        for candidate in (
+            folder / name,
+            folder / (name + '.partial'),
+            folder / (name + '.segments') / 'data.part',
+        ):
+            try:
+                if candidate.is_file():
+                    item_cached = max(item_cached, min(limit, int(candidate.stat().st_size)))
+            except OSError:
+                continue
+        reusable += item_cached
+    return reusable
+
+
 def _reusable_weight_file(root, item, check=None):
     name = item.get('name', '')
     if not name or name.endswith('.whl'):
@@ -592,7 +620,20 @@ def install(runtime, progress=print, check=None, root=None, force=False, source=
         spec = manifest()
         items = spec['weights'] + spec['shared_wheels'] + [spec['torch_wheels'][runtime]]
         total = sum(item['bytes'] for item in items)
-        needed = spec['install_bytes'][runtime] + total + 512 * 1024**2
+        reusable = cached_download_bytes(root / 'downloads', items)
+        for item in items:
+            name = item.get('name', '')
+            if not name or name.endswith('.whl'):
+                continue
+            for folder in (*[runtime_directory(rt, root) for rt in RUNTIMES], _legacy_current(root)):
+                candidate = folder / name
+                try:
+                    if candidate.is_file() and candidate.stat().st_size == item['bytes']:
+                        reusable += item['bytes']
+                        break
+                except OSError:
+                    continue
+        needed = max(spec['install_bytes'][runtime] + total + 512 * 1024**2 - reusable, 64 * 1024**2)
         if shutil.disk_usage(root).free < needed:
             raise OSError(f'安装空间不足，请至少预留 {needed / 10**9:.1f} GB。')
         stage = root / f'staging-{runtime}'
@@ -661,7 +702,6 @@ def install(runtime, progress=print, check=None, root=None, force=False, source=
             path = stage / name
             critical.append({'file': name, 'bytes': path.stat().st_size, 'sha256': file_hash(path)})
         atomic_json(stage / 'installed.json', {'runtime': runtime, 'probe': probed, 'critical_files': critical,
-                    'manifest_sha256': file_hash(MANIFEST),
                     'source_sha256': {item['name']: item['sha256'] for item in items}})
         if not _directory_ready(stage):
             if check and check():

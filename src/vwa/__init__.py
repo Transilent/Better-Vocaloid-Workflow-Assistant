@@ -51,14 +51,16 @@ def _is_unsafe_default_jobs_root(path: Path, env: Mapping[str, str]) -> bool:
     if (len(drive) == 2 and drive[1] == ':' and suffix == '\\') or text == '/':
         return True
     folded = normalized.casefold()
-    for key in ('SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'):
+    for key in ('SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'APPDATA', 'LOCALAPPDATA'):
         folder = (env.get(key) or '').strip()
         if folder:
             folder = ntpath.normpath(folder).casefold().rstrip('\\')
             if folded == folder or folded.startswith(folder + '\\'):
                 return True
     parts = [p for p in suffix.casefold().strip('\\').split('\\') if p]
-    if 'appdata' in parts or (drive and parts == ['users']):
+    if drive and parts == ['users']:
+        return True
+    if drive and len(parts) >= 3 and parts[0] == 'users' and parts[2] == 'appdata':
         return True
     for key in ('TEMP', 'TMP'):
         folder = env.get(key)
@@ -93,9 +95,17 @@ def _split_layout(base: Path):
         if (not isinstance(layout, dict) or type(layout.get('schema')) is not int or layout['schema'] != 2
                 or layout.get('product') != 'Transilent.VWA' or layout.get('mode') not in ('user', 'portable')):
             raise ValueError('unsupported schema, product or mode')
+        _LINKABLE_SPLIT_KEYS = frozenset({'data', 'components', 'jobs'})
         for key, name in _SPLIT_NAMES.items():
             path = install / name
-            if (layout.get(key) != name or path.is_symlink() or path.is_junction()
+            if layout.get(key) != name:
+                raise ValueError(f'invalid {key} path')
+            is_link = path.is_symlink() or path.is_junction()
+            if key in _LINKABLE_SPLIT_KEYS:
+                if path.exists() and path.is_file():
+                    raise ValueError(f'invalid {key} path')
+                continue
+            if (is_link
                     or (path.exists() and path.is_file() != (key in ('launcher', 'setup')))
                     or path.resolve() != install.resolve() / name):
                 raise ValueError(f'invalid {key} path')

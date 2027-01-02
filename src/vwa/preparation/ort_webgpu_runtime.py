@@ -189,7 +189,9 @@ def install(progress=print, check=None, root=None, *, force: bool = False, sourc
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         item = wheel_spec()
-        needed = item['bytes'] * 4 + 256 * 1024**2
+        from vwa.app.optional_components import cached_download_bytes
+        reusable = cached_download_bytes(owned / 'downloads', (item,))
+        needed = max(item['bytes'] * 4 + 256 * 1024**2 - reusable, 64 * 1024**2)
         if shutil.disk_usage(owned).free < needed:
             raise OSError(f'安装共享 WebGPU 运行库需要至少 {needed / 10**6:.0f} MB 磁盘空间。')
         stage = owned / 'staging'

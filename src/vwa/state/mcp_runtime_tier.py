@@ -42,10 +42,13 @@ def desktop_root():
 
 
 def detect_runtime_tier():
-    # An adjacent installation cannot supply modules to an isolated uvx process.
     root = desktop_root()
-    if root and any((root / name).is_file() and (root / name).resolve() == Path(sys.executable).resolve()
-                    for name in PYTHONS):
+    if not root:
+        return LIGHT
+    if os.getenv('VWA_DESKTOP_ROOT'):
+        return FULL
+    if any((root / name).is_file() and (root / name).resolve() == Path(sys.executable).resolve()
+           for name in PYTHONS):
         return FULL
     return LIGHT
 

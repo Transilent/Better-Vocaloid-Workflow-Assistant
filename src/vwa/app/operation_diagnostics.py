@@ -730,8 +730,10 @@ _ISSUE_FIELDS = ('event', 'route', 'state', 'phase', 'code', 'component', 'runti
 _ISSUE_DETECTORS = (
     ('身份信息', re.compile(r'(?i)\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|'
                          r'(?:\b(?:user(?:name)?|login|account)|用户(?:名)?|账号)\s*[:=：]')),
-    ('文件路径', re.compile(r'(?i)(?:[a-z]:[\\/]|\\\\|(?<![\w:/])(?:/|~/|\.{1,2}[\\/])[\w.~%\-]|'
-                         r'\b[a-z0-9_.-]+[\\/][a-z0-9_.-]+|file:)')),
+    ('文件路径', re.compile(r'(?i)(?:[a-z]:[\\/]|\\\\[^\s\\]|'
+                         r'(?<![\w:/])(?:/(?:users|home|var|etc|tmp|opt|mnt|media|volumes|library|applications|private|root|proc|sys)/|'
+                         r'~/|\.{1,2}[\\/])[\w.~%\-]|'
+                         r'\b[a-z0-9_.-]+\\[a-z0-9_.-]+|file:)')),
     ('链接或参数', re.compile(r'(?i)(?:[a-z][a-z0-9+.-]*://|\bwww\.|[?&#][\w.-]+=[^\s]+)')),
     ('凭据或令牌', re.compile(r'(?i)\b(?:authorization|password|passwd|cookie|set-cookie|token|secret|'
                             r'api[ _-]?key|credential|sessionid|sessdata|bili_jct|密码|密钥)\s*["\x27]?\s*[:=：]|'
@@ -746,7 +748,9 @@ _ISSUE_DETECTORS = (
         r'\b(?:UklGR|SUQz|ZkxhQ)[A-Za-z0-9+/=]{20,}')),
     ('环境变量', re.compile(r'\$[A-Za-z_]\w*|\$\{[^}]+\}|%[A-Za-z_]\w*%|'
                          r'\b(?:env(?:ironment)?[:=]|setx?\s+|export\s+)[^\s]+|'
-                         r'\b[A-Z_][A-Z0-9_]{2,}\s*["\x27]?\s*[:=]|\b(?:PATH|HOME|USERPROFILE|APPDATA)\b')),
+                         r'\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\s*=|'
+                         r'\b[A-Z0-9_]*(?:TOKEN|SECRET|KEY|COOKIE|AUTH|PASS|SESSION|BEARER|CREDENTIAL)[A-Z0-9_]*\s*["\x27]?\s*[:=]|'
+                         r'\b(?:PATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA)\s*[:=]')),
 )
 
 
