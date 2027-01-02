@@ -11,7 +11,7 @@ from tests.qt_harness import QmlHarness, capture_fatal_qml_warnings, has_qt6, pu
 
 ROOT = Path(__file__).resolve().parents[1]
 QML = ROOT / 'src/quick_ui'
-ATOMS = ('UiG2Rect', 'UiText', 'UiPageHeader', 'UiBanner', 'UiDropZone', 'UiPopover',
+ATOMS = ('UiG2Rect', 'UiText', 'UiDropZone', 'UiPopover',
          'UiFloatingDock', 'UiInspectorDrawer', 'WorkflowFormScaffold',
          'DawWorkspaceScaffold', 'MasterDetailScaffold')
 

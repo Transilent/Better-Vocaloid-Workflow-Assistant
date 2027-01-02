@@ -846,10 +846,6 @@
       "source": "src/quick_ui/core/UiBadge.qml"
     },
     {
-      "file": "src/quick_ui/core/UiBanner.qml",
-      "source": "src/quick_ui/core/UiBanner.qml"
-    },
-    {
       "file": "src/quick_ui/core/UiDivider.qml",
       "source": "src/quick_ui/core/UiDivider.qml"
     },
@@ -900,10 +896,6 @@
     {
       "file": "src/quick_ui/core/UiMenuSeparator.qml",
       "source": "src/quick_ui/core/UiMenuSeparator.qml"
-    },
-    {
-      "file": "src/quick_ui/core/UiPageHeader.qml",
-      "source": "src/quick_ui/core/UiPageHeader.qml"
     },
     {
       "file": "src/quick_ui/core/UiPipelineNode.qml",
@@ -988,10 +980,6 @@
     {
       "file": "src/vwa/analysis/__init__.py",
       "source": "src/vwa/analysis/__init__.py"
-    },
-    {
-      "file": "src/vwa/analysis/alignment_benchmark.py",
-      "source": "src/vwa/analysis/alignment_benchmark.py"
     },
     {
       "file": "src/vwa/analysis/audio_primitives.py",
@@ -1268,10 +1256,6 @@
     {
       "file": "src/vwa/chorus/chorus_gain.py",
       "source": "src/vwa/chorus/chorus_gain.py"
-    },
-    {
-      "file": "src/vwa/chorus/chorus_model_worker.py",
-      "source": "src/vwa/chorus/chorus_model_worker.py"
     },
     {
       "file": "src/vwa/chorus/chorus_notes.py",
@@ -1778,10 +1762,6 @@
       "source": "src/vwa/preparation/score_vocal_injection.py"
     },
     {
-      "file": "src/vwa/preparation/separation_ablation.py",
-      "source": "src/vwa/preparation/separation_ablation.py"
-    },
-    {
       "file": "src/vwa/preparation/separation_artifacts.py",
       "source": "src/vwa/preparation/separation_artifacts.py"
     },
@@ -1976,10 +1956,6 @@
     {
       "file": "src/vwa/tuning/lyric_alignment_diff.py",
       "source": "src/vwa/tuning/lyric_alignment_diff.py"
-    },
-    {
-      "file": "src/vwa/tuning/mimicry_ablation.py",
-      "source": "src/vwa/tuning/mimicry_ablation.py"
     },
     {
       "file": "src/vwa/tuning/note_edit_engine.py",

@@ -4,9 +4,12 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+for _p in (str(_REPO_ROOT), str(_REPO_ROOT / 'src')):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from vwa.preparation.separation_ablation import PARTITION_POLICIES, run_ablation
+from tools.separation_ablation import PARTITION_POLICIES, run_ablation
 
 
 def main():
