@@ -60,7 +60,7 @@ RowLayout {
                 }
                 Rectangle {
                     Layout.fillWidth: true; Layout.minimumWidth: 16; Layout.preferredHeight: 6
-                    radius: 2; color: meter.theme.bgBase
+                    radius: meter.theme.radiusXs; color: meter.theme.bgBase
                     Rectangle {
                         width: parent.width * meter.ratio(channel.peak)
                         height: parent.height; radius: parent.radius

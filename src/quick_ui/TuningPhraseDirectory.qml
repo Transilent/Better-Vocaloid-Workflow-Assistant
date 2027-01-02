@@ -147,7 +147,7 @@ Rectangle {
                         spacing: 6
                         Rectangle {
                             visible: directory.workspaceTab === 1
-                            width: 16; height: 16; radius: 4
+                            width: 16; height: 16; radius: directory.theme.radiusXs
                             color: row.modelData && row.modelData.selected ? directory.theme.accent : "transparent"
                             border.width: 1.5
                             border.color: row.modelData && row.modelData.selected ? directory.theme.accent : directory.theme.muted
@@ -155,7 +155,7 @@ Rectangle {
                                 anchors.centerIn: parent
                                 visible: !!row.modelData && !!row.modelData.selected
                                 glyph: "check"
-                                tint: "#ffffff"
+                                tint: directory.theme.accentInk
                                 implicitWidth: 10; implicitHeight: 10
                             }
                             MouseArea {
@@ -181,7 +181,7 @@ Rectangle {
                             visible: !!row.modelData && row.modelData.issues.length > 0
                             font.pixelSize: 11
                             font.weight: Font.Medium
-                            color: "#e09b3d"
+                            color: directory.theme.warning
                             Layout.maximumWidth: Math.max(36, row.width - 108)
                             elide: Text.ElideRight
                             text: row.modelData ? [...new Set(row.modelData.issues.map(issue =>

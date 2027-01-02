@@ -14,6 +14,7 @@ from vwa.delivery.choreography import (
 from vwa.delivery.pv_lyrics import choose_lyric_source
 from vwa.delivery.pv_still import probe_audio_clock, probe_audio_duration, probe_sample_clock
 from vwa.delivery.timebase import map_frame, scale_frames, seconds_to_frames
+from vwa.formats.conversion_registry import SPECS_BY_ID
 from vwa.formats.lyrics_io import Cue, TimedWord
 
 _READ_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, OverflowError, BadZipFile, EOFError)
@@ -58,7 +59,7 @@ def _origin(root, receipt, digest, rate, frames, warnings):
     return begin
 
 
-SCORE_EXTENSIONS = ('.svp', '.ustx', '.mid', '.midi')
+SCORE_EXTENSIONS = tuple(ext for fmt in ('svp', 'ustx', 'mid') for ext in SPECS_BY_ID[fmt].extensions)
 
 
 def score_candidates(root, lyrics_source=None):

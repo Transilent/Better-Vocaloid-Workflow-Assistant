@@ -16,7 +16,7 @@ from vwa.formats.conversion_registry import EXTENSION_TO_FORMAT, SPECS_BY_ID
 from vwa.state.project_state import (
     PREPARATION_SCORE_SUFFIXES, PROJECT_FILE, existing_song_directory, read_project, resolve_paths, update_project,
 )
-from vwa.state.ui_state import VIDEO_EXTS, load_ui_state, save_ui_state
+from vwa.state.ui_state import AUDIO_EXTS, CHORUS_EXTS, MIDI_EXTS, VIDEO_EXTS, load_ui_state, save_ui_state
 from vwa.ui.quick_work import WorkerLane
 
 
@@ -51,7 +51,7 @@ def _paths(node, key='', inherited=False):
             yield from _paths(value, key, inherited)
 
 
-_HANDOFF_AUDIO = {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.aac'}
+_HANDOFF_AUDIO = AUDIO_EXTS
 _HANDOFF_VIDEO = VIDEO_EXTS
 _HANDOFF_SCORES = frozenset(SCORE_SUFFIXES)
 
@@ -92,9 +92,9 @@ def _song_files(job, project):
         url = QUrl.fromLocalFile(strip_extended_prefix(path)).toString(QUrl.ComponentFormattingOption.FullyEncoded)
         from vwa.state.task_store import format_size
         suffix = path.suffix.casefold()
-        glyph = ('waveform' if suffix in ('.wav', '.mp3', '.flac', '.m4a', '.ogg', '.aac')
-                 else 'nav_video' if suffix in ('.mp4', '.mov', '.mkv', '.webm')
-                 else 'nav_tuning' if suffix in PREPARATION_SCORE_SUFFIXES or suffix in ('.vwachorus', '.midi')
+        glyph = ('waveform' if suffix in _HANDOFF_AUDIO
+                 else 'nav_video' if suffix in _HANDOFF_VIDEO
+                 else 'nav_tuning' if suffix in PREPARATION_SCORE_SUFFIXES or suffix in CHORUS_EXTS or suffix in MIDI_EXTS
                  else 'folder' if size is None else 'file')
         try:
             rel_parts = path.relative_to(job_root).parts

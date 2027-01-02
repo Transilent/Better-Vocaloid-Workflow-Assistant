@@ -185,6 +185,10 @@ QtObject {
     readonly property color rimPrismStart: prismFrost ? "#d2a2ff" : "#c4a8ff"
     readonly property color rimPrismMid: prismFrost ? "#7ce4ff" : "#9ab8ff"
     readonly property color rimPrismEnd: prismFrost ? "#8fa2ff" : "#8e7ef7"
+    readonly property color skylineStart: prismFrost ? "#e6a8f8" : "#c8a8ff"
+    readonly property color skylineMidA: prismFrost ? "#7ae4ff" : "#9b84f7"
+    readonly property color skylineMidB: prismFrost ? "#72b4ff" : "#9b84f7"
+    readonly property color skylineEnd: prismFrost ? "#8392ff" : "#7698f8"
     readonly property color ambientGlowA: prismFrost
         ? Qt.rgba(0.56, 0.42, 0.96, 1.0)
         : Qt.rgba(0.47, 0.34, 0.94, 1.0)
@@ -314,6 +318,8 @@ QtObject {
     readonly property color harmony: prismFrost
         ? (dark ? "#b38bfa" : "#6b46c1")
         : (dark ? "#4cc9b0" : "#168f78")
+    readonly property color pitchHarmonyProtected: dark ? "#38bdf8" : "#0369a1"
+    readonly property color warmGold: dark ? "#f5c982" : "#b8741e"
     readonly property color pianoWhite: dark ? "#323643" : "#ffffff"
     readonly property color pianoBlack: dark ? "#1d2029" : "#dbe0ec"
     readonly property color pitchWhite: bgBase
@@ -341,6 +347,7 @@ QtObject {
     readonly property int numericHeight: Math.round(32 * scale)
     readonly property color readoutHoverBg: dark ? "#1fffffff" : "#12000000"
     readonly property color warningSelectedBorder: dark ? "#fff3c4" : "#8a5a00"
+    readonly property color controlThumb: dark ? "#eef0f8" : "#ffffff"
 
     // Timeline Pitch Curve & EQ Spectrum Tokens
     readonly property color curveReference: dark ? "#ead59d" : "#896424"
@@ -358,6 +365,7 @@ QtObject {
     // Typography & Concentric Radii
     readonly property string uiFont: "Microsoft YaHei UI"
     // A four-pixel inset steps down exactly one tier at the design scale.
+    readonly property int radiusXs: Math.max(2, Math.round(3 * scale))
     readonly property int radiusSm: Math.round(6 * scale)
     readonly property int radiusMd: Math.round(10 * scale)
     readonly property int radiusLg: Math.round(14 * scale)

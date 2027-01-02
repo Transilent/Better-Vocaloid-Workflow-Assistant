@@ -46,14 +46,14 @@ Item {
             if (w < 40 || h < 40) return
             const grad = ctx.createLinearGradient(w * 0.06, 0, w * 0.94, 0)
             if (launcher.theme.prismFrost) {
-                grad.addColorStop(0.0, "#e6a8f8")
-                grad.addColorStop(0.38, "#7ae4ff")
-                grad.addColorStop(0.70, "#72b4ff")
-                grad.addColorStop(1.0, "#8392ff")
+                grad.addColorStop(0.0, String(launcher.theme.skylineStart))
+                grad.addColorStop(0.38, String(launcher.theme.skylineMidA))
+                grad.addColorStop(0.70, String(launcher.theme.skylineMidB))
+                grad.addColorStop(1.0, String(launcher.theme.skylineEnd))
             } else {
-                grad.addColorStop(0.0, "#c8a8ff")
-                grad.addColorStop(0.50, "#9b84f7")
-                grad.addColorStop(1.0, "#7698f8")
+                grad.addColorStop(0.0, String(launcher.theme.skylineStart))
+                grad.addColorStop(0.50, String(launcher.theme.skylineMidA))
+                grad.addColorStop(1.0, String(launcher.theme.skylineEnd))
             }
             ctx.strokeStyle = grad
             ctx.fillStyle = grad

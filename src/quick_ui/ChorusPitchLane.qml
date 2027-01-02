@@ -156,7 +156,7 @@ CoreTimelineCanvas {
                     objectName: modelData.name
                     width: Math.floor(parent.width / 3)
                     height: parent.height
-                    radius: 3
+                    radius: lane.theme.radiusXs
                     color: chorusZoomMouse.pressed ? lane.theme.selected
                         : chorusZoomMouse.containsMouse ? lane.theme.hover : "transparent"
                     Accessible.role: Accessible.Button
@@ -624,7 +624,7 @@ CoreTimelineCanvas {
                 const isMedRisk = !isHighRisk && (n.reviewSeverity === "medium" || !!n.matchReview || n.matchIntent === "review")
                 const isRisk = isHighRisk || isMedRisk
                 const riskColor = isHighRisk ? lane.theme.error : lane.theme.attention
-                const harmonyColor = lane.theme.dark ? "#38bdf8" : "#0369a1"
+                const harmonyColor = lane.theme.pitchHarmonyProtected
                 const by = targetY - blockH / 2
                 c.fillStyle = sel ? lane.theme.accent : isHighRisk ? lane.theme.error : isMedRisk ? lane.theme.attention
                     : n.locked ? lane.theme.raised : n.manual ? lane.theme.accent : lane.theme.selected
@@ -1106,7 +1106,7 @@ CoreTimelineCanvas {
                 y: 0
                 width: Math.round(7 * lane.theme.scale)
                 height: Math.round(5 * lane.theme.scale)
-                radius: 2
+                radius: Math.min(lane.theme.radiusXs, height / 2)
                 color: lane.theme.accent
             }
         }

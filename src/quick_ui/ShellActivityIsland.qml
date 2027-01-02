@@ -323,7 +323,7 @@ Item {
                         anchors.bottom: parent.bottom
                         width: 3
                         height: island.theme.reduceMotion ? Math.round((modelData.lo + modelData.hi) / 2) : modelData.lo
-                        radius: 1.5
+                        radius: width / 2
                         color: island.theme.accent
                         SequentialAnimation on height {
                             running: islandRow.audioLive && islandRow.displayed && !island.theme.reduceMotion

@@ -48,7 +48,7 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true; spacing: 6
                 Rectangle {
-                    width: 8; height: 8; radius: 4
+                    width: 8; height: 8; radius: width / 2
                     color: page.tone(page.selectedId)
                 }
                 DawControls.Small {

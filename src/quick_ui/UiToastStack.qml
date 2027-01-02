@@ -172,7 +172,7 @@ Item {
                     anchors.leftMargin: Math.round(12 * stack.theme.scale)
                     anchors.bottomMargin: 1.5
                     height: 1.5
-                    radius: 0.75
+                    radius: height / 2
                     opacity: toastHover.hovered ? 0.85 : 0.55
                     color: stack.accentFor(kind)
                     property real remainingFrac: 1.0

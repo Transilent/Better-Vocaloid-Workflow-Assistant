@@ -911,7 +911,7 @@ CoreTimelineCanvas {
                     objectName: modelData.name
                     width: Math.floor(parent.width / 3)
                     height: parent.height
-                    radius: 3
+                    radius: timeline.theme.radiusXs
                     color: zoomBtnMouse.pressed ? timeline.theme.selected
                         : zoomBtnMouse.containsMouse ? timeline.theme.hover : "transparent"
                     Accessible.role: Accessible.Button
@@ -1093,7 +1093,7 @@ CoreTimelineCanvas {
                     textFormat: Text.PlainText
                 }
                 background: Rectangle {
-                    radius: 3
+                    radius: timeline.theme.radiusXs
                     color: Qt.darker(styleBlock.tint, styleDrag.containsMouse ? 1 : 1.25)
                     border.color: regionButton.visualFocus || styleBlock.region.id === timeline.selection.regionId
                         ? timeline.theme.text : styleBlock.tint
@@ -1105,7 +1105,7 @@ CoreTimelineCanvas {
                             y: 3
                             width: 2
                             height: Math.max(0, parent.height - 6)
-                            radius: 1
+                            radius: width / 2
                             color: timeline.theme.regionInk
                             opacity: 0.65
                         }
@@ -1121,7 +1121,7 @@ CoreTimelineCanvas {
                 height: parent.height
                 border.color: timeline.theme.text
                 color: Qt.rgba(styleBlock.tint.r, styleBlock.tint.g, styleBlock.tint.b, 0.55)
-                radius: 3
+                radius: timeline.theme.radiusXs
             }
             MouseArea {
                 id: styleDrag
@@ -1772,7 +1772,7 @@ CoreTimelineCanvas {
         Rectangle {
             x: -Math.floor(width / 2); y: 0
             width: Math.round(7 * timeline.scale); height: Math.round(5 * timeline.scale)
-            radius: 2; color: timeline.theme.accent
+            radius: Math.min(timeline.theme.radiusXs, height / 2); color: timeline.theme.accent
         }
     }
 
@@ -1783,7 +1783,7 @@ CoreTimelineCanvas {
         z: 2
         width: Math.max(0, Math.min(timeline.plotWidth - 12 * timeline.scale, editReason.implicitWidth + 18 * timeline.scale))
         height: editReason.implicitHeight + 8 * timeline.scale
-        radius: 4
+        radius: timeline.theme.radiusXs
         color: timeline.theme.base
         border.color: timeline.theme.error
         Text {

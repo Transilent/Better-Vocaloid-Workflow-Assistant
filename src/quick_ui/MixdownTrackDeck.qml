@@ -47,7 +47,7 @@ ColumnLayout {
                 TapHandler { onTapped: page.select(strip.trackId) }
                 Rectangle {
                     anchors.top: parent.top; anchors.left: parent.left; anchors.bottom: parent.bottom
-                    anchors.margins: 4; width: 3; radius: 1.5; color: strip.ink
+                    anchors.margins: 4; width: 3; radius: width / 2; color: strip.ink
                 }
                 DropArea {
                     id: trackDrop

@@ -27,6 +27,8 @@ PRECISION_OPS = {
 }
 TRIAL_OPS = ('select_take', 'repair_region', 'nudge_pitch', 'protect_region', 'set_pitch_engine',
              'set_pitch_curve', 'set_gain_curve', 'set_timing_edit', 'clear_region')
+# Lossless PCM take formats directly readable by soundfile in Recording.read().
+_TAKE_AUDIO_EXTENSIONS = frozenset({'.wav', '.flac', '.aif', '.aiff'})
 
 
 def describe(name=''):
@@ -60,7 +62,7 @@ def recordings(project, args):
     if not folder.is_dir():
         raise ValueError('请选择备选录音文件夹。')
     return [Recording.read(p, 'take', identity=p.name) for p in sorted(folder.iterdir())
-            if p.suffix.lower() in ('.wav', '.flac', '.aif', '.aiff') and p.is_file()
+            if p.suffix.lower() in _TAKE_AUDIO_EXTENSIONS and p.is_file()
             and p.resolve().parent == folder and p.name.casefold().startswith(prefix)]
 
 

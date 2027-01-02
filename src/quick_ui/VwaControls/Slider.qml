@@ -76,8 +76,7 @@ T.Slider {
             anchors.fill: parent
             radius: Math.min(width, height) / 2
             opacity: control.liquidHandleActive ? 1 - control.lensPress : 1
-            fillColor: !control.enabled ? VwaTheme.muted
-                : (VwaTheme.dark ? "#e8eaf5" : "#ffffff")
+            fillColor: !control.enabled ? VwaTheme.muted : VwaTheme.controlThumb
             borderWidth: control.visualFocus ? 2 : 1
             borderColor: control.visualFocus ? VwaTheme.accent
                 : (VwaTheme.dark ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(0.12, 0.15, 0.28, 0.16))

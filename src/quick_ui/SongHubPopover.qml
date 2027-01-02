@@ -244,7 +244,7 @@ Popup {
                                     model: songRowWrap.modelData.stages || []
                                     delegate: Rectangle {
                                         required property string modelData
-                                        width: 6; height: 6; radius: 3
+                                        width: 6; height: 6; radius: width / 2
                                         color: modelData === "ready" ? popup.theme.success
                                             : modelData === "error" ? popup.theme.error
                                             : "transparent"

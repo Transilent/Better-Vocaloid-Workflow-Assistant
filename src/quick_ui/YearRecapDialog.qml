@@ -16,7 +16,7 @@ UiPopover {
     readonly property var recap: controller.yearRecap || ({})
     readonly property bool loading: !!recap.loading && !recap.loaded
     readonly property bool hasData: !!recap.has_data
-    readonly property color warmGold: theme.dark ? "#f5c982" : "#b8741e"
+    readonly property color warmGold: theme.warmGold
     readonly property color warmGoldSoft: theme.dark
         ? Qt.rgba(0.96, 0.79, 0.51, 0.16)
         : Qt.rgba(0.84, 0.56, 0.16, 0.11)
@@ -243,14 +243,14 @@ UiPopover {
             Rectangle {
                 x: Math.round(heroBanner.width * 0.71) - 3
                 y: Math.round(heroBanner.height * 0.48) - 3
-                width: 6; height: 6; radius: 3
+                width: 6; height: 6; radius: width / 2
                 color: dialog.warmGold
                 opacity: 0.78
             }
             Rectangle {
                 x: Math.round(heroBanner.width * 0.94) - 2
                 y: Math.round(heroBanner.height * 0.58) - 2
-                width: 5; height: 5; radius: 2.5
+                width: 5; height: 5; radius: width / 2
                 color: dialog.theme.accent
                 opacity: 0.68
             }

@@ -26,6 +26,8 @@ ASPECT_DIMENSIONS = {
     '4:3': (1440, 1080),
 }
 IMAGE_EXTENSIONS = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.bmp'})
+# Sample-addressable formats directly readable by libsndfile without FFmpeg decoding.
+_SAMPLE_CLOCK_EXTENSIONS = frozenset({'.wav', '.flac', '.ogg'})
 _AAC_SAMPLE_RATES = frozenset({8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000})
 
 
@@ -62,7 +64,7 @@ def detect_h264_encoder(ffmpeg_path: str) -> tuple[str, list[str]]:
 
 def probe_sample_clock(audio_path: Path) -> tuple[int, int] | None:
     """Return native sample rate and frame count for sample-addressable media."""
-    if audio_path.suffix.lower() in ('.wav', '.flac', '.ogg'):
+    if audio_path.suffix.lower() in _SAMPLE_CLOCK_EXTENSIONS:
         try:
             import soundfile
             info = soundfile.info(str(audio_path))

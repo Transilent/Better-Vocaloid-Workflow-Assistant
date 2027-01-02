@@ -141,7 +141,7 @@ Rectangle {
                             Layout.preferredHeight: pipeItem.prevReady ? 2 : 1
                             Layout.leftMargin: 2
                             Layout.rightMargin: 2
-                            radius: 1
+                            radius: height / 2
                             color: pipeItem.prevReady
                                 ? Qt.rgba(topBar.theme.accent.r, topBar.theme.accent.g, topBar.theme.accent.b, topBar.theme.dark ? 0.55 : 0.45)
                                 : topBar.theme.lineSubtle

@@ -159,7 +159,7 @@ CheckBox {
                 width: switchTrackHost.thumbW
                 height: switchTrackHost.thumbH
                 radius: height / 2
-                fillColor: control.theme.dark ? "#f1f3fa" : "#ffffff"
+                fillColor: control.theme.controlThumb
                 borderWidth: 1
                 borderColor: control.theme.dark ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(0.12, 0.15, 0.28, 0.12)
             }

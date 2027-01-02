@@ -163,7 +163,7 @@ UiG2Rect {
                         color: modelData.end > editor.view.rangeFirst && modelData.start < editor.view.rangeLast
                             ? editor.theme.selected : editor.theme.raised
                         border.color: modelData.confirmed ? editor.theme.success : editor.theme.selectedLine
-                        radius: 4
+                        radius: editor.theme.radiusXs
                         Text {
                             anchors.fill: parent
                             anchors.leftMargin: 5
@@ -472,7 +472,7 @@ UiG2Rect {
                 y: 0
                 width: Math.round(7 * editor.theme.scale)
                 height: Math.round(5 * editor.theme.scale)
-                radius: 2
+                radius: Math.min(editor.theme.radiusXs, height / 2)
                 color: editor.theme.accent
             }
         }

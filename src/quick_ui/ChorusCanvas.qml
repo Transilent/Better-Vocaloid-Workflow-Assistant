@@ -48,7 +48,7 @@ ColumnLayout {
         Layout.fillWidth: true; Layout.preferredHeight: 6
         Rectangle {
             anchors.centerIn: parent
-            width: 42; height: 2; radius: 1
+            width: 42; height: 2; radius: height / 2
             color: divider.hovered ? page.theme.accent : page.theme.line
         }
         HoverHandler { id: divider; cursorShape: Qt.SplitVCursor }
