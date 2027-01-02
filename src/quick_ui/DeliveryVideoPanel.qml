@@ -51,6 +51,11 @@ UiCard {
                     Layout.fillWidth: true
                     visible: page.handoff || page.pvMode === "still"
                 }
+                DeliverySpriteOptions {
+                    page: videoPanel.page
+                    Layout.fillWidth: true
+                    visible: page.handoff || page.pvMode === "still"
+                }
                 DeliveryLyricOptions {
                     page: videoPanel.page
                     Layout.fillWidth: true
@@ -325,7 +330,6 @@ UiCard {
                     Layout.fillWidth: true
                     spacing: 10
                     visible: !page.handoff && page.pvMode === "still"
-                    DeliverySpriteOptions { page: videoPanel.page; Layout.fillWidth: true }
                     DeliveryControls.Heading { visible: !page.draft.pv_clip_enabled; text: qsTr("曲绘图片") }
                     UiG2Rect {
                         Layout.fillWidth: true

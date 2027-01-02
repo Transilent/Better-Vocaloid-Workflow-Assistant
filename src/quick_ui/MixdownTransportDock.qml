@@ -66,6 +66,14 @@ RowLayout {
         onClicked: page.controller.toggleLoudnessMatch()
     }
     DawControls.Tool {
+        objectName: "mixdownAcousticQaBtn"
+        visible: !!(page.view.exportMetrics && page.view.exportMetrics.integrated_lufs !== undefined)
+        leadingGlyph: "activity"
+        text: page.t("声学体检")
+        helpText: page.t("查看导出混音的响度、峰值、立体声宽度、四频段能量与较上次导出对比。")
+        onClicked: page.acousticQaLoader.ensure().open()
+    }
+    DawControls.Tool {
         visible: !!page.view.result && !page.view.resultStale
         glyph: "folder"; text: page.t("打开混音目录")
         onClicked: page.controller.openOutputFolder()

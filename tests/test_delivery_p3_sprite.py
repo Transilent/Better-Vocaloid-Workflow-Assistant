@@ -127,6 +127,17 @@ import vwa.delivery.pv_sprite, vwa.delivery.pv_sprite_render
                                               include_sprite_overlay=True, alpha_preset='png_sequence')
         manifest = json.loads((pack / 'manifest.json').read_bytes())
         self.assertTrue((pack / 'artwork/sprites/closed.png').is_file())
+        self.assertNotIn(self.root.name.encode(), (pack / 'manifest.json').read_bytes())
+        expected_sprite_events = build_sprite_plan(
+            ir, SpriteConfig(closed_path=str(pack / 'artwork/sprites/closed.png')),
+            fps=30, mix_audio_path=mix,
+        )
+        self.assertEqual(
+            manifest['sprite_timeline'],
+            dict(preset='hajimi_bounce', sources={'closed': 'artwork/sprites/closed.png'},
+                 event_count=len(expected_sprite_events), **sprite_events_summary(expected_sprite_events)),
+        )
+        self.assertGreater(manifest['sprite_timeline']['peak_scale'], 1.0)
         for item in manifest['files']:
             content = (pack / item['path']).read_bytes()
             self.assertEqual(hashlib.sha256(content).hexdigest(), item['sha256'])

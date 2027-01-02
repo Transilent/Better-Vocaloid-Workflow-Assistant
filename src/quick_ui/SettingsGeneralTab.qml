@@ -64,8 +64,9 @@ ColumnLayout {
         SettingsControls.Setting {
             title: page.t("界面缩放")
             action: SettingsControls.Segments { settingsPage: page;
+                objectName: "settingsUiScale"
                 key: "ui_scale"
-                values: [100, 110, 125].includes(page.settings.ui_scale) ? [100, 110, 125] : [100, 110, 125, page.settings.ui_scale]
+                values: [100, 110, 115, 125, 130]
                 labels: values.map(value => value + "%")
             }
         }

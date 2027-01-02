@@ -154,7 +154,10 @@ UiCard {
                             + (page.draft.sprite_ready && (page.draft.pv_sprite_enabled || page.draft.handoff_include_sprite_overlay)
                                 ? "artwork/sprites/\n" : "")
                             + (panel.roll ? (page.draft.handoff_alpha_preset === "prores_4444"
-                                ? "overlays/PianoRoll-4444.mov\n" : "overlays/png/PianoRoll_000000.png …\n") : "")
+                                ? (page.draft.midivisualizer_available && page.draft.pv_pianoroll_engine === "midivisualizer"
+                                   ? "overlays/MidiVis-4444.mov\n" : "overlays/PianoRoll-4444.mov\n")
+                                : (page.draft.midivisualizer_available && page.draft.pv_pianoroll_engine === "midivisualizer"
+                                   ? "overlays/png/MidiVis_000000.png …\n" : "overlays/png/PianoRoll_000000.png …\n")) : "")
                             + (panel.roll && page.draft.pianoroll_score ? "markers/Notes.mid\n" : "")
                             + (panel.sprite ? (page.draft.handoff_alpha_preset === "prores_4444"
                                 ? "overlays/Sprite-4444.mov\n" : "overlays/png/Sprite_000000.png …\n") : "")

@@ -1,6 +1,7 @@
 """Qt projections of the shared workspace, task library and worker commands."""
 
 import os
+from contextlib import suppress
 from functools import cached_property
 from pathlib import Path
 from threading import Event, Thread
@@ -462,10 +463,6 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         return totals
 
 
-    @Slot()
-    def returnFromConversion(self):
-        self.navigate(self._convert_return)
-
     def _refresh_support_activity(self):
         panel = self.loaded_panel('support')
         if panel is not None:
@@ -475,16 +472,20 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
         # The settings controller is unnecessary until an update check or genuine restore.
         if self._closed:
             return
+        from vwa.app.cache_manager import CacheManager
         from vwa.app.vwa_config import load_preferences, tour_due
         from vwa.app.vwa_io import cleanup_stale_temp_files
+        from vwa.state.workspace_settings import load_update_recovery
 
         data_root = effective_data_root(ROOT)
-        self._startup_cleanup.start(
-            'startup-cleanup',
-            lambda stop, _send: cleanup_stale_temp_files((data_root, data_root / 'cache'), check=stop.is_set),
-            lambda _value, _error: None,
-        )
-        from vwa.state.workspace_settings import load_update_recovery
+
+        def _startup_cleanup_work(stop, _send):
+            cleanup_stale_temp_files((data_root, data_root / 'cache'), check=stop.is_set)
+            if not stop.is_set():
+                with suppress(OSError):
+                    CacheManager(data_root).enforce_all()
+
+        self._startup_cleanup.start('startup-cleanup', _startup_cleanup_work, lambda _v, _e: None)
         if tour_due(load_preferences(data_root)):
             self.quickGuideRequested.emit()
         if load_config(False).get('check_for_updates', True) or any(load_update_recovery(data_root).values()):
@@ -499,15 +500,13 @@ class QuickBridge(QuickBridgePreparationMixin, QuickBridgeTasksMixin, QObject):
 
     def _offer_update_reminder(self):
         support = self.loaded_panel('support')
-        if (support is not None and support.startup.get('update_open')
-                and support.startup.get('version')
+        if not (support and support.startup.get('update_open') and support.startup.get('version')
                 and not support.startup.get('pending_banner_visible')):
-            # Already viewing Settings -> About/Updates: inline action buttons
-            # are right on screen, so don't cover them with a "go to Settings" modal.
-            if self.state.route == 'updates' and self._settings_tab == 'about':
-                support.state.update['update_open'] = False
-                return
-            self.updateReminderRequested.emit()
+            return
+        if self.state.route == 'updates' and self._settings_tab == 'about':
+            support.state.update['update_open'] = False
+            return
+        self.updateReminderRequested.emit()
 
     @Slot()
     def showQuickGuide(self):

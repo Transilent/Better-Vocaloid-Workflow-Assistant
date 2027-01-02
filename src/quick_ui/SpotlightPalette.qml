@@ -104,13 +104,68 @@ UiDialog {
     readonly property var matches: {
         if (!spotlightPopup.visible) return []
         const query = spotlightSearch.text.trim().toLocaleLowerCase()
-        const songs = controller.songs.recent.map(song => ({
+        const normPath = value => String(value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+        const recentSongs = controller.songs.recent || []
+        const songIndex = recentSongs.map(song => ({
+            id: normPath(song.id),
+            title: String(song.title || "").trim().toLowerCase()
+        }))
+        const songs = recentSongs.map(song => ({
             group: shell.t("最近歌曲"),
             label: song.title, hint: shell.t("最近歌曲"), icon: "music_note",
             run: () => controller.songs.switchSong(song.id)
         }))
-        return songs.concat(actions).filter(row =>
-            (row.label + " " + (row.hint || "") + " " + (row.group || "") + " " + (row.key || "")).toLocaleLowerCase().includes(query))
+        const kindTags = {
+            tuning: shell.t("调教"),
+            chorus: shell.t("修音"),
+            project_convert: shell.t("互转"),
+            mixdown: shell.t("混音"),
+            video: shell.t("视频"),
+            preparation: shell.t("准备")
+        }
+        const kindIcons = {
+            tuning: "nav_tuning",
+            chorus: "nav_chorus",
+            project_convert: "nav_convert",
+            mixdown: "nav_mixdown",
+            video: "nav_video",
+            preparation: "nav_processing"
+        }
+        const seenRecent = {}
+        const recentFiles = []
+        const uxItems = (controller.ux && controller.ux.recentItems) ? controller.ux.recentItems : []
+        for (const item of uxItems) {
+            if (!item || !item.path) continue
+            const kind = String(item.kind || "")
+            if (!shell.showChorus && kind === "chorus") continue
+            const pathKey = normPath(item.path)
+            const dedupeKey = pathKey + "|" + kind
+            if (seenRecent[dedupeKey]) continue
+            const label = String(item.title || item.fileName || item.path)
+            const titleKey = label.trim().toLowerCase()
+            const matchesSong = songIndex.some(song =>
+                (song.id && pathKey === song.id)
+                || (song.id && pathKey.startsWith(song.id + "/") && song.title && song.title === titleKey)
+            )
+            if (matchesSong) continue
+            seenRecent[dedupeKey] = true
+            const tag = kindTags[kind] || item.kindLabel || ""
+            const fmt = item.fmt ? (" · " + item.fmt) : ""
+            const targetPath = String(item.path)
+            recentFiles.push({
+                group: shell.t("最近文件"),
+                label: label,
+                hint: shell.t("最近文件") + (tag ? " · " + tag : "") + fmt,
+                searchExtra: [item.fileName || "", item.kindLabel || "", targetPath].join(" "),
+                icon: kindIcons[kind] || "folder",
+                recentPath: targetPath,
+                recentKind: kind,
+                run: () => controller.ux.openRecentItem(targetPath, kind)
+            })
+        }
+        return songs.concat(recentFiles, actions).filter(row =>
+            (row.label + " " + (row.hint || "") + " " + (row.group || "") + " " + (row.key || "") + " " + (row.searchExtra || ""))
+                .toLocaleLowerCase().includes(query))
     }
 
     function run(row) {

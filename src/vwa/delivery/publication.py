@@ -21,18 +21,9 @@ from vwa.app.common import DATA_ROOT, atomic_json, file_hash, load_config, app_p
 
 XIAOHONGSHU = 'xiaohongshu'
 XIAOHONGSHU_CREATOR_URL = 'https://creator.xiaohongshu.com/'
-BROWSER_PLATFORMS = ('bilibili',)
 PUBLICATION_LIMITS = {'bilibili': (80, 2000), XIAOHONGSHU: (20, 1000)}
-MANUAL_ONLY = '小红书仅支持手动投稿，请使用发布页的“小红书手动投稿”资料。'
 AI_REQUIRED = '请先确认小红书笔记是否包含 AI 生成或合成内容。'
 AI_PLATFORM_HINT = '含 AI 内容：请在小红书发布页使用“笔记内容声明”，选择“笔记含 AI 合成内容”。'
-
-
-def require_browser_platform(platform):
-    if platform == XIAOHONGSHU:
-        raise ValueError(MANUAL_ONLY)
-    if platform not in BROWSER_PLATFORMS:
-        raise ValueError('未知的浏览器填写平台。')
 
 
 def clean_path(value):
@@ -403,24 +394,6 @@ def load_bundle(bundle, platform, verify_hash=True, *, require_ai=False):
 def publication_file_stamp(path):
     info = Path(path).stat()
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
-
-
-def xiaohongshu_handoff(bundle):
-    """Verify a local handoff without opening a browser or mutating the bundle."""
-    bundle = clean_path(bundle)
-    manifest = bundle / 'manifest.json'
-    manifest_stamp = publication_file_stamp(manifest)
-    data = load_bundle(bundle, XIAOHONGSHU, verify_hash=False, require_ai=True)
-    video = clean_path(data['video']['path'])
-    cover = bundle / 'cover.jpg'
-    stamps = {manifest: manifest_stamp, video: publication_file_stamp(video),
-              cover: publication_file_stamp(cover)}
-    verified = load_bundle(bundle, XIAOHONGSHU, require_ai=True)
-    if (verified != data or clean_path(verified['video']['path']) != video
-            or any(publication_file_stamp(path) != stamp for path, stamp in stamps.items())):
-        raise ValueError('核对期间发布资料或素材发生变化，请重新核对。')
-    return {'fields': verified['content'][XIAOHONGSHU], 'video': video, 'cover': cover,
-            'stamps': stamps}
 
 
 def main():

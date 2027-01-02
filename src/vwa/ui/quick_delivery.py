@@ -1,6 +1,7 @@
 """The single-song delivery workflow used by the Quick workspace."""
 from os.path import normcase, normpath
 from pathlib import Path
+import re
 import stat
 from threading import Event
 from time import monotonic
@@ -116,9 +117,13 @@ def _pv_inputs(mode, draft):
                       flip_on_note=values['pv_clip_flip_on_note'],
                       clip_files={key: _digest(values[key]) for key in _CLIP_PATHS})
     elif mode == 'still' and values['pv_pianoroll_enabled']:
-        preset.update(pianoroll_layout=values['pv_pianoroll_layout'], show_f0=values['pv_pianoroll_show_f0'],
+        roll_engine = values.get('pv_pianoroll_engine') or 'builtin'
+        preset.update(pianoroll_engine=roll_engine,
+                      pianoroll_layout=values['pv_pianoroll_layout'], show_f0=values['pv_pianoroll_show_f0'],
                       score_sha256=_digest(values['pv_pianoroll_score_path'] or values.get('pianoroll_score')),
                       pitch_sha256=_digest(values.get('pianoroll_pitch')) if values['pv_pianoroll_show_f0'] else '')
+        if roll_engine == 'midivisualizer':
+            preset['midivisualizer_path'] = values.get('pv_midivisualizer_path', '')
     elif mode == 'still' and values['pv_sprite_enabled']:
         preset.update(sprite_preset=values['pv_sprite_preset'], flip_on_note=values['pv_sprite_flip_on_note'],
                       bounce_enabled=values['pv_sprite_bounce_enabled'],
@@ -235,6 +240,7 @@ class QuickDelivery(QObject):
         self._has_score = False
         self._roll_score = ''
         self._visualizer = False
+        self._visualizer_path = ''
         self._mix_clock = ('', None)
         self._pv_frame = self._pv_clip = ''
         self._probe_worker = WorkerLane(self, 'vwa-delivery-probe')
@@ -274,8 +280,10 @@ class QuickDelivery(QObject):
 
         def work(stop, send):
             score = Path(chosen) if chosen else next(score_candidates(root.resolve() if root else None, source), None)
+            vis = detect_midivisualizer()
             return (jianying_adapter_status() if handoff else {}, probe_sample_clock(Path(audio)) if audio else None,
-                    str(score) if score and score.is_file() else '', detect_midivisualizer()['available'])
+                    str(score) if score and score.is_file() else '',
+                    bool(vis.get('available')), str(vis.get('path') or ''))
 
         def finish(result, error):
             if (job != self.job or source != self.draft.get('pv_lyrics_path')
@@ -284,7 +292,7 @@ class QuickDelivery(QObject):
                     or handoff != (self.draft.get('delivery_task') == 'handoff')):
                 QTimer.singleShot(0, self._probe_handoff)
             elif not error:
-                self._adapter, clock, self._roll_score, self._visualizer = result
+                self._adapter, clock, self._roll_score, self._visualizer, self._visualizer_path = result
                 self._has_score = bool(self._roll_score)
                 self._mix_clock = audio, clock
                 self.changed.emit()
@@ -305,10 +313,17 @@ class QuickDelivery(QObject):
         pitch = Path(root) / 'midi/lead/lead.pitch.npz' if root else None
         draft['pianoroll_score'] = score
         draft['pianoroll_pitch'] = str(pitch) if pitch else ''
+        draft.setdefault('pv_pianoroll_engine', 'builtin')
+        if draft['pv_pianoroll_engine'] not in ('builtin', 'midivisualizer'):
+            draft['pv_pianoroll_engine'] = 'builtin'
         draft['pianoroll_ready'] = bool((score and Path(score).is_file()) or (
             not draft['pv_pianoroll_score_path'] and draft['mix_audio_path'] and draft['pv_pianoroll_show_f0']
             and pitch and pitch.is_file()))
-        draft['midivisualizer_available'] = self._visualizer or Path(draft['pv_midivisualizer_path']).is_file()
+        configured_vis = str(draft.get('pv_midivisualizer_path') or '')
+        effective_vis = (configured_vis if configured_vis and Path(configured_vis).is_file()
+                         else self._visualizer_path)
+        draft['midivisualizer_effective_path'] = effective_vis
+        draft['midivisualizer_available'] = bool(effective_vis) or self._visualizer
         draft['sprite_ready'] = bool(draft['pv_sprite_closed_path'] and Path(draft['pv_sprite_closed_path']).is_file())
         clips = _clip_sources(draft)
         draft['clip_ready'] = bool(clips) and all(Path(s.path).is_file() for s in clips)
@@ -563,8 +578,14 @@ class QuickDelivery(QObject):
             self._change(reference_bv=str(value).strip())
         elif key in ('title', 'description'):
             self._change(**{key: str(value)})
-        elif key == 'tags' and isinstance(value, (list, tuple)):
-            tags = [str(tag).strip().lstrip('#').strip() for tag in value]
+        elif key == 'tags':
+            if isinstance(value, str):
+                raw_tags = re.split(r'[,，、;；\s]+', value)
+            elif isinstance(value, (list, tuple)):
+                raw_tags = value
+            else:
+                return
+            tags = [str(tag).strip().lstrip('#').strip() for tag in raw_tags]
             self._change(tags=list(dict.fromkeys(filter(None, tags))))
         elif key == 'offset_ms':
             try:
@@ -591,6 +612,8 @@ class QuickDelivery(QObject):
             self._change(pv_clip_sustain=value)
         elif key == 'pv_pianoroll_layout' and value in PIANOROLL_LAYOUTS:
             self._change(pv_pianoroll_layout=value)
+        elif key == 'pv_pianoroll_engine' and value in ('builtin', 'midivisualizer'):
+            self._change(pv_pianoroll_engine=value)
         elif key in _PV_SWITCHES and value:
             self._change(**{name: name == key for name in _PV_SWITCHES})
         elif key in _SPRITE_PATHS + _CLIP_PATHS + _ROLL_PATHS and not value:
@@ -1004,6 +1027,8 @@ class QuickDelivery(QObject):
                 include_clip_timeline=view['handoff_include_clip_timeline'] and view['clip_ready'],
                 pianoroll_config=_roll_config(view),
                 include_pianoroll_overlay=view['handoff_include_pianoroll_overlay'],
+                pianoroll_engine=view.get('pv_pianoroll_engine', 'builtin'),
+                midivisualizer_path=view.get('midivisualizer_effective_path') or view.get('pv_midivisualizer_path') or None,
                 score_path=view['pv_pianoroll_score_path'] if view['handoff_include_pianoroll_overlay'] else None,
                 include_sprite_overlay=view.get('handoff_include_sprite_overlay', False),
                 include_jianying_draft=view['handoff_include_jianying'],
@@ -1119,11 +1144,32 @@ class QuickDelivery(QObject):
                 render = {'frame': pv_clip_render.render_clip_preview_frame,
                           'clip': pv_clip_render.render_clip_preview_clip}.get(preview, pv_clip_render.render_clip_pv)
             elif roll:
-                from vwa.delivery import pv_pianoroll
-                options.update(config=_roll_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None,
-                               score_path=view['pv_pianoroll_score_path'] or None)
-                render = {'frame': pv_pianoroll.render_pianoroll_preview_frame,
-                          'clip': pv_pianoroll.render_pianoroll_preview_clip}.get(preview, pv_pianoroll.render_pianoroll_pv)
+                from vwa.delivery import pv_midivisualizer, pv_pianoroll
+                roll_engine = view.get('pv_pianoroll_engine', 'builtin')
+                vis_exe = view.get('midivisualizer_effective_path') or view.get('pv_midivisualizer_path') or ''
+                use_midivis = (roll_engine == 'midivisualizer' and bool(vis_exe) and Path(vis_exe).is_file())
+                roll_options = dict(config=_roll_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None,
+                                    score_path=view['pv_pianoroll_score_path'] or None)
+                builtin_render = {'frame': pv_pianoroll.render_pianoroll_preview_frame,
+                                  'clip': pv_pianoroll.render_pianoroll_preview_clip}.get(preview, pv_pianoroll.render_pianoroll_pv)
+                if use_midivis:
+                    vis_render = {'frame': pv_midivisualizer.render_midivisualizer_preview_frame,
+                                  'clip': pv_midivisualizer.render_midivisualizer_preview_clip}.get(
+                                      preview, pv_midivisualizer.render_midivisualizer_pv)
+
+                    def render(img_arg, aud_arg, out_arg, **kw):
+                        vis_kw = {k: v for k, v in kw.items() if k != 'config'}
+                        try:
+                            return vis_render(img_arg, aud_arg, out_arg, exe_path=vis_exe, **vis_kw)
+                        except (RuntimeError, ValueError, OSError) as exc:
+                            fallback = builtin_render(img_arg, aud_arg, out_arg, **kw)
+                            if isinstance(fallback, dict):
+                                fallback['fallback_from'] = 'midivisualizer'
+                                fallback['fallback_reason'] = str(exc)
+                            return fallback
+                else:
+                    render = builtin_render
+                options.update(roll_options)
             elif sprite:
                 from vwa.delivery import pv_sprite_render
                 options.update(sprite_config=_sprite_config(view), job_dir=job_dir, lyrics_source=lyrics_src or None)
@@ -1177,8 +1223,13 @@ class QuickDelivery(QObject):
             }
             enc_label = enc_map.get(receipt.get('encoder', 'h264'), receipt.get('encoder', 'h264'))
             if roll:
-                self.message = tr('音高卷帘 PV 已导出（{0}）。', enc_label)
-                self.bridge.pushToast(self.message, 'success')
+                if receipt.get('fallback_from') == 'midivisualizer':
+                    reason = str(receipt.get('fallback_reason') or '').strip()
+                    self.message = tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘：{0}', reason) if reason else tr('MIDIVisualizer 渲染失败，已自动回退至内置 2D 卷帘。')
+                    self.bridge.pushToast(self.message, 'warning')
+                else:
+                    self.message = tr('音高卷帘 PV 已导出（{0}）。', enc_label)
+                    self.bridge.pushToast(self.message, 'success')
                 return
             if clips:
                 self.message = tr('切片 PV 已导出（{0}）。', enc_label)
@@ -1252,7 +1303,8 @@ class QuickDelivery(QObject):
             )
             if component_id == 'pv_jianying':
                 return {'adapter': jianying_adapter_status()}
-            return {'visualizer': detect_midivisualizer()['available']}
+            vis = detect_midivisualizer()
+            return {'visualizer': bool(vis.get('available')), 'visualizer_path': str(vis.get('path') or '')}
 
         def finish(payload):
             if 'adapter' in payload:
@@ -1261,6 +1313,7 @@ class QuickDelivery(QObject):
                     self._change(handoff_include_jianying=True)
             if 'visualizer' in payload:
                 self._visualizer = bool(payload['visualizer'])
+                self._visualizer_path = str(payload.get('visualizer_path') or '')
             self.bridge.refresh()
             self._probe_handoff()
             self.changed.emit()

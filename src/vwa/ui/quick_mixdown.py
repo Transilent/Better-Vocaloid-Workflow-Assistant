@@ -105,6 +105,7 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._alignment_lane = WorkerLane(self, 'vwa-mixdown-waveform',
                                           journal=getattr(parent, 'journal', None))
         self._reverb_lane = WorkerLane(self, 'vwa-mixdown-room')
+        self._metrics_lane = WorkerLane(self, 'vwa-mixdown-metrics')
         self._studio_id = ''
         self._studio_eq = {'bands': [], 'curve': []}
         self._studio_eq_rate = 0
@@ -162,6 +163,10 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         }
         self._export_plan = None
         self._export_receipt = None
+        self._export_metrics = {}
+        self._previous_export_metrics = {}
+        self._previous_export_path = ''
+        self._export_metrics_diff = {}
         self._registered_mix_id = ''
         self._compose_after_register = False
         self._export_task_artifacts = []
@@ -210,10 +215,6 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._freshness_timer = QTimer(self)
         self._freshness_timer.setInterval(1000)
         self._freshness_timer.timeout.connect(self._refresh_freshness)
-        self._support_retry = QTimer(self)
-        self._support_retry.setSingleShot(True)
-        self._support_retry.setInterval(650)
-        self._support_retry.timeout.connect(self._start_support_check)
 
         self._worker.changed.connect(self._worker_changed)
         self._support_lane.changed.connect(self._worker_changed)
@@ -336,7 +337,7 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._preview_timer.stop()
         self._poll_timer.stop()
         self._freshness_timer.stop()
-        for lane in (self._alignment_lane, self._match_lane, self._reverb_lane):
+        for lane in (self._alignment_lane, self._match_lane, self._reverb_lane, self._metrics_lane):
             lane.cancel()
         if self._preview is not None:
             self._preview.release()
@@ -349,6 +350,10 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             self._alignment_inflight = {}
             self._alignment = {'status': 'empty', 'durations': {}, 'errors': {}}
             self._export_receipt = None
+            self._export_metrics = {}
+            self._previous_export_metrics = {}
+            self._previous_export_path = ''
+            self._export_metrics_diff = {}
             self._export_task_artifacts = []
             self._registered_mix_id = ''
             self._listen_reduction = ''
@@ -510,7 +515,7 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
 
     @Property('QVariantList', notify=reverbCurveChanged)
     def reverbCurve(self):
-        return self._studio_reverb_curve if self._studio_id else self._reverb_curve
+        return (self._studio_reverb_curve or self._reverb_curve) if self._studio_id else self._reverb_curve
 
     @Property('QVariantList', notify=presetsChanged)
     def presets(self):
@@ -530,7 +535,8 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         return 0.0 if gain <= -60.0 else min(100.0, 100.0 * (10.0 ** (gain / 20.0)))
 
     @Slot(QUrl)
-    def exportReaperProject(self, url):
+    @Slot(QUrl, bool)
+    def exportReaperProject(self, url, copy_stems=False):
         from vwa.mixdown.reaper_rpp import export_reaper_project
 
         if not url.isLocalFile():
@@ -542,11 +548,13 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             rate = int(self._state.sample_rate)
             job = self._state.job or None
         path = url.toLocalFile()
+        stem_mode = 'copy_dry_stems' if bool(copy_stems) else 'dry_relative'
 
         def work(stop, _send):
             if stop.is_set():
                 raise InterruptedError
-            return export_reaper_project(params, path, sample_rate=rate)
+            bpm = _handoff_svc.resolve_job_bpm(job)
+            return export_reaper_project(params, path, stem_mode=stem_mode, bpm=bpm, sample_rate=rate)
 
         def finish(report, error):
             if error is not None:
@@ -556,8 +564,12 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
                 if songs is not None:
                     songs.record_stage_output('mixdown', {'last_reaper_path': report['path']},
                                               job=job, source=report['path'])
-                message = tr('已导出 REAPER 工程，共 {0} 轨，其中 {1} 轨使用相对路径。',
-                             report['track_count'], report['relative_count'])
+                if report.get('stem_mode') == 'copy_dry_stems':
+                    message = tr('已导出便携 REAPER 工程（含拷贝干声分轨），共 {0} 轨。',
+                                 report['track_count'])
+                else:
+                    message = tr('已导出 REAPER 工程，共 {0} 轨，其中 {1} 轨使用相对路径。',
+                                 report['track_count'], report['relative_count'])
             self._notice(message)
             if hasattr(self.parent(), 'pushToast'):
                 self.parent().pushToast(message, 'warning' if error else 'info')
@@ -747,41 +759,6 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             self._schedule_preview(0)
         self._recompute_and_emit()
 
-    def _support_finish(self, value, error, installed):
-        if isinstance(error, (InterruptedError, MixdownCancelled)):
-            self._apply_support_result(False, '混音组件检查已取消。', None, installed=False)
-            return
-        if error is not None:
-            self._apply_support_result(False, str(error), None, installed=False)
-            return
-        if not isinstance(value, dict):
-            self._apply_support_result(False, '混音组件检查返回无效结果。', None, installed)
-            return
-        self._refresh_component_paths()
-        self._apply_support_result(
-            bool(value.get('ready')), str(value.get('detail') or ''),
-            value.get('packages') or None, installed=bool(installed))
-
-    def _apply_support_result(self, ready, detail, packages, *, installed):
-        self._support_ready = True
-        self._support.update(
-            ready=True, busy=False, visible=not bool(ready),
-            canInstall=bool(not ready and self._support.get('installerAvailable')),
-            state='ready' if ready else ('installed_unverified' if installed else 'missing'),
-            message=('混音组件已就绪。' if ready else
-                     ('组件安装完成，但本地验签/导入仍未通过：' + detail if installed
-                      else '混音可用。你也可以安装可选效果组件。')),
-            detail=str(detail or ''),
-        )
-        with self._lock:
-            self._state.message = self._support['message']
-        if ready and installed:
-            self._replace_player()
-        elif (self._state.has_media() and self._player is not None
-              and not self._player.ready and not self._player.loading):
-            self._schedule_preview(0)
-        self._recompute_and_emit()
-
     def _clear_hotspots(self):
         with self._lock:
             previous = self._meters, self._spectrum, self._reverb_curve, self._gr_history
@@ -836,6 +813,8 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
             registered_mix_id=self._registered_mix_id,
             preset_plan=self._preset_plan,
             preset_undo=self._preset_history.can_undo,
+            export_metrics=self._export_metrics,
+            export_metrics_diff=self._export_metrics_diff,
         )
 
     def _recompute_and_emit(self):
@@ -1305,7 +1284,6 @@ class QuickMixdown(QuickMixdownControlsMixin, QuickMixdownPresetsMixin, QObject)
         self._studio_eq_publish.stop()
         self._poll_timer.stop()
         self._freshness_timer.stop()
-        self._support_retry.stop()
         self._reconnect_timer.stop()
         if self._active_kind:
             self._worker.cancel()

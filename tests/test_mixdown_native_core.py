@@ -450,7 +450,7 @@ class Wave4XmlAndExternalEngineTests(unittest.TestCase):
 
     def test_v2m_stage_context_and_chorus_worker_rpc(self):
         from vwa.app import v2m_runtime
-        from vwa.chorus.chorus_model_worker import model_batch
+        from vwa.app.model_batch import model_batch
 
         with tempfile.TemporaryDirectory(prefix='vwa-w4-rpc-', ignore_cleanup_errors=True) as tmp:
             tmp_path = Path(tmp)
@@ -461,7 +461,7 @@ class Wave4XmlAndExternalEngineTests(unittest.TestCase):
             self.assertTrue(ctx.pitch_only)
             self.assertEqual(ctx.root, tmp_path.resolve())
 
-            # 2. chorus_model_worker structured JSON-line RPC via worker_runner
+            # 2. model_batch structured JSON-line RPC via worker_runner
             worker_script = tmp_path / 'fake_rpc_worker.py'
             worker_script.write_text(
                 "import json, sys\n"

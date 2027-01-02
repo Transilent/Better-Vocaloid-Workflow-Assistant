@@ -142,6 +142,30 @@ UiCard {
                         }
                     }
                 }
+                DeliveryControls.Heading { text: qsTr("作品标签") }
+                UiTextField {
+                    id: tagsField
+                    objectName: "deliveryTagsField"
+                    theme: page.theme
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("翻唱, 术力口, SynthV（逗号或空格分隔）")
+                    text: (page.draft.tags || []).join(" ")
+                    enabled: !page.busy
+                    onEditingFinished: page.controller.edit("tags", text)
+                }
+                UiCheckBox {
+                    objectName: "deliveryAiDeclaration"
+                    theme: page.theme
+                    enabled: !page.busy
+                    text: qsTr("包含 AI 合成歌声声明")
+                    checked: !!page.draft.ai_declaration
+                    onToggled: page.controller.edit("ai_declaration", checked)
+                }
+                DeliveryControls.Caption {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("真人翻唱请关闭，虚拟歌手作品建议开启以符合平台规范")
+                }
                 DeliveryControls.Caption {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap

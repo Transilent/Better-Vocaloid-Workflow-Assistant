@@ -281,12 +281,101 @@ ColumnLayout {
                     id: ambience
                     Layout.fillWidth: true; Layout.fillHeight: true
                     contentWidth: availableWidth; clip: true
+                    readonly property bool usesPerTrackRoom: (page.view.perTrackRoomIds || []).indexOf(page.selectedId) >= 0 || Number(page.fx.wet || 0) > 0
                     ColumnLayout {
                         width: ambience.availableWidth
                         spacing: 10
                         UiGroupedSection {
+                            objectName: "mixdownBusReverbSection"
                             theme: page.theme; Layout.fillWidth: true
-                            title: page.t("混响空间")
+                            title: page.t("人声总线混响（预设共享）")
+                            UiSettingRow {
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                theme: page.theme
+                                title: page.t("启用总线混响")
+                                helpText: page.t("内置混音预设默认使用人声总线共享混响，可在此统一调节或按轨调整发送量。")
+                                action: UiCheckBox {
+                                    objectName: "mixdownBusReverbEnabled"
+                                    theme: page.theme
+                                    checked: !!page.view.reverbEnabled
+                                    onToggled: page.controller.setOption("reverbEnabled", checked)
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10; Layout.topMargin: 2; Layout.bottomMargin: 4
+                                UiSegmentedControl {
+                                    objectName: "mixdownBusReverbRoom"
+                                    theme: page.theme
+                                    enabled: !!page.view.reverbEnabled
+                                    labels: [page.t("短空间"), page.t("自然空间"), page.t("宽阔空间")]
+                                    currentIndex: Math.max(0, ["small", "natural", "wide"].indexOf(page.view.reverbRoom || "natural"))
+                                    onActivated: index => page.controller.setOption("reverbRoom", ["small", "natural", "wide"][index])
+                                }
+                                Item { Layout.fillWidth: true }
+                                DawControls.Small { text: page.t("预设共享人声空间") }
+                            }
+                            UiSlider {
+                                objectName: "mixdownBusReverbMix"
+                                theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.leftMargin: 8; Layout.rightMargin: 8
+                                fieldLabel: page.t("总线湿声返回")
+                                helpText: page.t("控制人声总线共享混响的湿声返回比例。")
+                                from: 0.0; to: 1.0; stepSize: 0.01; resetValue: 0.14
+                                value: typeof page.view.reverbMix === "number" ? page.view.reverbMix : 0.10
+                                valueText: Math.round(value * 100) + "%"
+                                enabled: !!page.view.reverbEnabled
+                                onMoved: page.controller.setOption("reverbMix", value)
+                            }
+                            UiSlider {
+                                objectName: "mixdownTrackReverbSend"
+                                visible: page.selectedId !== "instrumental" && !ambience.usesPerTrackRoom
+                                theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.leftMargin: 8; Layout.rightMargin: 8
+                                fieldLabel: page.t("本轨总线发送")
+                                helpText: page.t("控制当前人声轨送往共享总线混响的量。")
+                                from: 0.0; to: 1.0; stepSize: 0.01; resetValue: 1.0
+                                value: typeof page.selected.send === "number" ? page.selected.send : 1.0
+                                valueText: Math.round(value * 100) + "%"
+                                onMoved: page.controller.setTrack(page.selectedId, "send", value)
+                            }
+                            RowLayout {
+                                objectName: "mixdownPerTrackRoomOverrideNotice"
+                                visible: page.selectedId !== "instrumental" && ambience.usesPerTrackRoom
+                                Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10; Layout.topMargin: 2; Layout.bottomMargin: 4
+                                spacing: 8
+                                DawControls.Small {
+                                    Layout.fillWidth: true
+                                    color: page.theme.warning
+                                    wrapMode: Text.Wrap
+                                    text: page.t("当前轨正在使用独立房间混响（覆盖总线发送）。")
+                                }
+                                DawControls.Tool {
+                                    objectName: "mixdownResetTrackReverbToBus"
+                                    leadingGlyph: "refresh"
+                                    text: page.t("切回总线混响")
+                                    helpText: page.t("清除当前轨独立房间覆写，恢复人声总线共享混响发送。")
+                                    onClicked: page.controller.resetStudioTrackReverbToBus(page.selectedId)
+                                }
+                            }
+                            UiDivider { theme: page.theme; Layout.fillWidth: true; Layout.topMargin: 4; Layout.bottomMargin: 4 }
+                            UiSlider {
+                                objectName: "mixdownMasterWidthSlider"
+                                theme: page.theme; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.leftMargin: 8; Layout.rightMargin: 8
+                                fieldLabel: page.t("主总线立体声宽度")
+                                helpText: page.t("调节整体混音的立体声展开度（0% 单声道检查，100% 原样，130% 宽阔副歌）。")
+                                from: 0.0; to: 2.0; stepSize: 0.05; resetValue: 1.0
+                                inputScale: 100
+                                value: typeof page.view.width === "number" ? page.view.width : 1.0
+                                valueText: Math.round(Number(page.view.width ?? 1.0) * 100) + "%"
+                                onMoved: page.controller.setOption("width", value)
+                            }
+                            DawControls.Small {
+                                Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 6
+                                color: page.theme.muted
+                                text: page.t("0% 单声道检查 · 100% 原样 · 130% 宽阔副歌")
+                            }
+                        }
+                        UiGroupedSection {
+                            theme: page.theme; Layout.fillWidth: true
+                            title: page.t("单轨独立混响（覆盖总线）")
                             RowLayout {
                                 Layout.fillWidth: true; Layout.margins: 10
                                 UiSegmentedControl {
@@ -296,7 +385,7 @@ ColumnLayout {
                                     onActivated: index => page.controller.setStudioTrack(page.selectedId,"room",["small","wide","plate"][index])
                                 }
                                 Item { Layout.fillWidth: true }
-                                DawControls.Small { text: page.t("设置当前轨的空间和湿声比例") }
+                                DawControls.Small { text: page.t("提高干湿比可为当前轨单独设定房间混响") }
                             }
                             AnalysisCanvas {
                                 id: decayGraph

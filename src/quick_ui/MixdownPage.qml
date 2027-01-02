@@ -35,6 +35,7 @@ Rectangle {
     property int tab: 0
     property int bits: 24
     property bool keepAudition: false
+    property bool reaperCopyStems: false
     property var guards: ({})
     property bool alignmentMenu: false
     color: theme.pageBackground ?? theme.bgBase
@@ -83,7 +84,9 @@ Rectangle {
     readonly property alias preparedImportLoader: preparedImportLoader
     readonly property alias presetImport: presetImport
     readonly property alias presetSaveLoader: presetSaveLoader
-    readonly property alias reaperPicker: reaperPicker
+    readonly property alias acousticQaLoader: acousticQaLoader
+    readonly property alias reaperExportLoader: reaperExportLoader
+    readonly property var reaperPicker: ({ open: () => reaperExportLoader.ensure().open() })
     readonly property alias resetTrackLoader: resetTrackLoader
     Loader {
         id: preparedImportLoader
@@ -344,13 +347,111 @@ Rectangle {
         captureContext: () => page.pickerTrack
         onChosen: f => page.controller.chooseSource(chosenContext, f)
     }
+    Loader {
+        id: acousticQaLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiPopover {
+            id: acousticQaPopover
+            objectName: "mixdownAcousticQaPopover"
+            theme: page.theme
+            width: 460
+            title: page.t("导出声学体检")
+            secondaryText: page.t("关闭")
+            onSecondaryTriggered: acousticQaPopover.close()
+            readonly property var m: page.view.exportMetrics || ({})
+            readonly property var d: page.view.exportMetricsDiff || ({})
+            contentItem: ColumnLayout {
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 8
+                    DawControls.Small {
+                        Layout.fillWidth: true
+                        font.weight: Font.Medium; color: page.theme.text
+                        text: page.t("核心声学指标")
+                    }
+                    Rectangle {
+                        objectName: "mixdownAcousticQaRiskBadge"
+                        radius: page.theme.radiusSm
+                        color: acousticQaPopover.m.clipping_risk
+                            ? Qt.rgba(page.theme.error.r, page.theme.error.g, page.theme.error.b, 0.18)
+                            : Qt.rgba(page.theme.success.r, page.theme.success.g, page.theme.success.b, 0.18)
+                        implicitWidth: riskLabel.implicitWidth + 14; implicitHeight: riskLabel.implicitHeight + 6
+                        Label {
+                            id: riskLabel; anchors.centerIn: parent
+                            font.pixelSize: page.theme.fontSm; font.weight: Font.Medium
+                            color: acousticQaPopover.m.clipping_risk ? page.theme.error : page.theme.success
+                            text: acousticQaPopover.m.clipping_risk ? page.t("有削波风险") : page.t("无削波风险")
+                        }
+                    }
+                }
+                GridLayout {
+                    Layout.fillWidth: true; columns: 2; columnSpacing: 16; rowSpacing: 4
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("综合响度") + "  " + page.valueText(acousticQaPopover.m.integrated_lufs, 1) + " LUFS" }
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("真峰值") + "  " + page.valueText(acousticQaPopover.m.true_peak_dbtp ?? acousticQaPopover.m.peak_dbfs, 2) + " dBTP" }
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("峰值因数") + "  " + page.valueText(acousticQaPopover.m.crest_factor_db, 1) + " dB" }
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("立体声宽度比") + "  " + page.valueText(acousticQaPopover.m.stereo_width_ratio, 2) }
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("相位相关性") + "  " + page.valueText(acousticQaPopover.m.phase_correlation, 2) }
+                    DawControls.Small {
+                        visible: typeof acousticQaPopover.m.vocal_to_instrumental_db === "number"
+                        font.features: ({"tnum": 1})
+                        text: page.t("人声 / 伴奏比") + "  " + page.valueText(acousticQaPopover.m.vocal_to_instrumental_db, 1) + " dB"
+                    }
+                }
+                UiDivider { theme: page.theme; Layout.fillWidth: true }
+                DawControls.Small { font.weight: Font.Medium; color: page.theme.text; text: page.t("四频段能量分布") }
+                GridLayout {
+                    Layout.fillWidth: true; columns: 2; columnSpacing: 16; rowSpacing: 4
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("低频 20-250Hz") + "  " + page.valueText(acousticQaPopover.m.low_20_250hz_db, 1) + " dB" }
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("中频 250-3kHz") + "  " + page.valueText(acousticQaPopover.m.mid_250_3000hz_db, 1) + " dB" }
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("临场齿音 3-8kHz") + "  " + page.valueText(acousticQaPopover.m.presence_3000_8000hz_db, 1) + " dB" }
+                    DawControls.Small { font.features: ({"tnum": 1}); text: page.t("空气感 8-16kHz") + "  " + page.valueText(acousticQaPopover.m.air_8000_16000hz_db, 1) + " dB" }
+                }
+                UiDivider { visible: !!acousticQaPopover.d.summary_zh; theme: page.theme; Layout.fillWidth: true }
+                DawControls.Small {
+                    objectName: "mixdownAcousticQaDiffSummary"
+                    visible: !!acousticQaPopover.d.summary_zh
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; color: page.theme.text
+                    text: page.t("较上次导出对比：") + (acousticQaPopover.d.summary_zh || "")
+                }
+            }
+        }
+    }
+    Loader {
+        id: reaperExportLoader
+        active: false
+        function ensure() { active = true; return item }
+        sourceComponent: UiPopover {
+            id: reaperExportPopover
+            objectName: "mixdownReaperExportPopover"
+            theme: page.theme
+            width: 400
+            title: page.t("导出 REAPER (.rpp)")
+            secondaryText: page.t("取消")
+            primaryText: page.t("选择保存位置…")
+            onSecondaryTriggered: reaperExportPopover.reject()
+            onPrimaryTriggered: reaperExportPopover.accept()
+            contentItem: UiSettingRow {
+                theme: page.theme; Layout.fillWidth: true
+                title: page.t("打包拷贝干声分轨（便携交接）")
+                helpText: page.t("勾选后会在 .rpp 同目录生成 *_stems 文件夹并复制干声 WAV；自动写入歌曲真实 BPM。")
+                action: UiCheckBox {
+                    objectName: "mixdownReaperCopyStems"
+                    theme: page.theme
+                    checked: page.reaperCopyStems
+                    onToggled: page.reaperCopyStems = checked
+                }
+            }
+            onAccepted: reaperExportPopover.openAfterClosed(() => reaperSavePicker.open())
+        }
+    }
     VwaFileDialog {
-        id: reaperPicker
+        id: reaperSavePicker
         title: page.t("导出 REAPER (.rpp)")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "rpp"
         nameFilters: ["REAPER (*.rpp)"]
-        onChosen: f => page.controller.exportReaperProject(f)
+        onChosen: f => page.controller.exportReaperProject(f, page.reaperCopyStems)
     }
     VwaFileDialog {
         id: outputPicker

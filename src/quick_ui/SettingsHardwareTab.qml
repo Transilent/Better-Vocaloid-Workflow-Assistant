@@ -13,7 +13,7 @@ ColumnLayout {
         SettingsControls.Setting {
             title: page.t("输出设备")
             action: RowLayout {
-                implicitWidth: 320
+                implicitWidth: 360
                 UiComboBox {
                     theme: page.theme
                     Layout.fillWidth: true
@@ -24,6 +24,18 @@ ColumnLayout {
                     ToolTip.delay: 500
                     ToolTip.text: currentText
                     onActivated: page.workspace.ux.selectAudioOutputDevice(currentValue)
+                }
+                SettingsControls.Action {
+                    objectName: "settingsRefreshAudioDevices"
+                    glyph: "refresh"
+                    quiet: true
+                    padding: 0
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    text: page.t("刷新音频设备")
+                    helpText: page.t("重新扫描本机音频输出设备列表。")
+                    Accessible.name: page.t("刷新音频设备")
+                    onClicked: page.workspace.ux.refreshAudioDevices()
                 }
                 SettingsControls.Action {
                     text: page.t("测试发声"); leadingGlyph: "play"
@@ -61,6 +73,15 @@ ColumnLayout {
                 key: "gpu_backend"
                 model: page.options(["自动推荐", "NVIDIA CUDA", "WebGPU（跨品牌显卡）", "DirectML", "仅使用 CPU"],
                                     ["auto", "cuda", "webgpu", "dml", "cpu"])
+            }
+        }
+        SettingsControls.Setting {
+            title: page.t("DirectML / WebGPU 指定显卡")
+            detail: page.t("双显卡笔记本可手动指定独立显卡，避免默认使用核显。")
+            action: SettingsControls.Choice { settingsPage: page;
+                objectName: "settingsGpuAdapter"
+                key: "dml_adapter"
+                model: page.controller.gpuAdapters
             }
         }
         SettingsControls.Setting {

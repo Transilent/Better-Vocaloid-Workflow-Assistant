@@ -8,9 +8,6 @@ from PySide6.QtGui import QDesktopServices
 from vwa.mixdown import mixdown_export
 from vwa.mixdown import mixdown_handoff_service as _handoff_svc
 from vwa.mixdown.mixdown_nodes import PEAK_CEILING_DBFS
-from vwa.mixdown.mixdown_workspace_state import (
-    eq_curve,
-)
 from vwa.app.i18n import tr
 from vwa.app.vwa_paths import strip_extended_prefix
 def _local_url(value: Any) -> Path:
@@ -297,39 +294,12 @@ class QuickMixdownControlsMixin:
         except Exception as error:
             self._notice(error)
 
-    @Slot(bool)
-    def setExpanded(self, value):
-        with self._lock:
-            self._state.set_expanded(value)
-        self._recompute_and_emit()
-
     @Slot(int)
     def selectEqBand(self, index):
         with self._lock:
             changed = self._state.select_eq_band(index)
         if changed:
             self._recompute_and_emit()
-
-    @Slot(str)
-    def selectMix(self, value):
-        if not self._ensure_entered():
-            return
-        try:
-            with self._lock:
-                self._state.set_selection(value)
-                selection = self._state.selection
-                can_audition = bool(self._support_ready and self._player is not None
-                                    and self._player.available and self._state.has_media())
-            if self._preview is not None:
-                if self._listen_reduction:
-                    self._listen_reduction = ''
-                    self._preview.dirty = True
-                self._preview.select('before' if selection == 'A' else 'after')
-            if can_audition:
-                self._claim_audio()
-            self._recompute_and_emit()
-        except Exception as error:
-            self._notice(error)
 
     @Slot()
     def togglePlay(self):
@@ -383,14 +353,6 @@ class QuickMixdownControlsMixin:
                 self._preview.dragging = False
             self._notice(error)
 
-    @Slot()
-    def cancelSeek(self):
-        """Drop a local drag gesture without pausing or releasing the session."""
-        if self._preview is None:
-            return
-        self._preview.dragging = False
-        self._recompute_and_emit()
-
     @Slot(float, float)
     def setPreviewRange(self, start, duration):
         if not self._ensure_entered():
@@ -425,19 +387,6 @@ class QuickMixdownControlsMixin:
                 self._player.set_loop_range(0, 0)
         self._recompute_and_emit()
 
-    @Slot(QUrl)
-    def chooseOutput(self, url):
-        if not self._ensure_entered():
-            return
-        try:
-            path = _local_url(url)
-            with self._lock:
-                self._state.set_output(path)
-                self._state.message = ('导出目标：' + str(path))
-            self._recompute_and_emit()
-        except Exception as error:
-            self._notice(error)
-
     @staticmethod
     def _build_export_receipt(report, context, source_rows, task_artifacts):
         return _handoff_svc.build_export_receipt(report, context, source_rows, task_artifacts)
@@ -461,10 +410,26 @@ class QuickMixdownControlsMixin:
     @Slot(str, str, 'QVariant')
     def setStudioTrack(self, identity, key, value):
         try:
+            if key == 'wet' and isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) < 0.0:
+                self.resetStudioTrackReverbToBus(identity)
+                return
             self._state.set_track_effect(identity, key, value)
             self._after_render_change(during_drag=key not in ('bypass', 'compression', 'room'))
         except (OSError, ValueError, TypeError):
             self._notice('无法调整这条音轨的效果。')
+
+    @Slot(str)
+    def resetStudioTrackReverbToBus(self, identity):
+        try:
+            with self._lock:
+                row = self._state._find_track(identity)
+                fx = row.get('fx')
+                if isinstance(fx, dict):
+                    fx.pop('wet', None)
+                self._state.message = '已切回人声总线混响。'
+            self._after_render_change()
+        except (OSError, ValueError, TypeError):
+            self._notice('未能切回总线混响，请重新选择轨道。')
 
     @Slot(str)
     def resetStudioTrack(self, identity):
@@ -473,10 +438,6 @@ class QuickMixdownControlsMixin:
             self._after_render_change()
         except (OSError, ValueError, TypeError):
             self._notice('未能重置，请重新选择轨道。')
-
-    @Slot('QVariantList', result='QVariantList')
-    def studioEqCurve(self, bands):
-        return eq_curve(bands, self._state.sample_rate) if bands else []
 
     @Slot(str, int, str, 'QVariant')
     def setStudioBand(self, identity, index, key, value):

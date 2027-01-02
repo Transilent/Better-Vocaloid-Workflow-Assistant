@@ -45,6 +45,146 @@ def artifacts_list(value: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _positive_bpm(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if number == number and 0.0 < number <= 1000.0:
+        return number
+    return None
+
+
+def resolve_job_bpm(job: Any, *, default: float = 120.0) -> float:
+    """Resolve the song's real BPM from linked job reports, falling back to 120.0."""
+    if not job:
+        return float(default)
+    try:
+        root = Path(job).expanduser().resolve()
+    except (OSError, TypeError, ValueError):
+        return float(default)
+    if not root.is_dir():
+        return float(default)
+
+    def _read_json(path: Path) -> dict[str, Any]:
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
+        except (OSError, UnicodeError, ValueError, TypeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    midi_candidates = [
+        root / 'midi' / 'lead' / 'report.json',
+        root / 'midi' / 'vocals' / 'report.json',
+        root / 'midi' / 'report.json',
+    ]
+    midi_dir = root / 'midi'
+    if midi_dir.is_dir():
+        try:
+            for extra in sorted(midi_dir.glob('*/report.json')):
+                if extra not in midi_candidates:
+                    midi_candidates.append(extra)
+        except OSError:
+            pass
+    for candidate in midi_candidates:
+        data = _read_json(candidate)
+        if not data:
+            continue
+        tempo = data.get('tempo_analysis') if isinstance(data.get('tempo_analysis'), dict) else {}
+        for raw in (data.get('bpm'), tempo.get('effective_bpm'), tempo.get('estimated_bpm'),
+                    tempo.get('bpm'), data.get('effective_bpm'), data.get('tempo')):
+            bpm = _positive_bpm(raw)
+            if bpm is not None:
+                return bpm
+
+    sep = _read_json(root / 'separation-report.json')
+    if sep:
+        tempo = sep.get('tempo_analysis') if isinstance(sep.get('tempo_analysis'), dict) else {}
+        for raw in (tempo.get('effective_bpm'), tempo.get('estimated_bpm'),
+                    tempo.get('bpm'), sep.get('bpm')):
+            bpm = _positive_bpm(raw)
+            if bpm is not None:
+                return bpm
+
+    req = _read_json(root / 'request.json')
+    if req:
+        bpm = _positive_bpm(req.get('bpm'))
+        if bpm is not None:
+            return bpm
+
+    return float(default)
+
+
+def _metrics_diff_from_dicts(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    from vwa.mixdown.mixdown_metrics_diff import BANDS
+
+    keys = ('integrated_lufs', 'peak_dbfs', *BANDS, 'stereo_width_ratio', 'side_mid_db',
+            'phase_correlation', 'crest_factor_db')
+    delta = {
+        key: (after.get(key) - before.get(key)
+              if None not in (after.get(key), before.get(key)) else None)
+        for key in keys
+    }
+    change = delta['integrated_lufs']
+    level = f'响度 {change:+.1f} LUFS' if change is not None else '响度不足以比较'
+    risk = '有削波风险' if after.get('clipping_risk') else '无削波风险'
+    presence_delta = delta.get(BANDS[2])
+    presence_text = f'{presence_delta:+.1f} dB' if presence_delta is not None else '—'
+    summary = f"{level}，齿音/临场区(3–8kHz) {presence_text}，{risk}"
+    return {'before': copy.deepcopy(before), 'after': copy.deepcopy(after),
+            'delta': delta, 'summary_zh': summary}
+
+
+def compute_export_metrics(
+    wav_path: Any,
+    *,
+    previous_wav_path: Any = None,
+    previous_metrics: dict[str, Any] | None = None,
+    instrumental_path: Any = None,
+    vocal_paths: list[str] | tuple[str, ...] | None = None,
+    true_peak_dbtp: Any = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compute acoustic QA metrics for an exported WAV and diff against the previous export."""
+    from vwa.mixdown.mixdown_metrics_diff import analyze_audio_metrics, diff_audio_metrics
+
+    target = Path(wav_path).expanduser().resolve()
+    inst = str(instrumental_path) if instrumental_path and Path(str(instrumental_path)).is_file() else None
+    vocals = [str(p) for p in (vocal_paths or ()) if p and Path(str(p)).is_file()]
+    kw: dict[str, Any] = {}
+    if inst and vocals:
+        kw = {'instrumental_path': inst, 'vocal_paths': vocals}
+
+    prev_path = None
+    if previous_wav_path:
+        try:
+            candidate = Path(previous_wav_path).expanduser().resolve()
+            if candidate.is_file() and normal_path_key(candidate) != normal_path_key(target):
+                prev_path = candidate
+        except OSError:
+            prev_path = None
+
+    diff: dict[str, Any] = {}
+    if prev_path is not None:
+        diff = diff_audio_metrics(str(prev_path), str(target), **kw)
+        metrics = copy.deepcopy(diff['after'])
+    else:
+        metrics = analyze_audio_metrics(str(target), **kw)
+        if isinstance(previous_metrics, dict) and previous_metrics.get('peak_dbfs') is not None:
+            diff = _metrics_diff_from_dicts(previous_metrics, metrics)
+
+    metrics['path'] = str(target)
+    try:
+        tp = float(true_peak_dbtp) if true_peak_dbtp is not None and not isinstance(true_peak_dbtp, bool) else None
+    except (TypeError, ValueError):
+        tp = None
+    metrics['true_peak_dbtp'] = tp if (tp is not None and tp == tp) else metrics.get('peak_dbfs')
+    return metrics, diff
+
+
 def recompute_view(
     state: Any,
     *,
@@ -63,6 +203,8 @@ def recompute_view(
     registered_mix_id: str,
     preset_plan: dict[str, Any] | None,
     preset_undo: Any,
+    export_metrics: dict[str, Any] | None = None,
+    export_metrics_diff: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if preview is not None and player is not None:
         state.set_duration(player.duration())
@@ -129,6 +271,13 @@ def recompute_view(
     view['nativeOutputAvailable'] = bool(player is not None and player.available)
     view['presetPreview'] = copy.deepcopy(preset_plan['view']) if preset_plan else {}
     view['canUndoPreset'] = bool(preset_undo)
+    view['perTrackRoomIds'] = [
+        str(row.get('id') or '')
+        for row in getattr(state, '_tracks', ())
+        if isinstance(row, dict) and isinstance(row.get('fx'), dict) and 'wet' in row['fx']
+    ]
+    view['exportMetrics'] = copy.deepcopy(export_metrics) if isinstance(export_metrics, dict) else {}
+    view['exportMetricsDiff'] = copy.deepcopy(export_metrics_diff) if isinstance(export_metrics_diff, dict) else {}
     return view
 
 

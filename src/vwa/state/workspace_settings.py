@@ -35,13 +35,42 @@ _CHOICES = {
 }
 _BOOL = {'show_chorus_workspace', 'reduce_motion', 'check_for_updates', 'auto_download_updates', 'auto_restart_updates', 'audio_exclusive_mode'}
 _CONFIG = {'mcp_exchange_dir', 'theme', 'download_source', 'download_workers', 'network_proxy_mode', 'check_for_updates',
-           'auto_download_updates', 'auto_restart_updates', 'proxy_url', 'gpu_backend', 'cpu_threads',
+           'auto_download_updates', 'auto_restart_updates', 'proxy_url', 'gpu_backend', 'dml_adapter', 'cpu_threads',
            'alignment_engine', 'update_channel', 'audio_buffer_profile', 'audio_exclusive_mode'}
 _UPDATE_RECEIPT_LIMIT = 64 * 1024
 _UPDATE_NOTICE_LIMIT = 256 * 1024
 _TEXT_LIMIT = 60000
 _COMPONENT_DOWNLOAD_KEY = 'component_download_sources'
 _DOWNLOADED_COMPONENTS = ('roformer', 'roformer_onnx', 'chinese', 'expression')
+
+
+def enumerate_gpu_adapters(translate=None):
+    """Safely enumerate non-software DXGI GPU adapters for the hardware settings selector."""
+    _tr = translate if callable(translate) else (lambda text: text)
+    rows = [{'label': _tr('自动选择（默认）'), 'value': 'auto'}]
+    try:
+        from vwa.app import runtime_devices
+        items = runtime_devices.adapters() or ()
+    except Exception:
+        items = ()
+    for adapter in items:
+        if getattr(adapter, 'is_software', False):
+            continue
+        name = str(getattr(adapter, 'name', '') or '').strip()
+        lowered = name.casefold()
+        if any(token in lowered for token in ('microsoft basic render', 'warp', 'swiftshader', 'llvmpipe', 'software')):
+            continue
+        try:
+            idx = int(getattr(adapter, 'index', 0))
+        except (TypeError, ValueError):
+            continue
+        if idx < 0:
+            continue
+        vram_gib = int(getattr(adapter, 'dedicated_vram_bytes', 0) or 0) / float(1 << 30)
+        shared_gib = int(getattr(adapter, 'shared_vram_bytes', 0) or 0) / float(1 << 30)
+        mem = f' ({vram_gib:.1f} GiB)' if vram_gib >= 0.5 else (f' (共享 {shared_gib:.1f} GiB)' if shared_gib >= 0.5 else '')
+        rows.append({'label': f'{idx} · {name or f"GPU {idx}"}{mem}', 'value': idx})
+    return rows
 
 
 def component_source_preferences(config):
@@ -192,6 +221,13 @@ class SettingsState:
         for key in ('gpu_backend', 'cpu_threads', 'alignment_engine', 'audio_buffer_profile'):
             default_choice = 'balanced' if key == 'audio_buffer_profile' else _CHOICES[key][0]
             self.values[key] = config.get(key) if config.get(key) in _CHOICES[key] else default_choice
+        raw_adapter = config.get('dml_adapter', 'auto')
+        if type(raw_adapter) is int and raw_adapter >= 0:
+            self.values['dml_adapter'] = raw_adapter
+        elif isinstance(raw_adapter, str) and raw_adapter.strip().isdigit():
+            self.values['dml_adapter'] = int(raw_adapter.strip())
+        else:
+            self.values['dml_adapter'] = 'auto'
         self.values['audio_exclusive_mode'] = config.get('audio_exclusive_mode', False) is True
         raw_cfg_path = DATA_ROOT / 'config.json'
         explicit_channel = None
@@ -462,6 +498,13 @@ class SettingsState:
         elif name == 'download_source':
             if value not in self.sources:
                 raise ValueError('下载来源无效。')
+        elif name == 'dml_adapter':
+            if value in ('auto', '', None):
+                value = 'auto'
+            elif isinstance(value, str) and value.strip().isdigit():
+                value = int(value.strip())
+            elif type(value) is not int or value < 0:
+                raise ValueError('显卡适配器选择无效。')
         else:
             raise ValueError('未知的设置选项。')
         if self.values.get(name) == value:

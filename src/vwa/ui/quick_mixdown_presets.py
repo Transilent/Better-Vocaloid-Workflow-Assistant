@@ -59,6 +59,10 @@ class QuickMixdownPresetsMixin:
                 source_rows = self._state.source_rows()
                 task_artifacts = self._state.task_artifacts()
                 source_job = self._state.job or None
+                prev_export_path = self._previous_export_path
+                prev_export_metrics = copy.deepcopy(self._export_metrics)
+                inst_path = request.get('instrumental_path')
+                vocal_paths = [row['path'] for row in request.get('vocals', ()) if row.get('path')]
             plan = mixdown_export.plan_export(request, source_job=source_job)
             context = plan.receipt_context()
         except Exception as error:
@@ -79,6 +83,19 @@ class QuickMixdownPresetsMixin:
                 report = mixdown_export.execute(plan, stop.is_set, progress=send)
             if not report.get('output_sha256'):
                 report['output_sha256'] = file_sha256(plan.destination, stop.is_set)
+            if not stop.is_set():
+                try:
+                    qa = _handoff_svc.compute_export_metrics(
+                        plan.destination,
+                        previous_wav_path=prev_export_path,
+                        previous_metrics=prev_export_metrics,
+                        instrumental_path=inst_path,
+                        vocal_paths=vocal_paths,
+                        true_peak_dbtp=(report.get('quality') or {}).get('true_peak_dbtp'),
+                    )
+                    report['_acoustic_qa'] = qa
+                except Exception:
+                    report['_acoustic_qa'] = None
             return report
 
         def finish(report, error):
@@ -95,6 +112,7 @@ class QuickMixdownPresetsMixin:
                 self._notice('导出失败：' + str(error))
                 return
             try:
+                acoustic_qa = report.pop('_acoustic_qa', None)
                 receipt = self._build_export_receipt(report, context, source_rows, task_artifacts)
                 with self._lock:
                     fresh = self._state.render_fingerprint() == fingerprint
@@ -103,6 +121,11 @@ class QuickMixdownPresetsMixin:
                     self._result_fingerprint = fingerprint
                     self._state.result = str(Path(report['output_path']).resolve())
                     self._state.result_stale = not fresh or not plan.signatures_unchanged()
+                    if isinstance(acoustic_qa, tuple) and len(acoustic_qa) == 2 and isinstance(acoustic_qa[0], dict):
+                        if self._export_metrics:
+                            self._previous_export_metrics = copy.deepcopy(self._export_metrics)
+                        self._export_metrics, self._export_metrics_diff = acoustic_qa
+                        self._previous_export_path = self._state.result
                     self._state.set_export_progress(
                         {'fraction': 1.0, 'phase': 'done', 'message': '导出完成'})
                     if self._state.result_stale:
@@ -131,6 +154,53 @@ class QuickMixdownPresetsMixin:
             self._notice('工作通道正被其他后台操作占用，未开始导出。')
             return
         self._recompute_and_emit()
+
+    @Slot()
+    def inspectExportMetrics(self):
+        if self._closed or self._metrics_lane.kind:
+            return False
+        with self._lock:
+            result_path = str(self._state.result or '')
+            if not result_path or not Path(result_path).is_file():
+                self._notice('当前没有可体检的导出 WAV 文件。')
+                return False
+            prev_path = self._previous_export_path
+            prev_metrics = copy.deepcopy(self._previous_export_metrics)
+            if prev_path and Path(prev_path).resolve() == Path(result_path).resolve():
+                prev_path = ''
+            inst_path = self._state.instrumental().get('path') or None
+            vocal_paths = [row['path'] for row in self._state.active_vocals() if row.get('path')]
+            quality = ((self._export_receipt or {}).get('render_result') or {}).get('quality') or {}
+            true_peak = quality.get('true_peak_dbtp')
+
+        def work(stop, _send):
+            if stop.is_set():
+                raise InterruptedError
+            return _handoff_svc.compute_export_metrics(
+                result_path,
+                previous_wav_path=prev_path,
+                previous_metrics=prev_metrics,
+                instrumental_path=inst_path,
+                vocal_paths=vocal_paths,
+                true_peak_dbtp=true_peak,
+            )
+
+        def finish(value, error):
+            if self._closed or isinstance(error, InterruptedError):
+                return
+            if error is not None or not isinstance(value, tuple):
+                self._notice('声学体检计算失败：' + str(error or '无效结果'))
+                return
+            metrics, diff = value
+            with self._lock:
+                if self._export_metrics and self._export_metrics.get('path') != metrics.get('path'):
+                    self._previous_export_metrics = copy.deepcopy(self._export_metrics)
+                self._export_metrics = metrics
+                self._export_metrics_diff = diff
+                self._previous_export_path = str(metrics.get('path') or result_path)
+            self._recompute_and_emit()
+
+        return bool(self._metrics_lane.start('mixdown-metrics', work, finish))
 
     def _registration_token(self):
         with self._lock:
@@ -256,7 +326,6 @@ class QuickMixdownPresetsMixin:
         self._worker.cancel()
         labels = {
             'mixdown-export': '正在取消导出并清理临时 WAV…',
-            'mixdown-install': '正在取消组件安装…',
         }
         self._notice(labels.get(self._active_kind, '正在取消后台操作…'))
 
@@ -334,12 +403,6 @@ class QuickMixdownPresetsMixin:
             self._preset_plan = None
             self._notice('预设预览失败：' + str(error))
             return False
-
-    @Slot()
-    def discardPresetPreview(self):
-        if self._preset_plan is not None:
-            self._preset_plan = None
-            self._recompute_and_emit()
 
     @Slot(result=bool)
     def confirmPreset(self):
@@ -432,32 +495,6 @@ class QuickMixdownPresetsMixin:
         except Exception as error:
             self._notice('导入预设失败：' + str(error))
             return False
-
-    @Slot(QUrl, str)
-    def exportPreset(self, url, key):
-        if not self._ensure_entered():
-            return False
-        if self._active_kind:
-            self._notice('后台操作进行中，暂时不能导出预设。')
-            return False
-        try:
-            destination = _local_url(url)
-            meta = self._preset_meta.get(str(key or ''))
-            if meta is None:
-                raise ValueError('请选择一个已保存的统一库预设。')
-            result = self._library.export_file(meta['id'], meta['version'], destination)
-            self._notice('预设已导出：' + str(result))
-            return True
-        except Exception as error:
-            self._notice('导出预设失败：' + str(error))
-            return False
-
-    @Slot()
-    def installMixdown(self):
-        if not self._ensure_entered():
-            return False
-        self._apply_support_result(True, '', None, installed=False)
-        return True
 
     @Slot()
     def openResult(self):
@@ -628,9 +665,12 @@ class QuickMixdownPresetsMixin:
             self._preset_history.clear()
             self._result_fingerprint = ''
             self._export_plan, self._export_receipt, self._export_task_artifacts = None, None, []
+            self._export_metrics, self._previous_export_metrics = {}, {}
+            self._previous_export_path, self._export_metrics_diff = '', {}
             self._registered_mix_id = ''
             self._compose_after_register = False
             self._listen_reduction = ''
+        self._metrics_lane.cancel()
         self._clear_hotspots()
         self._schedule_preview(0)
         self._refresh_alignment()
@@ -658,11 +698,14 @@ class QuickMixdownPresetsMixin:
                 self._preset_history.clear()
                 self._result_fingerprint = ''
                 self._export_plan, self._export_receipt, self._export_task_artifacts = None, None, []
+                self._export_metrics, self._previous_export_metrics = {}, {}
+                self._previous_export_path, self._export_metrics_diff = '', {}
                 self._registered_mix_id = ''
                 self._state.clear_export_progress()
                 self._state.message = '已载入任务原分轨；它们不是调音后或合成歌声。'
             if old_has_media and self._preview is not None:
                 self._preview.release()
+            self._metrics_lane.cancel()
             self._clear_hotspots()
             self._schedule_preview(0)
             self._refresh_alignment()
@@ -691,10 +734,13 @@ class QuickMixdownPresetsMixin:
                 self._preset_history.clear()
                 self._result_fingerprint = ''
                 self._export_plan, self._export_receipt, self._export_task_artifacts = None, None, []
+                self._export_metrics, self._previous_export_metrics = {}, {}
+                self._previous_export_path, self._export_metrics_diff = '', {}
                 self._registered_mix_id = ''
                 self._state.clear_export_progress()
             if old_has_media and self._preview is not None:
                 self._preview.release()
+            self._metrics_lane.cancel()
             self._clear_hotspots()
             if self._state.has_media():
                 self._schedule_preview(0)

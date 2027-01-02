@@ -1,22 +1,16 @@
 """Qt-free runtime discovery and file helpers for simple mixdown."""
 from __future__ import annotations
 
-from datetime import datetime
 import json
-import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import tempfile
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 from vwa.mixdown.mixdown_ffmpeg import MixdownCancelled
-from vwa.app.i18n import tr as _tr
 
 
-PREVIEW_PREFIX = 'vwa-mx-'
 _OPTIONAL_PACKAGES: str | None = None
 
 
@@ -172,61 +166,6 @@ def same_path(left: Any, right: Any) -> bool:
         return False
 
 
-def discard_preview_directory(path: Any) -> None:
-    if not path:
-        return
-    try:
-        candidate = Path(path).absolute()
-        root = Path(tempfile.gettempdir()).resolve()
-        if (candidate.parent.resolve() != root
-                or not (candidate.name.startswith(PREVIEW_PREFIX)
-                        or candidate.name.startswith('vwa-audio-mixdown-'))):
-            return
-        if candidate.is_symlink() or candidate.is_junction():
-            return
-        shutil.rmtree(candidate, ignore_errors=True)
-    except (OSError, ValueError):
-        pass
-
-
-def task_source(job: Any, names: Iterable[str]) -> Path | None:
-    if not job:
-        return None
-    job = Path(job)
-    for name in names:
-        path = job / name
-        if path.is_file():
-            return path.resolve()
-    return None
-
-
-def suggested_output(job: Any) -> Path:
-    directory = (Path(job) / 'rendered') if job else Path.cwd()
-    stem = 'simple-mixdown-' + datetime.now().strftime('%Y%m%d-%H%M%S')
-    path = directory / (stem + '.wav')
-    index = 2
-    while path.exists():
-        path = directory / (stem + '-' + str(index) + '.wav')
-        index += 1
-    return path
-
-
-def report_detail(report: dict[str, Any]) -> str:
-    parts = []
-    try:
-        parts.append(_tr('时长：{0:.3f} 秒').format(float(report['duration_seconds'])))
-    except (KeyError, TypeError, ValueError):
-        parts.append(_tr('时长：后端未报告'))
-    try:
-        peak = float(report['peak_dbfs'])
-        value = (_tr('静音') if not math.isfinite(peak) or peak <= -143.0
-                 else '{:.2f} dBFS'.format(peak))
-        parts.append(_tr('峰值：') + value)
-    except (KeyError, TypeError, ValueError):
-        parts.append(_tr('峰值：后端未报告'))
-    return '；'.join(parts)
-
-
 __all__ = [
     'MixdownCancelled',
     'application_root',
@@ -234,14 +173,10 @@ __all__ = [
     'check_cancel',
     'child_python',
     'component_manifest',
-    'discard_preview_directory',
     'file_sha256',
     'normal_path_key',
     'optional_packages',
-    'report_detail',
     'same_path',
     'set_cached_optional_packages',
-    'suggested_output',
-    'task_source',
     'worker_environment',
 ]

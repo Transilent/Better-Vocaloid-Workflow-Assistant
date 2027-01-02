@@ -18,10 +18,14 @@ from vwa.delivery.handoff_jianying import build_jianying_draft
 from vwa.delivery.handoff_otio import build_otio_timeline
 from vwa.delivery.choreography_sources import build_song_choreography, load_aligned_pitch_curve
 from vwa.delivery.pv_pianoroll import PianoRollConfig, render_pianoroll_overlay
-from vwa.delivery.pv_midivisualizer import write_notes_midi
+from vwa.delivery.pv_midivisualizer import (
+    detect_midivisualizer,
+    render_midivisualizer_overlay,
+    write_notes_midi,
+)
 from vwa.delivery.pv_clip_render import probed_sources
 from vwa.delivery.pv_clip_slicer import ClipSliceConfig, ClipSource, build_clip_plan, clip_events_summary
-from vwa.delivery.pv_sprite import SpriteConfig
+from vwa.delivery.pv_sprite import SpriteConfig, build_sprite_plan, sprite_events_summary
 from vwa.delivery.pv_sprite_render import aligned_vocal, render_sprite_overlay
 from vwa.delivery.pv_sections import choreography_cues, slice_choreography_range, slice_cues_range
 from vwa.delivery.timebase import output_frame
@@ -124,7 +128,8 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
                        sprite_config: SpriteConfig | None = None, include_sprite_overlay: bool = False,
                        clip_sources: Sequence[ClipSource] | None = None, clip_config: ClipSliceConfig | None = None,
                        include_clip_timeline: bool = False, score_path=None,
-                       pianoroll_config: PianoRollConfig | None = None, include_pianoroll_overlay: bool = False):
+                       pianoroll_config: PianoRollConfig | None = None, include_pianoroll_overlay: bool = False,
+                       pianoroll_engine: str = 'builtin', midivisualizer_path=None):
     """Return the final directory after validating all staged payloads."""
     def check():
         if cancel and cancel():
@@ -172,7 +177,8 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         _audio(mix, path(master), left, right, ir.clock, check)
         assets = {'mix': record(master, 'master')}
         slice_clips = include_clip_timeline and bool(clip_sources)
-        if stems is None and (slice_clips or include_stems or (include_sprite_overlay and sprite_config)):
+        has_sprite_config = bool(sprite_config and sprite_config.closed_path)
+        if stems is None and (slice_clips or include_stems or has_sprite_config):
             from vwa.state.project_state import read_project, resolve_paths
             stems = resolve_paths(root, read_project(root)).get('preparation', {}).get('stems', {})
         cuts = {}
@@ -210,12 +216,14 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
             _cover(Path(cover_path), path('artwork/Cover.png'), ffmpeg_path)
             assets['cover'] = record('artwork/Cover.png', 'cover')
         sprites = {}
-        if sprite_config and sprite_config.closed_path:
+        sprite_sources = {}
+        if has_sprite_config:
             for state, source in sprite_config.images().items():
                 name = f'artwork/sprites/{state}.png'
                 _cover(source, path(name), ffmpeg_path)
                 record(name, 'sprite_source')
                 sprites[state + '_path'] = str(stage / name)
+                sprite_sources[state] = name
         if cues:
             ass = subs.render_karaoke_ass(cues, width=width, height=height, style_mode=lyric_style,
                                           translation_cues=translations, sample_rate=rate)
@@ -238,23 +246,56 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         clip = replace(clip, assets=assets, warnings=warnings,
                        lyrics=[replace(line, source=assets['lyrics']['path']) for line in clip.lyrics],
                        features={k: v for k, v in clip.features.items() if k == 'tempo' and isinstance(v, (int, float))})
+        sprite_timeline = None
+        if sprites:
+            staged_sprite_config = replace(sprite_config, **sprites)
+            sprite_timeline = build_sprite_plan(
+                clip, staged_sprite_config, fps=alpha_fps,
+                vocal_audio_path=aligned_vocal(stems or {}, ir.clock),
+                mix_audio_path=mix, audio_offset_samples=left,
+            )
         duration = (right - left) / rate
         overlays = []
         draft = None
+        roll_engine_used = None
         if alpha_preset != 'none':
             options = dict(preset=alpha_preset, fps=alpha_fps, width=width, height=height,
                            ffmpeg_path=ffmpeg_path, progress=progress, cancel=cancel)
             if include_sprite_overlay and sprites:
-                overlays.append(render_sprite_overlay(stage, clip, replace(sprite_config, **sprites),
-                                                       vocal_audio_path=aligned_vocal(stems, ir.clock),
+                overlays.append(render_sprite_overlay(stage, clip, staged_sprite_config,
+                                                       vocal_audio_path=aligned_vocal(stems or {}, ir.clock),
                                                        mix_audio_path=mix, audio_offset_samples=left, **options))
             if include_pianoroll_overlay:
                 roll_config = pianoroll_config or PianoRollConfig()
-                curve = load_aligned_pitch_curve(root, clip) if roll_config.show_f0 else None
-                if clip.notes or (curve is not None and curve[2].any()):
-                    overlays.append(render_pianoroll_overlay(stage, clip, roll_config, pitch_curve=curve, **options))
-                else:
-                    warnings.append('Skipped piano roll without notes or voiced pitch.')
+                vis_rendered = False
+                if pianoroll_engine == 'midivisualizer':
+                    vis_exe = str(midivisualizer_path or '').strip()
+                    if not vis_exe or not Path(vis_exe).is_file():
+                        vis_exe = detect_midivisualizer(vis_exe).get('path', '')
+                    if not clip.notes:
+                        warnings.append('MIDIVisualizer requires notes; fell back to built-in piano roll.')
+                    elif not vis_exe or not Path(vis_exe).is_file():
+                        warnings.append('MIDIVisualizer executable unavailable; fell back to built-in piano roll.')
+                    else:
+                        try:
+                            vis_overlay = render_midivisualizer_overlay(
+                                stage, stage / 'markers/Notes.mid', exe_path=vis_exe,
+                                width=width, height=height, fps=alpha_fps, preset=alpha_preset,
+                                ffmpeg_path=ffmpeg_path, cancel=cancel,
+                            )
+                            overlays.append(dict(vis_overlay, engine='midivisualizer'))
+                            roll_engine_used = 'midivisualizer'
+                            vis_rendered = True
+                        except (RuntimeError, ValueError, OSError):
+                            warnings.append('MIDIVisualizer failed to render; fell back to built-in piano roll.')
+                if not vis_rendered:
+                    curve = load_aligned_pitch_curve(root, clip) if roll_config.show_f0 else None
+                    if clip.notes or (curve is not None and curve[2].any()):
+                        roll_overlay = render_pianoroll_overlay(stage, clip, roll_config, pitch_curve=curve, **options)
+                        overlays.append(dict(roll_overlay, engine='builtin'))
+                        roll_engine_used = 'builtin'
+                    else:
+                        warnings.append('Skipped piano roll without notes or voiced pitch.')
             if cues:
                 alpha = render_alpha_overlay(stage, ass, duration_seconds=duration, **options)
                 overlays.append(dict(alpha, role='lyrics_overlay'))
@@ -300,9 +341,15 @@ def build_handoff_pack(job_dir, *, mix_audio_path, ir=None, lyrics_source=None, 
         if cuts:
             manifest['clip_timeline'] = dict(config=asdict(config), sources=[asdict(s) for s in staged],
                                              **clip_events_summary(events))
+        if sprite_timeline is not None:
+            manifest['sprite_timeline'] = dict(preset=sprite_config.preset, sources=sprite_sources,
+                                               event_count=len(sprite_timeline),
+                                               **sprite_events_summary(sprite_timeline))
         if overlays:
             manifest['alpha'] = overlays[0]
             manifest['overlays'] = overlays
+        if roll_engine_used:
+            manifest['pianoroll'] = dict(engine=roll_engine_used)
         payload = canonical_json(manifest, pretty=True).encode()
         path('manifest.json').write_bytes(payload)
         digest = hashlib.sha256(payload).hexdigest()

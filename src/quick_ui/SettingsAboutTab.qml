@@ -22,6 +22,11 @@ ColumnLayout {
             action: SettingsControls.Check { settingsPage: page; objectName: "autoDownloadUpdatesCheck"; key: "auto_download_updates"; Accessible.name: page.t("自动静默下载小体积更新") }
         }
         SettingsControls.Setting {
+            title: page.t("下载更新后自动倒计时重启安装")
+            helpText: page.t("更新包下载并校验完成后，在无运行任务时自动倒计时重启并完成安装；关闭后需手动点击重启。")
+            action: SettingsControls.Check { settingsPage: page; objectName: "settingsAutoRestartUpdates"; key: "auto_restart_updates"; Accessible.name: page.t("下载更新后自动倒计时重启安装") }
+        }
+        SettingsControls.Setting {
             title: page.t("更新频道")
             helpText: page.t("正式版与内测版可随时切换；从内测版切回正式版后，将在下一更高正式版发布时自动并轨。")
             action: SettingsControls.Choice { settingsPage: page; objectName: "updateChannelChoice"; key: "update_channel"; model: page.options(["正式版", "内测版"], ["stable", "beta"]) }
