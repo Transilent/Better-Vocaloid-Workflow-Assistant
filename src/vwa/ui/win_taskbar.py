@@ -531,7 +531,8 @@ class TaskbarProgress:
                 operations = None  # malformed property: fall back to activeOperations
         try:
             legacy = getattr(controller, 'activeOperations', ())
-        except Exception:
+        except Exception as exc:
+            _LOG.debug('Failed reading controller.activeOperations: %s', exc)
             return []
         if callable(legacy) and not isinstance(legacy, (list, tuple)):
             try:

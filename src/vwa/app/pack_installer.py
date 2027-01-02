@@ -167,7 +167,9 @@ def install_packs(
                 'total_components': len(comps),
             })
 
-            def _on_progress(done, total, text='', *, _pid=pid, _cid=cid, _p_idx=p_idx, _c_idx=c_idx, _c_len=len(comps)):
+            comp_count = len(comps)
+
+            def _on_progress(done, total, text='', *, _pid=pid, _cid=cid, _p_idx=p_idx, _c_idx=c_idx, _c_len=comp_count):
                 try:
                     d_val = max(0, int(done or 0))
                     t_val = max(0, int(total or 0))

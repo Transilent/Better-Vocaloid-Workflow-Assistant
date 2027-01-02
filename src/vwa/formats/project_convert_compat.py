@@ -50,7 +50,7 @@ _JA_ROMAJI_SYLLABLES = frozenset({
     'kun', 'sun', 'tsun', 'nun', 'fun', 'mun', 'run', 'gun', 'zun', 'bun', 'pun',
     'ken', 'sen', 'ten', 'nen', 'hen', 'men', 'ren', 'gen', 'zen', 'den', 'ben', 'pen',
     'kon', 'son', 'ton', 'non', 'hon', 'mon', 'ron', 'gon', 'zon', 'don', 'bon', 'pon',
-    'shun', 'chun', 'jun', 'ryo', 'kyo', 'sho', 'cho', 'nyo', 'hyo', 'myo',
+    'shun', 'chun', 'jun',
 })
 _EN_STRONG_WORDS = frozenset({
     'the', 'and', 'you', 'that', 'with', 'this', 'from', 'your', 'have', 'they',

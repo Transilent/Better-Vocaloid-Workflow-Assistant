@@ -7,12 +7,15 @@ if __package__ in (None, ""):
 
 from contextlib import contextmanager
 import json
+import logging
 from pathlib import Path
 import threading
 
 from vwa.app.compute_slot import inference_slot
 from vwa.app.vwa_io import resilient_tempdir, safe_rmtree, sweep_stale_tempdirs
 from vwa.app.worker_runner import run_worker_process
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = ('model_batch', 'resilient_tempdir', 'safe_rmtree', 'sweep_stale_tempdirs')
 
@@ -59,7 +62,8 @@ def model_batch(script, spec, cache, check, progress, labels, failure, *, timeou
             try:
                 check()
                 return False
-            except Exception:
+            except Exception as exc:
+                _LOG.debug('Model batch cancel probe raised: %s', exc)
                 return True
 
         with inference_slot.acquire(check=check):

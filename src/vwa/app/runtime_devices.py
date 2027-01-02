@@ -2,10 +2,13 @@
 
 from functools import lru_cache
 import importlib.util
+import logging
 import os
 import sys
 
 from vwa.app.common import ROOT, environment_value
+
+_LOG = logging.getLogger(__name__)
 
 
 def available_memory():
@@ -106,7 +109,8 @@ def _has_hardware_gpu_adapter(module):
         return not _is_software_adapter_name(getattr(adapter, 'name', ''))
     try:
         items = module._enumerate_dxgi_adapters()
-    except Exception:
+    except Exception as exc:
+        _LOG.debug('DXGI adapter enumeration failed: %s', exc)
         return False
     return any(
         not getattr(item, 'is_software', False) and not _is_software_adapter_name(getattr(item, 'name', ''))

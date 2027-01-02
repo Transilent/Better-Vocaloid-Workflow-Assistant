@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -16,6 +17,7 @@ from vwa import APP_ROOT as ROOT
 from vwa.app.splash_ipc import close_splash, report_splash, splash_active
 from vwa.app.vwa_paths import effective_data_root, strip_extended_prefix
 
+_LOG = logging.getLogger(__name__)
 _LAST_CLOSE_HAD_STRAGGLERS = False
 _STARTUP_APPEARANCE = None
 
@@ -428,7 +430,8 @@ def main(argv=None):
             def _probe_live_instance():
                 try:
                     return _probe_existing_instance(data_root)
-                except Exception:
+                except Exception as exc:
+                    _LOG.debug('Existing VWA instance probe failed: %s', exc)
                     return False
 
             try:

@@ -862,9 +862,9 @@ class QuickChorus(QuickChorusEditsMixin, QuickChorusPlaybackMixin, QObject):
 
     @Slot()
     @Slot(QUrl)
-    def saveProject(self, url=QUrl()):
+    def saveProject(self, url=None):
         try:
-            path = _path(url) if not url.isEmpty() else self._path
+            path = _path(url) if url is not None and not url.isEmpty() else self._path
             if path is None:
                 raise ValueError('请选择保存位置。')
             if path == self._path or path.name.endswith('.vwachorus'):

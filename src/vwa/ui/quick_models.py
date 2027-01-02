@@ -93,8 +93,8 @@ class TypedDictListModel(QAbstractListModel):
     def roleNames(self) -> dict[int, bytes]:
         return {self._first + index: name.encode() for index, (name, _) in enumerate(self.roles)}
 
-    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self.rows)
+    def rowCount(self, parent: QModelIndex | None = None) -> int:
+        return 0 if (parent is not None and parent.isValid()) else len(self.rows)
 
     def data(self, index: QModelIndex, role: int = int(Qt.ItemDataRole.DisplayRole)) -> Any:
         if not index.isValid() or not 0 <= index.row() < len(self.rows):

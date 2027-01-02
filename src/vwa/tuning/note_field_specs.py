@@ -356,7 +356,9 @@ def read_canonical_note(data, fmt, host_variant, note_dict, *, capabilities=None
     return result
 
 
-def apply_note_patch(note_dict, fmt, host_variant, patch, *, policy=EditPolicy(), capabilities=None, duration_ms=None):
+def apply_note_patch(note_dict, fmt, host_variant, patch, *, policy=None, capabilities=None, duration_ms=None):
+    if policy is None:
+        policy = EditPolicy()
     # A standalone note has no container. ScoreEditEngine validates the
     # actual container before supplying its capabilities.
     caps = capabilities or replace(inspect_project_capabilities({}, fmt), writable_container=None)

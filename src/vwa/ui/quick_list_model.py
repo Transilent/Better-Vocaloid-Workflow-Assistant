@@ -24,8 +24,8 @@ class VwaListModel(QAbstractListModel):
         self._key_fn = key_fn
         self._rows: list[Any] = []
 
-    def rowCount(self, parent=QModelIndex()) -> int:
-        if parent.isValid():
+    def rowCount(self, parent: QModelIndex | None = None) -> int:
+        if parent is not None and parent.isValid():
             return 0
         return len(self._rows)
 

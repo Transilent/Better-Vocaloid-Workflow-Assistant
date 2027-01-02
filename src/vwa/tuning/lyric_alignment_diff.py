@@ -7,11 +7,14 @@ between the desktop tuning dialog and the Song-Level MCP layer.
 from __future__ import annotations
 
 import csv
+import logging
 from pathlib import Path
 import re
 from typing import Any
 
 from vwa.app.common import ROOT, bundled_export_module
+
+_LOG = logging.getLogger(__name__)
 
 _LRC_TAG_RE = re.compile(r'\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]')
 _CJK_CHAR_RE = re.compile(r'[\u4e00-\u9fff]')
@@ -72,7 +75,8 @@ def hanzi_tokens_to_pinyin(tokens: list[str]) -> list[str] | None:
     """Convert single CJK characters to toneless lowercase pinyin (ü -> v) via bundled pypinyin."""
     try:
         pypinyin = bundled_export_module(ROOT, 'pypinyin')
-    except Exception:
+    except Exception as exc:
+        _LOG.debug('Bundled pypinyin unavailable for pinyin diff: %s', exc)
         return None
     out: list[str] = []
     for tok in tokens:
