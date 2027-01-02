@@ -99,6 +99,8 @@ def pack_policy_inventory(files=None, policy=None):
         ('roformer_onnx', 'dependencies/optional/bs-roformer-onnx/'),
         ('roformer', 'dependencies/optional/bs-roformer/'),
         ('jizura_pv', 'dependencies/optional/jizura/'),
+        ('pv_jianying', 'dependencies/optional/pv_jianying/'),
+        ('pv_midivisualizer', 'dependencies/optional/midivisualizer/'),
         ('dereverb_foxjoy', 'dependencies/optional/dereverb-foxjoy/')))
     entries = read_json(ROOT / 'dependencies/manifest.json')['entries']
     declared = {row['file'] for row in entries}

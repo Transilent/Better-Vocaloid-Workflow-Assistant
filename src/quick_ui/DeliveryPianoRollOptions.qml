@@ -86,6 +86,14 @@ ColumnLayout {
                 text: options.draft.midivisualizer_available ? qsTr("已找到 MIDIVisualizer（可选）")
                     : qsTr("未找到 MIDIVisualizer，仍可使用内置卷帘。")
             }
+            DeliveryControls.Action {
+                objectName: "deliveryInstallMidiVisualizer"
+                visible: !options.draft.midivisualizer_available
+                quiet: true
+                enabled: !page.busy
+                text: qsTr("安装 MIDIVisualizer")
+                onClicked: page.controller.installOptionalComponent("pv_midivisualizer")
+            }
         }
     }
     VwaFileDialog {

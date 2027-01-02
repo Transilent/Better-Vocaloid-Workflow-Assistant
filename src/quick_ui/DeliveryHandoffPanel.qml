@@ -80,6 +80,14 @@ UiCard {
                         visible: !page.draft.handoff_jianying_available
                         text: page.draft.handoff_jianying_reason || ""
                     }
+                    DeliveryControls.Action {
+                        objectName: "deliveryInstallJianying"
+                        visible: !page.draft.handoff_jianying_available
+                        quiet: true
+                        enabled: !page.busy
+                        text: qsTr("安装剪映草稿组件")
+                        onClicked: page.controller.installOptionalComponent("pv_jianying")
+                    }
                     UiCheckBox {
                         objectName: "deliveryHandoffClips"
                         theme: page.theme

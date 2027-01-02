@@ -136,6 +136,18 @@ COMPONENT_METADATA: dict[str, dict[str, Any]] = {
         'pack': 'pack_optional',
         'depends_on': (),
     },
+    'pv_jianying': {
+        'title': '剪映草稿导出（pyJianYingDraft）',
+        'category': 'delivery',
+        'pack': 'pack_optional',
+        'depends_on': (),
+    },
+    'pv_midivisualizer': {
+        'title': '3D 钢琴瀑布流（MIDIVisualizer）',
+        'category': 'delivery',
+        'pack': 'pack_optional',
+        'depends_on': (),
+    },
 }
 
 

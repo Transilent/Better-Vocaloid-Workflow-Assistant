@@ -90,7 +90,8 @@ _CODES = frozenset(('unexpected', 'invalid_input', 'cancelled', 'asr_timeout', '
                     'file_missing', 'file_exists', 'dependency', 'device', 'memory', 'child_exit',
                     'io', 'runtime', 'callback', 'qt', 'log_unavailable'))
 _COMPONENTS = (
-    'roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy', 'jizura_pv',
+    'roformer', 'roformer_onnx', 'duality_kara2', 'dereverb_foxjoy',
+    'jizura_pv', 'pv_jianying', 'pv_midivisualizer',
     'chinese', 'expression', 'builtin', 'uvr_inst', 'romaji_asr', 'kashi_g2p',
     'tifa', 'game', 'rmvpe', 'ffmpeg', 'export_engine',
 )

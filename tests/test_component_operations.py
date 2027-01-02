@@ -66,7 +66,18 @@ class ComponentOperationsTests(unittest.TestCase):
                      'install_dir': 'missing-jizura/current', 'download_bytes': 3326084, 'installed_bytes': 0,
                      'missing': ['zh-hans.html'],
                  }), \
-                 patch.object(operations.jizura_studio, 'COMPONENT', Path('missing-jizura')):
+                 patch.object(operations.jizura_studio, 'COMPONENT', Path('missing-jizura')), \
+                 patch.object(operations.pv_optional_components, 'status', side_effect=lambda cid, root=None: {
+                     'id': cid, 'ready': False, 'version': '',
+                     'expected_version': operations.pv_optional_components.spec_for(cid)['version'],
+                     'install_dir': f'missing-{cid}/current',
+                     'download_bytes': operations.pv_optional_components.spec_for(cid)['bytes'],
+                     'installed_bytes': 0, 'missing': ['missing'],
+                 }), \
+                 patch.object(operations.pv_optional_components, 'component_root',
+                              side_effect=lambda cid, root=None: Path(f'missing-{cid}')), \
+                 patch.object(operations.pv_optional_components, 'JIANYING_COMPONENT', Path('missing-pv_jianying')), \
+                 patch.object(operations.pv_optional_components, 'MIDIVISUALIZER_COMPONENT', Path('missing-pv_midivisualizer')):
                 return operations.catalog(runtime)
 
 
@@ -75,7 +86,7 @@ class ComponentOperationsTests(unittest.TestCase):
         assert all(tuple(row) == operations.ROW_KEYS for row in rows)
         assert all(set(row) == set(operations.ROW_KEYS) for row in rows)
         assert all(row['status'] in operations.STATUSES for row in rows)
-        assert Counter(row['category'] for row in rows) == {'separation': 5, 'lyrics': 3, 'analysis': 5, 'delivery': 1, 'runtime': 2}
+        assert Counter(row['category'] for row in rows) == {'separation': 5, 'lyrics': 3, 'analysis': 5, 'delivery': 3, 'runtime': 2}
         assert all(row['category_label'] == operations._CATEGORIES[row['category']] for row in rows)
         assert {row['id'] for row in rows if row['managed_kind'] == 'builtin_core'} == operations.CORE_COMPONENT_IDS
         for row in rows:
@@ -104,6 +115,8 @@ class ComponentOperationsTests(unittest.TestCase):
         assert by_id['chinese']['can_verify']
         assert by_id['expression']['status'] == 'missing'
         assert by_id['jizura_pv']['status'] == 'missing' and by_id['jizura_pv']['can_install']
+        assert by_id['pv_jianying']['status'] == 'missing' and by_id['pv_jianying']['can_install']
+        assert by_id['pv_midivisualizer']['status'] == 'missing' and by_id['pv_midivisualizer']['can_install']
 
         world = operations.expression_component
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:

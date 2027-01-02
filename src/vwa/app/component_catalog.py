@@ -42,6 +42,16 @@ COMPONENT_FACTS = {
         "在交付与发布页打开时会自动载入当前歌曲混音、精准歌词轴与可选曲绘背景。",
         "导出 MP4 与工程文件将自动回流交付页，无需联网也不占用显卡算力。",
     ),
+    "pv_jianying": (
+        "内置 pyJianYingDraft 0.3.1 剪映草稿导出扩展（约 12.6 MB，Apache-2.0 / MIT 协议）。",
+        "在「PV 制作 → 专业交接」开启“剪映草稿（实验性）”时自动生成含音频、字幕与音符切片轨的草稿目录。",
+        "纯本地运行，无需单独配置 Python 环境；如草稿提示素材缺失，请在剪映中按交接包重新链接。",
+    ),
+    "pv_midivisualizer": (
+        "内置开源 MIDIVisualizer v7.3（约 7.2 MB，MIT 协议 + LGPL FFmpeg），提供 3D 钢琴瀑布流透明序列导出。",
+        "在「PV 制作 → 音高卷帘」需要华丽 3D 钢琴粒子瀑布流时使用；不安装也可正常使用 VWA 内置 F0 卷帘。",
+        "需桌面 OpenGL 3.2+ 图形环境运行，完全离线并支持从 ModelScope 与 GitHub Release 双源下载。",
+    ),
     "chinese": (
         "识别人声里的中文、英文与粤语歌词，供你校对并写入虚拟歌手工程。",
         "在准备页开启中/英/粤歌词识别时使用。已有歌词时可直接提供参考。",
@@ -269,6 +279,12 @@ def audit_mirror_coverage(root: Path | str | None = None) -> dict[str, Any]:
             ok = _has_modelscope(item["bytes"], item["sha256"])
             status["modelscope_covered"] = ok
             status["details"] = "JIZURA v0.14.0 offline PV bundle mirrored on ModelScope." if ok else "JIZURA PV bundle missing ModelScope mirror."
+        elif cid in ("pv_jianying", "pv_midivisualizer"):
+            from vwa.delivery import pv_optional_components
+            item = pv_optional_components.spec_for(cid)
+            ok = _has_modelscope(item["bytes"], item["sha256"])
+            status["modelscope_covered"] = ok
+            status["details"] = f"{item['name']} mirrored on ModelScope." if ok else f"{cid} missing ModelScope mirror."
 
         results[cid] = status
         if status["modelscope_covered"]:

@@ -117,6 +117,8 @@ _COMPONENT_DIRS = {
     'uvr_inst': ('dependencies/models', ('UVR-MDX-NET-Inst_HQ_3.onnx', 'mdx-model-data.json')),
     'dereverb_foxjoy': ('dependencies/optional/dereverb-foxjoy/current', ('Reverb_HQ_By_FoxJoy.onnx', 'model_data.json')),
     'jizura_pv': ('dependencies/optional/jizura/current', ('zh-hans.html', 'en.html', 'ja.html', 'LICENSE')),
+    'pv_jianying': ('dependencies/optional/pv_jianying/current', ('site-packages/pyJianYingDraft/__init__.py', 'VERSION', 'THIRD_PARTY_LICENSES.txt')),
+    'pv_midivisualizer': ('dependencies/optional/midivisualizer/current', ('MIDIVisualizer.exe',)),
     'expression': ('dependencies/vocal2midi/python/Lib/site-packages/pyworld', ('__init__.py',)),
     'ffmpeg': ('dependencies/ffmpeg', ('ffmpeg.exe',)),
     'ort_webgpu': ('dependencies/runtimes/ort-webgpu/current/packages',

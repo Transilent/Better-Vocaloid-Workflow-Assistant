@@ -1390,6 +1390,10 @@
       "source": "src/vwa/delivery/pv_midivisualizer.py"
     },
     {
+      "file": "src/vwa/delivery/pv_optional_components.py",
+      "source": "src/vwa/delivery/pv_optional_components.py"
+    },
+    {
       "file": "src/vwa/delivery/pv_pianoroll.py",
       "source": "src/vwa/delivery/pv_pianoroll.py"
     },

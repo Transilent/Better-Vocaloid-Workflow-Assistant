@@ -24,6 +24,8 @@ _STRATEGY_BY_ID: dict[str, str] = {
     "duality_kara2": "raw_files",
     "dereverb_foxjoy": "raw_files",
     "jizura_pv": "raw_files",
+    "pv_jianying": "raw_files",
+    "pv_midivisualizer": "raw_files",
     "roformer": "wheel_venv",
 }
 

@@ -120,7 +120,7 @@ class QuickBridgeTasksMixin:
         from vwa.app import component_operations as components
         delivery_busy = bool(getattr(self._delivery_work, 'kind', '')) if hasattr(self, '_delivery_work') else False
         if (self.componentBusy or self.preparationBusy or self.loading
-                or (component_id == 'jizura_pv' and delivery_busy)):
+                or (component_id in ('jizura_pv', 'pv_jianying', 'pv_midivisualizer') and delivery_busy)):
             self.pushToast(tr('当前有任务正在使用该组件，请等待完成后再卸载。'), 'warning')
             return
         if not any(row['id'] == component_id and row.get('can_remove') for row in self.state.rows):
@@ -142,7 +142,7 @@ class QuickBridgeTasksMixin:
             self.pushToast('已卸载组件。' if error is None else '未能卸载，请关闭正在使用此组件的窗口后重试。',
                            'success' if error is None else 'warning')
             self._sources.invalidate_component_check()
-            if component_id == 'jizura_pv' and (dlv := self.loaded_panel('delivery')) is not None:
+            if component_id in ('jizura_pv', 'pv_jianying', 'pv_midivisualizer') and (dlv := self.loaded_panel('delivery')) is not None:
                 dlv.invalidate_jizura_status()
             self.refresh()
         self._component_work.start('component-remove', work, finish, route='components')
@@ -423,7 +423,7 @@ class QuickBridgeTasksMixin:
             elif request.action == 'install':
                 self._component_checks.pop(key, None)
                 self._sources.invalidate_component_check()
-                if request.component_id == 'jizura_pv' and (dlv := self.loaded_panel('delivery')) is not None:
+                if request.component_id in ('jizura_pv', 'pv_jianying', 'pv_midivisualizer') and (dlv := self.loaded_panel('delivery')) is not None:
                     dlv.invalidate_jizura_status()
             self.state.complete(request.operation_id, status, message)
             self.componentCardsChanged.emit()

@@ -24,7 +24,7 @@ from vwa.app.vwa_paths import (
 from vwa.preparation import check_dependencies
 from vwa.app import dependency_profiles
 from vwa.preparation import dereverb_analysis
-from vwa.delivery import jizura_studio
+from vwa.delivery import jizura_studio, pv_optional_components
 from vwa.preparation import download_sources
 from vwa.analysis import expression_component
 from vwa.app import feature_components
@@ -50,6 +50,8 @@ _COMPONENTS = {
     'duality_kara2': ('separation', '高质三轨人声分离（Mel-Band RoFormer）', '推荐：约 230 MB，一步分离主唱、和声与伴奏'),
     'dereverb_foxjoy': ('analysis', '扒谱前自动去混响（FoxJoy）', '约 64 MB：仅用于提升扒谱与音高纯度，不改动导出干声'),
     'jizura_pv': ('delivery', '动态文字 PV 工作台（JIZURA）', '约 3.2 MB：纯本地离线动态歌词 PV 创作工具'),
+    'pv_jianying': ('delivery', '剪映草稿导出（pyJianYingDraft）', '约 12.6 MB：一键生成含音频、字幕与音符切片轨的剪映草稿（实验性）'),
+    'pv_midivisualizer': ('delivery', '3D 钢琴瀑布流（MIDIVisualizer）', '约 7.2 MB：开源 3D 钢琴粒子瀑布流透明 PNG 序列渲染器（MIT）'),
     'uvr_inst': ('separation', '人声伴奏基础分离（UVR Inst HQ 3）', '把完整原曲拆为人声和伴奏'),
     'romaji_asr': ('lyrics', '日语自动听词（RomajiASR）', '按节拍识别日语歌词'),
     'kashi_g2p': ('lyrics', '日语汉字读音（kashi-g2p）', '自动判断日语歌词中汉字的假名读音'),
@@ -1134,6 +1136,73 @@ def _jizura_pv_row():
     )
 
 
+def _pv_optional_row(component_id: str):
+    try:
+        spec = pv_optional_components.spec_for(component_id)
+        root = pv_optional_components.component_root(component_id)
+        state = pv_optional_components.status(component_id)
+        items = [spec]
+        download = _nonnegative_int(spec.get('bytes'))
+        required = download * 4 + 32 * 1024**2
+    except Exception as exc:
+        return _error_row(component_id, exc)
+
+    ready = bool(state.get('ready'))
+    cached = 0
+    try:
+        cached = feature_components.resumable_cache_bytes(root / 'downloads', spec)
+    except OSError:
+        cached = None
+    is_jy = component_id == 'pv_jianying'
+    health = {
+        'cache_bytes': cached,
+        'installed_estimate': ready,
+        'scope': (
+            'pyJianYingDraft 0.3.1 与依赖包 SHA-256 校验（Apache-2.0 / MIT）'
+            if is_jy else 'MIDIVisualizer v7.3 可执行文件与清单 SHA-256 校验（MIT）'
+        ),
+        'source': (
+            'ModelScope 固定提交镜像（pyJianYingDraft 0.3.1）'
+            if is_jy else 'ModelScope 固定提交镜像 / GitHub Release（MIDIVisualizer v7.3）'
+        ),
+    }
+    if ready:
+        installed_bytes = _nonnegative_int(state.get('installed_bytes')) or download
+        detail = (
+            '已就绪：可在「PV 制作 → 专业交接」开启剪映草稿导出（实验性）。'
+            if is_jy else '已就绪：可在「PV 制作 → 音高卷帘」直接调用 MIDIVisualizer 导出 3D 钢琴瀑布流。'
+        )
+        return _row(
+            component_id, 'ready', detail=detail,
+            download=download, installed=installed_bytes, required=required,
+            can_install=True, can_verify=True, can_use=True,
+            health=health, download_items=items,
+        )
+    status = _tree_presence(
+        root,
+        damaged_names=('current',),
+        partial_names=('downloads', 'staging', 'previous'),
+    )
+    if status == 'damaged':
+        detail = '可选 PV 组件目录存在但缺少必需文件；可重新安装或校验。'
+        can_verify = True
+    elif status == 'partial':
+        detail = '检测到未完成的可选 PV 组件下载；可继续安装。'
+        can_verify = False
+    else:
+        detail = (
+            '约 12.6 MB（Apache-2.0 / MIT）；安装后即可在专业交接包中一键生成剪映草稿。'
+            if is_jy else '约 7.2 MB（MIT）；安装后即可一键导出 3D 钢琴粒子瀑布流透明序列（不安装也可使用内置 F0 卷帘）。'
+        )
+        can_verify = False
+    return _row(
+        component_id, status, detail=detail,
+        download=download, installed=0, required=required,
+        can_install=True, can_verify=can_verify, can_use=False,
+        health=health, download_items=items,
+    )
+
+
 def preparation_catalog(core_ids, *, alternate=None, check=None):
     """Read only readiness and the relevant optional component's install estimates."""
     rows = []
@@ -1176,6 +1245,8 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
         _duality_kara2_row,
         _dereverb_foxjoy_row,
         _jizura_pv_row,
+        lambda: _pv_optional_row('pv_jianying'),
+        lambda: _pv_optional_row('pv_midivisualizer'),
         *(lambda key=key: _core_row(key, check) for key in _CORE_FILES if key != 'builtin'),
     )
     for read in readers:
@@ -1188,6 +1259,8 @@ def catalog(runtime='auto', *, check=None, onnx_precision=None, include_disk_usa
             'duality_kara2': roformer_onnx_component.DUALITY_COMPONENT,
             'dereverb_foxjoy': dereverb_analysis.COMPONENT,
             'jizura_pv': jizura_studio.COMPONENT,
+            'pv_jianying': pv_optional_components.JIANYING_COMPONENT,
+            'pv_midivisualizer': pv_optional_components.MIDIVISUALIZER_COMPONENT,
             'chinese': effective_components_root(feature_components.ROOT),
             'expression': expression_component.COMPONENT if row['health'].get('source') != 'bundled' else None,
         }.get(row['id'])
@@ -1279,6 +1352,16 @@ def _build_strategy_registry():
             progress=progress, check=check,
         ),
     )
+    for _pv_cid in ('pv_jianying', 'pv_midivisualizer'):
+        registry.register(
+            _pv_cid,
+            install=lambda cid, *, callback, check, force, source, **_: pv_optional_components.install(
+                cid, callback, check, force=bool(force), source=source,
+            ),
+            verify=lambda cid, *, progress, check, **_: pv_optional_components.full_verify(
+                cid, progress=progress, check=check,
+            ),
+        )
     registry.register(
         'chinese',
         install=lambda cid, *, callback, check, source, **_: feature_components.install(
@@ -1367,6 +1450,10 @@ def uninstall(component_id, *, runtime='cpu', precision='fp16_10s'):
         owner = jizura_studio.COMPONENT
         target = owner / 'current'
         lock = jizura_studio._component_lock(owner)
+    elif component_id in ('pv_jianying', 'pv_midivisualizer'):
+        owner = pv_optional_components.component_root(component_id)
+        target = owner / 'current'
+        lock = pv_optional_components.component_lock(component_id, owner)
     else:
         raise ValueError('这个组件不能单独卸载。')
     checked_tree(owner, effective_components_root(ROOT))

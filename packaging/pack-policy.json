@@ -51,6 +51,8 @@
         "dereverb_foxjoy",
         "roformer_onnx",
         "jizura_pv",
+        "pv_jianying",
+        "pv_midivisualizer",
         "roformer"
       ]
     }

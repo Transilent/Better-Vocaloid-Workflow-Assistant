@@ -358,7 +358,7 @@ class QuickDelivery(QObject):
                 'pv_preview_image': self._pv_frame, 'pv_preview_clip': self._pv_clip,
                 'handoff_has_score': self._has_score,
                 'handoff_jianying_available': bool(self._adapter.get('available')),
-                'handoff_jianying_reason': '' if self._adapter.get('available') else tr('可选组件 pv_jianying 不可用。'),
+                'handoff_jianying_reason': '' if self._adapter.get('available') else tr('尚未安装剪映草稿导出组件，点击下方按钮可一键下载（约 12.6 MB）。'),
                 'handoff_alpha_estimate_mb': max(1, round(estimate / 1e6)) if estimate else 0,
                 'pv_effective_lyrics': effective_lyrics,
                 'pv_effective_still_image': effective_still_img,
@@ -1232,7 +1232,42 @@ class QuickDelivery(QObject):
 
     def invalidate_jizura_status(self):
         self._jizura_ready_cache = None
+        self._probe_handoff()
         self.changed.emit()
+
+    @Slot(str)
+    def installOptionalComponent(self, component_id):
+        from vwa.delivery import pv_optional_components
+        from vwa.delivery.handoff_jianying import jianying_adapter_status
+        if self.worker.kind or component_id not in ('pv_jianying', 'pv_midivisualizer'):
+            return
+        label = (
+            '安装剪映草稿导出组件' if component_id == 'pv_jianying'
+            else '安装 MIDIVisualizer'
+        )
+
+        def work(stop, send):
+            pv_optional_components.install_with_progress(
+                component_id, progress=send, cancel=stop.is_set,
+            )
+            if component_id == 'pv_jianying':
+                return {'adapter': jianying_adapter_status()}
+            return {'visualizer': detect_midivisualizer()['available']}
+
+        def finish(payload):
+            if 'adapter' in payload:
+                self._adapter = payload['adapter']
+                if self._adapter.get('available'):
+                    self._change(handoff_include_jianying=True)
+            if 'visualizer' in payload:
+                self._visualizer = bool(payload['visualizer'])
+            self.bridge.refresh()
+            self._probe_handoff()
+            self.changed.emit()
+            self.bridge.pushToast(tr('可选组件已安装并校验通过。'), 'success')
+
+        self._start('pv-optional-install', label, work, finish,
+                    '未能安装可选组件，请检查网络或在“模型与组件”中切换下载源后重试。')
 
     @Slot()
     @Slot(str)

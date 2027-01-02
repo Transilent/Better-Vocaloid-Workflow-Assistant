@@ -153,6 +153,15 @@ def probe_component_health(component_id: str, *, requested_roformer_device: str 
             state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
             can_install=True,
         )
+    if component_id in ('pv_jianying', 'pv_midivisualizer'):
+        from vwa.delivery import pv_optional_components
+        st = pv_optional_components.status(component_id)
+        ready = bool(st.get('ready'))
+        return ComponentHealth(
+            component_id=component_id,
+            state='ready' if ready else _normalize_state(st.get('state') or 'missing'),  # type: ignore[arg-type]
+            can_install=True,
+        )
 
     from vwa.app import component_operations as ops
     if component_id in ops._CORE_FILES:

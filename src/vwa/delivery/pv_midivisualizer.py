@@ -13,8 +13,11 @@ import tempfile
 
 
 def detect_midivisualizer(configured_path: str = '') -> dict:
+    from vwa.delivery.pv_optional_components import midivisualizer_exe
+
     def candidates():
         yield configured_path
+        yield midivisualizer_exe()
         yield shutil.which('MIDIVisualizer')
         for key in ('LOCALAPPDATA', 'ProgramFiles', 'USERPROFILE'):
             if root := os.getenv(key):

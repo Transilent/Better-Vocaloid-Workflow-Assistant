@@ -137,6 +137,18 @@
       "title": "JIZURA Kinetic Typography PV Studio (MIT)",
       "managed_kind": "optional",
       "mirror_policy": "dual_source_required"
+    },
+    "pv_jianying": {
+      "category": "delivery",
+      "title": "Jianying Draft Exporter (pyJianYingDraft, Apache-2.0)",
+      "managed_kind": "optional",
+      "mirror_policy": "dual_source_required"
+    },
+    "pv_midivisualizer": {
+      "category": "delivery",
+      "title": "MIDIVisualizer v7.3 3D Piano Waterfall (MIT)",
+      "managed_kind": "optional",
+      "mirror_policy": "dual_source_required"
     }
   },
   "component_mirrors": [
@@ -227,6 +239,38 @@
           "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/cc803b04207598933851e135d77378077c28f431/components/jizura-pv/dca14f434439929f5690118054571dd0e0479c1cf8ea2366a355a5b6181f47fb/jizura-pv-0.14.0.zip",
           "priority": 1,
           "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 13266237,
+      "sha256": "f77fec03642db95508230ad4c64f8cd83342300aa66b483e7981789f2b604367",
+      "note": "pyJianYingDraft 0.3.1 self-contained optional Jianying draft bundle (Apache-2.0 / MIT / BSD-2-Clause, cp312-win_amd64)",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/c9e6a2a4325e0c940a7a7f7721df3da52bec4273/components/pv-jianying/f77fec03642db95508230ad4c64f8cd83342300aa66b483e7981789f2b604367/pv-jianying-0.3.1-cp312-win_amd64.zip",
+          "priority": 1,
+          "region": "cn"
+        }
+      ]
+    },
+    {
+      "bytes": 7577151,
+      "sha256": "4c339263bf004a7ef766a0957c94835daea05cba5fb83d6907a380bf7c59c078",
+      "note": "MIDIVisualizer v7.3 Windows x64 release archive (MIT + LGPL FFmpeg static)",
+      "mirrors": [
+        {
+          "id": "modelscope",
+          "url": "https://www.modelscope.cn/datasets/Transilent/vwa-release-mirror/resolve/c9e6a2a4325e0c940a7a7f7721df3da52bec4273/components/pv-midivisualizer/4c339263bf004a7ef766a0957c94835daea05cba5fb83d6907a380bf7c59c078/MIDIVisualizer-windows-64bits.zip",
+          "priority": 1,
+          "region": "cn"
+        },
+        {
+          "id": "github-release",
+          "url": "https://github.com/kosua20/MIDIVisualizer/releases/download/v7.3/MIDIVisualizer-windows-64bits.zip",
+          "priority": 5,
+          "region": "global"
         }
       ]
     }
