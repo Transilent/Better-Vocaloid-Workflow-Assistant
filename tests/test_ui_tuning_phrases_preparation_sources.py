@@ -25,16 +25,20 @@ class SourceHelpersTests(unittest.TestCase):
     def test_local_lrc_requires_timed_text(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             path = Path(tmp) / 'song.LRC'
+            # Wave U3 (PF-5): untimed .lrc is accepted cleanly as plain reference lyrics.
             path.write_text('[ti:title]\nuntimed', encoding='utf8')
-            with self.assertRaises(ValueError):
-                lyrics_sources.preparation_lrc(path)
+            self.assertEqual(lyrics_sources.preparation_lrc(path).display_text.splitlines(), ['untimed'])
             path.write_text('[00:02.00]late\n[00:01.00]early', encoding='utf8')
             self.assertEqual(lyrics_sources.preparation_lrc(path).display_text.splitlines(), ['late', 'early'])
 
     def test_reject_ambiguous_bv(self):
-        for value in ('BV1xx411c7mD BV17x411w7KC', 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'):
-            with self.assertRaises(ValueError):
-                preparation_commands.bilibili_draft_bv(SimpleNamespace(view=dict(input_mode='bilibili', source=value)))
+        # Multiple distinct BVs remain ambiguous and rejected; ?p=N subpage links are now supported (Wave U3 PF-2).
+        with self.assertRaises(ValueError):
+            preparation_commands.bilibili_draft_bv(SimpleNamespace(view=dict(input_mode='bilibili', source='BV1xx411c7mD BV17x411w7KC')))
+        self.assertEqual(
+            preparation_commands.bilibili_draft_bv(SimpleNamespace(view=dict(input_mode='bilibili', source='https://www.bilibili.com/video/BV1xx411c7mD?p=2'))),
+            'BV1xx411c7mD',
+        )
 
 
 @unittest.skipUnless(_HAS_PYSIDE6, 'Requires Qt6 offscreen')

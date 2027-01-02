@@ -17,7 +17,9 @@ class SubtitlesTests(unittest.TestCase):
         assert render([Cue(0,1,'a')],'vtt',.5).startswith('WEBVTT\n\n1\n00:00:00.500')
         assert '00:00:00,000 --> 00:00:00,500' in render([Cue(0,1,'a')],offset=-.5)
         assert timed_csv('start,end,text\n1,2,你好')[0].start == 1
-        for function in (lambda: lrc('[00:99]bad'), lambda: render([Cue(2,1,'bad')]),
+        # Wave U3 (PF-4): LRC seconds >= 60 normalize cleanly via divmod instead of failing.
+        assert lrc('[00:99]normalized')[0].start == 99.0
+        for function in (lambda: render([Cue(2,1,'bad')]),
                          lambda: render([Cue(0,1,'a')],offset=-2), lambda: render([Cue(float('nan'),1,'a')])):
             try:
                 function()

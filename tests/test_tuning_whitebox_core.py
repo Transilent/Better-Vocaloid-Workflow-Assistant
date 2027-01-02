@@ -252,9 +252,9 @@ class PhraseTests(unittest.TestCase):
 
 class InjectionTests(unittest.TestCase):
     def test_partial_reference_coverage(self):
+        # Wave U3 (PF-5): low alignment confidence emits a prominent receipt warning instead of aborting.
         for confidence, duration in ((.584, 30), (.757, 1.5), (.599, 33)):
-            with self.assertRaisesRegex(ValueError, 'Low confidence'):
-                _alignment_warnings(confidence, duration, 33)
+            self.assertTrue(_alignment_warnings(confidence, duration, 33))
         self.assertTrue(_alignment_warnings(.6, 33, 33))
         self.assertTrue(_alignment_warnings(.799, 3.3 + .001, 33))
         self.assertFalse(_alignment_warnings(.8, 1.5, 33))

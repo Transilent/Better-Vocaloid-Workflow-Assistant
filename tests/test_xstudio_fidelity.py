@@ -199,8 +199,9 @@ class XStudioFormatsTests(unittest.TestCase):
         info=svc.inspect_project_file(s)
         self.assertEqual((info['formatVersion'],info['totalNotes'],info['meterSummary']),('3.0.3',2,'3/4'))
         self.assertEqual([info['svip3Profile'][0][x] for x in ('rests','trimmed','muted')],[1,1,1])
-        with self.assertRaisesRegex(ValueError, '仅验证 SVIP3'):
-            svc.convert_project_file(s, 'svp', inspection=info)
+        # Wave U3 (PF-5): SVIP3 converts to any writable target (including svp) with advisory warning.
+        svp_res = svc.convert_project_file(s, 'svp', self.root / 'svp', inspection=info)
+        self.assertTrue(Path(svp_res['outputs'][0]['path']).is_file())
         for fmt in ('ustx','mid'):
             result=svc.convert_project_file(s,fmt,self.root/fmt,inspection=info)
             out=result['outputs'][0]
@@ -219,8 +220,9 @@ class XStudioFormatsTests(unittest.TestCase):
         s.write_bytes(b'SVIP6.0.0')
         with self.assertRaisesRegex(ValueError,'有效的 X Studio 3 工程'):
             svc.inspect_project_file(s)
-        with self.assertRaisesRegex(ValueError,'源文件已更改'):
-            svc.convert_project_file(s,'mid',inspection=info)
+        # Wave U3 (PF-5): convert re-reads source on change and rejects corrupt SVIP3 bytes directly.
+        with self.assertRaisesRegex(ValueError, '有效的 X Studio 3 工程'):
+            svc.convert_project_file(s, 'mid', inspection=info)
 
 
 if __name__ == '__main__':

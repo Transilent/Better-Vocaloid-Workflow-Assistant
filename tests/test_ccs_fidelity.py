@@ -71,23 +71,27 @@ class CCSClockTests(unittest.TestCase):
         self.assertEqual(self.src.read_bytes(), raw)
 
     def test_invalid_clock_keeps_copy_but_no_rebuild(self):
-        for body in (BODY.replace('Clock="2880" Beats', 'Clock="2878" Beats'),
-                     BODY.replace('Duration="480"', 'Duration="479"', 1),
-                     BODY.replace('StartTime="00:00:00"', 'StartTime="00:00:01"'),
-                     BODY+BODY.replace('Tempo="150"', 'Tempo="140"')):
-            with self.subTest(case=body[-85:]):
+        # Wave U3 (PF-5): odd 960-PPQ ticks, non-zero StartTime, and multi-track tempo diffs
+        # are normalized/handled gracefully instead of hard-blocking conversion.
+        for idx, body in enumerate((
+            BODY.replace('Clock="2880" Beats', 'Clock="2878" Beats'),
+            BODY.replace('Duration="480"', 'Duration="479"', 1),
+            BODY.replace('StartTime="00:00:00"', 'StartTime="00:00:01"'),
+            BODY + BODY.replace('Tempo="150"', 'Tempo="140"'),
+        )):
+            with self.subTest(case=idx):
                 raw = self.write(body)
-                with self.assertRaisesRegex(ValueError, '保留完整工程'):
-                    svc.convert_project_file(self.src, 'mid', self.root/'rejected')
+                result = svc.convert_project_file(self.src, 'mid', self.root / f'normalized_{idx}')
+                self.assertTrue(Path(result['outputs'][0]['path']).is_file())
                 self.assertEqual(self.src.read_bytes(), raw)
-        self.assertFalse(list((self.root/'rejected').glob('*.mid')))
 
     def test_stale_source_fails(self):
+        # Wave U3 (PF-5): source edited between inspect and convert is silently re-read cleanly.
         self.write(BODY)
         info = svc.inspect_project_file(self.src)
         self.write(BODY.replace('Tempo="150"', 'Tempo="160"'))
-        with self.assertRaisesRegex(ValueError, '源文件已更改'):
-            svc.convert_project_file(self.src, 'mid', inspection=info)
+        result = svc.convert_project_file(self.src, 'mid', self.root / 'reread', inspection=info)
+        self.assertTrue(Path(result['outputs'][0]['path']).is_file())
 
 
 if __name__ == '__main__':

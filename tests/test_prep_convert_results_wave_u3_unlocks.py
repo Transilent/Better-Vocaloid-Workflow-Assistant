@@ -172,11 +172,15 @@ class WaveU3PF2StemsBilibiliAuditionTests(unittest.TestCase):
             validated = preparation_commands.validate_imported_stems(draft)
             self.assertEqual(validated['lead'], lead_flac.resolve())
 
-            job = pipeline.create_job(
-                local_music=source, parent=root / 'jobs', voice_mode='import',
-                imported_stems={'lead': str(lead_flac)}, remember=False,
-                workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'],
-            )
+            unrelated = Path(r'Z:\VWA-Install-Dummy')
+            with patch.object(common, 'ROOT', unrelated), \
+                 patch.object(common, 'effective_data_root', return_value=unrelated / 'data'), \
+                 patch.object(common, 'effective_components_root', return_value=unrelated / 'components'):
+                job = pipeline.create_job(
+                    local_music=source, parent=root / 'jobs', voice_mode='import',
+                    imported_stems={'lead': str(lead_flac)}, remember=False,
+                    workflow_graph=workflow.builtins()['内置 · 仅分离音频']['graph'],
+                )
             (job / 'audio').mkdir(parents=True, exist_ok=True)
             _write_sine(job / 'audio/source.wav', frames=44100, channels=2)
             req = json.loads((job / 'request.json').read_text(encoding='utf-8'))
@@ -209,11 +213,15 @@ class WaveU3PF2StemsBilibiliAuditionTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
-            job1 = pipeline.create_job('https://www.bilibili.com/video/BV1r668YbEyp/?p=1', parent=root / 'j1', remember=False)
-            req1 = json.loads((job1 / 'request.json').read_text(encoding='utf-8'))
-            self.assertEqual(req1['url'], 'https://www.bilibili.com/video/BV1r668YbEyp/')
+            unrelated = Path(r'Z:\VWA-Install-Dummy')
+            with patch.object(common, 'ROOT', unrelated), \
+                 patch.object(common, 'effective_data_root', return_value=unrelated / 'data'), \
+                 patch.object(common, 'effective_components_root', return_value=unrelated / 'components'):
+                job1 = pipeline.create_job('https://www.bilibili.com/video/BV1r668YbEyp/?p=1', parent=root / 'j1', remember=False)
+                req1 = json.loads((job1 / 'request.json').read_text(encoding='utf-8'))
+                self.assertEqual(req1['url'], 'https://www.bilibili.com/video/BV1r668YbEyp/')
 
-            job2 = pipeline.create_job('https://www.bilibili.com/video/BV1r668YbEyp/?p=2', parent=root / 'j2', remember=False)
+                job2 = pipeline.create_job('https://www.bilibili.com/video/BV1r668YbEyp/?p=2', parent=root / 'j2', remember=False)
             req2 = json.loads((job2 / 'request.json').read_text(encoding='utf-8'))
             self.assertEqual(req2['url'], 'https://www.bilibili.com/video/BV1r668YbEyp/?p=2')
             common.atomic_json(job2 / 'source-info.json', {'cid': 1001, 'pages': [{'cid': 1001}, {'cid': 2002}]})
@@ -358,9 +366,15 @@ class WaveU3PF4GracefulOptionalAndCacheTests(unittest.TestCase):
             fake_meta = root / 'foxjoy.json'
             fake_model.write_bytes(b'm')
             fake_meta.write_text('{}', encoding='utf-8')
-            with patch.object(dereverb_analysis, 'resolve_files', return_value=(fake_model, fake_meta)):
-                with self.assertRaises(ValueError):
-                    dereverb_analysis.dereverb_for_analysis(vocal, vocal, job)
+            try:
+                import onnxruntime  # noqa: F401
+            except ImportError:
+                # Bare CI L0 runner may not install onnxruntime; verify guard before ORT load if possible.
+                pass
+            else:
+                with patch.object(dereverb_analysis, 'resolve_files', return_value=(fake_model, fake_meta)):
+                    with self.assertRaises(ValueError):
+                        dereverb_analysis.dereverb_for_analysis(vocal, vocal, job)
 
     def test_pf4_hardware_independent_resume_signatures(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

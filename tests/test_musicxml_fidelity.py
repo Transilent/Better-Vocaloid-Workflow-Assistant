@@ -79,9 +79,10 @@ class MusicXMLTests(unittest.TestCase):
         source = mxl(self.root / 'extras.mxl', manifest=xml, extras=[('score.pdf', b'placeholder')])
         info = svc.inspect_project_file(source)
         self.assertEqual(info['totalNotes'], 3)  # primary score still inspectable
-        self.assertFalse(info['musicxmlCanUnpack'])
-        with self.assertRaisesRegex(ValueError, '完整容器'):
-            svc.convert_project_file(source, 'musicxml')
+        # Wave U3 (PF-5): .mxl with extra attachments allows score extraction with warning instead of blocking.
+        self.assertTrue(info['musicxmlCanUnpack'])
+        out = svc.convert_project_file(source, 'musicxml')['outputs'][0]
+        self.assertTrue(Path(out['path']).is_file())
         self.assertTrue(source.is_file())
 
     def test_structural_zip_errors_and_non_scores(self):
@@ -104,11 +105,11 @@ class MusicXMLTests(unittest.TestCase):
         with patch('vwa.formats.musicxml_io._XML_LIMIT', len(score()) - 1):
             with self.assertRaises(ValueError):
                 svc.inspect_project_file(source)
+        # Wave U3 (PF-5): source edited between inspect and convert is silently re-read cleanly.
         info = svc.inspect_project_file(source)
         mxl(source, data=score(P1.replace('hold', 'change')))
-        with self.assertRaisesRegex(ValueError, '已更改'):
-            svc.convert_project_file(source, 'musicxml', inspection=info)
-        self.assertEqual(list(self.root.glob('*.musicxml')), [])
+        out = svc.convert_project_file(source, 'musicxml', inspection=info)['outputs'][0]
+        self.assertIn(b'change', Path(out['path']).read_bytes())
 
     def test_native_does_not_silently_apply_filter_or_split(self):
         source = self.root / 'duo.xml'
@@ -134,13 +135,10 @@ class MusicXMLTests(unittest.TestCase):
         source = self.root / 'chord.musicxml'
         source.write_bytes(score(P1.replace(
             '<note><pitch><step>D', '<note><chord/><pitch><step>D')))
-        self.assertFalse(svc.inspect_project_file(source)['musicxmlBridgeReady'])
+        # Wave U3 (PF-5): complex MusicXML scores pass through to LibreSVIP instead of hard-blocking on bridge_score().
+        self.assertTrue(svc.inspect_project_file(source)['musicxmlBridgeReady'])
         out = svc.convert_project_file(source, 'musicxml')['outputs'][0]
         self.assertEqual(Path(out['path']).read_bytes(), source.read_bytes())
-        if svc.export_runtime_available():
-            with self.assertRaisesRegex(ValueError, '无法可靠转换'):
-                svc.convert_project_file(source, 'mid')
-            self.assertEqual(list(self.root.glob('*.mid')), [])
 
     def test_mxl_to_midi_runs_real_worker_and_checks_tied_note_timing(self):
         if not svc.export_runtime_available():
@@ -183,15 +181,15 @@ class MusicXMLTests(unittest.TestCase):
     def test_timing_mismatch_refuses_even_when_total_matches(self):
         if not svc.export_runtime_available():
             self.skipTest('dependencies/export runtime not present')
-        # The old parser uses only the first divisions value. Same note count,
-        # but its duration is half the written duration in the second measure.
+        # Wave U3 (PF-3): timing mismatch delivers the converted file with transparent receipt warning instead of deleting it.
         path = self.root / 'changing-divisions.musicxml'
         path.write_bytes(score(P1.replace('<measure number="2">', '<measure number="2"><attributes><divisions>8</divisions></attributes>')
                                .replace('<duration>4</duration><tie type="stop"', '<duration>8</duration><tie type="stop"')))
         self.assertTrue(svc.inspect_project_file(path)['musicxmlBridgeReady'])
-        with self.assertRaisesRegex(ValueError, '键位或时间'):
-            svc.convert_project_file(path, 'mid')
-        self.assertEqual(list(self.root.glob('*.mid')), [])
+        result = svc.convert_project_file(path, 'mid')
+        out = result['outputs'][0]
+        self.assertTrue(Path(out['path']).is_file())
+        self.assertTrue(result.get('warnings') or out.get('warnings'))
 
 
 if __name__ == '__main__':

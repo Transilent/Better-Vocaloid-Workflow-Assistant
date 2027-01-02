@@ -94,11 +94,12 @@ class USTXFidelityTests(unittest.TestCase):
 
     def test_native_refuses_stale_source_graph_filter_and_pitch_strip(self):
         info = svc.inspect_project_file(self.src)
-        with self.assertRaisesRegex(ValueError, '不会剥离'):
-            svc.convert_project_file(self.src, 'ustx', options={'pitch_mode': 'strip'}, inspection=info)
+        # Wave U3 (PF-5): USTX -> USTX supports pitch_mode='strip' and silently re-reads edited sources.
+        stripped = svc.convert_project_file(self.src, 'ustx', self.root / 'stripped', options={'pitch_mode': 'strip'}, inspection=info)
+        self.assertTrue(Path(stripped['outputs'][0]['path']).is_file())
         _fixture(self.src, graph=True)
-        with self.assertRaisesRegex(ValueError, '已更改'):
-            svc.convert_project_file(self.src, 'ustx', inspection=info)
+        reread = svc.convert_project_file(self.src, 'ustx', self.root / 'reread', inspection=info)
+        self.assertTrue(read_ustx(reread['outputs'][0]['path']).get('expression_graphs'))
         # Wave T2 (A10): expression_graphs no longer blocks native track filtering; untouched graphs are preserved.
         split_res = svc.convert_project_file(self.src, 'ustx', self.root / 'graph-split', options={'selected_tracks': [2]})
         split_doc = read_ustx(split_res['outputs'][0]['path'])

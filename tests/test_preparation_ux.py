@@ -43,13 +43,14 @@ class StillImageDeliveryDurationTests(unittest.TestCase):
 
             def fake_run(argv, *_args, **_kwargs):
                 captured.append(list(argv))
-                if "-n" in argv:
+                if "-y" in argv or "-n" in argv:
                     Path(argv[-1]).write_bytes(b"\x00" * 2048)
 
             with (
                 mock.patch.object(video_mixdown, "load_config", return_value={"ffmpeg": "ffmpeg"}),
                 mock.patch("vwa.state.storage.require_free_space"),
                 mock.patch("vwa.preparation.pipeline.run_process", side_effect=fake_run),
+                mock.patch("vwa.formats.project_io.inspect_video", return_value={"duration": 4.5, "width": 1920, "height": 1080}),
             ):
                 video_mixdown._render(
                     job, cover, mix, out, offset=0.0, normalize=False,
