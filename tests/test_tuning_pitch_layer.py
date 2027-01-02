@@ -13,7 +13,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP / 'src'))
 
 from vwa.app.common import native_path
-from vwa.tuning.tuning_pitch_layer import BOUNDS, PROTECTED, _brush_curve, _pchip_values, normalize_strokes
+from vwa.tuning.tuning_pitch_layer import BOUNDS, EDGE_SECONDS, PROTECTED, _brush_curve, _pchip_values, normalize_strokes
 from vwa.tuning.tuning_timeline import ProjectNotes, freeze_plan, normalize_timeline_draft
 from vwa.tuning import tuning_workflow as workflow
 from vwa.formats.ustx_tuning import _native_samples, encode
@@ -156,8 +156,9 @@ class ManualPitchTest(unittest.TestCase):
         by_id = {n['id']: n for n in (a, b)}
         for row in layer.display(strokes, {}, by_id):
             note = by_id[row['noteId']]
-            self.assertGreaterEqual(row['offsets'][0][0] - note['start'], .018 - 1e-9)
-            self.assertGreaterEqual(note['end'] - row['offsets'][-1][0], .018 - 1e-9)
+            # Wave T3 (A14): EDGE_SECONDS relaxed to 0.004s for tighter edge access.
+            self.assertGreaterEqual(row['offsets'][0][0] - note['start'], EDGE_SECONDS - 1e-9)
+            self.assertGreaterEqual(note['end'] - row['offsets'][-1][0], EDGE_SECONDS - 1e-9)
         values = next(row['points'] for row in strokes if row['note_id'] == a['id'])
         self.assertGreater(len(values), 4)
         self.assertEqual(max(y for _, y in values), 87)

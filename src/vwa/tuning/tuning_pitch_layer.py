@@ -368,8 +368,8 @@ class PitchLayer:
         if duration < 2:
             raise ValueError(SHORT)
         pad = 0 if duration <= 4 else 1
-        inner_a = max(pad, math.floor((clock.to_position(start + edge) - absolute) / step))
-        inner_b = min(duration - pad, math.ceil((clock.to_position(end - edge) - absolute) / step))
+        inner_a = max(pad, math.ceil((clock.to_position(start + edge) - absolute) / step))
+        inner_b = min(duration - pad, math.floor((clock.to_position(end - edge) - absolute) / step))
         if inner_b <= inner_a:
             inner_a, inner_b = 0, duration
         return target, onset, absolute, duration, inner_a, inner_b
@@ -811,7 +811,7 @@ def _apply_native_layer(base, output, format, spans, *, cancel):
                 samples = [(int(x) if x.is_integer() else x, y)
                            for x, y in zip(grid[mask].tolist(), target[mask].tolist())]
                 # Preserve all pre-existing knots and user stroke endpoints.
-                protected = set(xs) | set(old_x) | {left, right}
+                protected = set(xs) | set(old_x) | {left, right} | {x for s in batch for x, _ in s.points}
                 pins = [pair for pair in samples if pair[0] in protected]
                 if np.array_equal(values[mask], target[mask]):
                     samples, pins = [], []

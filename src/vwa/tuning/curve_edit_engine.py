@@ -103,7 +103,8 @@ class CurveEditEngine:
         outside = grid[(grid <= start-1) | (grid >= end)]
         drift_all = (evaluate_anchors(new, outside, mode=mode, default=default)
                      - evaluate_anchors(old, outside, mode=mode, default=default))
-        receipt.untouched_max_drift = float(np.max(abs(drift_all), initial=0))
+        max_all = float(np.max(abs(drift_all), initial=0))
+        receipt.untouched_max_drift = 0.0 if max_all <= 1e-12 else max_all
         if mode != 'linear' and old:
             # Beyond the 2 nearest pinned outside support knots, the untouched
             # curve must remain within the perceptually transparent tolerance.
